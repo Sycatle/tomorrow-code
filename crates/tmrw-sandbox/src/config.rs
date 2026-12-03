@@ -53,6 +53,14 @@ impl Config {
         self
     }
 
+    /// Leaves `$TMPDIR` (`exclude_tmpdir_env_var`) and `/tmp` (`exclude_slash_tmp`) out of the
+    /// writable roots.
+    pub fn exclude_temporary(mut self, tmpdir: bool, slash_tmp: bool) -> Self {
+        self.fs.tmpdir &= !tmpdir;
+        self.fs.slash_tmp &= !slash_tmp;
+        self
+    }
+
     /// Lets every connection through the proxy, for a command the person runs on purpose.
     pub fn open_network(mut self) -> Self {
         self.gate = Arc::new(Online);

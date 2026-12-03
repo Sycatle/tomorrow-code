@@ -942,6 +942,8 @@ impl Permissions {
         }
         .credentials(settings.credentials())
         .write_roots(&codex_roots)?;
+        let (no_tmpdir, no_slash_tmp) = crate::settings::codex_temporary_exclusions(config_dir);
+        config = config.exclude_temporary(no_tmpdir, no_slash_tmp);
         if read_only {
             config = config.read_only();
         }

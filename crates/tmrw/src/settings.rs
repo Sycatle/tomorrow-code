@@ -107,6 +107,23 @@ pub fn codex_sandbox(config_dir: Option<&Path>) -> (bool, Vec<std::path::PathBuf
     (read_only, roots, network)
 }
 
+/// `exclude_tmpdir_env_var` and `exclude_slash_tmp` of Codex's `sandbox_workspace_write`, in the
+/// user's settings file.
+pub fn codex_temporary_exclusions(config_dir: Option<&Path>) -> (bool, bool) {
+    let block = config_dir
+        .and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|settings| settings.get("sandbox_workspace_write").cloned());
+    let flag = |name: &str| {
+        block
+            .as_ref()
+            .and_then(|block| block.get(name))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    (flag("exclude_tmpdir_env_var"), flag("exclude_slash_tmp"))
+}
+
 /// Whether Bash reports the files a command changed (`bashEditDiffEnabled`), as Claude Code
 /// decides: `CLAUDE_CODE_BASH_EDIT_DIFF` (`env_value`) first; then `false` in any settings file
 /// turns it off; only the user's file can turn it on; off otherwise.

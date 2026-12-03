@@ -190,10 +190,10 @@ impl Plan {
 fn writable_roots(scope: &FilesystemScope) -> Vec<PathBuf> {
     // A relative `TMPDIR` would not name the same directory in the sandbox.
     let temporary = [
-        Some(PathBuf::from("/tmp")),
+        Some(PathBuf::from("/tmp")).filter(|_| scope.slash_tmp),
         std::env::var_os("TMPDIR")
             .map(PathBuf::from)
-            .filter(|path| path.is_absolute()),
+            .filter(|path| path.is_absolute() && scope.tmpdir),
     ];
     let mut roots = Vec::<PathBuf>::new();
     let temporary = temporary.into_iter().flatten().filter(|_| scope.temporary);

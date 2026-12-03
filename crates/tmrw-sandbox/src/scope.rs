@@ -72,6 +72,10 @@ pub(crate) struct FilesystemScope {
     pub isolated: bool,
     /// Whether `/tmp` and `$TMPDIR` are writable; not for a command confined to `cwd`.
     pub temporary: bool,
+    /// `false` leaves `$TMPDIR` out of the writable roots (`exclude_tmpdir_env_var`).
+    pub tmpdir: bool,
+    /// `false` leaves `/tmp` out of the writable roots (`exclude_slash_tmp`).
+    pub slash_tmp: bool,
     /// Whether `cwd` is a writable root; `false` is the read-only mode.
     pub cwd_writable: bool,
     /// Each credential file of `sandbox.credentials` and the sentinel copy mounted over it.
@@ -91,6 +95,8 @@ impl FilesystemScope {
             allow_read: Vec::new(),
             isolated: true,
             temporary: true,
+            tmpdir: true,
+            slash_tmp: true,
             cwd_writable: true,
             masked_files: Vec::new(),
         })
