@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod acp;
+pub mod agent_cli;
 pub mod app_server;
 pub mod apply;
 mod artifacts;

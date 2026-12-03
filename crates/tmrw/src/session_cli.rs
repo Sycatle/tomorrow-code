@@ -78,10 +78,16 @@ fn archive(
 /// # Errors
 /// The journal cannot be read or written.
 pub fn run_db(command: &DbCommand, journal: &Path, out: &mut impl Write) -> Result<(), String> {
-    let DbCommand::Prune {
-        older_than_days,
-        dry_run,
-    } = command;
+    let (older_than_days, dry_run) = match command {
+        DbCommand::Path => {
+            return writeln!(out, "{}", journal.display()).map_err(|e| e.to_string());
+        }
+        DbCommand::Query { sql } => return query(journal, sql, out),
+        DbCommand::Prune {
+            older_than_days,
+            dry_run,
+        } => (older_than_days, dry_run),
+    };
     let journal = Journal::open(journal).map_err(|error| error.to_string())?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -100,4 +106,26 @@ pub fn run_db(command: &DbCommand, journal: &Path, out: &mut impl Write) -> Resu
         format!("Erased {count} sessions")
     };
     writeln!(out, "{line}").map_err(|error| error.to_string())
+}
+
+fn query(journal: &Path, sql: &str, out: &mut impl Write) -> Result<(), String> {
+    let db =
+        rusqlite::Connection::open_with_flags(journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|error| error.to_string())?;
+    let mut statement = db.prepare(sql).map_err(|error| error.to_string())?;
+    let columns = statement.column_count();
+    let mut rows = statement.query([]).map_err(|error| error.to_string())?;
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        let cells: Vec<String> = (0..columns)
+            .map(|i| match row.get_ref(i) {
+                Ok(rusqlite::types::ValueRef::Null) | Err(_) => "NULL".to_owned(),
+                Ok(rusqlite::types::ValueRef::Integer(n)) => n.to_string(),
+                Ok(rusqlite::types::ValueRef::Real(n)) => n.to_string(),
+                Ok(rusqlite::types::ValueRef::Text(t)) => String::from_utf8_lossy(t).into_owned(),
+                Ok(rusqlite::types::ValueRef::Blob(b)) => format!("<{} bytes>", b.len()),
+            })
+            .collect();
+        writeln!(out, "{}", cells.join("\t")).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }

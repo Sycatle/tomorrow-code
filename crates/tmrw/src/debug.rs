@@ -36,6 +36,7 @@ impl Debug {
             DebugCommand::File { path } => self.file(path, out),
             DebugCommand::Lsp => writeln!(out, "No language server: tmrw starts none."),
             DebugCommand::Ripgrep => self.ripgrep(out),
+            DebugCommand::Scrap => return self.scrap(out),
             DebugCommand::Skill => self.skill(out),
             DebugCommand::Snapshot => self.snapshot(out),
             DebugCommand::Startup => self.startup(out),
@@ -117,6 +118,29 @@ impl Debug {
             Ok(found) => out.write_all(&found.stdout),
             Err(error) => writeln!(out, "rg not found: {error}"),
         }
+    }
+
+    fn scrap(&self, out: &mut impl Write) -> Result<(), String> {
+        let journal = self.dirs.journal();
+        let db = rusqlite::Connection::open_with_flags(
+            &journal,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|error| format!("{}: {error}", journal.display()))?;
+        let mut query = db
+            .prepare(
+                "SELECT cwd, COUNT(*) FROM sessions GROUP BY cwd ORDER BY MAX(created_at) DESC",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = query
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(|error| error.to_string())?;
+        for (cwd, count) in rows.flatten() {
+            writeln!(out, "{cwd}: {count} sessions").map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     fn skill(&self, out: &mut impl Write) -> std::io::Result<()> {

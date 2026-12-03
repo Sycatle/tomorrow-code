@@ -594,6 +594,20 @@ async fn run() -> ExitCode {
                 }
             }
         }
+        Some(Command::Agent(command)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let catalogue = tmrw::agent_cli::AgentCatalogue::new(cwd, dirs.config());
+            match catalogue.run(&command, &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Run(args)) => session(cli.run(args)).await,
         Some(Command::Review(args)) => session(cli.review(&args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,

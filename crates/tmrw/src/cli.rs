@@ -605,6 +605,9 @@ pub enum Command {
     /// Maintain the journal of the sessions
     #[command(subcommand)]
     Db(DbCommand),
+    /// List the subagent definitions, or create one
+    #[command(subcommand)]
+    Agent(AgentCommand),
     /// Run a message and exit, with the flags of `opencode run`
     Run(RunArgs),
     /// Review code without a terminal, as `codex review`: runs `/code-review` with `-p`; add
@@ -692,7 +695,42 @@ pub enum SessionCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum AgentCommand {
+    /// The built-in and defined agents, with where each comes from
+    List,
+    /// Write a definition: a Markdown file of an `agents` folder
+    Create {
+        /// The name of the agent
+        name: String,
+        /// When the agent is used
+        #[arg(long)]
+        description: String,
+        /// Its system prompt
+        #[arg(long)]
+        prompt: String,
+        /// Where the file goes
+        #[arg(long, value_enum, default_value = "project")]
+        scope: AgentScope,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AgentScope {
+    /// `.tmrw/agents` of the current directory
+    Project,
+    /// `agents` of the configuration directory
+    User,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum DbCommand {
+    /// Where the journal is
+    Path,
+    /// Run a read-only SQL query on the journal and print the rows, tab-separated
+    Query {
+        /// A `SELECT`
+        sql: String,
+    },
     /// Erase the sessions whose last message is older than the retention period
     Prune {
         /// Keep the sessions touched in the last this many days
@@ -716,6 +754,8 @@ pub enum DebugCommand {
     Lsp,
     /// The search tool: the `rg` that is found
     Ripgrep,
+    /// The directories the journal holds sessions of
+    Scrap,
     /// The skills a session loads, with where each comes from
     Skill,
     /// The shadow repository of the directory: where it is and what it tracks
