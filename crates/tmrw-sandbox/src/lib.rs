@@ -34,7 +34,8 @@ pub use protected::ProtectedPaths;
 pub use scope::{NotAbsolute, Worktree};
 
 use mounts::{Layout, Plan, Stubs};
-use proxy::{Mark, Proxy};
+use proxy::{Mark, Proxy, Terminator};
+pub use proxy::TlsTerminate;
 use scope::FilesystemScope;
 use seccomp::SeccompOptions;
 
@@ -106,6 +107,10 @@ pub struct Sandbox {
     /// Holds the proxy socket and the helper mount point, and goes with the sandbox.
     runtime: tempfile::TempDir,
     proxy: Arc<Proxy>,
+    /// The variables that make the commands trust the CA of `tlsTerminate`.
+    environment: Vec<(&'static str, String)>,
+    /// What the person is told about the settings the sandbox could not apply.
+    notes: Vec<String>,
     serving: OnceCell<JoinHandle<()>>,
 }
 
@@ -161,9 +166,30 @@ impl Sandbox {
         std::fs::write(runtime.path().join("helper"), b"").map_err(|error| {
             Unavailable(format!("cannot create the sandbox directory: {error}"))
         })?;
-        let Config { fs, seccomp, gate } = config;
+        let Config {
+            fs,
+            seccomp,
+            gate,
+            tls,
+        } = config;
+        // A CA that cannot be used leaves the tunnels untouched, not the commands unsandboxed.
+        let mut notes = Vec::new();
+        let terminator = match tls.map(|tls| Terminator::new(&tls, runtime.path())) {
+            Some(Ok(terminator)) => Some(Arc::new(terminator)),
+            Some(Err(error)) => {
+                notes.push(format!("{error}; TLS tunnels are not terminated"));
+                None
+            }
+            None => None,
+        };
+        let environment = terminator
+            .as_ref()
+            .map(|terminator| terminator.environment())
+            .unwrap_or_default();
         let sandbox = Self {
-            proxy: Proxy::new(gate),
+            proxy: Proxy::new(gate, terminator),
+            environment,
+            notes,
             fs,
             seccomp,
             bwrap,
@@ -173,6 +199,11 @@ impl Sandbox {
         };
         sandbox.probe()?;
         Ok(sandbox)
+    }
+
+    /// The settings the sandbox could not apply, one warning each.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
     }
 
     fn probe(&self) -> Result<(), Unavailable> {
@@ -244,7 +275,7 @@ impl Sandbox {
         // `bwrap` creates an empty file where a protected path does not exist yet.
         let mut command = Command::new(&self.bwrap);
         command.args(plan.args).kill_on_drop(true);
-        for (name, value) in proxy_environment() {
+        for (name, value) in proxy_environment().into_iter().chain(self.environment.clone()) {
             command.env(name, value);
         }
         let run = Run {

@@ -60,6 +60,99 @@ impl FilesystemRules {
     }
 }
 
+/// `sandbox.network.tlsTerminate`: the proxy ends the TLS of the tunnels to read their requests,
+/// with a CA of its own or the one named by `caCertPath` and `caKeyPath`. Read from the user's
+/// settings and `--settings` alone, as in Claude Code 2.1.330.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TlsTermination {
+    ca: Option<(PathBuf, PathBuf)>,
+    exclude_domains: Vec<String>,
+    max_tunnels: Option<usize>,
+}
+
+impl TlsTermination {
+    /// The certificate and key of the CA, when the settings name them; else the proxy makes one.
+    pub fn ca(&self) -> Option<(&Path, &Path)> {
+        self.ca
+            .as_ref()
+            .map(|(cert, key)| (cert.as_path(), key.as_path()))
+    }
+
+    /// The hosts whose tunnels pass through untouched, as `example.com` or `*.example.com`.
+    pub fn exclude_domains(&self) -> &[String] {
+        &self.exclude_domains
+    }
+
+    /// How many tunnels may be terminated at once.
+    pub fn max_tunnels(&self) -> Option<usize> {
+        self.max_tunnels
+    }
+
+    /// The `tlsTerminate` object of `network`, or the message of Claude Code that refuses it.
+    fn read(
+        network: &Map<String, Value>,
+        anchor: &Path,
+        home: Option<&Path>,
+    ) -> Result<Option<Self>, String> {
+        let Some(block) = network.get("tlsTerminate") else {
+            return Ok(None);
+        };
+        let block = match block {
+            Value::Bool(false) | Value::Null => return Ok(None),
+            Value::Bool(true) => return Ok(Some(Self::default())),
+            Value::Object(block) => block,
+            _ => return Err("tlsTerminate must be an object".to_owned()),
+        };
+        if network.contains_key("mitmProxy") {
+            return Err("tlsTerminate and mitmProxy cannot be used together".to_owned());
+        }
+        let path = |key: &str| -> Result<Option<PathBuf>, String> {
+            match block.get(key) {
+                None => Ok(None),
+                Some(Value::String(entry)) => sandbox_path(entry, anchor, home)
+                    .map(Some)
+                    .map_err(|why| format!("tlsTerminate: {key} `{entry}`: {why}")),
+                Some(_) => Err(format!("tlsTerminate: {key} must be a string")),
+            }
+        };
+        let ca = match (path("caCertPath")?, path("caKeyPath")?) {
+            (Some(cert), Some(key)) => Some((cert, key)),
+            (None, None) => None,
+            _ => {
+                return Err(
+                    "tlsTerminate: caCertPath and caKeyPath must be provided together".to_owned(),
+                );
+            }
+        };
+        let exclude_domains = match block.get("excludeDomains") {
+            None => Vec::new(),
+            Some(value) => value
+                .as_array()
+                .and_then(|list| {
+                    list.iter()
+                        .map(|v| v.as_str().map(|host| host.to_ascii_lowercase()))
+                        .collect()
+                })
+                .ok_or("tlsTerminate: excludeDomains must be a list of strings")?,
+        };
+        let max_tunnels = match block.get("maxTunnels") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|max| *max > 0)
+                    .and_then(|max| usize::try_from(max).ok())
+                    .ok_or("tlsTerminate: maxTunnels must be a positive integer")?,
+            ),
+        };
+        Ok(Some(Self {
+            ca,
+            exclude_domains,
+            max_tunnels,
+        }))
+    }
+}
+
 /// A switch of the sandbox that a repository can only set to its safe value. The other value
 /// takes the user's own settings, and a repository's safe value holds over it: a later user file
 /// cannot undo what a project tightened, nor a project what the user chose.
@@ -141,6 +234,7 @@ pub(crate) struct SandboxSettings {
     pub(crate) strict_allowlist: Switch,
     pub(crate) allow_all_unix_sockets: Switch,
     pub(crate) allow_nested_user_namespaces: Switch,
+    pub(crate) tls_terminate: Option<TlsTermination>,
     /// The entries left out, each as `` key `entry` is ignored: why ``: a path the sandbox cannot
     /// mount, or a repository loosening the sandbox. A deny rule among them opens what it was to
     /// close, so whoever applies the settings tells them.
@@ -163,6 +257,7 @@ impl Default for SandboxSettings {
             strict_allowlist: Switch::tightening(),
             allow_all_unix_sockets: Switch::off(),
             allow_nested_user_namespaces: Switch::off(),
+            tls_terminate: None,
             unapplied: Vec::new(),
         }
     }
@@ -310,6 +405,22 @@ impl SandboxSettings {
         merged
             .denied_domains
             .extend(list(&network, "deniedDomains")?);
+        if network.contains_key("tlsTerminate") {
+            match source.loosens_sandbox() {
+                false => merged.unapplied.push(format!(
+                    "network.tlsTerminate is ignored: {} cannot set it, only the user settings \
+                     (~/.claude, ~/.config/tmrw) and --settings can",
+                    source.label()
+                )),
+                true => match TlsTermination::read(&network, anchor, home) {
+                    Ok(Some(tls)) => merged.tls_terminate = Some(tls),
+                    Ok(None) => merged.tls_terminate = None,
+                    Err(error) => merged.unapplied.push(format!(
+                        "network.tlsTerminate is ignored: {error}"
+                    )),
+                },
+            }
+        }
         Ok(merged)
     }
 }

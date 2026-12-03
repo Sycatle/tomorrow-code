@@ -4,10 +4,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::io::{AsyncBufReadExt, copy_bidirectional};
 use tokio::net::{TcpStream, lookup_host};
 use tokio::time::timeout;
 
+use super::Client;
 use super::blocked::BlockedLog;
+use super::tls::Terminator;
 use crate::{Blocked, Gate, Verdict};
 
 /// Why [`Upstream::open`] gave no connection.
@@ -30,14 +33,43 @@ impl std::fmt::Display for OpenError {
 pub(super) struct Upstream {
     gate: Arc<dyn Gate>,
     blocked: BlockedLog,
+    /// `tlsTerminate`, when the settings turn it on.
+    terminator: Option<Arc<Terminator>>,
 }
 
 impl Upstream {
-    pub fn new(gate: Arc<dyn Gate>) -> Self {
+    pub fn new(gate: Arc<dyn Gate>, terminator: Option<Arc<Terminator>>) -> Self {
         Self {
             gate,
             blocked: BlockedLog::default(),
+            terminator,
         }
+    }
+
+    /// Relays an open tunnel between `client` and `host`. With `tlsTerminate`, a tunnel whose
+    /// client starts a TLS handshake (within two seconds: a protocol where the server speaks
+    /// first passes through) is terminated, unless its host is excluded or `maxTunnels` are
+    /// already terminated.
+    pub async fn tunnel(
+        &self,
+        host: &str,
+        mut client: Client,
+        mut stream: TcpStream,
+    ) -> std::io::Result<()> {
+        if let Some(terminator) = &self.terminator {
+            let hello = timeout(Duration::from_secs(2), client.fill_buf())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|bytes| bytes.first().copied());
+            if hello == Some(0x16)
+                && let Some(admitted) = terminator.admit(host)
+            {
+                return terminator.relay(admitted, client, stream).await;
+            }
+        }
+        copy_bidirectional(&mut client, &mut stream).await?;
+        Ok(())
     }
 
     pub fn blocked(&self) -> &BlockedLog {
@@ -134,7 +166,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refusal_and_a_failed_connection_are_told_apart() {
-        let upstream = Upstream::new(Arc::new(Closed));
+        let upstream = Upstream::new(Arc::new(Closed), None);
         let denied = upstream.open("example.com", 80).await.unwrap_err();
         assert_eq!(denied, OpenError::Denied("closed".into()));
         // Nothing listens on port 1 of `127.0.0.2`.

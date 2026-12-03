@@ -711,7 +711,10 @@ impl Permissions {
             Err(error) => Err(Unavailable(format!("invalid sandbox rule: {error}"))),
         };
         self.sandbox = match built {
-            Ok(sandbox) => SandboxState::On(Arc::new(sandbox)),
+            Ok(sandbox) => {
+                self.warnings.extend(sandbox.notes().iter().cloned());
+                SandboxState::On(Arc::new(sandbox))
+            }
             Err(unavailable) => SandboxState::Unavailable(unavailable.0),
         };
         let available = matches!(self.sandbox, SandboxState::On(_));
@@ -780,6 +783,14 @@ impl Permissions {
                     .cloned(),
             );
         }
+        let tls = settings.tls_terminate().map(|tls| {
+            tmrw_sandbox::TlsTerminate::new(
+                tls.ca()
+                    .map(|(cert, key)| (cert.to_path_buf(), key.to_path_buf())),
+                tls.exclude_domains().to_vec(),
+                tls.max_tunnels(),
+            )
+        });
         let config = tmrw_sandbox::Config::new(cwd.to_path_buf(), gate)?
             .write_roots(&ignored.keep("workingDirectories", live.policy.sandbox_write_roots()))?
             .allow_write(&ignored.keep("allowWrite", &allow_write))?
@@ -793,6 +804,10 @@ impl Permissions {
             .filesystem_isolated(filesystem.enforced())
             .allow_unix_sockets(settings.allow_all_unix_sockets())
             .allow_nested_userns(settings.allow_nested_user_namespaces());
+        let config = match tls {
+            Some(tls) => config.tls_terminate(tls),
+            None => config,
+        };
         Ok((config, ignored))
     }
 

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::Gate;
+use crate::proxy::TlsTerminate;
 use crate::protected::ProtectedPaths;
 use crate::scope::{FilesystemScope, NotAbsolute, absolute_all};
 use crate::seccomp::SeccompOptions;
@@ -15,6 +16,7 @@ pub struct Config {
     pub(crate) fs: FilesystemScope,
     pub(crate) seccomp: SeccompOptions,
     pub(crate) gate: Arc<dyn Gate>,
+    pub(crate) tls: Option<TlsTerminate>,
 }
 
 impl Config {
@@ -24,6 +26,7 @@ impl Config {
             fs: FilesystemScope::new(cwd)?,
             seccomp: SeccompOptions::default(),
             gate,
+            tls: None,
         })
     }
 
@@ -36,7 +39,15 @@ impl Config {
             fs,
             seccomp: SeccompOptions::default(),
             gate: Arc::new(Offline),
+            tls: None,
         })
+    }
+
+    /// `sandbox.network.tlsTerminate`: the proxy reads the TLS tunnels with a CA the commands
+    /// trust.
+    pub fn tls_terminate(mut self, tls: TlsTerminate) -> Self {
+        self.tls = Some(tls);
+        self
     }
 
     /// More writable roots: the directories added to the session.

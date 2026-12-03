@@ -43,6 +43,11 @@ perf-event2 = "0.7.4"
 # No default features: the calendar widget and the macros are not used.
 # Hook matchers that are regular expressions; already in the tree through `globset` and `grep-regex`.
 regex = "1.13.2"
+# The certificates of `sandbox.network.tlsTerminate`: the CA and a leaf per host.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 # The secret patterns of Claude Code use lookarounds; already in the tree through `jsonschema`.
 fancy-regex = "0.20.2"
 ratatui = { version = "0.30.0", default-features = false, features = ["crossterm", "underline-color"] }

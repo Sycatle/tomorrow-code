@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::bash::{ALWAYS_SANDBOXED, Parsed};
-use crate::sandbox::{FilesystemRules, SandboxSettings};
+use crate::sandbox::{FilesystemRules, SandboxSettings, TlsTermination};
 use crate::units::{Subject, Unit};
 
 /// What Bash does with a call.
@@ -43,6 +43,11 @@ impl SandboxPolicy {
     /// `excludedCommands`, the patterns of the commands that run outside the sandbox.
     pub fn excluded_commands(&self) -> &[String] {
         &self.settings.excluded_commands
+    }
+
+    /// `network.tlsTerminate`, when the user's settings turn it on.
+    pub fn tls_terminate(&self) -> Option<&TlsTermination> {
+        self.settings.tls_terminate.as_ref()
     }
 
     pub fn filesystem(&self) -> &FilesystemRules {

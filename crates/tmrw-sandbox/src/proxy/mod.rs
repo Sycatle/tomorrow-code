@@ -5,6 +5,7 @@
 mod blocked;
 mod http;
 mod socks;
+mod tls;
 mod upstream;
 
 use std::io;
@@ -16,6 +17,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 
 pub(crate) use self::blocked::Mark;
+pub use self::tls::TlsTerminate;
+pub(crate) use self::tls::Terminator;
 use self::upstream::Upstream;
 use crate::{Blocked, Gate};
 
@@ -30,9 +33,9 @@ pub(crate) struct Proxy {
 }
 
 impl Proxy {
-    pub fn new(gate: Arc<dyn Gate>) -> Arc<Self> {
+    pub fn new(gate: Arc<dyn Gate>, terminator: Option<Arc<Terminator>>) -> Arc<Self> {
         Arc::new(Self {
-            upstream: Upstream::new(gate),
+            upstream: Upstream::new(gate, terminator),
         })
     }
 
@@ -111,7 +114,7 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let listener = UnixListener::bind(dir.path().join("proxy.sock")).unwrap();
-        let proxy = Proxy::new(Arc::new(Local));
+        let proxy = Proxy::new(Arc::new(Local), None);
         tokio::spawn(proxy.clone().serve(listener));
         (dir, port, proxy)
     }

@@ -43,7 +43,7 @@ pub use matching::RulePaths;
 pub use mode::Mode;
 pub use network::NetworkPolicy;
 pub use rule::{Behavior, Source, split_entries};
-pub use sandbox::FilesystemRules;
+pub use sandbox::{FilesystemRules, TlsTermination};
 pub use secret_text::{MASK, SecretScanner};
 pub use settings::{SettingLayers, SettingsFile, SettingsFiles};
 

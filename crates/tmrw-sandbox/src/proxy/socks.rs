@@ -3,7 +3,7 @@
 use std::io;
 use std::net::IpAddr;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::Client;
 use super::upstream::{OpenError, Upstream};
@@ -44,10 +44,9 @@ pub(super) async fn serve(upstream: &Upstream, mut client: Client) -> io::Result
         return reply(&mut client, 7).await;
     }
     match upstream.open(&host, port).await {
-        Ok(mut stream) => {
+        Ok(stream) => {
             reply(&mut client, 0).await?;
-            copy_bidirectional(&mut client, &mut stream).await?;
-            Ok(())
+            upstream.tunnel(&host, client, stream).await
         }
         // 4 is "host unreachable", 2 "connection not allowed by ruleset".
         Err(OpenError::Unreachable(_)) => reply(&mut client, 4).await,

@@ -37,9 +37,9 @@ pub(super) async fn serve(upstream: &Upstream, mut client: Client) -> io::Result
         client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await?;
-    } else {
-        stream.write_all(request.forward().as_bytes()).await?;
+        return upstream.tunnel(&host, client, stream).await;
     }
+    stream.write_all(request.forward().as_bytes()).await?;
     copy_bidirectional(&mut client, &mut stream).await?;
     Ok(())
 }

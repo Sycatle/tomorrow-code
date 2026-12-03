@@ -12,7 +12,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rcgen.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
 tempfile.workspace = true
+tokio-rustls.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "process", "rt", "sync", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
