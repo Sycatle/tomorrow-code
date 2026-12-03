@@ -415,6 +415,26 @@ impl Otel {
     }
 }
 
+impl Otel {
+    /// Passes the session's events on, exporting them as they go by; what the exporters hold is
+    /// sent when the events end.
+    pub fn relay(
+        mut self,
+        mut events: tokio::sync::mpsc::Receiver<Event>,
+    ) -> tokio::sync::mpsc::Receiver<Event> {
+        let (sender, relayed) = tokio::sync::mpsc::channel(events.max_capacity());
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                self.observe(&event);
+                if sender.send(event).await.is_err() {
+                    break;
+                }
+            }
+        });
+        relayed
+    }
+}
+
 impl Drop for Otel {
     /// Sends what the exporters still hold as the session ends, off the async runtime: the
     /// blocking HTTP client may not run on it.

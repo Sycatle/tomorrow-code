@@ -199,6 +199,10 @@ pub async fn run(
         Some(presence) => presence.relay(events),
         None => events,
     };
+    let events = match crate::otel::Otel::from_env(&info.id, &info.model) {
+        Some(otel) => otel.relay(events),
+        None => events,
+    };
     let _schedule = crate::schedule_host::ScheduleHost::start(
         harness.schedule(),
         commands.clone(),
