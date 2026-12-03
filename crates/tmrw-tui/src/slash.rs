@@ -77,6 +77,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Tasks,
     &Mcp,
     &Ide,
+    &Desktop,
     &Login,
     &Logout,
     &Exit,
@@ -1585,6 +1586,38 @@ impl SlashCommand for Ide {
         match app.mcp() {
             Some(mcp) => mcp.command("ide".to_owned()),
             None => app.notice(Level::Warning, "/ide is not available in this session."),
+        }
+    }
+}
+
+/// `/desktop` (alias `/app`): the session is already in the daemon, the desktop window opens its page.
+struct Desktop;
+
+impl SlashCommand for Desktop {
+    fn name(&self) -> &'static str {
+        "desktop"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Continue the current session in the desktop app"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["app"]
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let opened = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe)
+                .args(["desktop", "--session", app.session_id()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+        });
+        match opened {
+            Ok(_) => app.notice(Level::Info, "Opening the session in the desktop app."),
+            Err(error) => app.notice(Level::Error, &format!("/desktop: {error}")),
         }
     }
 }

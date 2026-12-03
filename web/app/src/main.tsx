@@ -15,14 +15,16 @@ watchVisibility();
 // The pairing link `/pair#<code>`: the code buys the cookie of this device, then the app opens.
 async function pairHere(): Promise<boolean> {
   const code = location.hash.slice(1);
-  const phone = /android|iphone|ipad/i.test(navigator.userAgent);
+  const shell = new URLSearchParams(location.search).get("shell") === "1";
+  const phone = !shell && /android|iphone|ipad/i.test(navigator.userAgent);
   const res = await fetch("/api/pair", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code, name: phone ? "Phone" : "Browser", kind: phone ? "phone" : "laptop" }),
+    body: JSON.stringify({ code, name: shell ? "Desktop" : phone ? "Phone" : "Browser", kind: phone ? "phone" : "laptop" }),
   });
   if (res.ok) {
-    location.replace("/");
+    const next = new URLSearchParams(location.search).get("next") ?? "";
+    location.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/");
     return true;
   }
   document.body.textContent =

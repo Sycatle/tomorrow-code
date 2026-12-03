@@ -36,4 +36,5 @@ pub mod session_cli;
 pub mod settings;
 pub mod trust;
 pub mod update;
+pub mod desktop;
 pub mod web_pair;

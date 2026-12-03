@@ -7,6 +7,14 @@ import { toast } from "./ui";
 
 const LEAVE_MS = 280;
 
+/** In the desktop shell (a Chromium app window), a decision that arrives out of sight is a system notification. */
+function notifyShell(count: number): void {
+  if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden) return;
+  if (!("Notification" in window)) return;
+  if (Notification.permission === "default") void Notification.requestPermission();
+  if (Notification.permission === "granted") new Notification("tmrw", { body: t("ctx.waiting_n", { n: count }) });
+}
+
 const [gone, setGone] = createSignal<ReadonlySet<string>>(new Set());
 const [leaving, setLeaving] = createSignal<ReadonlySet<string>>(new Set());
 const [flash, setFlash] = createSignal<string | null>(null);
@@ -41,6 +49,7 @@ export const queue = createRoot(() => {
     }
     const fresh = ids.filter((id) => !known.has(id));
     for (const id of fresh) known.add(id);
+    if (fresh.length > 0) notifyShell(fresh.length);
     if (fresh.length > 0 && reading()) setHeld((s) => withIds(s, fresh));
   });
   createEffect(() => {

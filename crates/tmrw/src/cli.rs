@@ -134,6 +134,10 @@ pub struct Cli {
     #[arg(long, alias = "background")]
     pub bg: bool,
 
+    /// Open the web client in the desktop window instead of the terminal
+    #[arg(long, conflicts_with_all = ["bg", "worktree", "tmux", "print"])]
+    pub desktop: bool,
+
     /// Comma or space-separated tools to allow, e.g. "Bash(git log:*) Read"
     #[arg(long = "allowedTools", alias = "allowed-tools", num_args = 1.., value_name = "TOOLS")]
     pub allowed_tools: Vec<String>,
@@ -537,6 +541,8 @@ pub enum Command {
     Audit(crate::audit::AuditArgs),
     /// Open the web client on this machine through a one-time pairing link; `pair` pairs a phone
     Web(crate::web_pair::WebArgs),
+    /// Open the web client in a window of its own (Chromium in app mode)
+    Desktop(crate::desktop::DesktopArgs),
     /// Add, list, remove and run the routines of the project
     Schedule(crate::schedule_cli::ScheduleArgs),
     /// Queue a message for a live session, delivered at its next safe point

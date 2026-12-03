@@ -439,6 +439,13 @@ async fn run() -> ExitCode {
             let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Desktop(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         Some(Command::Attach(args)) => {
             daemon_command(|dirs, paths| async move {
                 let paths = paths.over(&dirs, args.remote.as_deref());
@@ -522,6 +529,14 @@ async fn run() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         },
+        None if cli.desktop => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let args = tmrw::desktop::DesktopArgs::default();
+            let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         None if cli.bg => {
             daemon_command(|_, paths| async move {
                 tmrw::daemon::sessions::background(
