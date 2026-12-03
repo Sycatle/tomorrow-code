@@ -109,6 +109,7 @@ impl Settings {
         let permissions = permissions
             .as_object()
             .ok_or("`permissions` must be an object")?;
+        let permissions = &with_profile(&settings, permissions)?;
         let strings = |key: &str| -> Result<Vec<&str>, String> {
             let Some(list) = permissions.get(key) else {
                 return Ok(Vec::new());
@@ -149,6 +150,37 @@ impl Settings {
             .collect();
         Ok(parsed)
     }
+}
+
+/// `permissions` with the profile `default_permissions` names (from `permissions.profiles`)
+/// laid over it: its rule lists add to the ones of `permissions`, its other keys replace them.
+fn with_profile(
+    settings: &Value,
+    permissions: &serde_json::Map<String, Value>,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let Some(name) = settings.get("default_permissions") else {
+        return Ok(permissions.clone());
+    };
+    let name = name
+        .as_str()
+        .ok_or("`default_permissions` must be a string")?;
+    let profile = permissions
+        .get("profiles")
+        .and_then(|profiles| profiles.get(name))
+        .and_then(Value::as_object)
+        .ok_or(format!(
+            "`default_permissions` names `{name}`, which `permissions.profiles` does not define"
+        ))?;
+    let mut merged = permissions.clone();
+    for (key, value) in profile {
+        match (merged.get_mut(key), value) {
+            (Some(Value::Array(held)), Value::Array(more)) => held.extend(more.iter().cloned()),
+            _ => {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Ok(merged)
 }
 
 /// The settings a launch reads (`--setting-sources`, `--settings`): the levels kept, and the
