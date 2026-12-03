@@ -872,9 +872,10 @@ impl SlashCommands for SessionCommands {
                     None => def.menu_description().to_owned(),
                 },
                 name: def.name().to_owned(),
-                origin: match def.is_plugin() {
-                    true => Origin::Plugin,
-                    false => Origin::Skill,
+                origin: match (def.is_mcp(), def.is_plugin()) {
+                    (true, _) => Origin::Mcp,
+                    (_, true) => Origin::Plugin,
+                    _ => Origin::Skill,
                 },
             });
         let prompts = self

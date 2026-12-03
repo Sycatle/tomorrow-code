@@ -121,6 +121,8 @@ pub struct SkillDef {
     menu_description: Option<String>,
     /// It ships in the binary ([`bundled`]).
     bundled: bool,
+    /// An MCP server serves it.
+    mcp: bool,
     /// `allowed-tools`: the permission rules a call of the skill grants, its `!` commands and
     /// the rest of the turn.
     allowed_tools: Vec<String>,
@@ -194,6 +196,7 @@ impl SkillDef {
             argument_hint: text_of("argument-hint"),
             menu_description: text_of("menu-description"),
             bundled: false,
+            mcp: false,
             allowed_tools: list_of("allowed-tools"),
             disallowed_tools: match fields.contains_key("disallowed-tools") {
                 true => list_of("disallowed-tools"),
@@ -239,8 +242,14 @@ impl SkillDef {
             name: format!("{prefix}:{}", self.name),
             alias: None,
             hooks: None,
+            mcp: true,
             ..self
         }
+    }
+
+    /// Whether an MCP server serves it.
+    pub fn is_mcp(&self) -> bool {
+        self.mcp
     }
 
     /// Its line in a listing of the `Skill` tool.
