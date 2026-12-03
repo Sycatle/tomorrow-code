@@ -328,6 +328,75 @@ impl ServerTransport for SseServer {
     }
 }
 
+/// The header with which an IDE's extension recognizes who may join it.
+const IDE_TOKEN_HEADER: &str = "X-Claude-Code-Ide-Authorization";
+
+/// An IDE, over WebSocket (`ws-ide`) or SSE (`sse-ide`), with the token of its lock file.
+#[derive(Debug)]
+pub(crate) struct IdeServer {
+    kind: &'static str,
+    remote: Remote,
+    name: Option<String>,
+}
+
+impl ServerTransport for IdeServer {
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    fn to_json(&self) -> Value {
+        let mut entry = self.remote.to_json(self.kind);
+        if let Some(name) = &self.name {
+            entry["ideName"] = json!(name);
+        }
+        entry
+    }
+
+    fn expand(self: Box<Self>, vars: &mut Expansion<'_>) -> Box<dyn ServerTransport> {
+        let Self { kind, remote, name } = *self;
+        Box::new(Self {
+            kind,
+            remote: remote.expand(vars),
+            name,
+        })
+    }
+
+    fn summary(&self) -> String {
+        format!("{} ({})", self.remote.url, self.kind)
+    }
+
+    fn announce(&self, name: &str) -> String {
+        format!("{} MCP server {name} with URL: {}", self.kind, self.remote.url)
+    }
+
+    fn details(&self) -> String {
+        let mut text = format!("  Type: {}\n  URL: {}\n", self.kind, self.remote.url);
+        if let Some(name) = &self.name {
+            text.push_str(&format!("  IDE: {name}\n"));
+        }
+        text
+    }
+
+    fn reconnectable(&self) -> bool {
+        false
+    }
+
+    fn remote(&self) -> Option<&Remote> {
+        None
+    }
+
+    fn open<'a>(
+        &'a self,
+        name: &'a str,
+        handler: Handler,
+    ) -> BoxFuture<'a, Result<Client, Failure>> {
+        match self.kind {
+            "ws-ide" => Box::pin(connect::ws(name, &self.remote, handler)),
+            _ => Box::pin(connect::sse(name, &self.remote, handler)),
+        }
+    }
+}
+
 /// Checks one entry of `mcpServers`. An entry without `type` is a stdio server, as in Claude Code.
 pub(crate) fn parse(raw: &Value) -> Result<Box<dyn ServerTransport>, String> {
     let text = |key: &str| match &raw[key] {
@@ -375,6 +444,18 @@ pub(crate) fn parse(raw: &Value) -> Result<Box<dyn ServerTransport>, String> {
         })),
         "http" => remote().map(|remote| Box::new(HttpServer(remote)) as Box<dyn ServerTransport>),
         "sse" => remote().map(|remote| Box::new(SseServer(remote)) as Box<dyn ServerTransport>),
+        "ws-ide" | "sse-ide" => {
+            let mut remote = remote()?;
+            if let Some(token) = text("authToken")? {
+                remote.headers.insert(IDE_TOKEN_HEADER.into(), token);
+            }
+            let kind = if kind == "ws-ide" { "ws-ide" } else { "sse-ide" };
+            Ok(Box::new(IdeServer {
+                kind,
+                remote,
+                name: text("ideName")?,
+            }))
+        }
         other => Err(format!(
             "unsupported type \"{other}\" (use stdio, http or sse)"
         )),
@@ -543,6 +624,7 @@ mod tests {
         );
         assert_eq!(parse(&json!({ "url": "http://x" })).unwrap().kind(), "http");
         assert!(parse(&json!({ "type": "ws", "url": "x" })).is_err());
+        assert!(parse(&json!({ "type": "ws-ide", "url": "ws://127.0.0.1:1" })).is_ok());
         assert_eq!(
             parse(&json!({ "type": "stdio" })).unwrap_err(),
             "missing \"command\""

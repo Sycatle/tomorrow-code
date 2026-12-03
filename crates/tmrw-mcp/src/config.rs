@@ -82,6 +82,11 @@ impl Paths {
         }
     }
 
+    /// `~/.claude/ide` (or in `$CLAUDE_CONFIG_DIR`): where the extensions of IDEs write their locks.
+    pub(crate) fn ide_dir(&self) -> Option<PathBuf> {
+        Some(self.user_settings.as_ref()?.parent()?.join("ide"))
+    }
+
     /// The project's `.claude/settings.local.json`, private to the user.
     fn local_settings(&self) -> PathBuf {
         self.cwd.join(".claude").join("settings.local.json")

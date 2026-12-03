@@ -22,6 +22,13 @@ impl Control {
             Some((action, target)) => (action.to_lowercase(), target.trim()),
             None => (args.to_lowercase(), "all"),
         };
+        if action == "ide" {
+            let joined = servers
+                .iter()
+                .find(|server| server.name == crate::ide::SERVER)
+                .map(|server| format!("{:?}", server.status).to_lowercase());
+            return self.paths().ide_listing(joined.as_deref());
+        }
         if action == "login" {
             return self.sign_in(target, show).await;
         }

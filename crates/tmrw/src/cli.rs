@@ -282,6 +282,10 @@ pub struct Cli {
     #[arg(long, value_name = "SOURCES")]
     pub setting_sources: Option<String>,
 
+    /// Connect to the IDE that has this folder open, at startup
+    #[arg(long)]
+    pub ide: bool,
+
     /// Use only the MCP servers of --mcp-config
     #[arg(long)]
     pub strict_mcp_config: bool,

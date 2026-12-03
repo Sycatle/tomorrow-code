@@ -92,6 +92,7 @@ pub struct RunOptions {
     permission_prompts: PermissionPrompts,
     mcp_config: Vec<String>,
     strict_mcp_config: bool,
+    ide: bool,
     channels: Vec<String>,
     disable_slash_commands: bool,
     agent: Option<String>,
@@ -192,6 +193,7 @@ impl RunOptions {
             permission_prompts: cli.permission_prompts,
             mcp_config: chrome_config(cli.chrome && !cli.no_chrome).into_iter().chain(cli.mcp_config).collect(),
             strict_mcp_config: cli.strict_mcp_config,
+            ide: cli.ide,
             channels: cli
                 .channels
                 .into_iter()
@@ -459,6 +461,11 @@ impl RunOptions {
     /// The values of `--channels` and `--dangerously-load-development-channels`.
     pub fn channels(&self) -> &[String] {
         &self.channels
+    }
+
+    /// `--ide`: join the IDE that has the working directory open.
+    pub fn ide(&self) -> bool {
+        self.ide
     }
 
     pub fn strict_mcp_config(&self) -> bool {

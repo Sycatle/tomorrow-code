@@ -678,6 +678,17 @@ impl Harness {
             false => Vec::new(),
         };
         settings.strict = options.strict_mcp_config() || !discovery.discovers();
+        let joins_ide = options.ide()
+            || settings.env.contains_key("CLAUDE_CODE_SSE_PORT")
+            || settings.env.get("CLAUDE_CODE_AUTO_CONNECT_IDE").is_some_and(|v| {
+                matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on")
+            });
+        if let Some(ide) = joins_ide
+            .then(|| settings.paths.ide_to_join(&settings.env))
+            .flatten()
+        {
+            settings.config.push(ide.config());
+        }
         settings.roots = permissions.mcp_roots();
         settings.connect_on_use = true;
         settings.plugins = plugins.mcp_servers(warnings);

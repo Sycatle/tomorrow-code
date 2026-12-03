@@ -407,6 +407,10 @@ async fn announce_roots(roots: Roots, roster: Roster) {
 }
 
 impl Control {
+    pub(crate) fn paths(&self) -> &Paths {
+        &self.inner.paths
+    }
+
     /// Every declared server with its scope and state, by name.
     pub fn servers(&self) -> Vec<ServerInfo> {
         self.inner.roster.servers()

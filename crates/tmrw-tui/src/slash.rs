@@ -68,6 +68,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Full,
     &Tasks,
     &Mcp,
+    &Ide,
     &Login,
     &Logout,
     &Exit,
@@ -1392,6 +1393,26 @@ impl SlashCommand for Chrome {
                 mcp.command(format!("{action} chrome-devtools"))
             }
             _ => app.notice(Level::Error, "Usage: /chrome [enable|disable|reconnect]"),
+        }
+    }
+}
+
+/// `/ide`: the IDEs that have a lock, and whether the session is joined to one.
+struct Ide;
+
+impl SlashCommand for Ide {
+    fn name(&self) -> &'static str {
+        "ide"
+    }
+
+    fn summary(&self) -> &'static str {
+        "IDEs detected and the connection to them"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        match app.mcp() {
+            Some(mcp) => mcp.command("ide".to_owned()),
+            None => app.notice(Level::Warning, "/ide is not available in this session."),
         }
     }
 }

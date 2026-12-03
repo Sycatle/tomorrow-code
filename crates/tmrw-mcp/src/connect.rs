@@ -212,6 +212,19 @@ pub(crate) async fn sse(name: &str, remote: &Remote, handler: Handler) -> Result
         .map_err(|error| Failure::Failed(error.to_string()))
 }
 
+/// WebSocket, as the IDEs serve MCP.
+pub(crate) async fn ws(name: &str, remote: &Remote, handler: Handler) -> Result<Client, Failure> {
+    let headers = headers(name, remote)
+        .await?
+        .into_iter()
+        .collect::<HeaderMap>();
+    let ws = crate::ws::WsTransport::connect(&remote.url, headers).await?;
+    handler
+        .serve(ws)
+        .await
+        .map_err(|error| Failure::Failed(error.to_string()))
+}
+
 /// The last lines a server wrote on stderr, which say why it failed to start.
 struct StderrTail {
     lines: Arc<Mutex<VecDeque<String>>>,
