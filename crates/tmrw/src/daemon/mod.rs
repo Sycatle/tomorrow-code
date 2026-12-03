@@ -3,7 +3,7 @@
 
 mod client;
 mod log;
-mod protocol;
+pub(crate) mod protocol;
 mod server;
 
 use std::io::{self, IsTerminal, Write};

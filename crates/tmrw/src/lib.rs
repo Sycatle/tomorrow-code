@@ -13,6 +13,7 @@ pub mod interactive;
 pub mod jev;
 pub mod login;
 pub mod options;
+pub mod peers;
 pub mod session;
 pub mod settings;
 pub mod trust;

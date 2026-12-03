@@ -164,6 +164,13 @@ pub async fn run(
             return 1;
         }
     };
+    let events = crate::peers::publish_session(
+        tmrw_core::SessionId(info.id.clone()),
+        PathBuf::from(&info.cwd),
+        info.permission_mode.name(),
+        &commands,
+        events,
+    );
     let mut app = opening_screen(&info, &past, warnings)
         .with_control(Arc::new(Controls(harness.permissions())))
         .with_host(harness.host())

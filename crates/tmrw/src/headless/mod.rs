@@ -345,6 +345,13 @@ async fn drive(
         deferred_resume,
     } = job;
     let Connection { commands, events } = connection;
+    let events = crate::peers::publish_session(
+        tmrw_core::SessionId(info.id.clone()),
+        std::path::PathBuf::from(&info.cwd),
+        info.permission_mode.name(),
+        &commands,
+        events,
+    );
     let mut link = Link {
         reading: prompts.streams(),
         commands,

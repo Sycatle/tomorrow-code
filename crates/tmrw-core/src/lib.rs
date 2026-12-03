@@ -26,6 +26,7 @@ mod interruption;
 mod masking;
 mod narrative;
 mod outputs;
+mod peers;
 mod proposal;
 mod queue;
 mod relay;
@@ -69,6 +70,7 @@ pub use narrative::{
     TestReport, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
+pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
