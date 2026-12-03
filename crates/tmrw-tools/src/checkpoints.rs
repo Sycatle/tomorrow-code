@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 use tmrw_provider::{ToolContent, ToolSpec};
 
+use crate::review::{TurnReview, UndoneHunk};
 use crate::shadow::{ShadowError, ShadowRepo};
 use crate::{Failure, OutputLimit, ReportedCall, Tool};
 
@@ -43,6 +44,8 @@ struct State {
     failure: Option<ShadowError>,
     /// The time in the name of the last snapshot this process took.
     last_millis: u128,
+    /// The hunks of the last turn that changed files the user took back since.
+    undone: Vec<UndoneHunk>,
 }
 
 impl Checkpoints {
@@ -69,6 +72,7 @@ impl Checkpoints {
         state.turn = 0;
         state.taken = false;
         state.failure = None;
+        state.undone.clear();
     }
 
     /// A new turn starts: its first change takes a snapshot.
@@ -121,7 +125,11 @@ impl Checkpoints {
             (format!("{}{millis:020}", Self::prefix(&state)), message)
         };
         let failure = self.repo.snapshot(&reference, &message).err();
-        self.state().failure = failure;
+        let mut state = self.state();
+        if failure.is_none() {
+            state.undone.clear();
+        }
+        state.failure = failure;
     }
 
     /// Puts the files back as they were before the last turn that changed them, and forgets that
@@ -137,6 +145,7 @@ impl Checkpoints {
         };
         let touched = self.repo.restore(&last, &self.undone_reference())?;
         self.repo.forget(&last)?;
+        self.state().undone.clear();
         Ok(Some(touched))
     }
 
@@ -162,6 +171,46 @@ impl Checkpoints {
             Some(last) => self.repo.diff_since(&last),
             None => Ok(String::new()),
         }
+    }
+
+    /// What the last turn that changed files changed, file by file, with the hunks the user took
+    /// back since ([`Self::revert`]).
+    ///
+    /// # Errors
+    /// The shadow git cannot be read, or no snapshot could be taken.
+    pub fn review(&self) -> Result<TurnReview, ShadowError> {
+        let patch = self.diff_last_turn()?;
+        Ok(TurnReview::read(&patch, &self.state().undone))
+    }
+
+    /// Takes back the hunk of `path` that starts at line `hunk` of the snapshot, or the whole
+    /// file when `hunk` is `None`, from the last turn that changed files. A file the turn created
+    /// or deleted, or a binary one, is taken back whole. Returns the review that follows.
+    ///
+    /// # Errors
+    /// The turn changed no such file or hunk, or the files no longer hold what it wrote.
+    pub fn revert(&self, path: &str, hunk: Option<u32>) -> Result<TurnReview, ShadowError> {
+        let Some(last) = self.references()?.pop() else {
+            return Err(ShadowError::new("no turn changed files"));
+        };
+        let changed = TurnReview::read(&self.repo.diff_since(&last)?, &[]);
+        let file = changed
+            .file(path)
+            .ok_or_else(|| ShadowError::new(format!("the last turn did not change {path}")))?;
+        match hunk.filter(|_| !file.created() && !file.deleted() && !file.binary()) {
+            Some(start) => {
+                let hunk = file.kept_hunk(start).ok_or_else(|| {
+                    ShadowError::new(format!("no change of {path} starts at line {start}"))
+                })?;
+                self.repo.apply_reverse(&file.patch_of(hunk))?;
+                self.state().undone.push(file.taken(hunk));
+            }
+            None => {
+                self.repo.restore_file(&last, path)?;
+                self.state().undone.extend(file.kept());
+            }
+        }
+        self.review()
     }
 
     /// What the session changed since its first snapshot, as a unified diff.
@@ -365,6 +414,64 @@ mod tests {
         assert_eq!(
             touched,
             ["changed.txt", "deep/new/created.txt", "deleted.txt"]
+        );
+    }
+
+    #[test]
+    fn a_hunk_or_a_file_of_the_last_turn_is_taken_back_and_shown_as_undone() {
+        let project = Project::new();
+        let lines = (1..=20).map(|n| format!("line {n}\n")).collect::<String>();
+        project.write("a.txt", &lines);
+        let checkpoints = project.checkpoints("s1");
+
+        checkpoints.begin_turn();
+        checkpoints.before_mutation();
+        project.write(
+            "a.txt",
+            &lines
+                .replace("line 2\n", "line two\n")
+                .replace("line 18\n", "line eighteen\n"),
+        );
+        project.write("new.txt", "new\n");
+
+        let review = checkpoints.review().unwrap();
+        let paths: Vec<&str> = review.files().iter().map(|file| file.path()).collect();
+        assert_eq!(paths, ["a.txt", "new.txt"]);
+        let starts: Vec<u32> = review.files()[0]
+            .hunks()
+            .iter()
+            .map(|hunk| hunk.hunk().old_start())
+            .collect();
+        assert_eq!(starts.len(), 2, "{starts:?}");
+
+        let review = checkpoints.revert("a.txt", Some(starts[1])).unwrap();
+        assert_eq!(
+            project.read("a.txt"),
+            lines.replace("line 2\n", "line two\n"),
+            "only the second hunk is taken back"
+        );
+        let a = &review.files()[0];
+        let undone: Vec<bool> = a.hunks().iter().map(|hunk| hunk.undone()).collect();
+        assert_eq!(undone, [false, true]);
+        assert_eq!((a.added(), a.removed()), (1, 1));
+
+        let review = checkpoints.revert("new.txt", Some(1)).unwrap();
+        assert!(
+            !project.path("new.txt").exists(),
+            "a created file goes whole"
+        );
+        assert!(review.files()[1].undone());
+        assert!(checkpoints.revert("other.txt", None).is_err());
+
+        checkpoints.revert("a.txt", None).unwrap();
+        assert_eq!(project.read("a.txt"), lines);
+        assert!(
+            checkpoints
+                .review()
+                .unwrap()
+                .files()
+                .iter()
+                .all(|file| file.undone())
         );
     }
 

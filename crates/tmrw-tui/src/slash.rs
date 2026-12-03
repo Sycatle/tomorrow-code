@@ -172,7 +172,7 @@ pub(crate) fn finish_undo(app: &mut App, result: Result<Undone, SnapshotError>) 
 }
 
 /// Tells why a [`FilesRequest`] got no answer.
-fn failed(app: &mut App, request: FilesRequest, error: SnapshotError) {
+pub(crate) fn failed(app: &mut App, request: FilesRequest, error: SnapshotError) {
     match error {
         SnapshotError::Unavailable => app.notice(
             Level::Warning,
@@ -209,19 +209,18 @@ impl SlashCommand for Diff {
     }
 
     fn summary(&self) -> &'static str {
-        "show what the session changed (/diff turn: the last turn)"
+        "review the last turn that changed files (/diff session: the whole session)"
     }
 
     fn run(&self, app: &mut App, args: &str) {
-        let scope = match args {
-            "" | "session" => DiffScope::Session,
-            "turn" => DiffScope::LastTurn,
-            _ => {
-                app.notice(Level::Error, "Usage: /diff [session|turn]");
-                return;
+        match args {
+            "" | "turn" => {
+                let review = app.ask_review();
+                app.ask(review);
             }
-        };
-        app.ask_files(FilesRequest::Diff(scope));
+            "session" => app.ask_files(FilesRequest::Diff(DiffScope::Session)),
+            _ => app.notice(Level::Error, "Usage: /diff [turn|session]"),
+        }
     }
 }
 
@@ -911,7 +910,7 @@ mod tests {
         let asked = submit(&mut app, "/undo");
         assert_eq!(asked, Some(Command::Undo));
 
-        assert_eq!(submit(&mut app, "/diff"), None);
+        assert_eq!(submit(&mut app, "/diff session"), None);
         assert!(last_notice(&app).contains("/undo is still running"));
         assert_eq!(submit(&mut app, "/undo"), None);
         assert_eq!(submit(&mut app, "go on"), None);
@@ -955,10 +954,10 @@ mod tests {
         *fake.diff.lock().unwrap() = "--- a\n+++ b\n+new".into();
         let mut app = app(&fake);
 
-        let asked = submit(&mut app, "/diff turn");
+        let asked = submit(&mut app, "/diff session");
         settle(&mut app, &fake, asked);
 
-        assert_eq!(*fake.calls.lock().unwrap(), ["diff LastTurn"]);
+        assert_eq!(*fake.calls.lock().unwrap(), ["diff Session"]);
         assert!(app.pager().is_some());
         app.apply(Action::Insert('x'));
         assert!(app.pager().is_some(), "typing does not close it nor type");
@@ -966,7 +965,7 @@ mod tests {
         app.apply(Action::Interrupt);
         assert!(app.pager().is_none());
 
-        let asked = submit(&mut app, "/diff");
+        let asked = submit(&mut app, "/diff session");
         settle(&mut app, &fake, asked);
         assert_eq!(fake.calls.lock().unwrap()[1], "diff Session");
         app.apply(Action::Insert('q'));
@@ -978,7 +977,7 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let mut app = app(&fake);
 
-        let asked = submit(&mut app, "/diff");
+        let asked = submit(&mut app, "/diff session");
         settle(&mut app, &fake, asked);
         assert!(app.pager().is_none());
         assert!(last_notice(&app).contains("No file changed"));

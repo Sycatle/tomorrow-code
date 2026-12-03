@@ -32,6 +32,18 @@ const FAILED: Localized = Localized::new("{} en échec", "{} failed");
 const INTERRUPTED: Localized = Localized::new("interrompu", "interrupted");
 const CHANGED_LINES: Localized = Localized::new("{} lignes modifiées", "{} changed lines");
 const PLAN: Localized = Localized::new("Plan", "Plan");
+const TURN_REVIEW: Localized = Localized::new("Revue du dernier tour", "Review of the last turn");
+const TURN_REVIEW_KEYS: Localized = Localized::new(
+    "j k bloc · tab fichier · u annuler · U annuler le fichier · c commenter · échap",
+    "j k hunk · tab file · u undo · U undo file · c comment · esc",
+);
+const KEPT: Localized = Localized::new("gardé", "kept");
+const UNDONE: Localized = Localized::new("annulé", "undone");
+const UNDONE_COUNT: Localized = Localized::new("{} annulés", "{} undone");
+const NO_REVIEW: Localized = Localized::new(
+    "Aucun tour n'a changé de fichier : rien à revoir.",
+    "No turn changed files: nothing to review.",
+);
 const AT_WORK: Localized = Localized::new("au travail", "working");
 const WAITS: Localized = Localized::new("t'attend", "waits for you");
 const AGENTS: Localized = Localized::new("{} agents", "{} agents");
@@ -55,8 +67,8 @@ const RESUME_KEYS: Localized = Localized::new(
     "enter resume · ↑↓ choose · /resume all",
 );
 const TRANSCRIPT_KEYS: Localized = Localized::new(
-    "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · ctrl+o ferme",
-    "↑↓ j/k item · [ ] turns · n/N failures · enter folds · e edits · y copies · r reruns · ctrl+o closes",
+    "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · d revue · ctrl+o ferme",
+    "↑↓ j/k item · [ ] turns · n/N failures · enter folds · e edits · y copies · r reruns · d reviews · ctrl+o closes",
 );
 const BLOCKED: Localized = Localized::new("Bloqué", "Blocked");
 const BY_RULE: Localized = Localized::new(" par la règle ", " by rule ");
@@ -632,6 +644,44 @@ pub fn submit_answers(lang: Lang) -> &'static str {
 
 pub fn cancel(lang: Lang) -> &'static str {
     CANCEL.get(lang)
+}
+
+/// The title of the review of a turn.
+pub fn review_title(lang: Lang) -> &'static str {
+    TURN_REVIEW.get(lang)
+}
+
+/// The keys of the review of a turn.
+pub fn turn_review_keys(lang: Lang) -> &'static str {
+    TURN_REVIEW_KEYS.get(lang)
+}
+
+/// A hunk of the review left as the turn wrote it.
+pub fn kept(lang: Lang) -> &'static str {
+    KEPT.get(lang)
+}
+
+/// A hunk of the review taken back.
+pub fn undone(lang: Lang) -> &'static str {
+    UNDONE.get(lang)
+}
+
+/// How many hunks of the review were taken back.
+pub fn undone_count(lang: Lang, count: usize) -> String {
+    fill(UNDONE_COUNT, lang, count)
+}
+
+/// How many files: `1 file`, `3 files`.
+pub fn files(lang: Lang, count: usize) -> String {
+    match count {
+        1 => FILE.get(lang).to_owned(),
+        count => fill(FILES, lang, count),
+    }
+}
+
+/// The review asked for while no turn changed files.
+pub fn no_review(lang: Lang) -> &'static str {
+    NO_REVIEW.get(lang)
 }
 
 #[cfg(test)]

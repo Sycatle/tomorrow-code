@@ -28,6 +28,7 @@ mod pager;
 mod permission;
 mod picker;
 mod resume_point;
+mod review;
 mod run;
 mod shell;
 mod skills;

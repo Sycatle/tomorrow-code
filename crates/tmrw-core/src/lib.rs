@@ -37,7 +37,7 @@ use tmrw_provider::{
 };
 pub use tmrw_tools::{
     Answer, ApprovedMode, BashEditDiff, FileDiff, Hunk, Inquiry, InquiryOption, InquiryQuestion,
-    Question, Refusal, Reply, RuleScope, Topic,
+    Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope, Topic, TurnReview,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -173,6 +173,17 @@ pub enum Command {
     /// while a turn runs.
     Diff {
         scope: DiffScope,
+    },
+    /// Asks for the review of the last turn that changed files, file by file and hunk by hunk:
+    /// answered with [`Event::Review`] at once, even while a turn runs.
+    Review,
+    /// Takes back, from the last turn that changed files, the hunk of `path` that starts at line
+    /// `hunk` of its snapshot, or the whole file when `hunk` is `None`. Queued like a prompt;
+    /// answered with the [`Event::Review`] that follows.
+    Revert {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hunk: Option<u32>,
     },
 }
 
@@ -474,6 +485,11 @@ pub enum Event {
         session_id: SessionId,
         scope: DiffScope,
         patch: Result<String, SnapshotError>,
+    },
+    /// The review of the last turn that changed files ([`Command::Review`], [`Command::Revert`]).
+    Review {
+        session_id: SessionId,
+        review: Result<TurnReview, SnapshotError>,
     },
     /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.
     Interrupted {

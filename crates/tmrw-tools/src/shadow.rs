@@ -24,7 +24,7 @@ use fs4::{FileExt, TryLockError};
 pub struct ShadowError(String);
 
 impl ShadowError {
-    fn new(message: impl Into<String>) -> Self {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
 }
@@ -310,6 +310,35 @@ impl ShadowRepo {
                 self.remove(path)?;
             }
             Ok(back.into_iter().chain(created).collect())
+        })
+    }
+
+    /// Puts the file `path` back as `reference` holds it; a file it does not hold goes.
+    ///
+    /// # Errors
+    /// Git cannot read the repository, or the file cannot be put back.
+    pub fn restore_file(&self, reference: &str, path: &str) -> Result<(), ShadowError> {
+        self.locked(|| {
+            let target = self.tree_of(reference)?;
+            let held = self.run(&["ls-tree", "--name-only", &target, "--", path], None)?;
+            if text(&held).trim().is_empty() {
+                return self.remove(path);
+            }
+            self.run(&["checkout", &target, "--", path], None).map(drop)
+        })
+    }
+
+    /// Takes `patch` back from the files: `git apply -R`, the context checked.
+    ///
+    /// # Errors
+    /// The files no longer hold what the patch added.
+    pub fn apply_reverse(&self, patch: &str) -> Result<(), ShadowError> {
+        self.locked(|| {
+            self.run(
+                &["apply", "-R", "--whitespace=nowarn", "-"],
+                Some(patch.as_bytes()),
+            )
+            .map(drop)
         })
     }
 

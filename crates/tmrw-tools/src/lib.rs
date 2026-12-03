@@ -27,6 +27,7 @@ mod outputs;
 mod plugin;
 mod read;
 mod refusal;
+mod review;
 mod shadow;
 mod shell;
 mod skill;
@@ -76,6 +77,7 @@ pub use outputs::{OutputArchive, OutputShelf, SHELF};
 pub use plugin::{PluginFolders, PluginParts, PluginVars};
 pub use read::Read;
 pub use refusal::Refusal;
+pub use review::{ReviewedFile, ReviewedHunk, TurnReview};
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use shell::{Shells, TaskStop};
 pub use skill::{

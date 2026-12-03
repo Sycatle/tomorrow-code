@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{
-    Answer, ApprovedMode, Checkout, Command, Delivery, Event, Gauge, PlanStep, QueuedPrompt,
-    RuleScope, Topic, WaitingSession, WindowPace,
+    Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, Event, Gauge, PlanStep,
+    QueuedPrompt, RuleScope, SnapshotError, Topic, TurnReview, WaitingSession, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -36,6 +36,7 @@ use crate::permission::{
 };
 use crate::picker::{Choice as Picked, Picker};
 use crate::resume_point::ResumePoint;
+use crate::review::{Asked, Review};
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
 use crate::slash::{self, Dispatch};
@@ -192,8 +193,14 @@ pub struct App {
     frame: usize,
     /// The `/undo` or `/diff` asked of the core, until its answer comes.
     busy: Option<FilesRequest>,
-    /// A text over the conversation (`/diff`), until the user closes it.
+    /// A text over the conversation (`/diff session`), until the user closes it.
     pager: Option<Pager>,
+    /// The review of the last turn that changed files, until the user closes it.
+    review: Option<Review>,
+    /// A review was asked of the core: it opens when it comes.
+    review_asked: bool,
+    /// What the model is told once the core took back what the user asked from the review.
+    reverting: Option<String>,
     /// The settings files, when the host has them: what `/config` edits.
     settings: Option<(Arc<SettingsStore>, Lang)>,
     /// The settings over the conversation (`/config`), until the user closes them.
@@ -310,6 +317,9 @@ impl App {
             frame: 0,
             busy: None,
             pager: None,
+            review: None,
+            review_asked: false,
+            reverting: None,
             settings: None,
             config: None,
             welcome: None,
@@ -1151,6 +1161,7 @@ impl App {
                 self.busy = None;
                 slash::finish_diff(self, *scope, patch.clone());
             }
+            Event::Review { review, .. } => self.reviewed(review),
             Event::Interrupted { .. } | Event::Error { .. } | Event::PromptStopped { .. } => {
                 self.turn_started = None;
                 self.dialog.clear();
@@ -1242,6 +1253,9 @@ impl App {
         }
         if self.greet(&action) || self.configure(&action) || self.page(&action) {
             return None;
+        }
+        if let Read::Taken(command) = self.read_review(&action) {
+            return command;
         }
         if let Read::Taken(command) = self.read_transcript(&action) {
             return command;
@@ -1596,6 +1610,10 @@ impl App {
             }
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
             Action::Insert('e') => self.editing = conversation.place(transcript.cursor()),
+            Action::Insert('d') => {
+                self.close_transcript();
+                return Read::Taken(Some(self.ask_review()));
+            }
             Action::Insert('r') => {
                 let prompt = conversation
                     .prompt_of(transcript.cursor())
@@ -1616,6 +1634,78 @@ impl App {
             _ => {}
         }
         Read::Taken(None)
+    }
+
+    /// Asks the core for the review of the last turn that changed files: it opens when it comes.
+    pub(crate) fn ask_review(&mut self) -> Command {
+        self.review_asked = true;
+        Command::Review
+    }
+
+    pub(crate) fn review(&self) -> Option<&Review> {
+        self.review.as_ref()
+    }
+
+    /// The keys of the review, while it is open. Quitting stays the screen's.
+    fn read_review(&mut self, action: &Action) -> Read {
+        let Some(review) = self.review.as_mut() else {
+            return Read::Passed;
+        };
+        if matches!(action, Action::Quit | Action::EndOfInput) {
+            return Read::Passed;
+        }
+        match review.handle(action) {
+            Asked::Nothing => {}
+            Asked::Close => self.review = None,
+            Asked::Comment(place) => {
+                self.review = None;
+                self.composer.paste(&place);
+            }
+            Asked::Revert { path, hunk } => {
+                if self.is_running() {
+                    self.hint = Some(Hint::TurnRunning);
+                    return Read::Taken(None);
+                }
+                let what = match hunk {
+                    Some(line) => format!("the change at line {line} of {path}"),
+                    None => format!("every change of {path}"),
+                };
+                self.reverting = Some(format!(
+                    "The user took back {what} made by the last turn that changed files. What \
+                     the tool results of that turn said about it is out of date."
+                ));
+                return Read::Taken(Some(Command::Revert { path, hunk }));
+            }
+        }
+        Read::Taken(None)
+    }
+
+    /// The core answered with the review of the last turn that changed files: it opens if it
+    /// was asked, or follows if it is open.
+    fn reviewed(&mut self, review: &Result<TurnReview, SnapshotError>) {
+        let asked = std::mem::take(&mut self.review_asked);
+        let review = match review {
+            Ok(review) => review,
+            Err(error) => {
+                self.reverting = None;
+                slash::failed(self, FilesRequest::Diff(DiffScope::LastTurn), error.clone());
+                return;
+            }
+        };
+        if let Some(note) = self.reverting.take() {
+            self.tell_model(note);
+        }
+        match self.review.as_mut() {
+            Some(open) => open.update(review.clone()),
+            None if !asked => {}
+            None if review.is_empty() => {
+                self.notice(Level::Info, crate::narration::no_review(self.lang))
+            }
+            None => {
+                self.review = Some(Review::new(review.clone()));
+                self.suggestions = None;
+            }
+        }
     }
 
     /// Back from Ctrl+O to the story.

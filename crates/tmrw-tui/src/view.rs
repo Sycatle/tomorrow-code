@@ -72,6 +72,14 @@ pub fn render(app: &mut App, frame: &mut Frame) {
 
     if app.welcome_panel().is_some() || app.config_panel().is_some() {
         draw_panel(app, frame, conversation);
+    } else if let Some(review) = app.review() {
+        let rows = review.rows(
+            conversation.width as usize,
+            conversation.height as usize,
+            &app.theme(),
+            app.lang(),
+        );
+        frame.render_widget(Paragraph::new(rows), conversation);
     } else if app.pager().is_some() {
         draw_pager(app, frame, conversation);
     } else if app.picker().is_some() {
@@ -2004,7 +2012,7 @@ fn home_relative(cwd: &str) -> String {
 
 /// Text from the model or a tool may hold escape sequences: drawn as they are they would move the
 /// cursor or recolour the screen. A tab becomes spaces for the same reason as in the input.
-fn clean(line: &str) -> String {
+pub(crate) fn clean(line: &str) -> String {
     line.chars()
         .filter_map(|ch| match ch {
             '\t' => Some(' '),
@@ -2850,6 +2858,97 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         app.apply(Action::ScrollUp(10_000));
         let start = screen(&mut app, 40, 10);
         assert!(start.contains("line 0"), "{start}");
+    }
+
+    fn reviewed(undone: bool) -> Event {
+        let review = serde_json::json!({ "files": [
+            { "path": "src/date.rs", "added": if undone { 0 } else { 1 }, "removed": if undone { 0 } else { 1 },
+              "hunks": [{ "hunk": { "oldStart": 86, "oldLines": 1, "newStart": 86, "newLines": 1,
+                "lines": ["-  parse_offset(tz)?;", "+  parse_offset(tz).unwrap_or(Utc);"] },
+                "undone": undone }] },
+            { "path": "tests/date.rs", "created": true, "added": 18, "removed": 0,
+              "hunks": [{ "hunk": { "oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": 1,
+                "lines": ["+#[test]"] } }] },
+        ]});
+        Event::Review {
+            session_id: session(),
+            review: Ok(serde_json::from_value(review).unwrap()),
+        }
+    }
+
+    #[test]
+    fn the_review_shows_files_and_hunks_and_takes_a_hunk_back() {
+        let mut app = app();
+        app.on_event(&text("the conversation"));
+        app.apply(Action::Paste("/diff".into()));
+        assert_eq!(app.apply(Action::Submit), Some(Command::Review));
+        app.on_event(&reviewed(false));
+
+        let shown = screen(&mut app, 80, 12);
+        assert!(
+            shown.starts_with("Review of the last turn · 2 files +19 −1"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("src/date.rs    +1 −1 │ @@ -86,1 +86,1 @@"),
+            "{shown}"
+        );
+        assert!(shown.contains("kept"), "{shown}");
+        assert!(
+            shown.contains("+  parse_offset(tz).unwrap_or(Utc);"),
+            "{shown}"
+        );
+        assert!(!shown.contains("the conversation"), "{shown}");
+
+        assert_eq!(
+            app.apply(Action::Insert('u')),
+            Some(Command::Revert {
+                path: "src/date.rs".into(),
+                hunk: Some(86)
+            })
+        );
+        app.on_event(&reviewed(true));
+        let shown = screen(&mut app, 80, 12);
+        assert!(shown.contains("2 files +18 −0 · 1 undone"), "{shown}");
+        assert!(shown.contains("undone"), "{shown}");
+        assert!(
+            !shown.contains("+  parse_offset"),
+            "a hunk taken back shows its first line"
+        );
+        assert_eq!(app.apply(Action::Insert('u')), None, "already taken back");
+
+        app.apply(Action::Complete);
+        assert!(screen(&mut app, 80, 12).contains("@@ -0,0 +1,1 @@"));
+        app.apply(Action::Insert('c'));
+        assert_eq!(app.composer().text(), "tests/date.rs:1 ");
+        assert!(screen(&mut app, 80, 12).contains("the conversation"));
+
+        // The model hears of what was taken back with the next prompt.
+        app.apply(Action::Paste("why?".into()));
+        let Some(Command::Prompt { text, .. }) = app.apply(Action::Submit) else {
+            panic!("no prompt");
+        };
+        assert!(
+            text.contains("took back the change at line 86 of src/date.rs"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_review_comes_from_ctrl_o_and_an_empty_one_is_a_notice() {
+        let mut app = app();
+        app.on_event(&text("the conversation"));
+        app.apply(Action::Transcript);
+        assert_eq!(app.apply(Action::Insert('d')), Some(Command::Review));
+        app.on_event(&Event::Review {
+            session_id: session(),
+            review: Ok(tmrw_core::TurnReview::default()),
+        });
+        assert!(screen(&mut app, 80, 8).contains("No turn changed files: nothing to review."));
+
+        // A review nobody asked for opens nothing.
+        app.on_event(&reviewed(false));
+        assert!(!screen(&mut app, 80, 8).contains("Review of the last turn"));
     }
 
     #[test]

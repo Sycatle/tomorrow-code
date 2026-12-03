@@ -174,6 +174,30 @@ impl Hunk {
     pub fn lines(&self) -> &[String] {
         &self.lines
     }
+
+    /// The hunk as a patch holds it: its header, then its lines.
+    pub(crate) fn patch(&self) -> String {
+        let mut patch = format!(
+            "@@ -{},{} +{},{} @@\n",
+            self.old_start, self.old_lines, self.new_start, self.new_lines
+        );
+        for line in &self.lines {
+            patch.push_str(line);
+            patch.push('\n');
+        }
+        patch
+    }
+
+    /// The lines it adds and removes.
+    pub fn counts(&self) -> (usize, usize) {
+        self.lines.iter().fold((0, 0), |(added, removed), line| {
+            match line.as_bytes().first() {
+                Some(b'+') => (added + 1, removed),
+                Some(b'-') => (added, removed + 1),
+                _ => (added, removed),
+            }
+        })
+    }
 }
 
 fn range(text: &str) -> Option<(u32, u32)> {
@@ -184,25 +208,25 @@ fn range(text: &str) -> Option<(u32, u32)> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Status {
+pub(crate) enum Status {
     Created,
     Deleted,
     Modified,
 }
 
 /// One file of a patch as git wrote it.
-struct PatchFile {
-    path: String,
-    status: Status,
-    binary: bool,
-    hunks: Vec<Hunk>,
+pub(crate) struct PatchFile {
+    pub(crate) path: String,
+    pub(crate) status: Status,
+    pub(crate) binary: bool,
+    pub(crate) hunks: Vec<Hunk>,
 }
 
 /// The files of a patch, in its order.
-struct Parsed(Vec<PatchFile>);
+pub(crate) struct Parsed(pub(crate) Vec<PatchFile>);
 
 impl Parsed {
-    fn read(patch: &str) -> Self {
+    pub(crate) fn read(patch: &str) -> Self {
         let mut files: Vec<PatchFile> = Vec::new();
         for line in patch.lines() {
             if let Some(names) = line.strip_prefix("diff --git ") {

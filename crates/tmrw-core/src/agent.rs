@@ -394,6 +394,8 @@ enum Queued {
         cut: bool,
     },
     Undo,
+    /// Takes a hunk of a file back, or the whole file.
+    Revert(String, Option<u32>),
     /// An `asyncRewake` hook woke the idle session: a turn on what it said.
     Woken,
     /// A monitor reported to the idle session: a turn on what it said.
@@ -402,8 +404,8 @@ enum Queued {
 
 impl Queued {
     /// What a command queues. `Interrupt` and `Permission` are the business of the turn in
-    /// progress and queue nothing; `Enqueue` and `Unqueue` go to the [`PromptQueue`], `Diff` is
-    /// answered at once.
+    /// progress and queue nothing; `Enqueue` and `Unqueue` go to the [`PromptQueue`], `Diff` and
+    /// `Review` are answered at once.
     fn of(command: Command) -> Option<Self> {
         match command {
             Command::Prompt { text, images } => Some(Queued::Prompt(Prompt::Sent(text, images))),
@@ -414,11 +416,13 @@ impl Queued {
             Command::Effort { effort } => Some(Queued::Effort(effort)),
             Command::Full => Some(Queued::Full { cut: false }),
             Command::Undo => Some(Queued::Undo),
+            Command::Revert { path, hunk } => Some(Queued::Revert(path, hunk)),
             Command::Interrupt
             | Command::Permission { .. }
             | Command::Enqueue { .. }
             | Command::Unqueue { .. }
-            | Command::Diff { .. } => None,
+            | Command::Diff { .. }
+            | Command::Review => None,
         }
     }
 
@@ -444,6 +448,10 @@ impl Queued {
             Command::Unqueue { id } => prompts.remove(id).await.map(|()| None),
             Command::Diff { scope } => {
                 routes.snapshots.diff(scope);
+                Ok(None)
+            }
+            Command::Review => {
+                routes.snapshots.review();
                 Ok(None)
             }
             Command::Permission { id, answer } => {
@@ -741,6 +749,7 @@ async fn run_session(
             }
             Queued::Context => Some(Ok(session.context_event())),
             Queued::Undo => Some(Ok(routes.snapshots.undo().await)),
+            Queued::Revert(path, hunk) => Some(Ok(routes.snapshots.revert(path, hunk).await)),
             Queued::Autocompact(setting) => {
                 session.set_autocompact(setting);
                 Some(Ok(Event::ContextChanged {

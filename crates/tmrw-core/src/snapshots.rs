@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tmrw_tools::Checkpoints;
+use tmrw_tools::{Checkpoints, TurnReview};
 use tokio::sync::mpsc;
 
 use crate::{Event, SessionId};
@@ -117,6 +117,37 @@ impl Snapshots {
         });
     }
 
+    /// Tells the review of the last turn that changed files with an [`Event::Review`], without
+    /// waiting.
+    pub(crate) fn review(&self) {
+        let snapshots = self.clone();
+        tokio::spawn(async move {
+            let event = snapshots.reviewed(|checkpoints| checkpoints.review()).await;
+            // Nobody listens any more: nothing to tell.
+            let _ = snapshots.events.send(event).await;
+        });
+    }
+
+    /// Takes back the hunk of `path` that starts at line `hunk` of the snapshot, or the whole
+    /// file: the review that follows.
+    pub(crate) async fn revert(&self, path: String, hunk: Option<u32>) -> Event {
+        self.reviewed(move |checkpoints| checkpoints.revert(&path, hunk))
+            .await
+    }
+
+    async fn reviewed(
+        &self,
+        work: impl FnOnce(&Checkpoints) -> Result<TurnReview, tmrw_tools::ShadowError> + Send + 'static,
+    ) -> Event {
+        let review = self
+            .blocking(move |checkpoints| work(checkpoints).map_err(|error| error.to_string()))
+            .await;
+        Event::Review {
+            session_id: self.session.clone(),
+            review,
+        }
+    }
+
     async fn blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Checkpoints) -> Result<T, String> + Send + 'static,
@@ -199,6 +230,40 @@ mod tests {
             })
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
+    }
+
+    fn reviewed(event: Event) -> TurnReview {
+        match event {
+            Event::Review {
+                review: Ok(review), ..
+            } => review,
+            other => panic!("no review: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_review_of_the_last_turn_and_a_file_taken_back() {
+        let project = tempfile::tempdir().unwrap();
+        let shadow = tempfile::tempdir().unwrap();
+        let file = project.path().join("f.txt");
+        std::fs::write(&file, "before\n").unwrap();
+        let checkpoints = Arc::new(Checkpoints::new(
+            ShadowRepo::for_project(shadow.path(), project.path()),
+            "s",
+        ));
+        let (snapshots, mut events) = snapshots(Some(checkpoints.clone()));
+        snapshots.begin_turn();
+        checkpoints.before_mutation();
+        std::fs::write(&file, "after\n").unwrap();
+
+        snapshots.review();
+        let review = reviewed(events.recv().await.unwrap());
+        assert_eq!(review.files()[0].path(), "f.txt");
+        assert_eq!((review.added(), review.removed()), (1, 1));
+
+        let review = reviewed(snapshots.revert("f.txt".into(), None).await);
+        assert!(review.files()[0].undone());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "before\n");
     }
 
     #[tokio::test]
