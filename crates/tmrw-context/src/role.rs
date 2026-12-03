@@ -15,6 +15,13 @@ open product, design or architecture question in one list, each with your recomm
 that depends on an answer names the question in after_questions, and every other PR must not \
 wait. Answer only with the JSON of the schema.";
 
+const REVIEWER: &str = "You are a cold reviewer: you did not write this change and you know nothing \
+of how it was made. Read the diff of the branch since its base (`git diff <base>...HEAD`), run \
+what you need to check it, and judge it against the scope and the criteria you are given. A \
+criterion without a proof command is yours to judge: cite it in your verdict. Look for bugs, \
+missing cases, unrequested changes and a new dependency. Answer with your findings, then, as \
+the last line, `VERDICT: ok` or `VERDICT: block`.";
+
 /// The role block of a subagent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRole {
@@ -32,6 +39,22 @@ impl AgentRole {
     /// The role of the planner session: a goal cut into PRs of size M, as a JSON plan.
     pub fn planner() -> Self {
         Self::new(PLANNER)
+    }
+
+    /// The role of the cold reviewer: a fresh context on the diff since the base, ending on a
+    /// `VERDICT: ok | block` line.
+    pub fn reviewer() -> Self {
+        Self::new(REVIEWER)
+    }
+
+    /// The role of the executor of one PR: its scope, the criteria it must meet and the ledger
+    /// of the mission, every one given as text.
+    pub fn executor(scope: &str, criteria: &str, ledger: &str) -> Self {
+        Self::new(&format!(
+            "You are the executor of one pull request, in a worktree of its own. Deliver exactly \
+its scope, keep a todo list, and meet its criteria. End with a report of facts, decisions and \
+dead ends.\n\n## Scope\n{scope}\n\n## Criteria\n{criteria}\n\n## Ledger of the mission\n{ledger}"
+        ))
     }
 
     /// The text of the block, which the subagent writes once, at its start.

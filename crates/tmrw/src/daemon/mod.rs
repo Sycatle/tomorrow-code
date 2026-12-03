@@ -6,6 +6,7 @@ pub mod attach;
 mod autonomy;
 pub mod batch;
 mod planning;
+mod review;
 mod client;
 pub mod control;
 pub mod jobs;

@@ -1,0 +1,169 @@
+//! The end of a PR node: the guard (the proof commands of its criteria), the cold reviewer on the
+//! diff since the base, and the merge of a green PR. What the executor files in the graph stays
+//! with `autonomy`; this holds what runs a command or reads a verdict.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tmrw_context::AgentRole;
+use tmrw_store::{Criterion, MissionLedger};
+
+/// Where the diff of a PR starts.
+pub(super) const BASE: &str = "origin/main";
+/// How many executors a PR gets before it fails.
+pub(super) const ATTEMPTS: u32 = 3;
+/// The title of a review node starts with this, then the id of the PR node it judges.
+const REVIEW_OF: &str = "review of node ";
+/// Files whose change is a new dependency: a person decides before the merge.
+const LOCKS: [&str; 7] = [
+    "Cargo.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lockb",
+    "uv.lock",
+    "go.sum",
+];
+
+/// What a reviewer concluded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Verdict {
+    Ok,
+    Block,
+}
+
+impl Verdict {
+    /// The last `VERDICT:` line of `text`; a text without one blocks.
+    pub(super) fn of(text: &str) -> Self {
+        let last = text
+            .lines()
+            .rev()
+            .find_map(|line| line.trim().strip_prefix("VERDICT:"));
+        match last.map(|rest| rest.trim().to_ascii_lowercase()) {
+            Some(word) if word == "ok" => Self::Ok,
+            _ => Self::Block,
+        }
+    }
+}
+
+/// The review node title that judges the PR node `node`, with `scope` under it.
+pub(super) fn review_title(node: i64, scope: &str) -> String {
+    format!("{REVIEW_OF}{node}\n\n{scope}")
+}
+
+/// The PR node a review node title names.
+pub(super) fn reviewed(title: &str) -> Option<i64> {
+    title
+        .lines()
+        .next()?
+        .strip_prefix(REVIEW_OF)?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// The task of a reviewer session on the PR scoped by `scope`.
+pub(super) fn reviewer_prompt(scope: &str, criteria: &[Criterion]) -> String {
+    let judged: String = criteria
+        .iter()
+        .filter(|criterion| criterion.proof_command.is_none())
+        .map(|criterion| format!("- {}: {}\n", criterion.id, criterion.text))
+        .collect();
+    format!(
+        "{}Review the diff of this worktree since `{BASE}` (`git diff {BASE}...HEAD`).\n\n## Scope\n{scope}\n\n## Criteria you judge\n{}",
+        AgentRole::reviewer().render(),
+        if judged.is_empty() { "none\n" } else { &judged }
+    )
+}
+
+/// The proof commands of the criteria of `mission`, run in `worktree`; each outcome is recorded.
+/// Returns the criteria whose command failed.
+pub(super) fn run_proofs(
+    ledger: &MissionLedger,
+    mission: &str,
+    worktree: &Path,
+) -> Result<Vec<Criterion>, tmrw_store::Error> {
+    let mut failed = Vec::new();
+    for criterion in ledger.criteria(mission)? {
+        let Some(command) = &criterion.proof_command else {
+            continue;
+        };
+        let passes = Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .current_dir(worktree)
+            .output()
+            .is_ok_and(|output| output.status.success());
+        ledger.record_proof(mission, &criterion.id, passes)?;
+        ledger.engine_fact(
+            mission,
+            &format!(
+                "proof `{command}` of {} {}",
+                criterion.id,
+                if passes { "passes" } else { "fails" }
+            ),
+        )?;
+        if !passes {
+            failed.push(criterion);
+        }
+    }
+    Ok(failed)
+}
+
+fn git(worktree: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(worktree)
+        .args(args)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Whether the diff of `worktree` since the base changes a lock file: a new dependency.
+pub(super) fn adds_dependency(worktree: &Path) -> bool {
+    let range = format!("{BASE}...HEAD");
+    git(worktree, &["diff", "--name-only", &range]).is_some_and(|names| {
+        names
+            .lines()
+            .any(|name| LOCKS.iter().any(|lock| name.ends_with(lock)))
+    })
+}
+
+/// Merges the pull request of the branch of `worktree`, squashed.
+///
+/// # Errors
+/// What `gh` said.
+pub(super) fn merge(worktree: &Path) -> Result<(), String> {
+    let output = Command::new("gh")
+        .args(["pr", "merge", "--squash", "--delete-branch"])
+        .current_dir(worktree)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+/// The file next to the journal where a node keeps `what`, as text.
+pub(super) fn side_file(journal: &Path, what: &str, node: i64) -> PathBuf {
+    journal.with_file_name(format!("{what}-{node}.txt"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_verdict_line_decides_and_none_blocks() {
+        assert_eq!(Verdict::of("fine\nVERDICT: ok\n"), Verdict::Ok);
+        assert_eq!(Verdict::of("VERDICT: ok\nbut\nVERDICT: block"), Verdict::Block);
+        assert_eq!(Verdict::of("no line"), Verdict::Block);
+        assert_eq!(reviewed(&review_title(7, "x")), Some(7));
+    }
+}
