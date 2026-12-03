@@ -1,0 +1,28 @@
+import type { CoreCommand } from "../gen/CoreCommand";
+
+/**
+ * The web gesture that sends each command of the core to a session, passed as it is in
+ * `{ cmd: "session", session, command }`. A command of the core without an entry is a type error,
+ * and `crates/tmrw/tests/web_bindings.rs` fails on it from the Rust side.
+ */
+export const bindings: Record<CoreCommand["type"], string> = {
+  prompt: "Session composer: send, with the images pasted or dropped",
+  compact: "Session composer: /compact [instructions]",
+  interrupt: "Session page: Interrupt, or Escape while a turn runs",
+  resume: "Session page: Go on, on a turn that was interrupted",
+  fork: "Session composer: /skill of a skill that runs in its own agent",
+  stop_background: "Session page: stop the background tasks",
+  enqueue: "Session composer while a turn runs: steer, or queue for the end of the turn",
+  unqueue: "Session queue: edit, drop or move a queued prompt",
+  autocompact: "Session context panel: automatic compaction",
+  pin: "Session composer: /pin <fact>",
+  effort: "Session composer: effort picker",
+  context: "Session page: context panel",
+  full: "Session page: back to the full history of a chapter",
+  permission: "Session page: answer to a permission request, a plan or a question",
+  undo: "Session page: Undo the turn",
+  rewind: "Session page: rewind to a prompt",
+  diff: "Session page: changes of the session or of the last turn",
+  review: "Session page: review of a turn, file by file",
+  revert: "Session review: take back a hunk or a file",
+};

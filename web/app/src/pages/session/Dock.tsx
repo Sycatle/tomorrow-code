@@ -2,7 +2,6 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { send, state } from "../../data";
 import type { Mate } from "../../gen/Mate";
 import type { PermissionMode } from "../../gen/PermissionMode";
-import type { SendMode } from "../../gen/SendMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
@@ -115,6 +114,9 @@ function Pill(props: {
   );
 }
 
+/** Steer the turn at its next safe point, or wait for its end. */
+type SendMode = "steer" | "queue";
+
 const MODELS = ["opus-5.5 · high", "opus-5.5 · medium", "sonnet-5.5 · high", "gpt-5.3-codex · high"];
 
 export function SessionComposer(props: { d: SessionDetail }) {
@@ -145,7 +147,11 @@ export function SessionComposer(props: { d: SessionDetail }) {
   const submit = () => {
     const value = text().trim();
     if (!value) return field?.focus();
-    void send({ cmd: "message", id: id(), text: value, mode: mode() });
+    void send({
+      cmd: "session",
+      session: id(),
+      command: { type: "enqueue", text: value, after_turn: mode() === "queue" },
+    });
     setText("");
     if (field) field.style.height = "";
     toast(mode() === "queue" ? t("session.sent_queue") : t("session.sent_steer"));

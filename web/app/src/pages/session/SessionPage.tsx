@@ -93,13 +93,13 @@ export default function SessionPage() {
   const interrupt = () => {
     const id = d()?.head.id;
     if (!id) return;
-    void send({ cmd: "interrupt", id });
+    void send({ cmd: "session", session: id, command: { type: "interrupt" } });
     toast(t("session.t.interrupted"));
   };
   const undoTurn = () => {
     const id = d()?.head.id;
     if (!id) return;
-    void send({ cmd: "undo_turn", id });
+    void send({ cmd: "session", session: id, command: { type: "undo" } });
     toast(t("session.t.undone"));
   };
 

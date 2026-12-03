@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Derives `ts_rs::TS` on the types the web client sends in a command of the core.
+ts = ["dep:ts-rs", "tmrw-provider/ts"]
+
 [dependencies]
 fs4.workspace = true
 futures.workspace = true
@@ -31,6 +35,7 @@ tmrw-provider.workspace = true
 tmrw-sandbox.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "process", "rt", "sync", "time"] }
 tracing.workspace = true
+ts-rs = { workspace = true, optional = true, features = ["serde-json-impl"] }
 
 [dev-dependencies]
 tmrw-provider = { workspace = true, features = ["bench"] }

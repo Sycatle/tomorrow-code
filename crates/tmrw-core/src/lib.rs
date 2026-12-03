@@ -96,6 +96,8 @@ pub(crate) fn uuid() -> std::sync::Arc<str> {
 }
 
 /// What a session is told. The session is the one of the channel: [`Core::open`] gives each its own.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, rename = "CoreCommand"))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {

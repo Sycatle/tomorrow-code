@@ -21,6 +21,7 @@ pub enum Expansion {
 
 /// A skill of `context: fork` the person typed, loaded: the agent it runs in and what it is
 /// given, as Claude Code 2.1.330 runs it. Nothing of it is granted to the conversation.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkedSkill {
     /// What the person typed, `/name args`: the conversation keeps it, and it describes the

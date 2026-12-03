@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Derives `ts_rs::TS` on `Command` and its input types: the web client sends them as they are.
+ts = ["dep:ts-rs", "tmrw-context/ts", "tmrw-provider/ts", "tmrw-tools/ts"]
+
 [dependencies]
 getrandom.workspace = true
 serde.workspace = true
@@ -23,6 +27,7 @@ tmrw-provider.workspace = true
 futures.workspace = true
 tmrw-tools.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 tmrw-provider = { workspace = true, features = ["bench"] }

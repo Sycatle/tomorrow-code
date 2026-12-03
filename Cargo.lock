@@ -3522,6 +3522,7 @@ dependencies = [
  "similar",
  "tempfile",
  "tmrw-provider",
+ "ts-rs",
 ]
 
 [[package]]
@@ -3540,6 +3541,7 @@ dependencies = [
  "tmrw-provider",
  "tmrw-tools",
  "tokio",
+ "ts-rs",
 ]
 
 [[package]]
@@ -3628,6 +3630,7 @@ dependencies = [
  "tmrw-provider",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -3689,6 +3692,7 @@ dependencies = [
  "tmrw-sandbox",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -3717,6 +3721,7 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tmrw-core",
  "ts-rs",
 ]
 
@@ -3910,6 +3915,7 @@ version = "12.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "756050066659291d47a554a9f558125db17428b073c5ffce1daf5dcb0f7231d8"
 dependencies = [
+ "serde_json",
  "thiserror 2.0.21",
  "ts-rs-macros",
 ]

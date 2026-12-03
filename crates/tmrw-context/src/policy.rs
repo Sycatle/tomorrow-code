@@ -9,6 +9,7 @@ use tmrw_provider::PromptCacheTtl;
 use crate::{ContextWindow, CostModel, CostParams, PriceOverride, Prices};
 
 /// Whether the cost model rewrites the context by itself.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Autocompact {

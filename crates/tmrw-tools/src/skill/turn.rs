@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tmrw_provider::Effort;
 
 /// The effort and the model a skill asks for the rest of its turn.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Steering {
     #[serde(default, skip_serializing_if = "Option::is_none")]

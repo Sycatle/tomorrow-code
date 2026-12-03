@@ -381,10 +381,11 @@ const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const cmd = JSON.parse(body) as Command;
-    if (cmd.cmd === "message") {
-      const stream = detailStream(cmd.id);
-      if (stream && cmd.mode === "queue") {
-        const change: DetailChange = { op: "queued_set", queued: [...stream.detail.queued, cmd.text] };
+    if (cmd.cmd === "session" && cmd.command.type === "enqueue") {
+      const { text, after_turn } = cmd.command;
+      const stream = detailStream(cmd.session);
+      if (stream && after_turn) {
+        const change: DetailChange = { op: "queued_set", queued: [...stream.detail.queued, text] };
         const delta: DetailDelta = { seq: stream.detail.seq + 1, change };
         applyDetailChange(stream.detail, change);
         stream.detail.seq = delta.seq;

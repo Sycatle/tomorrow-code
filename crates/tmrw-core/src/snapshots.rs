@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use crate::{Event, SessionId};
 
 /// How far back a diff looks.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiffScope {

@@ -195,6 +195,7 @@ impl Default for Capabilities {
 
 /// How hard the model reasons. An adapter maps it to what the model accepts and lowers it to the
 /// highest level the model has.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
@@ -492,6 +493,7 @@ pub enum ContentBlock {
 }
 
 /// Where the bytes of an image are: the `source` of an Anthropic `image` block.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ImageSource {

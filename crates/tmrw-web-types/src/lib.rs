@@ -518,7 +518,7 @@ pub enum StarterKind {
 }
 
 /// Body of `POST /commands`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 #[ts(export)]
 pub enum Command {
@@ -626,19 +626,11 @@ pub enum Command {
     Retry {
         id: String,
     },
-    /// Stops the current step of a session.
-    Interrupt {
-        id: String,
-    },
-    /// Cancels the last turn and restores the files.
-    UndoTurn {
-        id: String,
-    },
-    /// A message to a session: steers it, queues it, or opens a new turn when it is idle.
-    Message {
-        id: String,
-        text: String,
-        mode: SendMode,
+    /// A command of the core for one session, passed as it is: the daemon sends `command` on the
+    /// channel of `session` (ADR 0002). `web/app/src/core/bindings.ts` names the gesture of each.
+    Session {
+        session: String,
+        command: tmrw_core::Command,
     },
     SetModel {
         id: String,
@@ -869,16 +861,6 @@ pub enum PermissionMode {
     Ask,
     Auto,
     Plan,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum SendMode {
-    /// Taken into account at the next safe point.
-    Steer,
-    /// Sent when the turn ends.
-    Queue,
 }
 
 /// What the session is doing between two visible steps ("reads your request", 12 s).
@@ -1695,7 +1677,7 @@ pub struct Welcome {
 }
 
 /// Answer of the daemon to an `Intent`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 #[ts(export)]
 pub enum Reply {
@@ -1710,7 +1692,7 @@ pub enum Reply {
     AskProject,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ReplyAction {
     pub label: String,
@@ -1746,6 +1728,20 @@ mod tests {
             serde_json::to_string(&cmd).unwrap(),
             r#"{"cmd":"add_project","host":"atlas","project":{"source":"clone","repo":"sycatle/dotfiles"}}"#
         );
+    }
+
+    #[test]
+    fn session_command_passes_the_core_command_as_it_is() {
+        let json = r#"{"cmd":"session","session":"s1","command":{"type":"interrupt"}}"#;
+        let cmd: Command = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            cmd,
+            Command::Session {
+                session: "s1".into(),
+                command: tmrw_core::Command::Interrupt
+            }
+        );
+        assert_eq!(serde_json::to_string(&cmd).unwrap(), json);
     }
 
     #[test]

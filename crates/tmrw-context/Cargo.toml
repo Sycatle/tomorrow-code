@@ -11,12 +11,17 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Derives `ts_rs::TS` on the types the web client sends in a command of the core.
+ts = ["dep:ts-rs", "tmrw-provider/ts"]
+
 [dependencies]
 globset.workspace = true
 ignore.workspace = true
 serde.workspace = true
 similar.workspace = true
 tmrw-provider.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
