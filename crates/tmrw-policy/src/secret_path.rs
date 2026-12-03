@@ -1,121 +1,55 @@
-//! Whether a path looks like it holds secrets, by its name or its place: the test Claude Code
-//! 2.1.330 runs before it hands a file on (`takenByPathRefusal`), which tmrw also runs before a
-//! file is read (#70). A copy left by an editor or a sync tool (`id_rsa.bak`, `.env~`,
-//! `.#.netrc`) counts as the file. tmrw adds the stores Claude Code does not name: `auth.json`
-//! (tmrw, Codex, opencode), its `accounts.json`, the keyrings and `pass`.
+//! Whether a path holds credentials, by its name or its place: read only once a person agrees
+//! (#70). Only real credentials count (decision of 2026-12-03): `.env` files, keys (`~/.ssh`,
+//! `.pem`, `.key`), and stores (`~/.aws`, `.credentials.json`, `auth.json`, `accounts.json`,
+//! `.netrc`, keyrings, `pass`, `.tfstate`…). A configuration file that may hold a token
+//! (`.bashrc`, `.gitconfig`, `.envrc`, `.mcp.json`, `.claude/settings.json`, `.npmrc`,
+//! `kubeconfig`) is read without a question, and the secret scanner masks its tokens. A copy left
+//! by an editor or a sync tool (`id_rsa.bak`, `.env~`, `.#.netrc`) counts as the file.
 
 use std::path::{Component, Path};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Directories whose whole content is a secret store, wherever they are.
-const STORE_DIRECTORIES: [&str; 7] = [
-    ".ssh",
-    ".aws",
-    ".azure",
-    ".gnupg",
-    ".kube",
-    ".docker",
-    ".password-store",
-];
+/// Directories whose whole content is a credential store, wherever they are.
+const STORE_DIRECTORIES: [&str; 5] = [".ssh", ".aws", ".azure", ".gnupg", ".password-store"];
 
-/// Runs of directories and files that are a secret store, wherever they appear in a path.
-const STORE_RUNS: [&[&str]; 25] = [
+/// Runs of directories and files that are a credential store, wherever they appear in a path.
+const STORE_RUNS: [&[&str]; 13] = [
     &[".local", "share", "keyrings"],
     &["tmrw", "accounts.json"],
-    &[".config", "git"],
-    &[".config", "gh"],
-    &[".config", "glab-cli"],
-    &[".config", "gcloud"],
-    &[".config", "powershell", "profile.ps1"],
     &[".cargo", "credentials"],
     &[".cargo", "credentials.toml"],
     &[".gem", "credentials"],
-    &[".m2", "settings.xml"],
-    &[".gradle", "gradle.properties"],
-    &[".claude", "settings.json"],
-    &[".claude", "settings.local.json"],
-    &[".claude", "state"],
     &["git", "credentials"],
     &["gh", "hosts.yml"],
     &["gcloud", "credentials.db"],
     &["gcloud", "access_tokens.db"],
     &["library", "keychains"],
-    &["appdata", "roaming", "gcloud"],
-    &["appdata", "roaming", "gh"],
     &["appdata", "roaming", "gnupg"],
     &["appdata", "local", "microsoft", "credentials"],
     &["appdata", "roaming", "microsoft", "credentials"],
 ];
 
-/// File names that hold credentials, or run code with the person's rights and so often hold some.
-const NAMES: [&str; 70] = [
+/// File names whose content is a credential.
+const NAMES: [&str; 22] = [
     "auth.json",
     ".netrc",
     "_netrc",
     ".git-credentials",
-    ".gitconfig",
     ".credentials.json",
     ".device-keys.json",
-    ".claude.json",
-    ".envrc",
-    ".mcp.json",
-    ".npmrc",
-    ".yarnrc",
-    ".yarnrc.yml",
-    ".pypirc",
     ".pgpass",
-    ".my.cnf",
     ".mylogin.cnf",
-    ".terraformrc",
-    "terraform.rc",
     "credentials.tfrc.json",
-    ".boto",
-    ".s3cfg",
-    "kubeconfig",
-    "kubeconfig.yaml",
-    "kubeconfig.yml",
-    "kubeconfig.json",
-    ".bashrc",
-    ".bash_profile",
-    ".bash_login",
-    ".bash_logout",
-    ".bash_aliases",
-    ".profile",
-    ".zshrc",
-    ".zshenv",
-    ".zprofile",
-    ".zlogin",
-    ".zlogout",
-    "config.fish",
-    "microsoft.powershell_profile.ps1",
-    ".bash_history",
-    ".zsh_history",
-    "fish_history",
-    ".python_history",
-    ".node_repl_history",
-    ".psql_history",
-    ".mysql_history",
     "deploy_key",
     "credentials.json",
     "application_default_credentials.json",
-    "fish_variables",
     "htpasswd",
     ".htdigest",
-    ".msmtprc",
-    ".fetchmailrc",
-    ".sentryclirc",
     ".dev.vars",
     ".secrets",
     ".vault-token",
-    ".dockercfg",
-    ".clasprc.json",
-    ".transifexrc",
-    ".databrickscfg",
-    ".ftpconfig",
-    ".remote-sync.json",
-    ".wakatime.cfg",
     "id_rsa",
     "id_dsa",
     "id_ecdsa",
@@ -134,16 +68,16 @@ static SHAPES: LazyLock<Regex> = LazyLock::new(|| {
            |secrets?\.(?:ya?ml|json|toml))$
         |^(?:service[-_]account(?:[-_]?key)?\.json|serviceaccountkey\.json
            |client_secret_.+\.apps\.googleusercontent\.com\.json
-           |ssh_host_(?:rsa|dsa|ecdsa|ed25519)_key|fishd\.[0-9a-f]{12})$
-        |^(?:\.claude\.json|\.config\.json|\.credentials\.json|\.device-keys\.json)\.",
+           |ssh_host_(?:rsa|dsa|ecdsa|ed25519)_key)$
+        |^(?:\.credentials\.json|\.device-keys\.json)\.",
     )
     .expect("valid pattern")
 });
 
 /// A name whose stem says what it is, unless the stem is a shared copy: `prod.tfstate`,
-/// `vault.kdbx`, `vpn.ovpn`, `main.tfvars`, `.dev.vars.local`, `.vault_pass`.
+/// `vault.kdbx`, `vpn.ovpn`, `.dev.vars.local`, `.vault_pass`.
 static STEMMED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(.*)\.(?:tfstate(?:\.\d+)?|kdbx|ovpn|tfvars(?:\.json)?)$|^(\.(?:dev\.vars\.|vault_pass).*)$")
+    Regex::new(r"^(.*)\.(?:tfstate(?:\.\d+)?|kdbx|ovpn)$|^(\.(?:dev\.vars\.|vault_pass).*)$")
         .expect("valid pattern")
 });
 
@@ -179,7 +113,6 @@ pub(crate) fn looks_secret(path: &Path) -> bool {
             run.push(name.clone());
             STORE_RUNS.iter().any(|store| holds_run(&run, store))
         })
-        || git_config(folders, &readings)
 }
 
 /// The allow rule that names `path`, absolute, and nothing else: `Read(//home/me/app/.env)`.
@@ -259,14 +192,6 @@ fn holds_run(parts: &[String], store: &[&str]) -> bool {
         .any(|window| window.iter().zip(store).all(|(part, name)| part == name))
 }
 
-/// `config` under a `.git` folder: git's config holds credentials and runs commands.
-fn git_config(folders: &[String], readings: &[String]) -> bool {
-    readings
-        .iter()
-        .any(|name| name == "config" || name.starts_with("config."))
-        && folders.iter().any(|folder| folder.ends_with(".git"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,8 +207,6 @@ mod tests {
             "/home/me/.ssh/config",
             "/home/me/.aws/credentials",
             "/home/me/.gnupg/private-keys-v1.d/x.key",
-            "/home/me/.kube/config",
-            "/home/me/.docker/config.json",
             "/home/me/.claude/.credentials.json",
             "/home/me/.codex/auth.json",
             "/home/me/.config/gh/hosts.yml",
@@ -294,11 +217,9 @@ mod tests {
             "/home/me/.netrc",
             "/home/me/.git-credentials",
             "/home/me/.pgpass",
-            "/home/me/.bash_history",
             "/work/app/.env",
             "/work/app/.env.local",
             "/work/app/config/prod.env",
-            "/work/app/.envrc",
             "/work/app/certs/server.pem",
             "/work/app/certs/server.KEY",
             "/work/app/deploy/id_rsa",
@@ -308,9 +229,7 @@ mod tests {
             "/work/app/config/secrets.yml",
             "/work/app/service-account-key.json",
             "/work/app/infra/terraform.tfstate",
-            "/work/app/infra/prod.tfvars",
             "/work/app/.vault_pass",
-            "/work/app/.git/config",
             "/work/app/vault.kdbx",
         ] {
             assert!(secret(path), "{path}");
@@ -342,6 +261,29 @@ mod tests {
             "/work/app/.git/HEAD",
             "/work/app/docs/ssh.md",
             "/",
+        ] {
+            assert!(!secret(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn configuration_files_are_read_and_their_tokens_masked() {
+        for path in [
+            "/home/me/.bashrc",
+            "/home/me/.zshrc",
+            "/home/me/.bash_history",
+            "/home/me/.gitconfig",
+            "/home/me/.config/git/config",
+            "/home/me/.claude.json",
+            "/home/me/.claude/settings.json",
+            "/home/me/.claude/settings.local.json",
+            "/home/me/.npmrc",
+            "/home/me/.kube/config",
+            "/home/me/.docker/config.json",
+            "/work/app/.envrc",
+            "/work/app/.mcp.json",
+            "/work/app/.git/config",
+            "/work/app/infra/prod.tfvars",
         ] {
             assert!(!secret(path), "{path}");
         }
