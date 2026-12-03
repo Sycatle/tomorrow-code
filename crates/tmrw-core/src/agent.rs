@@ -39,6 +39,7 @@ use crate::route::{StepEnd, StepLog};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
 use crate::stagnation::{Stagnation, StagnationThresholds, Stuck};
+use crate::executor::{self, Delegation, ExecutorFactory};
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
@@ -128,6 +129,8 @@ pub struct Core {
     thinking: Thinking,
     /// The sessions this opens start in the fast tier of the provider (`fastMode`).
     fast: bool,
+    /// Opens the executors that models named `claude-code/…` or `codex/…` go to.
+    executors: Option<Arc<dyn ExecutorFactory>>,
 }
 
 impl Core {
@@ -152,6 +155,7 @@ impl Core {
             stagnation: StagnationThresholds::default(),
             thinking: Thinking::default(),
             fast: false,
+            executors: None,
         }
     }
 
@@ -165,6 +169,12 @@ impl Core {
     /// The reasoning the settings ask for (`alwaysThinkingEnabled`, `MAX_THINKING_TOKENS`).
     pub fn with_thinking(mut self, thinking: Thinking) -> Self {
         self.thinking = thinking;
+        self
+    }
+
+    /// The sessions this opens run the turns of the models that name an executor on it.
+    pub fn with_executors(mut self, factory: Arc<dyn ExecutorFactory>) -> Self {
+        self.executors = Some(factory);
         self
     }
 
@@ -379,6 +389,7 @@ impl Core {
             reported: 0,
             turn_results: 0,
             steering: TurnSteering::new(self.skill_turns.clone()),
+            delegation: Delegation::new(self.executors.clone()),
             pacer: Pacer::new(&config.model),
             stagnation: Some(Stagnation::new(self.stagnation)),
             thinking: self.thinking,
@@ -489,6 +500,8 @@ pub(crate) struct Session {
     pub(crate) thinking: Thinking,
     /// The requests go to the fast tier of the provider (`/fast`).
     pub(crate) fast: bool,
+    /// The executor that runs the turns of a model that names one.
+    pub(crate) delegation: Delegation,
     /// The prompts sent while a turn runs, until they reach the model.
     pub(crate) prompts: PromptQueue,
     /// Times the steps of the plan, for the host.
@@ -1233,6 +1246,32 @@ impl Session {
         }
     }
 
+    /// The turn of a model that names an executor: the executor runs it, the conversation keeps
+    /// its answer, and its usage and cost are the turn's.
+    async fn run_delegated(&mut self) -> Result<Event, Closed> {
+        let prompts = self.prompts.clone();
+        let ran = self
+            .delegation
+            .turn(&self.id, &self.model, &self.events, &prompts)
+            .await?;
+        let (end, text) = match ran {
+            Ok(ran) => ran,
+            Err(line) => return Ok(self.error(ErrorKind::InvalidRequest, line)),
+        };
+        if let Some(message) = executor::answer(text) {
+            self.record(message).await;
+        }
+        self.spent(end.usage).await;
+        Ok(match end.error {
+            Some(message) => self.error(ErrorKind::Server, message),
+            None => Event::TurnEnd {
+                session_id: self.id.clone(),
+                stop_reason: end.stop_reason,
+                usage: end.usage,
+            },
+        })
+    }
+
     /// Runs provider calls and tools until the model stops asking for tools. Returns the event
     /// that closes the turn: `TurnEnd` or `Error`.
     pub(crate) async fn run_turn(&mut self) -> Result<Event, Closed> {
@@ -1246,6 +1285,9 @@ impl Session {
         .await?;
         self.turn_results = 0;
         self.steps.begin(self.calls);
+        if self.delegation.takes(&self.model) {
+            return self.run_delegated().await;
+        }
         if let Some(stagnation) = self.stagnation.as_mut() {
             stagnation.prompted();
         }
@@ -1772,6 +1814,7 @@ impl Session {
         // asks for its own.
         self.steering.prompted(&self.id.0);
         self.steer();
+        self.delegation.prompted(&text);
         // `ultrathink` typed in the prompt raises this turn to xhigh; the table, when no level
         // is chosen, gives the effort of its first call.
         self.effort.deeper(asks_deeper(&text));

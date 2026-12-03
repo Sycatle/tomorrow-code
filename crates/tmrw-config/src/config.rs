@@ -31,6 +31,10 @@ pub enum ConfigError {
     Endpoints {
         file: PathBuf,
     },
+    /// `executors` is not an object of named executors, each an object.
+    Executors {
+        file: PathBuf,
+    },
     /// The endpoint `name` is not an object.
     Endpoint {
         file: PathBuf,
@@ -65,6 +69,12 @@ impl fmt::Display for ConfigError {
             Self::Endpoints { file } => write!(
                 f,
                 "{}: `endpoints` must be an object of named endpoints",
+                file.display()
+            ),
+            Self::Executors { file } => write!(
+                f,
+                "{}: `executors` must be an object of named executors, each an object with \
+                 `command`, `args` and `env`",
                 file.display()
             ),
             Self::Endpoint { file, name } => {
@@ -458,6 +468,7 @@ impl Fields<'_> {
 struct Settings {
     account: Result<Option<String>, ConfigError>,
     endpoints: Result<Vec<Endpoint>, ConfigError>,
+    executors: Result<Vec<Endpoint>, ConfigError>,
     tool_output: Result<ToolOutputSettings, ConfigError>,
     context: Result<ContextSettings, ConfigError>,
     web: Result<WebSettings, ConfigError>,
@@ -473,10 +484,27 @@ impl Settings {
                 _ => Err(ConfigError::Account { file: file.into() }),
             },
             endpoints: Self::endpoints_from(file, &value["endpoints"]),
+            executors: Self::executors_from(file, &value["executors"]),
             tool_output: ToolOutputSettings::from_value(file, value),
             context: ContextSettings::from_value(file, value),
             web: WebSettings::from_value(file, value),
         }
+    }
+
+    fn executors_from(file: &Path, value: &Value) -> Result<Vec<Endpoint>, ConfigError> {
+        let error = || ConfigError::Executors { file: file.into() };
+        let found = match value {
+            Value::Null => return Ok(Vec::new()),
+            Value::Object(found) => found,
+            _ => return Err(error()),
+        };
+        found
+            .iter()
+            .map(|(name, spec)| match spec {
+                Value::Object(fields) => Ok((name.clone(), fields.clone())),
+                _ => Err(error()),
+            })
+            .collect()
     }
 
     fn endpoints_from(file: &Path, value: &Value) -> Result<Vec<Endpoint>, ConfigError> {
@@ -669,6 +697,23 @@ impl Config {
         // The user file first, so that the project file overrides it.
         for layer in self.layers.iter().rev() {
             for (name, fields) in layer.settings()?.endpoints.as_ref()? {
+                let entry = merged
+                    .entry(name.clone())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(into) = entry {
+                    into.extend(fields.clone());
+                }
+            }
+        }
+        Ok(merged)
+    }
+
+    /// The external executors (`"executors": { "codex": { "command": ..., "args": [...], "env":
+    /// {...} } }`): those of the user file, each overridden field by field by the project's.
+    pub fn executors(&self) -> Result<Map<String, Value>, &ConfigError> {
+        let mut merged = Map::new();
+        for layer in self.layers.iter().rev() {
+            for (name, fields) in layer.settings()?.executors.as_ref()? {
                 let entry = merged
                     .entry(name.clone())
                     .or_insert_with(|| Value::Object(Map::new()));

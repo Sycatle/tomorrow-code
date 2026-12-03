@@ -1096,7 +1096,7 @@ impl Conversation {
                 }
             }
             // `/context` shows them, in a pager.
-            Event::CacheTurn { .. } | Event::Context { .. } | Event::ContextDecision { .. } => {}
+            Event::CacheTurn { .. } | Event::ExecutorTurn { .. } | Event::Context { .. } | Event::ContextDecision { .. } => {}
             Event::ContextChanged { change, .. } => match change {
                 ContextChange::Autocompact { setting, quality } => self.notice(
                     Level::Info,

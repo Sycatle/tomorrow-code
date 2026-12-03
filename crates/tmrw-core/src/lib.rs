@@ -14,6 +14,7 @@ mod cost;
 mod desk;
 mod edit;
 mod effort;
+mod executor;
 mod fork;
 mod forked;
 mod gauge;
@@ -55,6 +56,10 @@ pub use tmrw_tools::{
     SubagentEnd, Topic, TurnReview, Verdict, security,
 };
 
+pub use executor::{
+    Executor, ExecutorEnd, ExecutorFactory, ExecutorSpec, RESERVED as EXECUTOR_PREFIXES, TurnIo,
+    executor_of,
+};
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
@@ -515,6 +520,15 @@ pub enum Event {
         session_id: SessionId,
         stop_reason: StopReason,
         usage: Usage,
+    },
+    /// An external executor runs the turn: its name and model, sent when the turn begins, and
+    /// again with `cost_usd` when the executor says what the turn cost.
+    ExecutorTurn {
+        session_id: SessionId,
+        executor: String,
+        model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
     },
     /// What the prompt cache did on a call to the model, sent before its `AssistantMessage`. The
     /// journal has it too. A provider that counted no input tokens sends none.

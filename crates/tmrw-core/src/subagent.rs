@@ -487,6 +487,7 @@ impl Subagents {
             relay: Relay::new(&self.context.relay),
             warmer: None,
             steering: TurnSteering::new(self.skill_turns.clone()),
+            delegation: Default::default(),
             caller,
             reported: 0,
             turn_results: 0,
