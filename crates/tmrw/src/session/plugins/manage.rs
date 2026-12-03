@@ -124,6 +124,7 @@ impl PluginHome {
             } => self
                 .install(&plugin, scope)
                 .map(|report| report.print(json, out, err)),
+            PluginCommand::Validate { path } => Ok(self.validate(&path, out, err)),
             PluginCommand::Eval(args) => crate::bench::plugin_eval::run(*args),
             PluginCommand::Marketplace(MarketplaceCommand::Add {
                 source,
@@ -147,6 +148,53 @@ impl PluginHome {
             let _ = writeln!(err, "✘ {error}");
             1
         })
+    }
+
+    /// `validate <path>`: checks the manifest of a plugin or of a marketplace.
+    fn validate(&self, path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+        let path = self.cwd.join(path);
+        let file = match path.is_dir() {
+            false => path.clone(),
+            true => {
+                let market = path.join(".claude-plugin/marketplace.json");
+                match market.is_file() {
+                    true => market,
+                    false => path.join(".claude-plugin/plugin.json"),
+                }
+            }
+        };
+        let _ = writeln!(out, "Validating manifest: {}\n", file.display());
+        let mut problems = Vec::new();
+        match read_json(&file) {
+            Ok(None) => problems.push(format!("File not found: {}", file.display())),
+            Err(error) => problems.push(error),
+            Ok(Some(manifest)) => {
+                let named = manifest["name"]
+                    .as_str()
+                    .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace));
+                if !named {
+                    problems.push("name: required, without spaces".to_owned());
+                }
+                if file.file_name().is_some_and(|name| name == "marketplace.json") {
+                    if !manifest["plugins"].is_array() {
+                        problems.push("plugins: required array".to_owned());
+                    }
+                    if !manifest["owner"]["name"].is_string() {
+                        problems.push("owner.name: required".to_owned());
+                    }
+                }
+            }
+        }
+        if problems.is_empty() {
+            let _ = writeln!(out, "✔ Validation passed");
+            return 0;
+        }
+        let _ = writeln!(err, "✘ Found {} error(s):\n", problems.len());
+        for problem in &problems {
+            let _ = writeln!(err, "  ❯ {problem}");
+        }
+        let _ = writeln!(err, "\n✘ Validation failed");
+        1
     }
 
     /// The three settings files, from the least specific.

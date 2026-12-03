@@ -1329,6 +1329,11 @@ pub enum PluginCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Validate a plugin or marketplace manifest
+    Validate {
+        /// Path to a plugin folder, a marketplace folder, or a manifest file
+        path: PathBuf,
+    },
     /// Run the cases of a plugin on the bench engine, with and without the plugin
     Eval(Box<crate::bench::plugin_eval::Args>),
     /// Manage Claude Code marketplaces
