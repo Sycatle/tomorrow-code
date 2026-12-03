@@ -20,6 +20,7 @@ pub mod model_settings;
 pub mod options;
 pub mod otel;
 pub mod peers;
+pub mod presence;
 pub mod schedule_host;
 pub mod serve;
 pub mod session;

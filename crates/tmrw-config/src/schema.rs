@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 27] = [
+static SETTINGS: [Setting; 28] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -713,6 +713,21 @@ static SETTINGS: [Setting; 27] = [
             "The channel `tmrw update` follows: `latest` (newest release) or `stable` (newest \
              release marked stable). Nothing is downloaded without `tmrw install` or `tmrw \
              update`.",
+        ),
+    ),
+    Setting::new(
+        "discordPresence",
+        Group::Interface,
+        Kind::Text { default: None },
+        USER,
+        Localized::new("Discord Rich Presence", "Discord Rich Presence"),
+        Localized::new(
+            "Commande d'un adaptateur externe qui reçoit l'activité de la session (JSON lignes \
+             sur stdin : `state`, `project`, `tool`, `since`) et parle à Discord. Éteint sans \
+             valeur : aucun client Discord n'est compilé.",
+            "Command of an external adapter that gets the activity of the session (JSON lines on \
+             stdin: `state`, `project`, `tool`, `since`) and talks to Discord. Off with no value: \
+             no Discord client is compiled in.",
         ),
     ),
     Setting::new(

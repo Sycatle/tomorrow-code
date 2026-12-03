@@ -11,7 +11,7 @@
 //! that fails, and what the provider's preflight finds, come as notices when they are known.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use std::time::Duration;
@@ -171,6 +171,14 @@ pub async fn run(
         &commands,
         events,
     );
+    let events = match interface
+        .presence_command
+        .as_deref()
+        .and_then(|command| crate::presence::Presence::start(command, Path::new(&info.cwd)))
+    {
+        Some(presence) => presence.relay(events),
+        None => events,
+    };
     let _schedule = crate::schedule_host::ScheduleHost::start(
         harness.schedule(),
         commands.clone(),

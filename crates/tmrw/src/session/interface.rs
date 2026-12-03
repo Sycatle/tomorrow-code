@@ -24,6 +24,8 @@ pub struct Interface {
     pub theme_dirs: Vec<PathBuf>,
     pub keymap: Keymap,
     pub status_command: Option<StatusCommand>,
+    /// `discordPresence`: the adapter that gets the activity of the session, off when unset.
+    pub presence_command: Option<String>,
     /// `verbose` of `~/.claude.json`: the turns that end stay open on the screen.
     pub verbose: bool,
     /// `awaySummaryEnabled` of Claude Code's settings: a recap greets the person who comes back.
@@ -143,6 +145,9 @@ impl Interface {
             trust,
             &mut warnings,
         );
+        let presence_command = own("discordPresence", &mut warnings)
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|command| !command.trim().is_empty());
         let global = claude
             .global
             .as_deref()
@@ -214,6 +219,7 @@ impl Interface {
             theme_dirs,
             keymap,
             status_command,
+            presence_command,
             verbose,
             away_recap,
             notif_channel,
@@ -258,6 +264,7 @@ impl Interface {
             theme_dirs: Vec::new(),
             keymap: Keymap::default(),
             status_command: None,
+            presence_command: None,
             verbose: false,
             away_recap: true,
             notif_channel: NotifChannel::default(),
