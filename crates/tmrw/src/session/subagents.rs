@@ -19,7 +19,7 @@ use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
     DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation,
     KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit, Preloaded, Read, Shells, Skill, Skills, SubagentRun,
-    Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite,
+    SendMessage, SubagentRunner, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite,
     Tool, ToolRegistry, WebFetch, WebSearch, agents_of_json, load_agents,
 };
 
@@ -345,6 +345,8 @@ pub fn registry(
         guard,
     ));
     runner.install(&task);
+    let resumer: Arc<dyn SubagentRunner> = runner.clone();
+    background.serve(&resumer);
     // The sessions of this factory on one model get the same tools: the specs are built for the
     // first one. The model is the key, as what it can do changes the specs (the text of
     // `ToolSearch`), not only their names, which are all `adopt_specs` checks.
@@ -527,6 +529,10 @@ impl Host {
             TaskStop::new(self.shells.clone()).with_agents(self.background.clone()),
             &self.guard,
         ));
+        tools.register(Guarded::new(
+            SendMessage::new(self.background.clone()),
+            &self.guard,
+        ));
         if self.skills.offers_tool() && self.guard.permissions().offers("Skill") {
             let mut skill = Skill::new(
                 self.skills.clone(),
@@ -606,6 +612,25 @@ impl SubagentHost for Host {
             let declared = run.agent.permission_mode.as_deref();
             permissions.spawn(&id, &run.parent.session, declared);
             Ok(Child { id })
+        })
+    }
+
+    fn reopen<'a>(
+        &'a self,
+        run: &'a SubagentRun,
+        child: &'a str,
+    ) -> BoxFuture<'a, Result<Child, String>> {
+        Box::pin(async move {
+            if let Ok(parent) = CALLER.try_with(|caller| caller.session.clone()) {
+                self.boards.adopt(child, &parent);
+            }
+            let declared = run.agent.permission_mode.as_deref();
+            self.guard
+                .permissions()
+                .spawn(child, &run.parent.session, declared);
+            Ok(Child {
+                id: child.to_owned(),
+            })
         })
     }
 

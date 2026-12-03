@@ -160,6 +160,20 @@ pub trait SubagentHost: Send + Sync {
     /// asks for one (`isolation`). An error is the result of the call that launched it.
     fn open<'a>(&'a self, run: &'a SubagentRun) -> BoxFuture<'a, Result<Child, String>>;
 
+    /// Opens again the session of the subagent `child`, whose run ended, for `run`: a resume
+    /// works where its parent does, without a worktree of its own.
+    fn reopen<'a>(
+        &'a self,
+        _run: &'a SubagentRun,
+        child: &'a str,
+    ) -> BoxFuture<'a, Result<Child, String>> {
+        Box::pin(async move {
+            Ok(Child {
+                id: child.to_owned(),
+            })
+        })
+    }
+
     /// The subagent `child` finished its task: the worktree it works in, if any, is removed when
     /// it changed nothing, else kept and returned. Nothing by default.
     fn finish<'a>(&'a self, _child: &'a str) -> BoxFuture<'a, Option<KeptWorktree>> {
@@ -287,24 +301,54 @@ impl SubagentRunner for Subagents {
     fn start(&self, run: SubagentRun) -> BoxFuture<'_, Result<Started, String>> {
         Box::pin(async move {
             // Read within the call of `Task`, before anything is opened for it.
-            let fork = match run.agent.name == FORK {
-                true => Some(ForkBase::current()?),
-                false => None,
+            let opening = match run.agent.name == FORK {
+                true => Opening::Fork(ForkBase::current()?),
+                false => Opening::Fresh,
             };
             let child = self.host.open(&run).await?;
-            Ok(self.started(run, child, fork))
+            Ok(self.started(run, child, opening))
+        })
+    }
+
+    fn resume(&self, run: SubagentRun, id: String) -> BoxFuture<'_, Result<Started, String>> {
+        Box::pin(async move {
+            let session = SessionId(id);
+            let journal = self
+                .journal
+                .as_ref()
+                .ok_or("This agent cannot be resumed: the session keeps no journal.")?;
+            let (messages, edits) = journal
+                .read_history(&session)
+                .await?
+                .ok_or_else(|| format!("No transcript of agent {} was found.", session.0))?;
+            let history = History::open(&session, messages, edits)
+                .map_err(|error| format!("The transcript of agent {} cannot be read: {error}", session.0))?;
+            let child = self.host.reopen(&run, &session.0).await?;
+            Ok(self.started(run, child, Opening::Resumed(history)))
         })
     }
 }
 
+/// How the conversation of a subagent opens.
+enum Opening {
+    /// Its task is its first prompt.
+    Fresh,
+    /// It forks the conversation that launched it.
+    Fork(ForkBase),
+    /// It goes on with the conversation it had when it ended, from its journal: its task is the
+    /// next prompt.
+    Resumed(History),
+}
+
 impl Subagents {
-    /// The run of the subagent `child` that the host opened for `run`.
-    /// A fork (`fork`) opens with the history of its parent, on its model, at its effort.
-    fn started(&self, run: SubagentRun, child: Child, fork: Option<ForkBase>) -> Started {
+    /// The run of the subagent `child` that the host opened for `run`. A fork opens with the
+    /// history of its parent, on its model, at its effort.
+    fn started(&self, run: SubagentRun, child: Child, opening: Opening) -> Started {
         let depth = run.parent.depth + 1;
-        let named = match fork {
-            Some(_) => None,
-            None => run.agent.model.clone().or_else(|| self.host.model()),
+        let forks = matches!(opening, Opening::Fork(_));
+        let named = match forks {
+            true => None,
+            false => run.agent.model.clone().or_else(|| self.host.model()),
         };
         let model = resolve_model(named.as_deref(), &run.parent.model);
         let policy = ContextPolicy {
@@ -321,9 +365,9 @@ impl Subagents {
         // background subagent keeps it after that call is over.
         let approver = current_approver()
             .map(|parent| Arc::new(OnBehalfOf::new(parent, run.agent.name.clone())) as _);
-        let effort = match fork {
-            Some(_) => run.parent.effort,
-            None => run.agent.effort.or_else(|| self.host.effort()),
+        let effort = match forks {
+            true => run.parent.effort,
+            false => run.agent.effort.or_else(|| self.host.effort()),
         }
         .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());
@@ -412,14 +456,14 @@ impl Subagents {
         let parent = SessionId(run.parent.session.to_string());
         let prompt = run.prompt;
         let call = run.parent.call.clone();
-        if let Some(fork) = &fork {
+        if let Opening::Fork(fork) = &opening {
             fork.shape(&mut session);
         }
         // A prefix that a cache keeps for a known time is written once for the siblings; a fork's
-        // is its parent's, which the parent just read or wrote.
+        // is its parent's, which the parent just read or wrote, and a resumed agent's was written.
         let caches = capabilities.cache != CacheMode::None
             && session.budget.cache_expires()
-            && fork.is_none();
+            && matches!(opening, Opening::Fresh);
         let stagger = caches.then(|| (self.stagger.clone(), prefix));
         let cause = StopCause::default();
         let closing = Closing {
@@ -446,14 +490,21 @@ impl Subagents {
                 own.add(closing.host.connect(&definition, &session.id.0).await);
                 own.answered();
             }
-            let preloaded = closing.host.preload(&definition, &session.id.0).await;
-            match &fork {
-                Some(fork) => {
+            let preloaded = match opening {
+                Opening::Fresh => closing.host.preload(&definition, &session.id.0).await,
+                _ => Vec::new(),
+            };
+            match opening {
+                Opening::Fork(fork) => {
                     fork.inherit(&mut session).await;
                     let directive = fork.directive(&call, &prompt);
                     session.record_directive(directive).await;
                 }
-                None => session.record_prompt(prompt, Vec::new()).await,
+                Opening::Resumed(history) => {
+                    session.adopt(history);
+                    session.record_prompt(prompt, Vec::new()).await;
+                }
+                Opening::Fresh => session.record_prompt(prompt, Vec::new()).await,
             }
             // As in Claude Code, its skills follow its task, each in a message of its own.
             for skill in preloaded {

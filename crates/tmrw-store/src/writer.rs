@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
-use tmrw_core::{ContextEdit, Decision, SecurityEvent, SessionId, SubagentEnd, chapter_text};
+use tmrw_core::{
+    ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SessionId, SubagentEnd,
+    chapter_text,
+};
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
@@ -329,6 +332,34 @@ impl tmrw_core::Journal for Writer {
             .spawn(move || {
                 let read = Journal::open(&path)
                     .and_then(|journal| journal.output(&session, id))
+                    .map_err(|err| err.to_string());
+                let _ = reply.send(read);
+            });
+        Box::pin(async move {
+            spawned.map_err(|err| err.to_string())?;
+            read.await
+                .map_err(|_| "the journal did not answer".to_owned())?
+        })
+    }
+
+    /// Read like an output, on a connection of its own: the subagent it resumes ended, so every
+    /// row it holds is committed.
+    fn read_history(
+        &self,
+        session: &SessionId,
+    ) -> BoxFuture<'static, Result<Option<(Vec<JournaledMessage>, Vec<JournaledEdit>)>, String>>
+    {
+        let (reply, read) = oneshot::channel();
+        let (path, session) = (self.path.clone(), session.0.clone());
+        let spawned = std::thread::Builder::new()
+            .name("tmrw-journal-read".into())
+            .spawn(move || {
+                let read = Journal::open(&path)
+                    .and_then(|journal| {
+                        let messages = journal.messages(&session)?;
+                        let edits = journal.context_edits(&session)?;
+                        Ok((!messages.is_empty()).then_some((messages, edits)))
+                    })
                     .map_err(|err| err.to_string());
                 let _ = reply.send(read);
             });

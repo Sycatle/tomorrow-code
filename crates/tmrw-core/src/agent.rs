@@ -1482,6 +1482,13 @@ impl Session {
         }
     }
 
+    /// Goes on from `history`, which opens with the context message when it has one.
+    pub(crate) fn adopt(&mut self, history: History) {
+        self.history = history;
+        self.frozen_head = self.history.opens_with_context();
+        self.budget.frozen(self.history.frozen_bytes());
+    }
+
     /// Records the first message of a fork, after the history it inherits: its directive.
     pub(crate) async fn record_directive(&mut self, content: Vec<ContentBlock>) {
         self.steering.prompted(&self.id.0);

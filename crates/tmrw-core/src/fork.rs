@@ -97,14 +97,12 @@ impl ForkBase {
 
     /// Gives `session` the parent's history, journaled as its own so that it reads back whole.
     pub(crate) async fn inherit(&self, session: &mut Session) {
-        session.history = History::forked(&self.transcript);
+        session.adopt(History::forked(&self.transcript));
         if let Some(journal) = &session.journal {
             for message in self.transcript.messages() {
                 journal.append(&session.id, &message).await;
             }
         }
-        session.frozen_head = session.history.opens_with_context();
-        session.budget.frozen(session.history.frozen_bytes());
     }
 
     /// The first message of the fork: the results of the calls of the parent's last message,

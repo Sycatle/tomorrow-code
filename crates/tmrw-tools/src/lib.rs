@@ -31,6 +31,7 @@ mod read;
 mod refusal;
 mod review;
 pub mod security;
+mod send_message;
 mod shadow;
 mod shell;
 mod skill;
@@ -86,6 +87,7 @@ pub use refusal::Refusal;
 pub use review::{ReviewedFile, ReviewedHunk, TurnReview};
 pub use security::SecurityEvent;
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
+pub use send_message::SendMessage;
 pub use shell::{Shells, TaskStop};
 pub use skill::{
     Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, LoadedSkill,

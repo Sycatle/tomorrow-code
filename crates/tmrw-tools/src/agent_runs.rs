@@ -169,6 +169,11 @@ impl AgentRuns {
         )))
     }
 
+    /// Whether the subagent `id` runs in the background.
+    pub(crate) fn runs(&self, id: &str) -> bool {
+        self.lock().contains_key(id)
+    }
+
     /// The running subagents, by agent ID, each with its name if it has one.
     pub(crate) fn listed(&self) -> Vec<String> {
         sorted(

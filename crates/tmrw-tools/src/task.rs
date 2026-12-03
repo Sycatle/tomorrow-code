@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
@@ -18,6 +18,7 @@ use tokio::sync::Notify;
 
 use crate::agent_memory::MemoryScope;
 use crate::agent_runs::{AgentRuns, AgentStop, StopCause, StoppedBy};
+use crate::send_message::{Addressbook, Launch};
 use crate::isolation::{Isolation, Report};
 use crate::plugin::PluginParts;
 use crate::shell::MEMORY_PRESSURE;
@@ -927,6 +928,12 @@ pub struct Started {
 /// `report` future is polled.
 pub trait SubagentRunner: Send + Sync {
     fn start(&self, run: SubagentRun) -> BoxFuture<'_, Result<Started, String>>;
+
+    /// Opens again the subagent `id`, whose run ended, from its journaled transcript: `run.prompt`
+    /// is the message it gets. A runner that keeps no transcript cannot.
+    fn resume(&self, _run: SubagentRun, _id: String) -> BoxFuture<'_, Result<Started, String>> {
+        Box::pin(async { Err("This agent's transcript cannot be read here.".to_owned()) })
+    }
 }
 
 /// The subagents of a session tree that run in the background, and the limit on running ones.
@@ -945,6 +952,10 @@ pub struct Background {
     stopping: Notify,
     /// The subagents that run in the background, which `TaskStop` stops one by one.
     agents: AgentRuns,
+    /// Every background subagent launched, running or ended, which `SendMessage` reaches.
+    book: Addressbook,
+    /// What resumes an ended subagent, once the host installed it ([`Self::serve`]).
+    runner: OnceLock<Weak<dyn SubagentRunner>>,
 }
 
 /// What a background task watches to end when a person stops them all ([`Background::stop_all`]).
@@ -1281,7 +1292,72 @@ impl Background {
             stops: std::sync::atomic::AtomicU64::new(0),
             stopping: Notify::new(),
             agents: AgentRuns::default(),
+            book: Addressbook::default(),
+            runner: OnceLock::new(),
         })
+    }
+
+    /// `runner` resumes the ended subagents `SendMessage` writes to. Held weakly: the runner
+    /// owns this.
+    pub fn serve(&self, runner: &Arc<dyn SubagentRunner>) {
+        let _ = self.runner.set(Arc::downgrade(runner));
+    }
+
+    pub(crate) fn runner(&self) -> Option<Arc<dyn SubagentRunner>> {
+        self.runner.get().and_then(Weak::upgrade)
+    }
+
+    pub(crate) fn book(&self) -> &Addressbook {
+        &self.book
+    }
+
+    /// Whether the background subagent `id` runs.
+    pub(crate) fn runs(&self, id: &str) -> bool {
+        self.agents.runs(id)
+    }
+
+    /// Runs `started` in the background for `launch.parent`, which its report goes to, until it
+    /// ends or is stopped; `slot` is its place among the running ones.
+    pub(crate) fn follow(self: &Arc<Self>, started: Started, slot: Slot, launch: Launch) -> String {
+        let session = launch.parent.session.to_string();
+        self.launch(&session);
+        let background = self.clone();
+        let halt = background.halt();
+        let Started {
+            id,
+            mut report,
+            cause,
+        } = started;
+        let description = launch.description.clone();
+        let stop = background.enlist(&id, launch.name.clone(), &description, &session);
+        self.book.write(&id, launch);
+        let agent = id.clone();
+        // Not left to itself: a person (`halt`), `TaskStop` or the stop of the agent that launched
+        // it (`stop`) ends it, and its run stops where it stands.
+        tokio::spawn(async move {
+            let ended = tokio::select! {
+                outcome = &mut report => Ok(outcome),
+                () = halt.halted() => Err(StoppedBy::Person),
+                by = stop.requested() => Err(by),
+            };
+            background.delist(&agent);
+            let finished = match ended {
+                Ok(outcome) => Finished::agent(
+                    agent,
+                    description,
+                    outcome.map(finish_report).map_err(error_report),
+                ),
+                Err(by) => {
+                    // Said before the run is dropped, which journals its end.
+                    cause.set(by);
+                    drop(report);
+                    Finished::stopped_agent(agent, description, by)
+                }
+            };
+            background.finish(&session, finished);
+            drop(slot);
+        });
+        id
     }
 
     /// A person may prompt the main sessions: their turn ends while monitors run, and what the
@@ -1385,7 +1461,7 @@ impl Background {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn acquire(self: &Arc<Self>) -> Result<Slot, String> {
+    pub(crate) fn acquire(self: &Arc<Self>) -> Result<Slot, String> {
         let mut state = self.lock();
         if state.running >= self.limits.concurrent {
             return Err(format!(
@@ -1528,8 +1604,8 @@ impl Background {
     }
 }
 
-/// Claude Code 2.1.330's description of `Agent`, without what tmrw does not have (`SendMessage`,
-/// remote agents, the transcript file of a fork); the agent list sits between the two parts, where Claude Code
+/// Claude Code 2.1.330's description of `Agent`, without what tmrw does not have (remote agents,
+/// the transcript file of a fork); the agent list sits between the two parts, where Claude Code
 /// sends it in a reminder.
 const DESCRIPTION_HEAD: &str = "Launch a new agent to handle complex, multi-step tasks. Each \
 agent type has specific capabilities and tools available to it.\n\nAvailable agent types and the \
@@ -1556,8 +1632,10 @@ race**: after launching a background agent, you know nothing about its results. 
 or predict them in any format \u{2014} not as prose, summary, or structured output. The \
 completion notification arrives in a later turn; it is never something you write yourself. If \
 the user asks before it lands, say the agent is still running \u{2014} give status, not a \
-guess.\n- A new Task call starts a fresh agent with no memory of prior runs (except subagent_type: \
-\"fork\"), so the prompt must be self-contained.\n- Each agent type's model, reasoning effort, and tool access are set in its \
+guess.\n- To continue a previously spawned agent, use SendMessage with the agent's ID or name as the \
+`to` field \u{2014} that resumes it with full context. A new Task call starts a fresh agent with \
+no memory of prior runs (except subagent_type: \"fork\"), so the prompt must be \
+self-contained.\n- Each agent type's model, reasoning effort, and tool access are set in its \
 definition (`.claude/agents/*.md` frontmatter); the `model` parameter here overrides the \
 definition for this one call.\n- Clearly tell the agent whether you expect it to write code or \
 just to do research (search, file reads, web fetches, etc.), since a fresh agent is not aware of \
@@ -1663,16 +1741,22 @@ impl Task {
             ));
         }
         let slot = self.background.acquire()?;
-        let session = parent.session.clone();
         let foreground = input.run_in_background == Some(false) && !agent.background;
+        let agent = match fork {
+            Some(_) => agent.clone(),
+            None => agent.briefed(&input),
+        };
+        let launch = Launch {
+            agent: agent.clone(),
+            description: input.description.clone(),
+            name: input.name,
+            parent: parent.clone(),
+        };
         let started = self
             .runner
             .start(SubagentRun {
-                agent: match fork {
-                    Some(_) => agent.clone(),
-                    None => agent.briefed(&input),
-                },
-                description: input.description.clone(),
+                agent,
+                description: input.description,
                 prompt: input.prompt,
                 parent,
             })
@@ -1684,45 +1768,12 @@ impl Task {
                 .map(finish_report)
                 .map_err(error_report);
         }
-        self.background.launch(&session);
-        let background = self.background.clone();
-        let halt = background.halt();
-        let Started {
-            id,
-            mut report,
-            cause,
-        } = started;
-        let stop = background.enlist(&id, input.name, &input.description, &session);
-        let agent = id.clone();
-        // Not left to itself: a person (`halt`), `TaskStop` or the stop of the agent that launched
-        // it (`stop`) ends it, and its run stops where it stands.
-        tokio::spawn(async move {
-            let ended = tokio::select! {
-                outcome = &mut report => Ok(outcome),
-                () = halt.halted() => Err(StoppedBy::Person),
-                by = stop.requested() => Err(by),
-            };
-            background.delist(&agent);
-            let finished = match ended {
-                Ok(outcome) => Finished::agent(
-                    agent,
-                    input.description,
-                    outcome.map(finish_report).map_err(error_report),
-                ),
-                Err(by) => {
-                    // Said before the run is dropped, which journals its end.
-                    cause.set(by);
-                    drop(report);
-                    Finished::stopped_agent(agent, input.description, by)
-                }
-            };
-            background.finish(&session, finished);
-            drop(slot);
-        });
+        let id = self.background.follow(started, slot, launch);
         Ok(format!(
             "Async agent launched successfully. (This tool result is internal metadata \u{2014} \
              never quote or paste any part of it, including the agentId below, into a \
-             user-facing reply.)\nagentId: {id} (internal ID - do not mention to user.)\nThe \
+             user-facing reply.)\nagentId: {id} (internal ID - do not mention to user. Use SendMessage \
+             with to: '{id}', summary: '<5-10 word recap>' to continue this agent.)\nThe \
              agent is working in the background. You will be notified automatically when it \
              completes. You know nothing about its results until that notification arrives \
              \u{2014} do not report, assume, or predict them; continue other work or respond to \

@@ -258,6 +258,16 @@ pub trait Journal: Send + Sync {
     ) -> BoxFuture<'static, Result<Option<String>, String>> {
         Box::pin(async { Ok(None) })
     }
+    /// The messages and the context edits the journal holds of `session`, every row committed:
+    /// what resumes a subagent whose run ended. `None` when it holds none.
+    #[allow(clippy::type_complexity)]
+    fn read_history(
+        &self,
+        _session: &SessionId,
+    ) -> BoxFuture<'static, Result<Option<(Vec<JournaledMessage>, Vec<JournaledEdit>)>, String>>
+    {
+        Box::pin(async { Ok(None) })
+    }
     /// The text of chapter `n` of the conversation of `session` (ADR 0018), as the journal holds
     /// it whole; `None` when the session has no such chapter.
     fn read_chapter(
