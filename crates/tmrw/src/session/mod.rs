@@ -1041,6 +1041,21 @@ impl Harness {
         self.permissions.clone()
     }
 
+    /// Stops the background task `id` (`stop_task` of an SDK client), as `TaskStop` would.
+    ///
+    /// # Errors
+    /// No task runs under `id`.
+    pub fn stop_task(&self, id: &str) -> Result<String, String> {
+        tmrw_tools::TaskStop::new(self.services.shells())
+            .with_agents(self.services.background())
+            .stop(id)
+    }
+
+    /// The `mcp_servers` of the session as they stand now: name, status and source of each.
+    pub fn mcp_servers(&self) -> Vec<serde_json::Value> {
+        self.services.mcp_servers()
+    }
+
     /// What the terminal client asks to change the session or its model.
     pub fn host(&self) -> Arc<dyn SessionHost> {
         Arc::new(self.switcher.clone())

@@ -1,6 +1,7 @@
 //! What `tmrw -p` is asked: the prompt argument, or stdin read whole as a prompt or a line at a time
 //! as `stream-json` messages.
 
+use std::collections::VecDeque;
 use std::io::{self, Write};
 
 use serde_json::{Value, json};
@@ -115,9 +116,22 @@ pub struct Request {
 pub enum Prompts {
     /// The prompt argument or the text of stdin: one turn, read by [`Prompts::open`].
     Single,
-    /// `--input-format stream-json`: a `user` message per line, read when the previous turn has
-    /// ended.
-    Stream { lines: Source, read: usize },
+    /// `--input-format stream-json`: a `user` message or a `control_request` per line, read as
+    /// they come; a message read while a turn runs waits in `held` for the next one.
+    Stream {
+        lines: Source,
+        read: usize,
+        held: VecDeque<Request>,
+        /// The `control_request` lines read before the session started, other than `initialize`.
+        controls: VecDeque<Value>,
+    },
+}
+
+/// What a `stream-json` stdin gives next.
+pub enum Incoming {
+    Prompt(Request),
+    /// A `control_request` of the SDK client: the host of the run answers it.
+    Control(Value),
 }
 
 /// Where the lines of a `stream-json` stdin come from.
@@ -195,8 +209,27 @@ impl Prompts {
             let mut prompts = Self::Stream {
                 lines: Source::new(stdin.0.lines(), asking),
                 read: 0,
+                held: VecDeque::new(),
+                controls: VecDeque::new(),
             };
-            let first = prompts.next(out).await?.ok_or(NO_INPUT)?;
+            // The SDK client opens with `initialize`, answered at once; the other requests wait
+            // for the session.
+            let mut early = VecDeque::new();
+            let first = loop {
+                match prompts.next().await?.ok_or(NO_INPUT)? {
+                    Incoming::Prompt(first) => break first,
+                    Incoming::Control(request)
+                        if request["request"]["subtype"] == "initialize" =>
+                    {
+                        initialize(&request, out)
+                            .map_err(|error| format!("cannot write stdout: {error}"))?;
+                    }
+                    Incoming::Control(request) => early.push_back(request),
+                }
+            };
+            if let Self::Stream { controls, .. } = &mut prompts {
+                *controls = early;
+            }
             return Ok((first, prompts));
         }
         let piped = match stdin {
@@ -221,68 +254,115 @@ impl Prompts {
         Ok((first, Self::Single))
     }
 
-    /// The next prompt; `None` once stdin is closed. The `control_request` lines met on the way
-    /// are answered on `out`.
+    /// The next prompt or `control_request`; `None` once stdin is closed. Cancel-safe: a turn
+    /// waits for it beside its events.
     ///
     /// # Errors
     /// A message for the user: a line that is no JSON, a message that is not a `user` one, a block
-    /// other than text and base64 image, an image that cannot be sent, or stdout closed.
-    pub async fn next(&mut self, out: &mut impl Write) -> Result<Option<Request>, String> {
+    /// other than text and base64 image, an image that cannot be sent.
+    pub async fn next(&mut self) -> Result<Option<Incoming>, String> {
+        if let Self::Stream { held, controls, .. } = self
+            && controls.is_empty()
+            && let Some(request) = held.pop_front()
+        {
+            return Ok(Some(Incoming::Prompt(request)));
+        }
+        self.read().await
+    }
+
+    /// Whether stdin is read a line at a time, and can be while a turn runs.
+    pub fn streams(&self) -> bool {
+        matches!(self, Self::Stream { .. })
+    }
+
+    /// The next line of stdin, the messages waiting for their turn left where they are: what a
+    /// turn reads while it runs. Cancel-safe.
+    ///
+    /// # Errors
+    /// As [`Self::next`].
+    pub async fn read(&mut self) -> Result<Option<Incoming>, String> {
         match self {
             Self::Single => Ok(None),
-            Self::Stream { lines, read } => loop {
-                let Some(line) = lines
-                    .next_line()
-                    .await
-                    .map_err(|error| format!("cannot read stdin: {error}"))?
-                else {
-                    return Ok(None);
-                };
-                *read += 1;
-                if line.trim().is_empty() {
-                    continue;
+            Self::Stream {
+                lines,
+                read,
+                controls,
+                ..
+            } => {
+                if let Some(request) = controls.pop_front() {
+                    return Ok(Some(Incoming::Control(request)));
                 }
-                let value = serde_json::from_str::<Value>(&line).map_err(|error| {
-                    format!("stream-json input, line {read}: not valid JSON ({error})")
-                })?;
-                if value["type"] == "control_request" {
-                    answer_control(&value, out)
-                        .map_err(|error| format!("cannot write stdout: {error}"))?;
-                    continue;
+                loop {
+                    let Some(line) = lines
+                        .next_line()
+                        .await
+                        .map_err(|error| format!("cannot read stdin: {error}"))?
+                    else {
+                        return Ok(None);
+                    };
+                    *read += 1;
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let value = serde_json::from_str::<Value>(&line).map_err(|error| {
+                        format!("stream-json input, line {read}: not valid JSON ({error})")
+                    })?;
+                    if value["type"] == "control_request" {
+                        return Ok(Some(Incoming::Control(value)));
+                    }
+                    let input = Input::from_message(*read, &value)?;
+                    return Ok(Some(Incoming::Prompt(Request { input, line: value })));
                 }
-                let input = Input::from_message(*read, &value)?;
-                return Ok(Some(Request { input, line: value }));
-            },
+            }
         }
+    }
+
+    /// Keeps `request`, read while a turn ran, for the turn after it.
+    pub fn hold(&mut self, request: Request) {
+        if let Self::Stream { held, .. } = self {
+            held.push_back(request);
+        }
+    }
+
+    /// Takes the message the client sent with the uuid `uuid` out of those waiting for their
+    /// turn (`cancel_async_message`); false when none waits.
+    pub fn cancel(&mut self, uuid: &str) -> bool {
+        let Self::Stream { held, .. } = self else {
+            return false;
+        };
+        let before = held.len();
+        held.retain(|request| request.line["uuid"] != uuid);
+        held.len() != before
     }
 }
 
-/// Answers a `control_request` of an SDK client. `initialize` succeeds with what tmrw has to tell
-/// (no slash commands, agents or model list yet); any other request is refused, as Claude Code
-/// refuses one it does not know.
-fn answer_control(request: &Value, out: &mut impl Write) -> io::Result<()> {
-    let request_id = &request["request_id"];
-    let response = match request["request"]["subtype"].as_str() {
-        Some("initialize") => json!({
-            "subtype": "success",
-            "request_id": request_id,
-            "response": {
-                "commands": [],
-                "agents": [],
-                "output_style": "default",
-                "available_output_styles": ["default"],
-                "models": [],
-            },
-        }),
-        other => json!({
-            "subtype": "error",
-            "request_id": request_id,
-            "error": format!(
-                "Unsupported control request subtype: {}",
-                other.unwrap_or("none")
-            ),
-        }),
+/// Answers the `initialize` request of an SDK client with what tmrw has to tell (no slash
+/// commands, agents or model list yet).
+pub fn initialize(request: &Value, out: &mut impl Write) -> io::Result<()> {
+    let response = json!({
+        "commands": [],
+        "agents": [],
+        "output_style": "default",
+        "available_output_styles": ["default"],
+        "models": [],
+    });
+    respond(out, &request["request_id"], Ok(Some(response)))
+}
+
+/// Writes the `control_response` to the request `request_id`: a success, with its `response`
+/// when it has one, or an error.
+pub fn respond(
+    out: &mut impl Write,
+    request_id: &Value,
+    answer: Result<Option<Value>, String>,
+) -> io::Result<()> {
+    let mut response = match answer {
+        Ok(_) => json!({ "subtype": "success", "request_id": request_id }),
+        Err(ref error) => json!({ "subtype": "error", "request_id": request_id, "error": error }),
     };
+    if let Ok(Some(body)) = answer {
+        response["response"] = body;
+    }
     writeln!(
         out,
         "{}",

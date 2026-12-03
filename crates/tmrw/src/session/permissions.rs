@@ -597,6 +597,23 @@ impl Permissions {
         live.switch(left);
     }
 
+    /// Switches to `mode` at the SDK client's request (`set_permission_mode`), as Claude Code
+    /// does: `bypassPermissions` only when this run allows it.
+    ///
+    /// # Errors
+    /// Claude Code's message when `bypassPermissions` is not allowed.
+    pub fn choose(&self, mode: PermissionMode) -> Result<(), String> {
+        let mut live = self.write();
+        if live.mode == PermissionMode::BypassPermissions {
+            live.bypass_offered = true;
+        }
+        if mode == PermissionMode::BypassPermissions && !live.bypass_offered {
+            return Err("Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions".into());
+        }
+        live.switch(mode);
+        Ok(())
+    }
+
     /// Notes the mode of the main conversation through `record` from now on, the one it is in
     /// first: the session it names has just opened.
     pub(super) fn record_in(&self, record: ModeRecord) {

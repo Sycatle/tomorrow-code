@@ -62,6 +62,12 @@
 //!   the model is called when it is the first line). `--replay-user-messages` prints each message
 //!   back as it is read, with its `timestamp`. A message sent with a `uuid` is followed by
 //!   `command_lifecycle` lines (`queued`, `started`, then `completed` or `cancelled`).
+//! - An SDK client drives a `stream-json` run with `control_request` lines, read while a turn
+//!   runs as between two: `initialize`, `interrupt`, `end_session`, `set_permission_mode` (told by
+//!   a `system/status` line with `permissionMode`), `set_model` (from the next turn on),
+//!   `set_max_thinking_tokens` (the nearest effort: tmrw sets no budget), `stop_task` and
+//!   `cancel_async_message` (a message read during a turn waits for the next one). Another
+//!   subtype is refused with Claude Code's error.
 //! - `stream-json` prints a `system/status` line as each request goes (`requesting`) and when a
 //!   compaction ends (`compact_result`, `compact_error`), and a `rate_limit_event` from the
 //!   `anthropic-ratelimit-unified-*` headers of each response that has them.
@@ -111,6 +117,7 @@
 //!   `api_error_status` per error kind; Claude Code's exact values for them are not recorded.
 
 mod control;
+mod host;
 mod input;
 mod limits;
 mod output;
@@ -125,6 +132,7 @@ use serde_json::{Value, json};
 use tmrw_core::{Command, Event};
 use tmrw_provider::{ContentBlock, Provider, Usage};
 use tmrw_tools::Expansion;
+use tmrw_tui::Switch;
 use tokio::sync::mpsc;
 
 use crate::cli::{Cli, OutputFormat};
@@ -134,7 +142,8 @@ use crate::session::{
     Startup,
 };
 use control::Control;
-use input::{Prompts, Request};
+use host::Host;
+use input::{Incoming, Prompts, Request};
 use limits::Budget;
 use output::{Outcome, Subtype};
 use partial::{Kind, Partial, Reply};
@@ -301,15 +310,22 @@ async fn drive(
 ) -> io::Result<i32> {
     let Job {
         first,
-        mut prompts,
+        prompts,
         mut started,
         mut turns,
-        mut control,
+        control,
     } = job;
-    let Connection {
+    let Connection { commands, events } = connection;
+    let mut link = Link {
+        reading: prompts.streams(),
         commands,
-        mut events,
-    } = connection;
+        events,
+        control,
+        prompts,
+        host: Host::new(harness, &info.id, info.effort),
+        ended: false,
+        broken: None,
+    };
     if turns.format == OutputFormat::StreamJson {
         let init = output::init(info);
         emit(out, &init)?;
@@ -319,6 +335,17 @@ async fn drive(
     // One turn per prompt, the next one read from stdin once the previous one has ended; the
     // first turn that fails ends the run.
     while let Some(request) = next.take() {
+        // `set_model`: the conversation goes on with the model the client chose.
+        if let Some(model) = link.host.take_model() {
+            match harness.host().open(Switch::Model(model.clone())).await {
+                Ok(opened) => {
+                    link.commands = opened.commands;
+                    link.events = opened.events;
+                    turns.model = model;
+                }
+                Err(message) => writeln!(err, "Warning: set_model {model}: {message}")?,
+            }
+        }
         // A message the client sent with its `uuid` is followed as a command, as Claude Code does.
         let command = request.line["uuid"].as_str().map(str::to_owned);
         if let Some(uuid) = &command
@@ -337,55 +364,38 @@ async fn drive(
         let expansion = match options.disable_slash_commands() {
             true => Expansion::Prompt(request.input.text),
             false if request.input.text.trim() == "/recap" => {
-                Expansion::Local(recap(&commands, &mut events).await)
+                Expansion::Local(recap(&link.commands, &mut link.events).await)
             }
             false => harness.expand(&request.input.text, &info.id).await,
         };
-        let outcome = match expansion {
-            Expansion::Prompt(text) => {
-                let prompt = Command::Prompt {
-                    text,
-                    images: request.input.images,
-                };
-                if commands.send(prompt).await.is_err() {
-                    return fail(err, "the agent stopped before the run started");
-                }
-                turns
-                    .turn(
-                        harness,
-                        &commands,
-                        &mut events,
-                        &mut control,
-                        started,
-                        out,
-                        err,
-                    )
-                    .await?
-            }
+        let opening = match expansion {
+            Expansion::Prompt(text) => Some(Command::Prompt {
+                text,
+                images: request.input.images,
+            }),
             Expansion::Local(text) => {
-                Outcome::local(&info.id, &info.model, text, started.elapsed().as_millis())
+                last = Some(Outcome::local(
+                    &info.id,
+                    &turns.model,
+                    text,
+                    started.elapsed().as_millis(),
+                ));
+                None
             }
             // A skill of `context: fork` runs in its agent, in the core: the report answers.
-            Expansion::Fork(skill) => {
-                let fork = Command::Fork {
-                    skill,
-                    queued: false,
-                };
-                if commands.send(fork).await.is_err() {
-                    return fail(err, "the agent stopped before the run started");
-                }
-                turns
-                    .turn(
-                        harness,
-                        &commands,
-                        &mut events,
-                        &mut control,
-                        started,
-                        out,
-                        err,
-                    )
-                    .await?
+            Expansion::Fork(skill) => Some(Command::Fork {
+                skill,
+                queued: false,
+            }),
+        };
+        if let Some(opening) = opening {
+            if link.commands.send(opening).await.is_err() {
+                return fail(err, "the agent stopped before the run started");
             }
+            last = Some(turns.turn(harness, &mut link, started, out, err).await?);
+        }
+        let Some(outcome) = &last else {
+            return Ok(1);
         };
         // `stream-json` gives the result of every turn; the other formats, the one that ends the
         // run.
@@ -397,26 +407,82 @@ async fn drive(
                 };
                 emit(out, &output::command_lifecycle(&info.id, uuid, state))?;
             }
-            emit(out, &output::result(&outcome))?;
+            emit(out, &output::result(outcome))?;
         }
-        let failed = outcome.subtype.is_error();
-        last = Some(outcome);
-        if failed {
+        if let Some(message) = link.broken.take() {
+            return fail(err, &message);
+        }
+        if outcome.subtype.is_error() || link.ended {
             break;
         }
         started = Instant::now();
-        next = match prompts.next(out).await {
-            Ok(next) => next,
-            Err(message) => return fail(err, &message),
+        next = loop {
+            match link.prompts.next().await {
+                Ok(Some(Incoming::Prompt(request))) => break Some(request),
+                Ok(Some(Incoming::Control(request))) => {
+                    let reply = link
+                        .host
+                        .answer(&request, false, &link.commands, &mut link.prompts, out)
+                        .await?;
+                    if reply == host::Reply::End {
+                        break None;
+                    }
+                }
+                Ok(None) => break None,
+                Err(message) => return fail(err, &message),
+            }
         };
     }
     // The core stops once its last turn has ended and no command can follow.
-    drop(commands);
+    drop(link);
     let Some(outcome) = last else {
         return Ok(1);
     };
     turns.conclude(&outcome, out, err)?;
     Ok(i32::from(outcome.subtype.is_error()))
+}
+
+/// What a turn reads and writes besides the output: the channels of the core, the questions of
+/// `--permission-prompt-tool stdio`, and what the SDK client sends on stdin meanwhile.
+struct Link<'a> {
+    commands: mpsc::Sender<Command>,
+    events: mpsc::Receiver<Event>,
+    control: Option<Control>,
+    prompts: Prompts,
+    host: Host<'a>,
+    /// Stdin is read while a turn runs: a `stream-json` one that is still open.
+    reading: bool,
+    /// `end_session` was asked: the run ends with the turn.
+    ended: bool,
+    /// A line of stdin tmrw cannot take, read while a turn ran: the run ends with the turn.
+    broken: Option<String>,
+}
+
+impl Link<'_> {
+    /// Takes what the SDK client sent while a turn runs: a request is answered, a message waits
+    /// for the next turn.
+    async fn incoming(
+        &mut self,
+        incoming: Result<Option<Incoming>, String>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        match incoming {
+            Ok(Some(Incoming::Control(request))) => {
+                let reply = self
+                    .host
+                    .answer(&request, true, &self.commands, &mut self.prompts, out)
+                    .await?;
+                self.ended |= reply == host::Reply::End;
+            }
+            Ok(Some(Incoming::Prompt(request))) => self.prompts.hold(request),
+            Ok(None) => self.reading = false,
+            Err(message) => {
+                self.reading = false;
+                self.broken = Some(message);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The turns of a run: how they are printed, and the limits that hold across them.
@@ -523,9 +589,7 @@ impl Turns {
     async fn turn(
         &mut self,
         harness: &Harness,
-        commands: &mpsc::Sender<Command>,
-        events: &mut mpsc::Receiver<Event>,
-        control: &mut Option<Control>,
+        link: &mut Link<'_>,
         started: Instant,
         out: &mut impl Write,
         err: &mut impl Write,
@@ -534,15 +598,20 @@ impl Turns {
         let mut turn = Turn::new(&self.model, self.structured);
         loop {
             let event = tokio::select! {
-                event = events.recv() => match event {
+                event = link.events.recv() => match event {
                     Some(event) => event,
                     None => break,
                 },
-                request = control::next_request(control) => {
+                request = control::next_request(&mut link.control) => {
                     emit(out, &request)?;
                     continue;
                 }
+                incoming = link.prompts.read(), if link.reading => {
+                    link.incoming(incoming, out).await?;
+                    continue;
+                }
             };
+            let commands = &link.commands;
             // The hook runs heard before this event come before it.
             self.print_hooks(harness, out)?;
             let mut limit = None;

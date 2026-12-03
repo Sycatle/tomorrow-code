@@ -640,7 +640,11 @@ impl TaskStop {
         self
     }
 
-    fn stop(&self, id: &str) -> Result<String, String> {
+    /// Stops the task `id`: a background command, a monitor or a subagent.
+    ///
+    /// # Errors
+    /// No task runs under `id`: the message lists those that run.
+    pub fn stop(&self, id: &str) -> Result<String, String> {
         let Some(agents) = &self.agents else {
             return self.shells.stop(id);
         };
