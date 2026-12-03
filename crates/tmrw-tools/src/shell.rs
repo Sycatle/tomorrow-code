@@ -54,6 +54,8 @@ struct Running {
     /// The session that started it.
     session: String,
     streams: Streams,
+    /// Not a process: a call adopted by [`Shells::adopt_with`].
+    adopted: bool,
 }
 
 /// Who ended a task from outside, if anyone did.
@@ -243,6 +245,7 @@ impl Shells {
                 stopped: stopped.clone(),
                 session: session.clone(),
                 streams,
+                adopted: false,
             },
         );
         let hold = match streams {
@@ -403,6 +406,7 @@ impl Shells {
                 stopped: stopped.clone(),
                 session: session.clone(),
                 streams: Streams::File,
+                adopted: true,
             },
         );
         let announce = self.background.clone().map(|background| {
@@ -560,6 +564,14 @@ impl Shells {
             .iter()
             .map(|(id, task)| {
                 let command = clip(&task.command);
+                if task.adopted {
+                    return json!({
+                        "id": id,
+                        "type": "mcp_tool",
+                        "status": "running",
+                        "description": command,
+                    });
+                }
                 match task.streams {
                     Streams::File => json!({
                         "id": id,
