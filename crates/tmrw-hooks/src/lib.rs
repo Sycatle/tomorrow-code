@@ -667,6 +667,15 @@ impl Engine {
         let subagent = scope.is_some_and(|scope| scope != session);
         let (name, session) = (name.to_owned(), session.to_owned());
         let scope = scope.filter(|_| hook.once).map(str::to_owned);
+        let id = self.observer.as_ref().map(|observer| {
+            let id = observe::run_id();
+            observer.observe(HookLine::Started {
+                id: id.clone(),
+                name: name.clone(),
+                event,
+            });
+            id
+        });
         tokio::spawn(async move {
             let call = Call {
                 input: &input,
@@ -674,7 +683,13 @@ impl Engine {
                 subagent,
             };
             let run = hook.handler.run(call, &engine.launch);
-            if let Ok(response) = tokio::time::timeout(timeout, run).await {
+            let response = tokio::time::timeout(timeout, run)
+                .await
+                .unwrap_or(Response::TimedOut);
+            if let (Some(observer), Some(id)) = (&engine.observer, id) {
+                observer.observe(observe::response(id, name.clone(), event, &response));
+            }
+            if !matches!(response, Response::TimedOut) {
                 if let Some(scope) = &scope
                     && matches!(response, Response::Exited { code: Some(0), .. })
                 {

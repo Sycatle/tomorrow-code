@@ -1,6 +1,7 @@
 //! What background hooks (`async`, `asyncRewake`) answer once they end: their context waits for
 //! the next turn of their session, and an `asyncRewake` hook that exits 2 wakes the session.
 
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 use serde_json::Value;
@@ -21,6 +22,8 @@ struct Late {
 #[derive(Debug, Default)]
 pub(crate) struct Inbox {
     late: Mutex<Vec<Late>>,
+    /// What `SessionStart` hooks of each session already said: a repeated text is said once.
+    started: Mutex<HashSet<(String, String)>>,
     arrived: Notify,
 }
 
@@ -75,6 +78,13 @@ impl Inbox {
                     texts.push(spill.bound(text.to_owned()));
                 }
             }
+        }
+        if name.starts_with("SessionStart") {
+            let mut started = self
+                .started
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            texts.retain(|text| started.insert((session.to_owned(), text.clone())));
         }
         if texts.is_empty() {
             return;
