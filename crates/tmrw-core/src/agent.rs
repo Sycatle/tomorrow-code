@@ -1425,6 +1425,13 @@ async fn run_session(
             // The fast tier has its own cache: the next call writes the prefix again.
             Queued::Fast(on) => {
                 session.fast = on && session.provider.fast_mode(&session.model);
+                let event = Event::FastModeChanged {
+                    session_id: session.id.clone(),
+                    on: session.fast,
+                };
+                if session.emit(event).await.is_err() {
+                    return;
+                }
                 continue;
             }
             Queued::Full { cut } => match session.go_full().await {
@@ -2288,6 +2295,7 @@ impl Session {
     fn pace(&mut self, made: Vec<(String, serde_json::Value)>, failed: bool) {
         let paced = self.pacer.stepped(made, failed);
         if self.effort.is_automatic()
+            && !self.fast
             && (self.provider.effort_notice(&self.model, paced).is_some()
                 || self.provider.effort_update(&self.model, paced).is_some())
         {
@@ -2325,6 +2333,7 @@ impl Session {
         if rung.is_none_or(|rung| rung == Rung::Effort) {
             let raised = self.pacer.stuck();
             if self.effort.is_automatic()
+                && !self.fast
                 && (self.provider.effort_notice(&self.model, raised).is_some()
                     || self.provider.effort_update(&self.model, raised).is_some())
             {

@@ -1136,6 +1136,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
     session!(
         TextDelta,
         ThinkingDelta,
+        FastModeChanged,
         TurnStarted,
         MessageStart,
         BlockDone,

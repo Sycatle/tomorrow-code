@@ -1150,6 +1150,7 @@ impl Conversation {
             // `/context` shows them, in a pager.
             Event::CacheTurn { .. }
             | Event::ExecutorTurn { .. }
+            | Event::FastModeChanged { .. }
             | Event::Context { .. }
             | Event::ContextDecision { .. } => {}
             Event::ContextChanged { change, .. } => match change {

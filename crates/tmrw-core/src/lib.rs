@@ -583,6 +583,12 @@ pub enum Event {
         session_id: SessionId,
         text: String,
     },
+    /// The fast tier is on or off for the next calls: what `/fast` asked, or off when the model
+    /// has no fast tier.
+    FastModeChanged {
+        session_id: SessionId,
+        on: bool,
+    },
     /// A turn begins, at `at` (Unix time in seconds): the time a host shows beside its prompt.
     TurnStarted {
         session_id: SessionId,
