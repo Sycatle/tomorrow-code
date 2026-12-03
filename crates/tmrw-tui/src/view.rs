@@ -1354,11 +1354,6 @@ pub(crate) fn farewell(app: &App) -> Vec<Line<'static>> {
             Span::styled(format!(" {open}"), dim),
         ]));
     }
-    lines.push(Line::default());
-    lines.push(Line::from(Span::styled(
-        narration::resume_with(lang, &app.header().session_id),
-        dim,
-    )));
     lines
 }
 

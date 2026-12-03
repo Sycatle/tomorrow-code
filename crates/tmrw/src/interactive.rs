@@ -283,11 +283,53 @@ pub async fn run(
     }
     harness.shutdown(Ending::PromptInputExit).await;
     match result {
-        Ok(()) => 0,
+        Ok(leaving) => {
+            hand_over(&leaving, options.prompt()).await;
+            0
+        }
         Err(error) => {
             eprintln!("Error: the terminal failed: {error}");
             1
         }
+    }
+}
+
+/// What becomes of the session when the screen closes: `/background`, and leaving with work in
+/// flight when the daemon runs, hand it to a worker that resumes it from the journal; `/stop`
+/// ends the worker that runs it.
+async fn hand_over(leaving: &tmrw_tui::Leaving, prompt: Option<&str>) {
+    use tmrw_tui::Exit;
+    let in_worker = std::env::var_os("TMRW_JOB_ID").is_some();
+    let paths = tmrw_config::Dirs::from_env()
+        .ok()
+        .map(|dirs| crate::daemon::DaemonPaths::from_dirs(&dirs, None));
+    let mut attached = false;
+    match (leaving.exit, &paths) {
+        (Exit::Stop, Some(paths)) => {
+            crate::daemon::sessions::stop_own(paths, &leaving.session).await;
+        }
+        (Exit::Background, Some(paths)) => {
+            match crate::daemon::sessions::hand_off(paths, &leaving.session, prompt, true).await {
+                Ok(done) => attached = done,
+                Err(message) => eprintln!(
+                    "Error: ended instead of moving to the background: {message}"
+                ),
+            }
+            if attached {
+                eprintln!(
+                    "Bash commands that were running were killed and marked interrupted; wakeups were not re-armed."
+                );
+            }
+        }
+        (Exit::Closed, Some(paths)) if leaving.working && !in_worker => {
+            attached = crate::daemon::sessions::hand_off(paths, &leaving.session, prompt, false)
+                .await
+                .unwrap_or(false);
+        }
+        _ => {}
+    }
+    if let Some(line) = leaving.closing(attached) {
+        println!("\n{line}");
     }
 }
 

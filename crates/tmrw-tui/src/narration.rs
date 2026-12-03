@@ -62,6 +62,10 @@ const RESUME_WITH: Localized = Localized::new(
     "Reprendre avec : tmrw --resume {}",
     "Resume with: tmrw --resume {}",
 );
+const ATTACH_WITH: Localized = Localized::new(
+    "Le travail continue en fond : tmrw attach {}",
+    "The work goes on in the background: tmrw attach {}",
+);
 const EDITOR_FAILED: Localized = Localized::new(
     "L'éditeur n'a pas fini normalement : {}",
     "The editor did not end well: {}",
@@ -265,6 +269,10 @@ pub fn session_open(lang: Lang, steps: usize, agents: &[&str]) -> Option<String>
 }
 
 /// The command that takes the session up again.
+pub fn attach_with(lang: Lang, session: &str) -> String {
+    fill(ATTACH_WITH, lang, short_id(session))
+}
+
 pub fn resume_with(lang: Lang, session: &str) -> String {
     fill(RESUME_WITH, lang, session)
 }
@@ -482,4 +490,8 @@ mod tests {
             "Run the tests of tmrw-config"
         );
     }
+}
+
+fn short_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
 }

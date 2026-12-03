@@ -25,6 +25,58 @@ pub enum Switch {
     Branch(String),
 }
 
+/// What becomes of the session when the screen closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    /// It ends; the journal keeps it.
+    Closed,
+    /// A worker of the daemon goes on with it under the same id (`/background`).
+    Background,
+    /// The worker that runs it is stopped (`/stop`, in a background session).
+    Stop,
+}
+
+/// What `run` hands back when the screen closes.
+#[derive(Debug, Clone)]
+pub struct Leaving {
+    pub exit: Exit,
+    /// Something was still at work: leaving passes to the background when the daemon runs.
+    pub working: bool,
+    pub session: String,
+    lang: tmrw_config::Lang,
+    recapped: bool,
+}
+
+impl Leaving {
+    pub(crate) fn new(
+        exit: Exit,
+        working: bool,
+        session: String,
+        lang: tmrw_config::Lang,
+        recapped: bool,
+    ) -> Self {
+        Self {
+            exit,
+            working,
+            session,
+            lang,
+            recapped,
+        }
+    }
+
+    /// The last line on the terminal: how to come back, `attached` when a worker has the session.
+    pub fn closing(&self, attached: bool) -> Option<String> {
+        match (self.exit, attached) {
+            (Exit::Stop, _) => None,
+            (_, true) => Some(crate::narration::attach_with(self.lang, &self.session)),
+            (Exit::Background, false) => Some(crate::narration::resume_with(self.lang, &self.session)),
+            (Exit::Closed, false) => self
+                .recapped
+                .then(|| crate::narration::resume_with(self.lang, &self.session)),
+        }
+    }
+}
+
 /// A past session of the project, as the selector lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {

@@ -35,6 +35,8 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Help,
     &Agents,
     &Clear,
+    &Background,
+    &Stop,
     &Model,
     &Effort,
     &Fast,
@@ -1052,6 +1054,55 @@ impl SlashCommand for Clear {
         }
         app.name_next_session(args);
         app.request(Switch::New);
+    }
+}
+
+/// `/background` (`/bg`) hands the session to a worker of the daemon and frees the terminal.
+struct Background;
+
+impl SlashCommand for Background {
+    fn name(&self) -> &'static str {
+        "background"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Send this session to the background and free the terminal"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["bg"]
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        if std::env::var_os("TMRW_JOB_ID").is_some() {
+            app.notice(Level::Warning, "This session already runs in the background.");
+            return;
+        }
+        app.leave_with(crate::host::Exit::Background);
+    }
+}
+
+/// `/stop` ends a background session; its transcript and worktree are kept.
+struct Stop;
+
+impl SlashCommand for Stop {
+    fn name(&self) -> &'static str {
+        "stop"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Stop this background session; transcript and worktree are kept"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        if std::env::var_os("TMRW_JOB_ID").is_none() {
+            app.notice(
+                Level::Warning,
+                "/stop only applies to a background session: tmrw stop <id> ends one from outside.",
+            );
+            return;
+        }
+        app.leave_with(crate::host::Exit::Stop);
     }
 }
 

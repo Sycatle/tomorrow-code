@@ -30,7 +30,7 @@ use crate::agents_panel::{AgentsKey, AgentsOutcome, AgentsPanel};
 use crate::attention::{Attention, NotifChannel, Signal};
 use crate::editor::Place;
 use crate::files::FileIndex;
-use crate::host::{SessionHost, Switch};
+use crate::host::{Exit, SessionHost, Switch};
 use crate::images::{self, Attachments};
 use crate::inquiry::{Input, Sent};
 use crate::interrupted::{Choice as AfterInterrupt, Choices};
@@ -281,6 +281,8 @@ pub struct App {
     /// The agent is gone: nothing more can be sent.
     stopped: bool,
     quit: bool,
+    /// How the user leaves: closing, or handing the session to the daemon.
+    exit: Exit,
     /// Counts the ticks of the spinner.
     frame: usize,
     /// The `/undo` or `/diff` asked of the core, until its answer comes.
@@ -469,6 +471,7 @@ impl App {
             control: None,
             stopped: false,
             quit: false,
+            exit: Exit::Closed,
             frame: 0,
             busy: None,
             pager: None,
@@ -1591,6 +1594,26 @@ impl App {
     /// The user leaves.
     pub(crate) fn leave(&mut self) {
         self.quit = true;
+    }
+
+    /// The user leaves and `exit` says what becomes of the session.
+    pub(crate) fn leave_with(&mut self, exit: Exit) {
+        self.exit = exit;
+        self.quit = true;
+    }
+
+    pub fn exit(&self) -> Exit {
+        self.exit
+    }
+
+    /// Whether a turn, a task, a subagent or a plan step is still at work: what leaving would cut.
+    pub fn has_work(&self) -> bool {
+        self.is_running()
+            || self.tasks.running().next().is_some()
+            || self
+                .conversation()
+                .recap()
+                .is_some_and(|recap| !recap.agents.is_empty())
     }
 
     /// The host opened the session `switch` led to: the screen is now that session's.

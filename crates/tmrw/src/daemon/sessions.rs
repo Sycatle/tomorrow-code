@@ -231,6 +231,48 @@ pub async fn background(
     }
 }
 
+/// Hands the session `id` of a terminal that closes to a worker of the daemon, which goes on
+/// from the journal under the same id. The daemon is started for `/background`, and only found
+/// when leaving with work in flight: `Ok(false)` when it does not run then.
+///
+/// # Errors
+/// The daemon refuses the worker, or cannot be started.
+pub async fn hand_off(
+    paths: &DaemonPaths,
+    id: &str,
+    prompt: Option<&str>,
+    start: bool,
+) -> Result<bool, String> {
+    let mut client = if start {
+        ensure(paths).await?
+    } else {
+        match Client::connect(paths.socket()).await {
+            Ok(client) => client,
+            Err(_) => return Ok(false),
+        }
+    };
+    let launch = Launch {
+        id: id.to_owned(),
+        name: None,
+        cwd: std::env::current_dir().unwrap_or_default(),
+        exe: std::env::current_exe().unwrap_or_default(),
+        args: worker_args(std::env::args().skip(1), prompt),
+        prompt: None,
+        env: std::env::vars().filter(|(name, _)| name != "TMRW_JOB_ID").collect(),
+        resume_from: Some(id.to_owned()),
+    };
+    client
+        .call(super::protocol::JOB_SPAWN, json!(launch))
+        .await
+        .map(|_| true)
+        .map_err(|error| error.to_string())
+}
+
+/// Stops the background session `id` that runs this process.
+pub async fn stop_own(paths: &DaemonPaths, id: &str) {
+    let _ = call(paths, super::protocol::JOB_STOP, json!({ "target": id })).await;
+}
+
 /// The id of the running background session that `from` names, if there is one.
 async fn running_ids(client: &mut Client, from: &str) -> Option<String> {
     let list = client.call(super::protocol::JOB_LIST, Value::Null).await.ok()?;

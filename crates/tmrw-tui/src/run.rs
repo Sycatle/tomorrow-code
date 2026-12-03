@@ -23,7 +23,7 @@ use tokio::task::{AbortHandle, JoinHandle};
 use crate::app::{App, Update};
 use crate::conversation::Level;
 use crate::editor::{Editor, Place};
-use crate::host::{Opened, SessionHost, Switch};
+use crate::host::{Leaving, Opened, SessionHost, Switch};
 use crate::mentions;
 use crate::shell::{Shell, ShellOutput};
 use crate::skills::{Expanded, SlashCommands};
@@ -48,7 +48,7 @@ pub async fn run(
     mut events: Receiver<Event>,
     mut updates: UnboundedReceiver<Update>,
     initial: Option<String>,
-) -> io::Result<()> {
+) -> io::Result<Leaving> {
     let mut guard = TerminalGuard::enter()?;
     let result = terminal::owned(drive(
         &mut app,
@@ -66,7 +66,14 @@ pub async fn run(
         // A terminal that takes no more output leaves the outcome of the session as it was.
         let _ = print_lines(&mut io::stdout(), &farewell);
     }
-    result
+    result?;
+    Ok(Leaving::new(
+        app.exit(),
+        app.has_work(),
+        app.header().session_id.clone(),
+        app.lang(),
+        !farewell.is_empty(),
+    ))
 }
 
 /// Prints `lines` on the terminal given back, one after the other, in their colours and bold:
