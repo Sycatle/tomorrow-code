@@ -20,6 +20,9 @@ l'usage, et les compiler dans le binaire l'alourdirait et l'exposerait.
   Ils sont décrits par une spec ouverte et les autres harness les ignorent.
 - **Canaux :** des adaptateurs externes qui échangent du JSON lignes sur stdin et stdout avec `tmrw`.
   Un webhook sortant est fourni de base, et aucun canal n'est compilé dans le binaire.
+- **Relais de permission :** un canal qui déclare `claude/channel/permission` reçoit les questions
+  d'autorisation d'un appel (`notifications/claude/channel/permission_request`) et peut y répondre ;
+  le terminal et le canal courent, la première réponse tranche, comme dans Claude Code.
 - **Autres extensions :** les autres points d'extension restent des processus : hooks, serveurs MCP,
   exécutants ACP.
 

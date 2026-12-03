@@ -1276,6 +1276,7 @@ impl Harness {
             .open(SessionId(session_id.clone()), opened.history);
         let events = switcher.watch(events);
         channel_inbox::forward(&channels, commands.clone());
+        let events = channel_inbox::relay_permissions(&channels, events);
         // Only the screen shows the lines of a message as they come.
         let events = match audience {
             Audience::Terminal => {
