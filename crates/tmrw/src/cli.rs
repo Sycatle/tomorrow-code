@@ -391,6 +391,8 @@ pub enum Command {
     Audit(crate::audit::AuditArgs),
     /// Run and control the supervisor of background sessions
     Daemon(crate::daemon::DaemonArgs),
+    /// Replay in this checkout the diff of a session that worked in a git worktree, as `codex apply`
+    Apply(crate::apply::ApplyArgs),
     /// Serve the core's protocol (JSON-RPC 2.0, one message per line) to a client
     Serve(crate::serve::ServeArgs),
     /// Run a prompt and exit, as `codex exec`: the same as `tmrw -p`, whose options go before

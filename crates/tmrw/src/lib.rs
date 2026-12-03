@@ -2,6 +2,7 @@
 //! update (ADR 0002, 0011, 0013).
 
 pub mod accounts;
+pub mod apply;
 pub mod audit;
 pub mod bench;
 pub mod cli;
