@@ -497,6 +497,36 @@ impl Outcome {
     }
 }
 
+/// The events of `codex exec --json` that a finished run stands for.
+pub fn codex_events(outcome: &Outcome) -> Vec<Value> {
+    let usage = outcome.spent.usage();
+    let mut events = vec![
+        json!({"type": "thread.started", "thread_id": outcome.session_id}),
+        json!({"type": "turn.started"}),
+    ];
+    if let Some(text) = &outcome.result {
+        events.push(json!({
+            "type": "item.completed",
+            "item": {"id": "item_0", "type": "agent_message", "text": text},
+        }));
+    }
+    if outcome.subtype.is_error() {
+        let message = outcome.errors.join("\n");
+        events.push(json!({"type": "error", "message": message}));
+        events.push(json!({"type": "turn.failed", "error": {"message": message}}));
+    } else {
+        events.push(json!({
+            "type": "turn.completed",
+            "usage": {
+                "input_tokens": usage.input_tokens + usage.cache_read_input_tokens,
+                "cached_input_tokens": usage.cache_read_input_tokens,
+                "output_tokens": usage.output_tokens,
+            },
+        }));
+    }
+    events
+}
+
 pub fn result(outcome: &Outcome) -> Value {
     let usage = outcome.spent.usage();
     let mut value = json!({

@@ -56,6 +56,23 @@ pub struct Cli {
 
     /// A JSON Schema, inline or in a file, that the final answer must match: the model gives it
     /// through the `StructuredOutput` tool and the result carries it in `structured_output`
+    /// Image files sent with the prompt, as `codex -i` (5 MB each, refused by a model that does
+    /// not read images)
+    #[arg(short = 'i', long, value_name = "FILE", value_delimiter = ',', global = true)]
+    pub image: Vec<PathBuf>,
+
+    /// `exec`: print the events of `codex exec --json` as JSON lines
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// `exec`: write the last message of the agent to this file, as `codex exec -o`
+    #[arg(short = 'o', long, value_name = "FILE", global = true)]
+    pub output_last_message: Option<PathBuf>,
+
+    /// `exec`: whether the output has colors, as `codex exec --color`; tmrw prints none
+    #[arg(long, value_enum, default_value_t, global = true)]
+    pub color: ColorMode,
+
     #[arg(long, alias = "output-schema", value_name = "SCHEMA")]
     pub json_schema: Option<String>,
 
@@ -752,6 +769,9 @@ impl Cli {
     /// The run `tmrw exec [resume]` stands for: `-p`, with `-r` or `-c` to resume.
     pub fn exec(mut self, args: ExecArgs) -> Self {
         self.print = true;
+        if self.json {
+            self.output_format = OutputFormat::Codex;
+        }
         match args.command {
             Some(ExecCommand::Resume(resume)) => self.resume_with(resume),
             None => {
@@ -1156,6 +1176,18 @@ pub enum OutputFormat {
     Text,
     Json,
     StreamJson,
+    /// `tmrw exec --json`: the events of `codex exec --json`.
+    #[value(skip)]
+    Codex,
+}
+
+/// `--color` of `codex exec`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ColorMode {
+    Always,
+    Never,
+    #[default]
+    Auto,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]

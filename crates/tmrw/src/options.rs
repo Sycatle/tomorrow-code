@@ -61,6 +61,8 @@ pub struct RunOptions {
     include_partial_messages: bool,
     include_hook_events: bool,
     json_schema: Option<String>,
+    images: Vec<std::path::PathBuf>,
+    output_last_message: Option<std::path::PathBuf>,
     session: SessionChoice,
     name: Option<String>,
     ticket: Option<String>,
@@ -189,6 +191,8 @@ impl RunOptions {
             include_partial_messages: cli.include_partial_messages,
             include_hook_events: cli.include_hook_events,
             json_schema: cli.json_schema,
+            images: cli.image,
+            output_last_message: cli.output_last_message,
             allowed_tools: cli.allowed_tools,
             disallowed_tools: cli.disallowed_tools,
             tools: cli.tools,
@@ -383,6 +387,16 @@ impl RunOptions {
 
     pub fn include_hook_events(&self) -> bool {
         self.include_hook_events
+    }
+
+    /// `-i/--image`: the files sent with the first prompt.
+    pub fn images(&self) -> &[std::path::PathBuf] {
+        &self.images
+    }
+
+    /// `-o/--output-last-message`: where the last message of the agent is written.
+    pub fn output_last_message(&self) -> Option<&std::path::Path> {
+        self.output_last_message.as_deref()
     }
 
     pub fn json_schema(&self) -> Option<&str> {

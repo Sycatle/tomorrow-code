@@ -192,6 +192,9 @@ pub async fn run(
             Ok(opened) => opened,
             Err(message) => return fail(err, &message).unwrap_or(1),
         };
+    if let Err(message) = attach_images(options, &mut first.input) {
+        return fail(err, &message).unwrap_or(1);
+    }
     let plan = match SessionPlan::resolve(options, &env) {
         Ok(plan) => plan,
         Err(message) => return fail(err, &message).unwrap_or(1),
@@ -601,6 +604,8 @@ impl Link<'_> {
 /// The turns of a run: how they are printed, and the limits that hold across them.
 struct Turns {
     format: OutputFormat,
+    /// `-o`: where the last message is written.
+    last_message: Option<std::path::PathBuf>,
     session_id: String,
     model: String,
     max_turns: Option<u32>,
@@ -620,6 +625,7 @@ impl Turns {
     fn new(options: &RunOptions, info: &SessionInfo) -> Self {
         Self {
             format: options.output_format(),
+            last_message: options.output_last_message().map(Into::into),
             session_id: info.id.clone(),
             model: info.model.clone(),
             max_turns: options.max_turns(),
@@ -978,8 +984,17 @@ impl Turns {
         out: &mut impl Write,
         err: &mut impl Write,
     ) -> io::Result<()> {
+        if let Some(path) = &self.last_message {
+            let text = outcome.result.as_deref().unwrap_or_default();
+            if let Err(error) = std::fs::write(path, text) {
+                writeln!(err, "Warning: cannot write {}: {error}", path.display())?;
+            }
+        }
         match self.format {
             OutputFormat::StreamJson => Ok(()),
+            OutputFormat::Codex => output::codex_events(outcome)
+                .iter()
+                .try_for_each(|event| emit(out, event)),
             OutputFormat::Json => emit(out, &output::result(outcome)),
             OutputFormat::Text => {
                 if let Some(result) = &outcome.result {
@@ -1006,6 +1021,32 @@ impl Turns {
             }
         }
     }
+}
+
+/// Adds the files of `-i` to the first prompt.
+fn attach_images(options: &RunOptions, input: &mut input::Input) -> Result<(), String> {
+    for path in options.images() {
+        let media_type = match path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            _ => return Err(format!("{}: unsupported image type", path.display())),
+        };
+        let bytes = std::fs::read(path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let image = tmrw_provider::ImageSource::base64(media_type, &bytes);
+        image
+            .check()
+            .map_err(|reason| format!("{}: {reason}", path.display()))?;
+        input.images.push(image);
+    }
+    Ok(())
 }
 
 fn emit(out: &mut impl Write, value: &Value) -> io::Result<()> {
