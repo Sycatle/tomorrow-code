@@ -194,6 +194,32 @@ fn worker_args(args: impl Iterator<Item = String>, prompt: Option<&str>) -> Vec<
     kept
 }
 
+/// Variables whose value is a file descriptor of this process: the worker of the daemon would
+/// not inherit the descriptor, so the credential they carry would not follow it.
+const DESCRIPTOR_CREDENTIALS: [&str; 2] = [
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+];
+
+/// The environment a worker of the daemon starts with: this process's, unless a credential of it
+/// would not reach the worker.
+///
+/// # Errors
+/// The sign-in comes from a file descriptor, which the worker does not inherit.
+fn worker_env() -> Result<Vec<(String, String)>, String> {
+    if let Some(name) = DESCRIPTOR_CREDENTIALS
+        .iter()
+        .find(|name| std::env::var_os(name).is_some())
+    {
+        return Err(format!(
+            "{name} gives a credential the background session would not inherit: sign in with `tmrw login` or set the key in the environment."
+        ));
+    }
+    Ok(std::env::vars()
+        .filter(|(name, _)| name != "TMRW_JOB_ID")
+        .collect())
+}
+
 /// The prompt from a pipe, with Claude Code's warnings when it cannot be read whole.
 fn piped_prompt(err: &mut impl Write) -> Option<String> {
     if std::io::stdin().is_terminal() {
@@ -270,6 +296,13 @@ pub async fn background(
             None,
         ),
     };
+    let env = match worker_env() {
+        Ok(env) => env,
+        Err(message) => {
+            let _ = writeln!(err, "Error: {message}");
+            return 1;
+        }
+    };
     let launch = Launch {
         id: id.clone(),
         name: cli.name.clone(),
@@ -277,9 +310,7 @@ pub async fn background(
         exe: std::env::current_exe().unwrap_or_default(),
         args: worker_args(std::env::args().skip(1), cli.prompt.as_deref()),
         prompt,
-        env: std::env::vars()
-            .filter(|(name, _)| name != "TMRW_JOB_ID")
-            .collect(),
+        env,
         resume_from,
     };
     match client.call(super::protocol::JOB_SPAWN, json!(launch)).await {
@@ -319,6 +350,7 @@ pub async fn hand_off(
             Err(_) => return Ok(false),
         }
     };
+    let env = worker_env()?;
     let launch = Launch {
         id: id.to_owned(),
         name: None,
@@ -326,9 +358,7 @@ pub async fn hand_off(
         exe: std::env::current_exe().unwrap_or_default(),
         args: worker_args(std::env::args().skip(1), prompt),
         prompt: None,
-        env: std::env::vars()
-            .filter(|(name, _)| name != "TMRW_JOB_ID")
-            .collect(),
+        env,
         resume_from: Some(id.to_owned()),
     };
     client
@@ -350,6 +380,7 @@ pub async fn fork_off(
 ) -> Result<String, String> {
     let mut client = ensure(paths).await?;
     let id = crate::session::uuid();
+    let env = worker_env()?;
     let launch = Launch {
         id: id.clone(),
         name: None,
@@ -360,9 +391,7 @@ pub async fn fork_off(
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_owned),
-        env: std::env::vars()
-            .filter(|(name, _)| name != "TMRW_JOB_ID")
-            .collect(),
+        env,
         resume_from: Some(from.to_owned()),
     };
     client
