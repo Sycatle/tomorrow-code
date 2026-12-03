@@ -31,6 +31,11 @@ enum WebCommand {
 }
 
 impl WebArgs {
+    /// Whether the command hands out a pairing link or code, which only the daemon's server spends.
+    pub fn pairs(&self) -> bool {
+        matches!(self.command, None | Some(WebCommand::Pair { token: None }))
+    }
+
     /// Returns the exit code.
     pub fn run(&self, data: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         if let Some(WebCommand::Pair { token: Some(name) }) = &self.command {

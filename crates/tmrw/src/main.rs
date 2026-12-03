@@ -461,6 +461,13 @@ async fn run() -> ExitCode {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
             };
+            if args.pairs() {
+                let paths = tmrw::daemon::DaemonPaths::from_dirs(&dirs, None);
+                if let Err(error) = tmrw::daemon::ensure(&paths, false).await {
+                    eprintln!("tmrw web: cannot start the daemon: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
             let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
