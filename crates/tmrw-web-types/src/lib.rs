@@ -80,6 +80,9 @@ pub enum Detail {
     Permission {
         command: String,
         note: String,
+        /// The text an `Edit` or a `Write` proposes (`Proposal`), which `e` opens in the editor.
+        #[serde(default)]
+        proposal: Option<String>,
     },
 }
 
@@ -578,6 +581,9 @@ pub enum Command {
         id: String,
         choice: Option<String>,
         note: Option<String>,
+        /// The proposal of a permission, rewritten by the person (`Answer::Edited`).
+        #[serde(default)]
+        edited: Option<String>,
     },
     SetAutopilot {
         objective: String,
@@ -2025,7 +2031,8 @@ mod tests {
             Command::ResolveDecision {
                 id: "d1".into(),
                 choice: None,
-                note: Some("revoir les tests".into())
+                note: Some("revoir les tests".into()),
+                edited: None
             }
         );
     }

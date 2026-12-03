@@ -239,6 +239,8 @@ export const en: Record<CoreKey, string> = {
   "drawer.irreversible": "A merge into main can only be undone by a revert.",
   "drawer.recommended": "recommended",
   "drawer.proposed": "proposed",
+  "drawer.edit": "Edit ({n} lines)",
+  "drawer.edit_save": "Save and allow",
   "drawer.levers": "Levers, from the least to the most expensive:",
   "drawer.trust_intro": "Your last {n} merge decisions on this project:",
   "drawer.window5": "5 h window",

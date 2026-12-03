@@ -238,6 +238,8 @@ export const fr = {
   "drawer.irreversible": "Fusionner dans main ne se défait que par un revert.",
   "drawer.recommended": "recommandé",
   "drawer.proposed": "proposée",
+  "drawer.edit": "Éditer ({n} lignes)",
+  "drawer.edit_save": "Enregistrer et autoriser",
   "drawer.levers": "Leviers, du moins coûteux au plus coûteux :",
   "drawer.trust_intro": "Tes {n} dernières décisions de fusion sur ce projet :",
   "drawer.window5": "fenêtre 5 h",

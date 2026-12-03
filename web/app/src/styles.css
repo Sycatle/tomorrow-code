@@ -3307,3 +3307,12 @@ body.compact-rail .rail-foot .btn {
 .sw-btn[aria-pressed="true"] {
   color: var(--run);
 }
+.proposal-editor {
+  margin: 10px 0;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: var(--mono, monospace);
+  font-size: var(--fs-sm);
+}

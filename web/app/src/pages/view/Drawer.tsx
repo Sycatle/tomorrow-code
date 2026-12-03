@@ -1,4 +1,16 @@
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  Match,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+  Switch,
+} from "solid-js";
 import { state } from "../../data";
 import { queue, resolve, snooze } from "../../decisions";
 import { age } from "../../format";
@@ -7,6 +19,11 @@ import { t } from "../../i18n";
 import { navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import { openDecision, setOpenDecision } from "./openDecision";
+
+const [editing, setEditing] = createSignal(false);
+const [edited, setEdited] = createSignal<string | null>(null);
+
+const ProposalEditor = lazy(() => import("./ProposalEditor"));
 
 const short = (name: string) => name.split(" :")[0]?.split(" (")[0] ?? name;
 
@@ -168,6 +185,11 @@ function Body(props: { d: Decision }) {
         {(x) => (
           <>
             <pre class="code">$ {x().command}</pre>
+            <Show when={editing() && x().proposal != null}>
+              <Suspense>
+                <ProposalEditor text={x().proposal ?? ""} onChange={setEdited} />
+              </Suspense>
+            </Show>
             <div class="note">
               <Icon name="alert" />
               <span>{x().note}</span>
@@ -193,10 +215,27 @@ export default function Drawer() {
     if (decision()) {
       setSendingBack(false);
       setNote("");
+      setEditing(false);
+      setEdited(null);
       queueMicrotask(() => primary?.focus());
     }
   });
   const close = () => setOpenDecision(null);
+  const proposal = () => {
+    const detail = decision()?.detail;
+    return detail?.kind === "permission" ? (detail.proposal ?? null) : null;
+  };
+  const onKey = (e: KeyboardEvent) => {
+    const typing =
+      e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.tagName === "TEXTAREA");
+    if (e.key === "e" && proposal() !== null && !typing && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setEdited(proposal());
+      setEditing(true);
+    }
+  };
+  onMount(() => document.addEventListener("keydown", onKey));
+  onCleanup(() => document.removeEventListener("keydown", onKey));
   const objective = () => state.objectives.find((o) => o.id === decision()?.objective);
   const dot = () => state.projects.find((p) => p.id === decision()?.project);
 
@@ -243,12 +282,25 @@ export default function Drawer() {
                         type="button"
                         ref={primary}
                         onClick={() => {
-                          resolve([d()]);
+                          if (editing()) resolve([d()], "edited", null, edited());
+                          else resolve([d()]);
                           close();
                         }}
                       >
-                        {d().action}
+                        {editing() ? t("drawer.edit_save") : d().action}
                       </button>
+                      <Show when={proposal() !== null && !editing()}>
+                        <button
+                          class="btn"
+                          type="button"
+                          onClick={() => {
+                            setEdited(proposal());
+                            setEditing(true);
+                          }}
+                        >
+                          {t("drawer.edit", { n: (proposal() ?? "").split("\n").length })} <kbd>e</kbd>
+                        </button>
+                      </Show>
                       <Show when={d().kind === "delivery"}>
                         <button class="btn" type="button" onClick={() => setSendingBack(true)}>
                           {t("drawer.send_back")}

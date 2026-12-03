@@ -17,7 +17,7 @@ const decision = (id: string, impact: number): Decision => ({
   objective: null,
   project: null,
   outside_envelope: false,
-  detail: { kind: "permission", command: "", note: "" },
+  detail: { kind: "permission", command: "", note: "", proposal: null },
 });
 
 const empty = (): Snapshot => ({

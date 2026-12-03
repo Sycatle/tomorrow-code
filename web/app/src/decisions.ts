@@ -130,10 +130,15 @@ export function settle(
 /** Message shown once a decision is settled: what really happened. */
 const done = (d: Decision): string => t(`done.${d.kind}` as const, { action: d.action });
 
-export function resolve(list: Decision[], choice: string | null = null, note: string | null = null): void {
+export function resolve(
+  list: Decision[],
+  choice: string | null = null,
+  note: string | null = null,
+  edited: string | null = null,
+): void {
   const first = list[0];
   settle(list, list.length === 1 && first ? done(first) : t("queue.settled_many", { n: list.length }), (d) =>
-    send({ cmd: "resolve_decision", id: d.id, choice, note }),
+    send({ cmd: "resolve_decision", id: d.id, choice, note, edited }),
   );
 }
 

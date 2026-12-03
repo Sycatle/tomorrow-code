@@ -392,7 +392,7 @@ export function Bulk() {
     setPicked(new Set<string>());
     if (kind === "yes")
       settle(list, t("bulk.accepted", { n: list.length }), (d) =>
-        send({ cmd: "resolve_decision", id: d.id, choice: null, note: null }),
+        send({ cmd: "resolve_decision", id: d.id, choice: null, note: null, edited: null }),
       );
     else snooze(list);
   };
