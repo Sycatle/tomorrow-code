@@ -10,9 +10,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use tmrw_provider::Effort;
 use tmrw_web_types::{
-    Autonomy, Command, DetailChange, NewSession, PermissionMode, Reply, SessionState, StartWhen,
-    Turn,
+    Autonomy, Command, DecisionKind, DetailChange, NewSession, PermissionMode, Reply, SessionState,
+    StartWhen, Turn,
 };
 
 use crate::backend::Follow;
@@ -35,6 +36,21 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/prompt_async", post(prompt_async))
         .route("/sessions/{id}/abort", post(abort))
         .route("/sessions/{id}/events", get(session_events))
+        .route("/sessions/{id}/permissions", get(permissions))
+        .route("/sessions/{id}/permissions/{request}/reply", post(reply))
+        .route("/sessions/{id}/permissions/{request}/reject", post(reject))
+        .route("/sessions/{id}/fork", post(fork))
+        .route("/sessions/{id}/revert", post(revert))
+        .route("/sessions/{id}/unrevert", post(unrevert))
+        .route("/sessions/{id}/diff", get(diff))
+        .route("/sessions/{id}/todo", get(todo))
+        .route("/sessions/{id}/children", get(children))
+        .route("/sessions/{id}/summarize", post(summarize))
+        .route("/sessions/{id}/command", post(slash))
+        .route("/sessions/{id}/shell", post(shell))
+        .route("/sessions/{id}/model", post(model))
+        .route("/sessions/{id}/effort", post(effort))
+        .route("/sessions/{id}/mode", post(mode))
 }
 
 async fn health() -> Response {
@@ -253,6 +269,287 @@ async fn session_events(
     {
         Some(follow) => sse::stream(follow, app.devices.revoked(&me)),
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Sends a command of the core to a known session; `204` when it was taken.
+async fn core(app: &App, id: String, command: tmrw_core::Command) -> Response {
+    if app.backend.session(&id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let command = Command::Session {
+        session: id,
+        command,
+    };
+    match app.backend.execute(command).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(rejected) => refused(rejected.to_string()),
+    }
+}
+
+/// The permissions and questions that wait for an answer.
+async fn permissions(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    if app.backend.session(&id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let waiting: Vec<_> = app
+        .backend
+        .snapshot()
+        .decisions
+        .into_iter()
+        .filter(|decision| {
+            matches!(
+                decision.kind,
+                DecisionKind::Permission | DecisionKind::Question
+            )
+        })
+        .collect();
+    Json(waiting).into_response()
+}
+
+async fn reply(
+    State(app): State<Arc<App>>,
+    Path((id, request)): Path<(String, String)>,
+    Json(answer): Json<tmrw_core::Answer>,
+) -> Response {
+    core(
+        &app,
+        id,
+        tmrw_core::Command::Permission {
+            id: request,
+            answer,
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct Rejection {
+    /// What to do instead, which the model reads.
+    instruction: Option<String>,
+}
+
+async fn reject(
+    State(app): State<Arc<App>>,
+    Path((id, request)): Path<(String, String)>,
+    body: Option<Json<Rejection>>,
+) -> Response {
+    let answer = tmrw_core::Answer::Deny {
+        instruction: body.and_then(|Json(body)| body.instruction),
+    };
+    core(
+        &app,
+        id,
+        tmrw_core::Command::Permission {
+            id: request,
+            answer,
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct Task {
+    task: String,
+}
+
+/// Sends a task off to a fork of the conversation, which works in the background.
+async fn fork(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(request): Json<Task>,
+) -> Response {
+    core(&app, id, tmrw_core::Command::Subtask { task: request.task }).await
+}
+
+#[derive(Deserialize)]
+struct Revert {
+    path: String,
+    hunk: Option<u32>,
+    /// The snapshot of the turn; none for the last one.
+    snapshot: Option<String>,
+}
+
+async fn revert(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(request): Json<Revert>,
+) -> Response {
+    let command = tmrw_core::Command::Revert {
+        path: request.path,
+        hunk: request.hunk,
+        snapshot: request.snapshot,
+    };
+    core(&app, id, command).await
+}
+
+async fn unrevert(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    core(&app, id, tmrw_core::Command::Undo).await
+}
+
+async fn diff(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    match app.backend.session(&id) {
+        Some(detail) => Json(detail.files).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn todo(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    match app.backend.session(&id) {
+        Some(detail) => Json(detail.todos).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn children(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    match app.backend.session(&id) {
+        Some(detail) => Json(detail.team).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct Summarize {
+    /// What the summary must keep.
+    instructions: Option<String>,
+}
+
+async fn summarize(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    body: Option<Json<Summarize>>,
+) -> Response {
+    let instructions = body.and_then(|Json(body)| body.instructions);
+    core(&app, id, tmrw_core::Command::Compact { instructions }).await
+}
+
+#[derive(Deserialize)]
+struct Slash {
+    /// The name of the command, with or without its slash.
+    command: String,
+    #[serde(default)]
+    arguments: String,
+}
+
+async fn slash(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(request): Json<Slash>,
+) -> Response {
+    let name = request.command.trim_start_matches('/');
+    let text = format!("/{name} {}", request.arguments)
+        .trim_end()
+        .to_owned();
+    if app.backend.session(&id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match app.backend.execute(prompt_command(id, text)).await {
+        Ok(_) => StatusCode::ACCEPTED.into_response(),
+        Err(rejected) => refused(rejected.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct Shell {
+    command: String,
+}
+
+/// Runs a command in the folder of the session, as `!` does, and answers with its output.
+async fn shell(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(request): Json<Shell>,
+) -> Response {
+    let Some(detail) = app.backend.session(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let output = tokio::process::Command::new("sh")
+        .arg("-c")
+        .arg(&request.command)
+        .current_dir(&detail.head.worktree)
+        .kill_on_drop(true)
+        .output()
+        .await;
+    match output {
+        Ok(output) => Json(serde_json::json!({
+            "code": output.status.code(),
+            "stdout": String::from_utf8_lossy(&output.stdout),
+            "stderr": String::from_utf8_lossy(&output.stderr),
+        }))
+        .into_response(),
+        Err(failed) => refused(failed.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct ModelRequest {
+    model: String,
+}
+
+async fn model(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(request): Json<ModelRequest>,
+) -> Response {
+    if app.backend.session(&id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match app
+        .backend
+        .execute(Command::SetModel {
+            id,
+            model: request.model,
+        })
+        .await
+    {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(rejected) => refused(rejected.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct EffortRequest {
+    effort: Effort,
+}
+
+async fn effort(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(request): Json<EffortRequest>,
+) -> Response {
+    core(
+        &app,
+        id,
+        tmrw_core::Command::Effort {
+            effort: request.effort,
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct ModeRequest {
+    mode: PermissionMode,
+}
+
+async fn mode(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(request): Json<ModeRequest>,
+) -> Response {
+    if app.backend.session(&id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match app
+        .backend
+        .execute(Command::SetPermission {
+            id,
+            mode: request.mode,
+        })
+        .await
+    {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(rejected) => refused(rejected.to_string()),
     }
 }
 
