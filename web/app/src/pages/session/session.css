@@ -478,4 +478,42 @@
 .foot .keys {
   margin-left: auto;
   opacity: 0.7;
+.sheet.wide {
+  width: min(1100px, 100vw);
+}
+.insp-list {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 16px;
+}
+.insp-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.insp-row.user {
+  color: var(--strong);
+}
+.insp-row.bad {
+  color: var(--bad, inherit);
+}
+.insp-cur {
+  background: var(--hover, rgba(127, 127, 127, 0.14));
+}
+.insp-help {
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.insp-hunk {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+}
+.review-file .split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
 }

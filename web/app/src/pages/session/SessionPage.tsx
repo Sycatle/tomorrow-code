@@ -19,6 +19,7 @@ import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { Queued, SessionComposer, Team } from "./Dock";
 import { TurnView } from "./Feed";
+import { type Overlay, Overlays } from "./Inspect";
 import { Panel } from "./Panel";
 import { previewPath, setPreviewPath } from "./previewState";
 import { createSessionDetail } from "./store";
@@ -80,7 +81,10 @@ export default function SessionPage() {
     on(turnsKey, () => queueMicrotask(() => stick && feed && (feed.scrollTop = feed.scrollHeight))),
   );
 
+  const [overlay, setOverlay] = createSignal<Overlay | null>(null);
+  let lastEsc = 0;
   const onKey = (e: KeyboardEvent) => {
+    if (overlay()) return;
     const el = e.target as HTMLElement;
     if (
       ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) ||
@@ -90,7 +94,13 @@ export default function SessionPage() {
     )
       return;
     if (e.key === "p") setPanel(!panelOpen());
+    else if (e.key === "o") setOverlay("inspect");
+    else if (e.key === "t") setOverlay("plan");
     else if (e.key === "Escape" && d()?.head.state === "working") interrupt();
+    else if (e.key === "Escape") {
+      if (e.timeStamp - lastEsc < 600) setOverlay("rewind");
+      lastEsc = e.timeStamp;
+    }
   };
   onMount(() => document.addEventListener("keydown", onKey));
   onCleanup(() => document.removeEventListener("keydown", onKey));
@@ -154,6 +164,22 @@ export default function SessionPage() {
                     >
                       <Icon name="stop" />
                       <span class="txt-sm">{t("session.stop")}</span>
+                    </button>
+                    <button
+                      class="btn"
+                      type="button"
+                      title={t("session.insp.title")}
+                      onClick={() => setOverlay("inspect")}
+                    >
+                      <span class="txt-sm">{t("session.insp.btn")}</span>
+                    </button>
+                    <button
+                      class="btn"
+                      type="button"
+                      title={t("session.review.title")}
+                      onClick={() => setOverlay("review")}
+                    >
+                      <span class="txt-sm">{t("session.review.btn")}</span>
                     </button>
                     <button
                       class="btn icon"
@@ -226,6 +252,7 @@ export default function SessionPage() {
           )}
         </Show>
       </div>
+      <Show when={d()}>{(detail) => <Overlays d={detail()} mode={overlay()} onMode={setOverlay} />}</Show>
       <Show when={previewPath()}>
         {(path) => (
           <Suspense>

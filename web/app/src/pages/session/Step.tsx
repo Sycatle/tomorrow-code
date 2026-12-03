@@ -6,33 +6,34 @@ import { t } from "../../i18n";
 import { setPreviewPath } from "./previewState";
 import { Rich } from "./Rich";
 
+/** Side by side: a run of removed then added lines is paired row by row. */
+export function splitSides(lines: DiffLine[]): [string, string][][] {
+  const L: [string, string][] = [];
+  const R: [string, string][] = [];
+  for (let k = 0; k < lines.length; ) {
+    const line = lines[k] as DiffLine;
+    if (line.kind === "context") {
+      L.push(["", line.text]);
+      R.push(["", line.text]);
+      k++;
+      continue;
+    }
+    const d: string[] = [];
+    const a: string[] = [];
+    while (k < lines.length && lines[k]?.kind === "removed") d.push((lines[k++] as DiffLine).text);
+    while (k < lines.length && lines[k]?.kind === "added") a.push((lines[k++] as DiffLine).text);
+    for (let m = 0; m < Math.max(d.length, a.length); m++) {
+      L.push(d[m] !== undefined ? ["d", ` ${d[m]?.slice(1)}`] : ["e", ""]);
+      R.push(a[m] !== undefined ? ["a", ` ${a[m]?.slice(1)}`] : ["e", ""]);
+    }
+  }
+  return [L, R];
+}
+
 function Diff(props: { hunk: string; lines: DiffLine[] }) {
   const [split, setSplit] = createSignal(false);
   const cls = (k: DiffLine["kind"]) => (k === "added" ? "a" : k === "removed" ? "d" : "");
-  // Side by side: a run of removed then added lines is paired row by row.
-  const sides = () => {
-    const L: [string, string][] = [];
-    const R: [string, string][] = [];
-    const lines = props.lines;
-    for (let k = 0; k < lines.length; ) {
-      const line = lines[k] as DiffLine;
-      if (line.kind === "context") {
-        L.push(["", line.text]);
-        R.push(["", line.text]);
-        k++;
-        continue;
-      }
-      const d: string[] = [];
-      const a: string[] = [];
-      while (k < lines.length && lines[k]?.kind === "removed") d.push((lines[k++] as DiffLine).text);
-      while (k < lines.length && lines[k]?.kind === "added") a.push((lines[k++] as DiffLine).text);
-      for (let m = 0; m < Math.max(d.length, a.length); m++) {
-        L.push(d[m] !== undefined ? ["d", ` ${d[m]?.slice(1)}`] : ["e", ""]);
-        R.push(a[m] !== undefined ? ["a", ` ${a[m]?.slice(1)}`] : ["e", ""]);
-      }
-    }
-    return [L, R];
-  };
+  const sides = () => splitSides(props.lines);
   return (
     <>
       <div class="diff-tools">
