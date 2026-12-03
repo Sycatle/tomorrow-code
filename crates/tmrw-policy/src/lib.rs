@@ -14,6 +14,7 @@ mod bash;
 mod boundary;
 mod confinement;
 mod decision;
+mod inbound;
 mod irreversible;
 mod matching;
 mod mode;
@@ -39,6 +40,7 @@ use serde_json::Value;
 
 pub use confinement::{Confinement, SandboxPolicy};
 pub use decision::{Ask, AskKind, Decision, Deny, DenyCause};
+pub use inbound::{InboundPolicy, Verdict};
 pub use irreversible::{Category, Caution};
 pub use matching::RulePaths;
 pub use mode::Mode;

@@ -85,7 +85,7 @@ pub use files::FileState;
 pub use glob::{Glob, ReadDenials};
 pub use grep::Grep;
 pub use isolation::{Isolation, KeptWorktree, Report};
-pub use list_agents::{ListAgents, PeerRow, Peers};
+pub use list_agents::{Delivery, ListAgents, PeerRow, Peers};
 pub use lsp::{Lsp, LspDiagnostics, LspServerConfig, LspShown};
 pub use monitor::Monitor;
 pub use notebook::NotebookEdit;

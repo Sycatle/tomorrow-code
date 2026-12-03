@@ -126,6 +126,15 @@ pub fn peer_name(title: Option<&str>, session: &SessionId) -> String {
 pub struct CrossSessionMessage {
     from: String,
     text: String,
+    /// The session that sent it, to tell it what became of the message.
+    #[serde(default)]
+    sender: String,
+    /// The permission mode of the sender.
+    #[serde(default)]
+    mode: String,
+    /// A word of the receiving host about an earlier message: never held for approval.
+    #[serde(default)]
+    notice: bool,
 }
 
 impl CrossSessionMessage {
@@ -133,7 +142,37 @@ impl CrossSessionMessage {
         Self {
             from: from.into(),
             text: text.into(),
+            sender: String::new(),
+            mode: String::new(),
+            notice: false,
         }
+    }
+
+    /// Sent by the session `sender`, in permission mode `mode`.
+    #[must_use]
+    pub fn sent_by(mut self, sender: &SessionId, mode: &str) -> Self {
+        self.sender = sender.0.clone();
+        self.mode = mode.to_owned();
+        self
+    }
+
+    /// What the receiving host tells the sender of a message: delivered whatever its policy.
+    #[must_use]
+    pub fn as_notice(mut self) -> Self {
+        self.notice = true;
+        self
+    }
+
+    pub fn sender(&self) -> &str {
+        &self.sender
+    }
+
+    pub fn mode(&self) -> &str {
+        &self.mode
+    }
+
+    pub fn is_notice(&self) -> bool {
+        self.notice
     }
 
     pub fn from(&self) -> &str {

@@ -345,7 +345,7 @@ async fn drive(
         deferred_resume,
     } = job;
     let Connection { commands, events } = connection;
-    let events = crate::peers::publish_session(
+    let (events, _) = crate::peers::publish_session(
         tmrw_core::SessionId(info.id.clone()),
         std::path::PathBuf::from(&info.cwd),
         info.permission_mode.name(),
@@ -761,7 +761,7 @@ impl Turns {
                 }
                 // The headless run has no one to ask: the permissions refuse, or put the call to
                 // the `--permission-prompt-tool`, before they would.
-                Event::PermissionRequest { .. } => {}
+                Event::PermissionRequest { .. } | Event::InboundHeld { .. } => {}
                 // `-p` parks nothing: it refuses as `claude -p` does.
                 Event::DecisionParked { .. } | Event::DecisionSettled { .. } => {}
                 // The diff is the screen's; `claude -p` prints none, and the hooks have it.

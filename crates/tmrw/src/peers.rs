@@ -11,7 +11,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tmrw_core::{Command, CrossSessionMessage, Directory, Event, PeerCard, PeerState, SessionId};
+use tmrw_core::{
+    Command, CrossSessionMessage, Directory, Event, InboundDesk, InboundOutcome, PeerCard,
+    PeerState, SessionId,
+};
+use tmrw_policy::{InboundPolicy, Verdict};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
@@ -25,25 +29,131 @@ const DELIVER: &str = "deliver";
 /// How long a sender waits for the other process to answer.
 const ANSWER: Duration = Duration::from_secs(5);
 
+/// How a message reaches a session of the process, and where the client of the session hears of
+/// the ones that wait for its user.
+#[derive(Clone)]
+struct Route {
+    commands: mpsc::Sender<Command>,
+    events: Option<mpsc::Sender<Event>>,
+}
+
 /// The sessions of the process that messages can reach, by id.
 #[derive(Default)]
-struct Routes(Mutex<HashMap<SessionId, mpsc::Sender<Command>>>);
+struct Routes(Mutex<HashMap<SessionId, Route>>);
 
 impl Routes {
     fn add(&self, session: SessionId, commands: mpsc::Sender<Command>) {
-        self.lock().insert(session, commands);
+        self.lock().insert(
+            session,
+            Route {
+                commands,
+                events: None,
+            },
+        );
+    }
+
+    fn listen(&self, session: &SessionId, events: mpsc::Sender<Event>) {
+        if let Some(route) = self.lock().get_mut(session) {
+            route.events = Some(events);
+        }
     }
 
     fn remove(&self, session: &SessionId) {
         self.lock().remove(session);
     }
 
-    fn get(&self, session: &SessionId) -> Option<mpsc::Sender<Command>> {
+    fn get(&self, session: &SessionId) -> Option<Route> {
         self.lock().get(session).cloned()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SessionId, mpsc::Sender<Command>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SessionId, Route>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What the socket of a process serves: its sessions, the directory that names them, and the
+/// messages that wait for a user.
+struct Hosted {
+    routes: Routes,
+    directory: Directory,
+    desk: Arc<InboundDesk>,
+}
+
+impl Hosted {
+    /// The policy of the session `to`, from the settings of its project, the user's and the
+    /// managed ones, read as the message comes.
+    fn policy(to: &PeerCard) -> InboundPolicy {
+        let files = tmrw_config::Dirs::from_env()
+            .ok()
+            .map(|dirs| tmrw_policy::SettingsFiles::read(to.cwd(), dirs.config()))
+            .map(|files| {
+                files
+                    .files()
+                    .iter()
+                    .filter_map(|file| {
+                        Some((file.source(), serde_json::from_str(file.json()).ok()?))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let managed = std::fs::read_to_string(
+            tmrw_context::managed_dir().join("managed-settings.json"),
+        )
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        InboundPolicy::read(&files, managed.as_ref())
+    }
+
+    /// Tells the sender of `message` what became of it, as a word of the receiving session.
+    async fn tell(&self, to: &PeerCard, message: &CrossSessionMessage, outcome: &str) {
+        let Some(sender) = self.directory.find(&SessionId(message.sender().to_owned())) else {
+            return;
+        };
+        let word = format!("Your message to {} was not delivered: {outcome}", to.name());
+        let notice = CrossSessionMessage::new(to.name(), word).as_notice();
+        let _ = deliver(&sender, &notice).await;
+    }
+
+    /// Holds `message` for the user of the session `to`; delivers it when approved, tells the
+    /// sender when not.
+    async fn hold(
+        self: Arc<Self>,
+        to: PeerCard,
+        route: Route,
+        message: CrossSessionMessage,
+        expiry: Duration,
+    ) {
+        let session = to.session_id();
+        let (id, wait) = self.desk.hold(&session.0, message.sender(), expiry);
+        let preview = message.text().lines().next().unwrap_or_default().to_owned();
+        let shown = match &route.events {
+            Some(events) => events
+                .send(Event::InboundHeld {
+                    session_id: session.clone(),
+                    id: id.clone(),
+                    from: message.from().to_owned(),
+                    preview,
+                })
+                .await
+                .is_ok(),
+            None => false,
+        };
+        let outcome = if shown {
+            wait.await
+        } else {
+            InboundOutcome::Refused
+        };
+        self.desk.drop_held(&id);
+        match outcome {
+            InboundOutcome::Approved => {
+                let _ = route.commands.send(message.into_command()).await;
+            }
+            InboundOutcome::Refused => self.tell(&to, &message, "its user declined it.").await,
+            InboundOutcome::Expired => {
+                self.tell(&to, &message, "its user did not answer in time.")
+                    .await;
+            }
+        }
     }
 }
 
@@ -52,7 +162,7 @@ impl Routes {
 pub struct PeerHost {
     directory: Directory,
     socket: PathBuf,
-    routes: Arc<Routes>,
+    hosted: Arc<Hosted>,
     accept: JoinHandle<()>,
 }
 
@@ -78,15 +188,24 @@ impl PeerHost {
         let _ = std::fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket)?;
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-        let routes = Arc::new(Routes::default());
+        let hosted = Arc::new(Hosted {
+            routes: Routes::default(),
+            directory: directory.clone(),
+            desk: Arc::new(InboundDesk::default()),
+        });
         let uid = nix::unistd::getuid().as_raw();
-        let accept = tokio::spawn(Self::accept(listener, routes.clone(), uid));
+        let accept = tokio::spawn(Self::accept(listener, hosted.clone(), uid));
         Ok(Arc::new(Self {
             directory,
             socket,
-            routes,
+            hosted,
             accept,
         }))
+    }
+
+    /// Where the messages held for the user of a session of this process wait.
+    pub fn desk(&self) -> Arc<InboundDesk> {
+        self.hosted.desk.clone()
     }
 
     pub fn socket(&self) -> &Path {
@@ -104,20 +223,20 @@ impl PeerHost {
         commands: mpsc::Sender<Command>,
     ) -> io::Result<Published> {
         self.directory.publish(&card)?;
-        self.routes.add(card.session_id().clone(), commands);
+        self.hosted.routes.add(card.session_id().clone(), commands);
         Ok(Published {
             host: self.clone(),
             card,
         })
     }
 
-    async fn accept(listener: UnixListener, routes: Arc<Routes>, uid: u32) {
+    async fn accept(listener: UnixListener, hosted: Arc<Hosted>, uid: u32) {
         while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(Self::serve(stream, routes.clone(), uid));
+            tokio::spawn(Self::serve(stream, hosted.clone(), uid));
         }
     }
 
-    async fn serve(stream: UnixStream, routes: Arc<Routes>, uid: u32) {
+    async fn serve(stream: UnixStream, hosted: Arc<Hosted>, uid: u32) {
         let peer = stream.peer_cred().map(|cred| cred.uid());
         let (read, mut write) = stream.into_split();
         if peer.as_ref().ok() != Some(&uid) {
@@ -134,7 +253,7 @@ impl PeerHost {
                 continue;
             }
             let response = match serde_json::from_str::<Request>(&line) {
-                Ok(request) => Self::answer(&routes, request).await,
+                Ok(request) => Self::answer(&hosted, request).await,
                 Err(error) => Response::error(
                     Value::Null,
                     RpcError::new(INVALID_REQUEST, error.to_string()),
@@ -146,7 +265,7 @@ impl PeerHost {
         }
     }
 
-    async fn answer(routes: &Routes, request: Request) -> Response {
+    async fn answer(hosted: &Arc<Hosted>, request: Request) -> Response {
         if request.method != DELIVER {
             return Response::error(
                 request.id,
@@ -166,17 +285,40 @@ impl PeerHost {
                 RpcError::new(INVALID_REQUEST, "deliver takes `to`, `from` and `text`"),
             );
         };
-        let delivered = match routes.get(&to) {
-            Some(commands) => commands.send(message.into_command()).await.is_ok(),
-            None => false,
-        };
-        if delivered {
-            Response::ok(request.id, json!({ "delivered": true }))
-        } else {
-            Response::error(
+        let (Some(route), Some(card)) = (hosted.routes.get(&to), hosted.directory.find(&to)) else {
+            return Response::error(
                 request.id,
                 RpcError::refused("ENOSESSION", format!("no live session {}", to.0)),
-            )
+            );
+        };
+        // A word of a host, or a message the user wrote (`tmrw queue`), is not a session's.
+        let verdict = if message.is_notice() || message.sender().is_empty() {
+            Verdict::Deliver
+        } else if hosted.desk.trusts(&to.0, message.sender()) {
+            Verdict::Deliver
+        } else {
+            Hosted::policy(&card).judge(message.mode(), card.permission_mode())
+        };
+        match verdict {
+            Verdict::Deliver => {
+                if route.commands.send(message.into_command()).await.is_ok() {
+                    Response::ok(request.id, json!({ "delivered": true }))
+                } else {
+                    Response::error(
+                        request.id,
+                        RpcError::refused("ENOSESSION", format!("no live session {}", to.0)),
+                    )
+                }
+            }
+            Verdict::Hold => {
+                let expiry = Hosted::policy(&card).expiry();
+                tokio::spawn(hosted.clone().hold(card, route, message, expiry));
+                Response::ok(request.id, json!({ "delivered": false, "held": true }))
+            }
+            Verdict::Refuse(why) => Response::error(
+                request.id,
+                RpcError::refused("EREFUSED", format!("{} refused the message: {why}", card.name())),
+            ),
         }
     }
 }
@@ -223,18 +365,20 @@ impl tmrw_tools::Peers for PeerRoster {
         to: &'a tmrw_tools::PeerRow,
         own: &'a str,
         text: &'a str,
-    ) -> futures::future::BoxFuture<'a, Result<(), String>> {
+    ) -> futures::future::BoxFuture<'a, Result<tmrw_tools::Delivery, String>> {
         Box::pin(async move {
             let card = self
                 .directory
                 .find(&SessionId(to.id.clone()))
                 .ok_or_else(|| format!("{} is no longer live.", to.name))?;
             let own = SessionId(own.to_owned());
-            let from = self.directory.find(&own).map_or_else(
+            let sender = self.directory.find(&own);
+            let from = sender.as_ref().map_or_else(
                 || tmrw_core::peer_name(None, &own),
                 |card| card.name().to_owned(),
             );
-            deliver(&card, &CrossSessionMessage::new(from, text)).await
+            let mode = sender.as_ref().map_or("", |card| card.permission_mode());
+            deliver(&card, &CrossSessionMessage::new(from, text).sent_by(&own, mode)).await
         })
     }
 }
@@ -254,6 +398,10 @@ impl Published {
     /// turns; the card goes when the session's events end.
     pub fn relay(mut self, mut events: mpsc::Receiver<Event>) -> mpsc::Receiver<Event> {
         let (sender, relayed) = mpsc::channel(events.max_capacity());
+        self.host
+            .hosted
+            .routes
+            .listen(self.card.session_id(), sender.clone());
         tokio::spawn(async move {
             while let Some(event) = events.recv().await {
                 if let Some(state) = Self::state_after(&event) {
@@ -287,22 +435,22 @@ impl Published {
 impl Drop for Published {
     fn drop(&mut self) {
         self.host.directory.withdraw(self.card.session_id());
-        self.host.routes.remove(self.card.session_id());
+        self.host.hosted.routes.remove(self.card.session_id());
     }
 }
 
 /// Publishes the session a client of this process starts, and passes its events on through
-/// [`Published::relay`]. Without a runtime folder or a socket, the session runs unpublished and
-/// the events come as they are.
+/// [`Published::relay`], with the desk of the messages held for its user. Without a runtime
+/// folder or a socket, the session runs unpublished and the events come as they are.
 pub fn publish_session(
     session: SessionId,
     cwd: PathBuf,
     permission_mode: &str,
     commands: &mpsc::Sender<Command>,
     events: mpsc::Receiver<Event>,
-) -> mpsc::Receiver<Event> {
+) -> (mpsc::Receiver<Event>, Option<Arc<InboundDesk>>) {
     let Ok(dirs) = tmrw_config::Dirs::from_env() else {
-        return events;
+        return (events, None);
     };
     let published = PeerHost::start(PeerHost::directory(&dirs)).and_then(|host| {
         let card = PeerCard::new(
@@ -312,13 +460,14 @@ pub fn publish_session(
             permission_mode,
             host.socket().to_owned(),
         );
-        host.publish(card, commands.clone())
+        let published = host.publish(card, commands.clone())?;
+        Ok((host.desk(), published))
     });
     match published {
-        Ok(published) => published.relay(events),
+        Ok((desk, published)) => (published.relay(events), Some(desk)),
         Err(error) => {
             tracing::debug!("the session is not in the directory of live sessions: {error}");
-            events
+            (events, None)
         }
     }
 }
@@ -327,7 +476,10 @@ pub fn publish_session(
 ///
 /// # Errors
 /// The process is gone, refused the call, or the session is no longer there.
-pub async fn deliver(to: &PeerCard, message: &CrossSessionMessage) -> Result<(), String> {
+pub async fn deliver(
+    to: &PeerCard,
+    message: &CrossSessionMessage,
+) -> Result<tmrw_tools::Delivery, String> {
     let call = async {
         let stream = UnixStream::connect(to.socket())
             .await
@@ -352,7 +504,10 @@ pub async fn deliver(to: &PeerCard, message: &CrossSessionMessage) -> Result<(),
             serde_json::from_str(&answer).map_err(|error| error.to_string())?;
         response
             .into_result()
-            .map(drop)
+            .map(|result| match result["held"].as_bool() {
+                Some(true) => tmrw_tools::Delivery::Held,
+                _ => tmrw_tools::Delivery::Delivered,
+            })
             .map_err(|error| error.message().to_owned())
     };
     tokio::time::timeout(ANSWER, call)

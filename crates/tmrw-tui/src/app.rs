@@ -16,6 +16,8 @@ use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
 /// Prefix of the id of a question of the dialog that waits in the inbox.
 const DECISION: &str = "decision:";
+/// The id of a dialog about a message another session sent, held for the user.
+const INBOUND: &str = "inbound:";
 
 use crate::away::AwayRecap;
 use crate::cache::LineCache;
@@ -278,6 +280,7 @@ pub struct App {
     dialog: Dialog,
     /// What the host does with the permissions; without it nothing is saved and the mode stays.
     control: Option<Arc<dyn PermissionControl>>,
+    inbound: Option<Arc<tmrw_core::InboundDesk>>,
     /// The agent is gone: nothing more can be sent.
     stopped: bool,
     quit: bool,
@@ -469,6 +472,7 @@ impl App {
             hint: None,
             dialog: Dialog::new(false),
             control: None,
+            inbound: None,
             stopped: false,
             quit: false,
             exit: Exit::Closed,
@@ -1795,6 +1799,13 @@ impl App {
         self.notes.push(note);
     }
 
+    /// Where the messages of other sessions held for the user wait for their answer.
+    #[must_use]
+    pub fn with_inbound(mut self, desk: Option<Arc<tmrw_core::InboundDesk>>) -> Self {
+        self.inbound = desk;
+        self
+    }
+
     /// Lets the user save the rule of a question and change the permission mode.
     #[must_use]
     pub fn with_control(mut self, control: Arc<dyn PermissionControl>) -> Self {
@@ -2512,6 +2523,25 @@ impl App {
                 self.dialog
                     .push(id.clone(), question.clone(), call.clone(), typing);
             }
+            // A message of another session waits for approval: the same dialog asks, and the
+            // answer goes to the desk that holds it.
+            Event::InboundHeld {
+                id, from, preview, ..
+            } => {
+                let question = Question {
+                    tool: "SendMessage".to_owned(),
+                    agent: None,
+                    topic: Topic::Call {
+                        summary: preview.clone(),
+                        reason: format!("{from} sent a message to this session"),
+                        rule: Some("InboundMessage".to_owned()),
+                        caution: None,
+                    },
+                };
+                let typing = !self.composer.is_empty();
+                self.dialog
+                    .push(format!("{INBOUND}{id}"), question, None, typing);
+            }
             // A question parked in the inbox is answered in the same dialog; `a` accepts the
             // recommendations left, and the answer goes back through `Command::Decide`.
             Event::DecisionParked { decision, .. } if decision.kind == InboxKind::Question => {
@@ -3224,6 +3254,17 @@ impl App {
             scope,
             instruction,
         } = decision;
+        if let Some(held) = id.strip_prefix(INBOUND) {
+            let answer = match choice {
+                Choice::Call(CallChoice::Yes) => tmrw_core::InboundAnswer::Approve,
+                Choice::Call(CallChoice::Always) => tmrw_core::InboundAnswer::Always,
+                _ => tmrw_core::InboundAnswer::Refuse,
+            };
+            if let Some(desk) = &self.inbound {
+                desk.answer(held, answer);
+            }
+            return None;
+        }
         let answer = match choice {
             Choice::Call(CallChoice::Yes) | Choice::EnterPlan(EnterChoice::Enter) => Answer::Allow,
             Choice::Call(CallChoice::Always) => {

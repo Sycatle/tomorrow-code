@@ -27,6 +27,7 @@ mod narrative;
 mod outputs;
 mod pace;
 mod parking;
+mod inbound;
 mod peers;
 mod planb;
 mod proposal;
@@ -83,6 +84,7 @@ pub use narrative::{
     TestReport, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
+pub use inbound::{InboundAnswer, InboundDesk, Outcome as InboundOutcome};
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use planb::{Choices, PlanB, ProviderChoice};
 pub use proposal::Proposal;
@@ -586,6 +588,14 @@ pub enum Event {
         /// shows of it (its diff) and what `e` rewrites ([`Proposal`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<String>,
+    },
+    /// A message from another session waits for the user: `preview` is its first line. The
+    /// terminal asks, the web shows it; the answer goes to the host's `InboundDesk`.
+    InboundHeld {
+        session_id: SessionId,
+        id: String,
+        from: String,
+        preview: String,
     },
     /// A decision went to the inbox: nobody could answer it at once. It waits there until a
     /// person settles it with [`Command::Decide`], or its recommendation applies after the delay.

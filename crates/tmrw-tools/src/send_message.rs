@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 
-use crate::list_agents::{PeerRow, Peers, resolve};
+use crate::list_agents::{Delivery, PeerRow, Peers, resolve};
 use crate::task::{AgentDef, Background, CALLER, Caller, Finished, SubagentRun, escape_xml};
 use crate::{Tool, parse_input};
 
@@ -205,8 +205,17 @@ impl SendMessage {
         input: Input,
     ) -> Result<String, String> {
         let sent = !input.message.trim().is_empty();
-        if sent {
-            peers.deliver(&row, &caller.session, &input.message).await?;
+        if sent
+            && peers.deliver(&row, &caller.session, &input.message).await? == Delivery::Held
+        {
+            if input.notify_when_idle {
+                self.watch(peers.clone(), row.clone(), caller.session.to_string(), false);
+            }
+            return Ok(format!(
+                "Message to {} is held until its user approves it; you will be told if it is \
+                 declined or expires.",
+                row.name
+            ));
         }
         if input.notify_when_idle {
             self.watch(peers.clone(), row.clone(), caller.session.to_string(), sent);

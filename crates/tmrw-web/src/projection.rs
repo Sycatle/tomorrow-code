@@ -241,6 +241,18 @@ impl SessionProjection {
                 });
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
+            Event::InboundHeld { from, .. } => {
+                self.state = SessionState::Waiting;
+                self.status = format!("attend l'accord pour un message de {from}");
+                self.waiting = Some(Waiting {
+                    what: self.status.clone(),
+                    since: now as i64,
+                });
+                out.push(DetailChange::WaitingSet {
+                    waiting: self.waiting.clone(),
+                });
+                out.push(DetailChange::HeadSet { head: self.head() });
+            }
             Event::SubagentUsage { model, usage, .. } => {
                 *self.subagents.entry(model.clone()).or_default() +=
                     usage.context_tokens() + usage.output_tokens;
@@ -802,6 +814,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         ContextDecision,
         BackgroundResult,
         PermissionRequest,
+        InboundHeld,
         DecisionParked,
         DecisionSettled,
         AccountSwitch,

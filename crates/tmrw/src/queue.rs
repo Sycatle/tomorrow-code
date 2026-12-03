@@ -30,7 +30,7 @@ impl QueueArgs {
         };
         let message = CrossSessionMessage::new("tmrw queue", self.message.join(" "));
         match crate::peers::deliver(card, &message).await {
-            Ok(()) => 0,
+            Ok(_) => 0,
             Err(error) => {
                 let _ = writeln!(err, "tmrw queue: {error}");
                 1

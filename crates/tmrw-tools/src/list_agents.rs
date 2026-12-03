@@ -33,6 +33,14 @@ impl PeerRow {
     }
 }
 
+/// What became of a message written to another session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    Delivered,
+    /// Waits for the other session's user to approve it.
+    Held,
+}
+
 /// The live sessions of the machine, other than the caller's, and the way to write to one.
 pub trait Peers: Send + Sync {
     /// The live sessions, by name; the session `own` excluded.
@@ -44,7 +52,7 @@ pub trait Peers: Send + Sync {
         to: &'a PeerRow,
         own: &'a str,
         text: &'a str,
-    ) -> BoxFuture<'a, Result<(), String>>;
+    ) -> BoxFuture<'a, Result<Delivery, String>>;
 }
 
 /// The session `key` names among `rows`: its id, `name [ref]`, or a name that only one has.
