@@ -5,6 +5,7 @@
 //! Only `terminal` and `run` touch the terminal; the rest is tested without one.
 
 mod agents_panel;
+mod agents_view;
 mod app;
 mod attention;
 mod away;
@@ -64,6 +65,7 @@ mod words;
 mod wrap;
 
 pub use agents_panel::{AgentDraft, AgentRow, AgentSource};
+pub use agents_view::{AgentCard, AgentsAction, AgentsHost, AgentsView, run_agents};
 pub use app::{Action, App, Header, Hint, Update};
 pub use attention::NotifChannel;
 pub use code_mode::{CodeModeAnswer, ask_code_mode};

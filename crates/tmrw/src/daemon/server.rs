@@ -378,6 +378,7 @@ impl Connection {
                 .and_then(|id| state.jobs.stop(&id))
                 .map(|card| card.public()),
             protocol::JOB_RM => Self::remove(state, params),
+            protocol::JOB_REPLY => Self::reply(state, params).await,
             protocol::JOB_RESPAWN => Self::respawn(state, params).await,
             protocol::JOB_STATE => serde_json::from_value::<Report>(params.clone())
                 .map_err(|error| RpcError::new(INVALID_REQUEST, error.to_string()))
@@ -415,6 +416,14 @@ impl Connection {
             card.pid.unwrap_or_default()
         ));
         Ok(card.public())
+    }
+
+    /// Types a prompt into a session and sends it, without anyone attached.
+    async fn reply(state: &State, params: &Value) -> Result<Value, RpcError> {
+        let id = Self::target(state, params)?;
+        let text = params["text"].as_str().unwrap_or_default();
+        state.jobs.reply(&id, text).await?;
+        Ok(json!({ "id": id }))
     }
 
     fn remove(state: &State, params: &Value) -> Result<Value, RpcError> {

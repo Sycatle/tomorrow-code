@@ -1,6 +1,7 @@
 //! `tmrw daemon`: the supervisor of background sessions (ADR 0002). It runs once per user, held
 //! by a lock, and is driven by JSON-RPC on a 0600 Unix socket that only its uid may use.
 
+mod agents_view;
 pub mod attach;
 mod client;
 pub mod control;

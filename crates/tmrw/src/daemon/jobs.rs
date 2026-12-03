@@ -479,6 +479,22 @@ impl Jobs {
         Ok(plain(&bytes))
     }
 
+    /// Types `text` and Enter into the terminal of a session, as a person attached would.
+    ///
+    /// # Errors
+    /// No such session, no worker, or the terminal is closed.
+    pub async fn reply(&self, id: &str, text: &str) -> Result<(), RpcError> {
+        let pty = {
+            let inner = self.lock();
+            let job = inner.jobs.get(id).ok_or_else(|| refusal("no such session"))?;
+            let worker = job.worker.as_ref().ok_or_else(|| refusal("session has exited"))?;
+            worker.pty.clone()
+        };
+        let mut bytes = text.replace(['\r', '\n'], " ").into_bytes();
+        bytes.push(b'\r');
+        pty.write_all(&bytes).await.map_err(|error| refusal(error.to_string()))
+    }
+
     /// Ends the worker of a session; its conversation stays in the journal.
     ///
     /// # Errors

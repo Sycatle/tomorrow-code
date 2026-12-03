@@ -56,10 +56,54 @@ pub struct AgentsArgs {
     /// The sessions of this folder and under it
     #[arg(long, value_name = "PATH", conflicts_with = "all")]
     pub cwd: Option<PathBuf>,
+    /// The permission mode of the sessions started from the view
+    #[arg(long, value_name = "MODE")]
+    pub permission_mode: Option<String>,
+    /// The model of the sessions started from the view
+    #[arg(long)]
+    pub model: Option<String>,
+    /// The effort of the sessions started from the view
+    #[arg(long)]
+    pub effort: Option<String>,
+    /// The agent the sessions started from the view run as
+    #[arg(long, value_name = "AGENT")]
+    pub agent: Option<String>,
+    /// Settings (a file or JSON) for the sessions started from the view
+    #[arg(long, value_name = "FILE-OR-JSON")]
+    pub settings: Option<String>,
+    /// Directories the sessions started from the view may reach
+    #[arg(long, value_name = "DIRECTORIES", num_args = 1..)]
+    pub add_dir: Vec<PathBuf>,
+    /// MCP configs for the sessions started from the view
+    #[arg(long, value_name = "CONFIGS", num_args = 1..)]
+    pub mcp_config: Vec<String>,
+}
+
+impl AgentsArgs {
+    /// The options of a session started from the view: a git worktree, as Claude Code does by
+    /// default, and what the command was given.
+    pub fn worker_options(&self) -> Vec<String> {
+        let mut options = vec!["--worktree".to_owned()];
+        let single = [
+            ("--permission-mode", &self.permission_mode),
+            ("--model", &self.model),
+            ("--effort", &self.effort),
+            ("--agent", &self.agent),
+            ("--settings", &self.settings),
+        ];
+        for (flag, value) in single {
+            if let Some(value) = value {
+                options.push(format!("{flag}={value}"));
+            }
+        }
+        options.extend(self.add_dir.iter().map(|dir| format!("--add-dir={}", dir.display())));
+        options.extend(self.mcp_config.iter().map(|config| format!("--mcp-config={config}")));
+        options
+    }
 }
 
 /// A client of the daemon, started on demand when there is none.
-async fn ensure(paths: &DaemonPaths) -> Result<Client, String> {
+pub(super) async fn ensure(paths: &DaemonPaths) -> Result<Client, String> {
     match Client::connect(paths.socket()).await {
         Ok(client) => return checked(client).await,
         Err(CallError::NotRunning) => {}
@@ -95,7 +139,7 @@ async fn checked(mut client: Client) -> Result<Client, String> {
 }
 
 /// A call to a daemon that must be running already.
-async fn call(paths: &DaemonPaths, method: &str, params: Value) -> Result<Value, String> {
+pub(super) async fn call(paths: &DaemonPaths, method: &str, params: Value) -> Result<Value, String> {
     let mut client = Client::connect(paths.socket())
         .await
         .map_err(|error| match error {
@@ -377,6 +421,30 @@ pub async fn agents(
     args: AgentsArgs,
     out: &mut impl Write,
 ) -> i32 {
+    if !args.json && std::io::stdout().is_terminal() {
+        return super::agents_view::run(paths, dirs, args).await;
+    }
+    let cards = collect(paths, dirs, &args).await;
+    if args.json {
+        let _ = writeln!(out, "{}", Value::Array(cards));
+        return 0;
+    }
+    for card in &cards {
+        let _ = writeln!(
+            out,
+            "{:<9}{:<12}{:<13}{:<20}{}",
+            short(card["id"].as_str().unwrap_or_default()),
+            card["kind"].as_str().unwrap_or_default(),
+            card["state"].as_str().unwrap_or_default(),
+            card["name"].as_str().unwrap_or_default(),
+            card["cwd"].as_str().unwrap_or_default()
+        );
+    }
+    0
+}
+
+/// The cards `agents` shows: those of the daemon, else the live sessions of the machine.
+pub(super) async fn collect(paths: &DaemonPaths, dirs: &tmrw_config::Dirs, args: &AgentsArgs) -> Vec<Value> {
     let mut cards = match call(paths, super::protocol::JOB_LIST, Value::Null).await {
         Ok(Value::Array(cards)) => cards,
         _ => crate::peers::PeerHost::directory(dirs)
@@ -400,26 +468,12 @@ pub async fn agents(
     if !args.all {
         let root = args
             .cwd
+            .clone()
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default();
         cards.retain(|card| card["cwd"].as_str().is_some_and(|cwd| Path::new(cwd).starts_with(&root)));
     }
-    if args.json {
-        let _ = writeln!(out, "{}", Value::Array(cards));
-        return 0;
-    }
-    for card in &cards {
-        let _ = writeln!(
-            out,
-            "{:<9}{:<12}{:<13}{:<20}{}",
-            short(card["id"].as_str().unwrap_or_default()),
-            card["kind"].as_str().unwrap_or_default(),
-            card["state"].as_str().unwrap_or_default(),
-            card["name"].as_str().unwrap_or_default(),
-            card["cwd"].as_str().unwrap_or_default()
-        );
-    }
-    0
+    cards
 }
 
 fn fail(err: &mut impl Write, message: &str) -> i32 {
