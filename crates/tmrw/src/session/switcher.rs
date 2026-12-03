@@ -798,6 +798,29 @@ impl SessionHost for Switcher {
         Ok(Some(path))
     }
 
+    fn stats(&self, days: u32) -> Result<String, String> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(0));
+        let journal = Journal::open(&self.inner.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        let sessions = journal
+            .insights(now - i64::from(days) * 86_400_000, 5000, 0)
+            .map_err(|error| format!("cannot read the journal: {error}"))?;
+        let sum = |field: fn(&tmrw_store::SessionInsight) -> u64| -> u64 {
+            sessions.iter().map(field).sum()
+        };
+        let (input, read) = (sum(|s| s.input_tokens), sum(|s| s.cache_read_tokens));
+        let cache = if input + read == 0 { 0 } else { read * 100 / (input + read) };
+        let cost = sum(|s| s.cost_micro_usd) as f64 / 1_000_000.0;
+        Ok(format!(
+            "Last {days} days: {} sessions, {} prompts, {input} in, {} out, cache {cache}%, ${cost:.2}",
+            sessions.len(),
+            sum(|s| s.prompts),
+            sum(|s| s.output_tokens),
+        ))
+    }
+
     fn share(&self, session_id: &str, revoke: bool) -> Result<String, String> {
         let journal = Journal::open(&self.inner.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;

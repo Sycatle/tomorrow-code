@@ -54,6 +54,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Stats,
     &Usage,
     &Insights,
+    &Stats,
     &Share,
     &Status,
     &Config,
@@ -2106,6 +2107,30 @@ impl SlashCommand for Insights {
             }
             Ok(None) => app.notice(Level::Info, "No session qualified"),
             Err(message) => app.notice(Level::Error, format!("/insights failed: {message}")),
+        }
+    }
+}
+
+/// `/stats` sums the sessions of the last days: prompts, tokens, cache and cost.
+struct Stats;
+
+impl SlashCommand for Stats {
+    fn name(&self) -> &'static str {
+        "stats"
+    }
+
+    fn summary(&self) -> &'static str {
+        "usage totals of the last 30 days: sessions, prompts, tokens, cache, cost"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            return;
+        };
+        let days = args.trim().parse().unwrap_or(30);
+        match host.stats(days) {
+            Ok(text) => app.notice(Level::Info, text),
+            Err(message) => app.notice(Level::Error, format!("/stats failed: {message}")),
         }
     }
 }

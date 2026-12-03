@@ -141,6 +141,15 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Err("the journal is not available".to_owned())
     }
 
+    /// The totals of the sessions of the last `days` days, read from the journal, as lines of
+    /// text for `/stats`.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn stats(&self, _days: u32) -> Result<String, String> {
+        Err("the journal is not available".to_owned())
+    }
+
     /// A new read-only link to the session, or, with `revoke`, the revocation of its links.
     ///
     /// # Errors
