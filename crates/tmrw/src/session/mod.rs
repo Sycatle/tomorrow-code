@@ -684,7 +684,7 @@ impl Harness {
             bash,
             &services,
         );
-        let tool_names = tools()
+        let tool_names = (tools.factory)()
             .specs()
             .into_iter()
             .map(|spec| spec.name)
@@ -693,7 +693,7 @@ impl Harness {
         let switcher = Switcher::new(Setup {
             template: Template {
                 provider,
-                tools,
+                tools: tools.factory,
                 framing,
                 context,
                 environment,
@@ -706,6 +706,7 @@ impl Harness {
                 skill_turns: permissions.skill_turns(),
                 repository: Arc::new(checkout::GitCheckout::new(PathBuf::from(&cwd))),
                 checkpoints: checkpoints.clone(),
+                forker: tools.forker,
             },
             journal: env.journal.clone(),
             cwd: cwd.clone(),

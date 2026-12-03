@@ -4,6 +4,7 @@
 use std::fmt;
 
 use futures::future::BoxFuture;
+use tmrw_core::ForkedSkill;
 
 /// What the host made of a `/name args` prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub enum Expanded {
     /// An answer without the model: the skill is the model's alone, or a command of its body
     /// failed.
     Local(String),
+    /// A skill of `context: fork`: the core runs it in its agent, without the model.
+    Fork(ForkedSkill),
 }
 
 /// What the screen asks of the host for the skills and commands of the session.

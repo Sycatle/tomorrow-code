@@ -916,6 +916,20 @@ impl Conversation {
                 self.end_turn(Outcome::Interrupted);
             }
             Event::BackgroundStopped { .. } => {}
+            // The report of a skill the person typed answers in place of the model.
+            Event::SkillForked {
+                report, is_error, ..
+            } => {
+                self.close_turn();
+                match is_error {
+                    true => self.notice(Level::Error, report.clone()),
+                    false => self.push(Entry::Assistant(report.clone())),
+                }
+                self.end_turn(match is_error {
+                    true => Outcome::Failed,
+                    false => Outcome::Done,
+                });
+            }
             // The prompt never reached the model: it ends like an error.
             Event::PromptStopped { message, .. } => {
                 self.close_turn();

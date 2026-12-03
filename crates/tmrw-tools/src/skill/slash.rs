@@ -1,6 +1,8 @@
 //! A prompt that starts with `/name`: the user invokes a skill or a command, as in Claude Code.
 
-use super::{Injector, SkillDef, Skills};
+use serde::{Deserialize, Serialize};
+
+use super::{Injector, SkillDef, Skills, Steering};
 
 /// How many commands the reminder of an unknown command names.
 const NAMED_COMMANDS: usize = 20;
@@ -13,6 +15,24 @@ pub enum Expansion {
     /// The answer, given without the model: the skill is the model's alone, or a command of
     /// its body failed.
     Local(String),
+    /// A skill of `context: fork`: its agent runs it, and the model is not asked.
+    Fork(ForkedSkill),
+}
+
+/// A skill of `context: fork` the person typed, loaded: the agent it runs in and what it is
+/// given, as Claude Code 2.1.330 runs it. Nothing of it is granted to the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForkedSkill {
+    /// What the person typed, `/name args`: the conversation keeps it, and it describes the
+    /// agent.
+    pub typed: String,
+    /// The agent the instructions run in, `general-purpose` unless the skill names one.
+    pub agent: String,
+    /// The instructions, arguments in place and `!` commands run.
+    pub prompt: String,
+    /// The effort and the model of the skill, before those of the agent's definition.
+    #[serde(default)]
+    pub steering: Steering,
 }
 
 impl Expansion {
@@ -31,7 +51,7 @@ impl Expansion {
 
 impl Skills {
     /// `text` as the model gets it. `/name args` loads the skill or command `name` with `args`,
-    /// under the frame Claude Code gives it; an unknown `/name` reaches the model as it is,
+    /// under the frame Claude Code gives it, or for its agent when it says `context: fork`; an unknown `/name` reaches the model as it is,
     /// after a reminder that no such command ran. `session` is the id `${CLAUDE_SESSION_ID}`
     /// stands for, `shell` runs the `!` commands of the body.
     pub async fn expand(&self, text: &str, session: &str, shell: &dyn Injector) -> Expansion {
@@ -61,7 +81,15 @@ impl Skills {
             Ok(content) => content,
             Err(message) => return Expansion::Local(message),
         };
-        Expansion::framed(name, args, &content)
+        match def.fork_agent() {
+            Some(agent) => Expansion::Fork(ForkedSkill {
+                typed: format!("/{name} {args}").trim_end().to_owned(),
+                agent: agent.to_owned(),
+                prompt: content,
+                steering: def.steering(),
+            }),
+            None => Expansion::framed(name, args, &content),
+        }
     }
 
     /// The skill or command that `text` invokes, when the user may invoke it, and its

@@ -236,6 +236,8 @@ pub(super) struct Template {
     pub repository: Arc<dyn tmrw_core::Repository>,
     /// The snapshots of the files, for `/undo` and `/diff`: the terminal client's only.
     pub checkpoints: Option<Arc<Checkpoints>>,
+    /// Runs the skills of `context: fork` the person types.
+    pub forker: std::sync::Weak<dyn tmrw_tools::Forker>,
 }
 
 impl Template {
@@ -258,7 +260,8 @@ impl Template {
         .with_reminders(self.reminders.clone())
         .with_skill_turns(self.skill_turns.clone())
         .with_repository(self.repository.clone())
-        .with_hooks(self.hooks.clone());
+        .with_hooks(self.hooks.clone())
+        .with_forker(self.forker.clone());
         let core = match &self.checkpoints {
             Some(checkpoints) => core.with_checkpoints(checkpoints.clone()),
             None => core,

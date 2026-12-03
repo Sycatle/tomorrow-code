@@ -357,6 +357,7 @@ impl Subagents {
             id: SessionId(id.clone()),
             events,
             approver,
+            forker: None,
             history: History::default(),
             depth,
             specs,

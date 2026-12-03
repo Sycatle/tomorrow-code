@@ -1179,11 +1179,22 @@ impl App {
         Some((text, commands, self.header.session_id.clone()))
     }
 
-    /// The host loaded the `/name` prompt: what the model gets goes out, or the answer shows and
-    /// the turn ends. `None` when the agent stopped in the meantime, or nothing waited.
+    /// The host loaded the `/name` prompt: what the model gets goes out, a skill of
+    /// `context: fork` goes to the core to run in its agent, or the answer shows and the turn
+    /// ends. `None` when the agent stopped in the meantime, or nothing waited.
     pub(crate) fn finish_expansion(&mut self, expanded: Expanded) -> Option<Command> {
         match expanded {
             Expanded::Prompt(text) => self.prepared(text),
+            Expanded::Fork(skill) => {
+                let preparing = self.preparing.take()?;
+                if self.stopped {
+                    return None;
+                }
+                Some(Command::Fork {
+                    skill,
+                    queued: preparing.queued.is_some(),
+                })
+            }
             Expanded::Local(text) => {
                 let preparing = self.preparing.take()?;
                 self.notice(Level::Info, text);
@@ -1274,6 +1285,15 @@ impl App {
                 );
             }
             Event::TurnStarted { .. } => self.interrupted = None,
+            // A skill the person typed ran in its agent: its turn is over.
+            Event::SkillForked { .. } => {
+                self.turn_started = None;
+                self.dialog.clear();
+                // Its agent may have made or removed files.
+                if let Some(files) = &self.files {
+                    files.rescan();
+                }
+            }
             Event::Error { .. } | Event::PromptStopped { .. } => {
                 self.turn_started = None;
                 self.dialog.clear();
@@ -2868,6 +2888,40 @@ mod tests {
             None
         );
         assert!(!inner.is_running());
+    }
+
+    #[test]
+    fn a_forked_skill_goes_to_the_core_and_its_report_ends_the_turn() {
+        let mut screen = app().with_commands(Arc::new(Greeter));
+        type_text(&mut screen, "/greet src");
+        screen.apply(Action::Submit);
+        assert!(screen.take_expansion().is_some());
+        let skill = tmrw_core::ForkedSkill {
+            typed: "/greet src".into(),
+            agent: "Explore".into(),
+            prompt: "Greet src.".into(),
+            steering: Default::default(),
+        };
+
+        assert_eq!(
+            screen.finish_expansion(Expanded::Fork(skill.clone())),
+            Some(Command::Fork {
+                skill,
+                queued: false
+            })
+        );
+        assert!(screen.is_running(), "its agent works");
+        screen.on_event(&Event::SkillForked {
+            session_id: SessionId("s".into()),
+            report: "Hello, src.".into(),
+            is_error: false,
+        });
+        assert!(!screen.is_running());
+        assert!(matches!(
+            screen.conversation().entries(),
+            [Entry::User(typed), Entry::Assistant(report)]
+                if typed == "/greet src" && report == "Hello, src."
+        ));
     }
 
     fn output(ok: bool, text: &str) -> ShellOutput {

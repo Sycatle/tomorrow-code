@@ -288,6 +288,14 @@ impl SessionCommands {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
+            // A forked skill grants nothing to the turn: what the hooks add goes to its agent.
+            Expansion::Fork(mut skill) if !context.is_empty() => {
+                skill.prompt = std::iter::once(skill.prompt)
+                    .chain(context)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Expansion::Fork(skill)
+            }
             expansion => expansion,
         }
     }
@@ -318,6 +326,7 @@ impl SlashCommands for SessionCommands {
             match this.expand(&text, &session).await {
                 Expansion::Prompt(text) => Expanded::Prompt(text),
                 Expansion::Local(text) => Expanded::Local(text),
+                Expansion::Fork(skill) => Expanded::Fork(skill),
             }
         })
     }

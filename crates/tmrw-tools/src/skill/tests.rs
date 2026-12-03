@@ -412,6 +412,44 @@ fn a_skill_in_context_fork_names_its_agent_general_purpose_by_default() {
 }
 
 #[tokio::test]
+async fn a_typed_skill_in_context_fork_goes_to_its_agent_with_its_steering() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude/skills");
+    write(
+        &local,
+        "survey",
+        "---\ncontext: fork\nagent: Explore\nmodel: opus\neffort: low\n---\nSurvey $ARGUMENTS.\n",
+    );
+    write(&local, "bare", "---\ncontext: fork\n---\nLook.\n");
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+
+    let survey = skills.expand("/survey src lib", "s-1", &Echo).await;
+    let bare = skills.expand("/bare", "s-1", &Echo).await;
+
+    assert_eq!(
+        survey,
+        Expansion::Fork(ForkedSkill {
+            typed: "/survey src lib".into(),
+            agent: "Explore".into(),
+            prompt: format!(
+                "Base directory for this skill: {}\n\nSurvey src lib.\n",
+                local.join("survey").display()
+            ),
+            steering: Steering {
+                effort: Some(tmrw_provider::Effort::Low),
+                model: Some("opus".into()),
+            },
+        })
+    );
+    let Expansion::Fork(bare) = bare else {
+        panic!("{bare:?}")
+    };
+    assert_eq!(bare.typed, "/bare");
+    assert_eq!(bare.agent, "general-purpose");
+    assert_eq!(bare.steering, Steering::default());
+}
+
+#[tokio::test]
 async fn a_loaded_skill_grants_its_tools_effort_and_model_for_the_turn() {
     let project = tempfile::tempdir().unwrap();
     let local = project.path().join(".claude/skills");

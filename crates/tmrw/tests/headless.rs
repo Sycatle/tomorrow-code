@@ -3129,6 +3129,100 @@ async fn a_skill_in_context_fork_runs_in_its_agent_and_gives_its_report() {
     );
 }
 
+/// A skill of `context: fork` in the user's skills, read-only and steered, like `survey`.
+fn survey_skill(sandbox: &Sandbox) {
+    let skill = sandbox.dir.path().join("home/.claude/skills/survey");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: survey\ndescription: Surveys the code\ncontext: fork\nagent: Explore\n\
+         model: opus\neffort: low\n---\nSurvey $ARGUMENTS.\n",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_typed_skill_in_context_fork_answers_with_the_report_of_its_agent() {
+    let sandbox = Sandbox::new();
+    survey_skill(&sandbox);
+    let provider = Scripted::new(vec![text_reply("Three modules.")]);
+
+    let outcome = sandbox.run(&["/survey src"], &provider).await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    // The agent alone was asked, with the skill's model and effort; the conversation was not.
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let child = &requests[0];
+    assert!(
+        prompt_text(child).contains("\n\nSurvey src."),
+        "{}",
+        prompt_text(child)
+    );
+    assert!(!tool_names(child).contains(&"Edit"), "Explore, read-only");
+    assert_eq!(child.model, "claude-opus-5-5");
+    assert_eq!(child.effort, Some(Effort::Low));
+    assert_eq!(outcome.out, "Three modules.\n");
+}
+
+#[tokio::test]
+async fn the_model_reads_a_typed_forked_skill_and_its_report_with_the_next_prompt() {
+    let sandbox = Sandbox::new();
+    survey_skill(&sandbox);
+    let stdin = format!(
+        "{}{}",
+        user_line(json!("/survey src")),
+        user_line(json!("and so?"))
+    );
+    let provider = Scripted::new(vec![text_reply("Three modules."), text_reply("Fine.")]);
+
+    let outcome = sandbox
+        .run_with_stdin(
+            &[
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            Some(&stdin),
+            &provider,
+        )
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let texts: Vec<String> = messages_of(&requests[1])
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|block| match block {
+            ContentBlock::Text { text, .. } if !text.starts_with("<system-reminder>") => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    let at = texts
+        .iter()
+        .position(|text| text == "/survey src")
+        .expect("the typed command");
+    assert_eq!(
+        texts[at + 1..],
+        [
+            "<local-command-stdout>Three modules.</local-command-stdout>".to_owned(),
+            "and so?".to_owned()
+        ]
+    );
+    let results: Vec<Value> = outcome
+        .lines()
+        .into_iter()
+        .filter(|line| line["type"] == "result")
+        .collect();
+    assert_eq!(results[0]["result"], "Three modules.");
+    assert_eq!(results[1]["result"], "Fine.");
+}
+
 #[tokio::test]
 async fn a_skill_a_subagent_loads_steers_the_rest_of_its_turn() {
     let sandbox = Sandbox::new();

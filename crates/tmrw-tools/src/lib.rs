@@ -89,9 +89,9 @@ pub use security::SecurityEvent;
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use shell::{Shells, TaskStop};
 pub use skill::{
-    Expansion, ExtensionRoots, Form, InjectionFailure, Injector, LoadedSkill, Preloaded, Preloads,
-    Reloaded, Skill, SkillDef, SkillOverrides, SkillTurns, Skills, Steering, TurnGrants,
-    Visibility,
+    Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, LoadedSkill,
+    Preloaded, Preloads, Reloaded, Skill, SkillDef, SkillOverrides, SkillTurns, Skills, Steering,
+    TurnGrants, Visibility,
 };
 pub use structured_output::StructuredOutput;
 pub use task::{

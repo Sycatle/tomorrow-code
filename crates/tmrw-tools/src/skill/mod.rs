@@ -26,7 +26,7 @@ pub use arrivals::{Arrived, Reloaded};
 pub use body::{InjectionFailure, Injector};
 pub use overrides::{SkillOverrides, Visibility};
 pub use preload::{Preloaded, Preloads};
-pub use slash::Expansion;
+pub use slash::{Expansion, ForkedSkill};
 pub use tool::{LoadedSkill, Skill};
 pub use turn::{SkillTurns, Steering, TurnGrants};
 

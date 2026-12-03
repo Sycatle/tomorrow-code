@@ -2270,3 +2270,175 @@ async fn a_hunk_the_person_takes_back_is_told_to_the_model_with_the_next_prompt(
     assert!(!told(&requests[0]));
     assert!(told(&requests[1]), "{:?}", sent(&requests[1]));
 }
+
+/// Runs the forked skills: records what it was given and who called, asks the person once, and
+/// reports.
+#[derive(Default)]
+struct FakeForker {
+    seen: Mutex<Vec<(String, String, String, tmrw_tools::Steering, String, u32)>>,
+}
+
+impl tmrw_tools::Forker for FakeForker {
+    fn fork(
+        &self,
+        agent: &str,
+        description: &str,
+        prompt: String,
+        steering: tmrw_tools::Steering,
+    ) -> BoxFuture<'_, Result<String, String>> {
+        let (agent, description) = (agent.to_owned(), description.to_owned());
+        Box::pin(async move {
+            let caller = tmrw_tools::CALLER.with(Clone::clone);
+            self.seen.lock().unwrap().push((
+                agent,
+                description,
+                prompt,
+                steering,
+                caller.session.to_string(),
+                caller.depth,
+            ));
+            let question = Question {
+                tool: "Read".into(),
+                agent: Some("Explore".into()),
+                topic: tmrw_core::Topic::Call {
+                    summary: "secret.txt".into(),
+                    reason: "needs approval".into(),
+                    rule: None,
+                },
+            };
+            match ask_user(question).await {
+                Some(Answer::Allow) => Ok("Three modules.".into()),
+                answer => Err(format!("not allowed: {answer:?}")),
+            }
+        })
+    }
+}
+
+/// The texts of the messages of `request`, in order.
+fn texts_of(request: &Request) -> Vec<String> {
+    sent(request)
+        .iter()
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn forked_skill() -> tmrw_core::ForkedSkill {
+    tmrw_core::ForkedSkill {
+        typed: "/survey src".into(),
+        agent: "Explore".into(),
+        prompt: "Survey src.".into(),
+        steering: tmrw_tools::Steering {
+            effort: Some(Effort::Low),
+            model: Some("opus".into()),
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_typed_skill_in_context_fork_runs_in_its_agent_and_its_report_follows_the_prompt() {
+    let provider = ScriptedProvider::new(vec![text_reply("Noted.", 1, 1)]);
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(FakeForker::default());
+    let forker: Arc<dyn tmrw_tools::Forker> = fake.clone();
+    let core = Core::new(config(provider.clone(), dir.path())).with_forker(Arc::downgrade(&forker));
+    let mut session = Harness::resume(&core, sid(), Vec::new());
+
+    session
+        .commands
+        .send(Command::Fork {
+            skill: forked_skill(),
+            queued: false,
+        })
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        session.next_any().await,
+        Event::TurnStarted { .. }
+    ));
+    // The agent asks the person through the session.
+    let (id, question) = session.request().await;
+    assert_eq!(question.agent.as_deref(), Some("Explore"));
+    session.reply(&id, Answer::Allow).await;
+    assert_eq!(
+        session.next().await,
+        Event::SkillForked {
+            session_id: sid(),
+            report: "Three modules.".into(),
+            is_error: false,
+        }
+    );
+    // The model was not asked; it reads the command and the report with the next prompt.
+    assert!(provider.requests().is_empty());
+    session.prompt("thanks").await;
+    session.turn().await;
+    assert_eq!(
+        texts_of(&provider.requests()[0]),
+        [
+            "/survey src",
+            "<local-command-stdout>Three modules.</local-command-stdout>",
+            "thanks"
+        ]
+    );
+    // The agent got the instructions, the steering of the skill and the typed command as its
+    // description, called by the conversation itself.
+    let skill = forked_skill();
+    assert_eq!(
+        *fake.seen.lock().unwrap(),
+        [(
+            skill.agent,
+            skill.typed,
+            skill.prompt,
+            skill.steering,
+            "s1".to_owned(),
+            0
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_typed_skill_in_context_fork_without_an_agent_fails_as_claude_code_does() {
+    let provider = ScriptedProvider::new(vec![text_reply("Noted.", 1, 1)]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Harness::start(provider.clone(), dir.path(), None);
+
+    session
+        .commands
+        .send(Command::Fork {
+            skill: forked_skill(),
+            queued: true,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        session.next().await,
+        Event::Delivered {
+            session_id: sid(),
+            text: "/survey src".into(),
+            delivery: Delivery::Turn,
+        }
+    );
+    assert_eq!(
+        session.next().await,
+        Event::SkillForked {
+            session_id: sid(),
+            report: "No agent available for forked execution".into(),
+            is_error: true,
+        }
+    );
+    session.prompt("so?").await;
+    session.turn().await;
+    assert_eq!(
+        texts_of(&provider.requests()[0]),
+        [
+            "/survey src",
+            "<local-command-stderr>No agent available for forked execution</local-command-stderr>",
+            "so?"
+        ]
+    );
+}

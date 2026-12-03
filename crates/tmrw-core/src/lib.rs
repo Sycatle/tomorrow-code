@@ -12,6 +12,7 @@ mod context;
 mod desk;
 mod edit;
 mod effort;
+mod forked;
 mod gauge;
 mod history;
 mod hooked;
@@ -38,9 +39,9 @@ use tmrw_provider::{
     SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{
-    Answer, ApprovedMode, BashEditDiff, FileDiff, Hunk, Inquiry, InquiryOption, InquiryQuestion,
-    Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope, SecurityEvent, StoppedBy,
-    SubagentEnd, Topic, TurnReview, security,
+    Answer, ApprovedMode, BashEditDiff, FileDiff, ForkedSkill, Hunk, Inquiry, InquiryOption,
+    InquiryQuestion, Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope,
+    SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -116,6 +117,17 @@ pub enum Command {
     /// Goes on with the turn an `Interrupt` cut, where it was cut: a turn opens on a prompt of the
     /// core that asks the model to go on. Queued like a prompt.
     Resume,
+    /// Runs a skill of `context: fork` the person typed (`/name args`), as Claude Code 2.1.330
+    /// does: its agent works as a call of `Task` would, asking the person through this session,
+    /// and the conversation keeps what was typed and the report, without asking the model.
+    /// Queued like a prompt; [`Event::SkillForked`] closes it in place of a `TurnEnd`.
+    Fork {
+        skill: ForkedSkill,
+        /// Sent while a turn ran: [`Event::Delivered`] says when it opens its own, as for a
+        /// queued prompt.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queued: bool,
+    },
     /// Stops every task that runs in the background, at the person's request: the subagents,
     /// the commands and the monitors of the session and of its subagents. Answered at once with
     /// [`Event::BackgroundStopped`]; each task tells the model it was stopped with the next turn,
@@ -473,6 +485,14 @@ pub enum Event {
         session_id: SessionId,
         message: String,
         stop: PromptStop,
+    },
+    /// The agent of a skill the person typed ([`Command::Fork`]) is done: `report` is what it
+    /// said, or why it could not run or finish when `is_error`. Closes the turn the command
+    /// opened, in place of a `TurnEnd`: the model was not asked.
+    SkillForked {
+        session_id: SessionId,
+        report: String,
+        is_error: bool,
     },
     /// A warning about hooks for the person, such as `Stop` hooks overridden after sending the
     /// model back too many times in a row.

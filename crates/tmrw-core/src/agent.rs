@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use futures::{StreamExt, stream};
@@ -10,8 +10,8 @@ use tmrw_provider::{
     ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolSpecs, Usage,
 };
 use tmrw_tools::{
-    APPROVER, Approver, Background, CALLER, Caller, Checkpoints, Failure, Finished, OutputLimit,
-    SHELF, SkillTurns, ToolRegistry, Working,
+    APPROVER, Approver, Background, CALLER, Caller, Checkpoints, Failure, Finished, ForkedSkill,
+    Forker, OutputLimit, SHELF, SkillTurns, ToolRegistry, Working,
 };
 use tokio::sync::mpsc;
 
@@ -26,7 +26,7 @@ use crate::hooked::{
 };
 use crate::narrative::PlanClock;
 use crate::outputs::{OutputRoom, ToolOutputs};
-use crate::queue::{PromptQueue, Sent};
+use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::snapshots::Snapshots;
@@ -102,6 +102,9 @@ pub struct Core {
     /// How the sessions this opens start, for `SessionStart` or `PostModelSwitch` hooks; `None`
     /// fires neither.
     start: Option<Opening>,
+    /// Runs the skills of `context: fork` the person types ([`Command::Fork`]); weak, as it
+    /// belongs to the tools of the sessions.
+    forker: Option<Weak<dyn Forker>>,
 }
 
 impl Core {
@@ -119,7 +122,15 @@ impl Core {
             repository: None,
             checkpoints: None,
             skill_turns: None,
+            forker: None,
         }
+    }
+
+    /// What runs the skills of `context: fork` the person types in the sessions this opens;
+    /// without it, they fail as Claude Code does with no agent to fork to.
+    pub fn with_forker(mut self, forker: Weak<dyn Forker>) -> Self {
+        self.forker = Some(forker);
+        self
     }
 
     /// What reads the working copy: each session this opens tells where it stands
@@ -249,6 +260,7 @@ impl Core {
             id,
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
+            forker: self.forker.clone(),
             frozen_head: history.opens_with_context(),
             cache: CacheLedger::resumed(
                 &config.model,
@@ -324,6 +336,8 @@ pub(crate) struct Session {
     pub(crate) spending: Option<Spending>,
     /// Who answers the questions of the tool calls; `None` when the session has nobody to ask.
     pub(crate) approver: Option<Arc<dyn Approver>>,
+    /// Runs the skills of `context: fork` the person types; `None` for a subagent.
+    pub(crate) forker: Option<Weak<dyn Forker>>,
     /// The conversation the requests send; the journal keeps the messages as they were produced.
     pub(crate) history: History,
     /// 0 for the main conversation, 1 for a subagent of it, and so on.
@@ -409,6 +423,8 @@ enum Queued {
     Undo,
     /// Goes on with the turn an interrupt cut.
     Resume,
+    /// Runs a skill the person typed in its agent; `.1`: it was sent while a turn ran.
+    Fork(ForkedSkill, bool),
     /// Takes a hunk of a file back, or the whole file.
     Revert(String, Option<u32>, Option<String>),
     /// An `asyncRewake` hook woke the idle session: a turn on what it said.
@@ -432,6 +448,7 @@ impl Queued {
             Command::Full => Some(Queued::Full { cut: false }),
             Command::Undo => Some(Queued::Undo),
             Command::Resume => Some(Queued::Resume),
+            Command::Fork { skill, queued } => Some(Queued::Fork(skill, queued)),
             Command::Revert {
                 path,
                 hunk,
@@ -811,6 +828,52 @@ async fn run_session(
                     &routes,
                 )
                 .await
+            }
+            Queued::Fork(skill, waited) => {
+                if waited {
+                    let delivered = Event::Delivered {
+                        session_id: session.id.clone(),
+                        text: skill.typed.clone(),
+                        delivery: Delivery::Turn,
+                    };
+                    if session.emit(delivered).await.is_err() {
+                        return;
+                    }
+                }
+                routes.snapshots.begin_turn();
+                // As for a prompt, an interrupt cancels a slow hook, and the command with it.
+                let checked = until_interrupted(
+                    session.hooks.user_prompt_submit(&skill.typed),
+                    &mut commands,
+                    &mut queued,
+                    &mut commands_open,
+                    &routes,
+                )
+                .await;
+                match checked {
+                    None => None,
+                    Some(Err((message, stop))) => Some(Ok(Event::PromptStopped {
+                        session_id: session.id.clone(),
+                        message,
+                        stop,
+                    })),
+                    Some(Ok(())) => {
+                        if session.on_prompt().await.is_err() {
+                            return;
+                        }
+                        turn = true;
+                        session.reported = 0;
+                        session.record_prompt(skill.typed.clone(), Vec::new()).await;
+                        until_interrupted(
+                            session.run_forked(skill),
+                            &mut commands,
+                            &mut queued,
+                            &mut commands_open,
+                            &routes,
+                        )
+                        .await
+                    }
+                }
             }
             Queued::Revert(path, hunk, snapshot) => {
                 let (event, note) = routes.snapshots.revert(snapshot, path, hunk).await;

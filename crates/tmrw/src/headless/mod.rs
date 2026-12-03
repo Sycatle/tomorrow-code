@@ -277,6 +277,19 @@ async fn drive(
             Expansion::Local(text) => {
                 Outcome::local(&info.id, &info.model, text, started.elapsed().as_millis())
             }
+            // A skill of `context: fork` runs in its agent, in the core: the report answers.
+            Expansion::Fork(skill) => {
+                let fork = Command::Fork {
+                    skill,
+                    queued: false,
+                };
+                if commands.send(fork).await.is_err() {
+                    return fail(err, "the agent stopped before the run started");
+                }
+                turns
+                    .turn(harness, &commands, &mut events, started, out, err)
+                    .await?
+            }
         };
         // `stream-json` gives the result of every turn; the other formats, the one that ends the
         // run.
@@ -583,6 +596,12 @@ impl Turns {
                         )?;
                     }
                     turn.stats.answer = Some(message);
+                    turn.finished = true;
+                }
+                // Like `claude -p`: the report of the skill's agent is the result, the model not
+                // asked.
+                Event::SkillForked { report, .. } => {
+                    turn.stats.answer = Some(report);
                     turn.finished = true;
                 }
                 Event::HookWarning { message, .. } => match stream {

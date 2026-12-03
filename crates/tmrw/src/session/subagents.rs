@@ -195,6 +195,13 @@ pub struct Recording {
     pub checkpoints: Option<Arc<Checkpoints>>,
 }
 
+/// The tools of the sessions, and what runs the skills of `context: fork` the person types.
+pub struct SessionTools {
+    pub factory: ToolFactory,
+    /// Weak: the factory keeps it as long as the sessions live.
+    pub forker: Weak<dyn Forker>,
+}
+
 /// The tools of the main conversation (a small local model gets only the core ones), `Task` then `ToolSearch` last, and the deferred `mcp` tools
 /// after them. Subagents get the same tools, in the same order, from [`Host::tools`], so that one
 /// with all of them reads the parent's cached prefix; the `mcp` tools they inherit are deferred too,
@@ -210,7 +217,7 @@ pub fn registry(
     guard: &Guard,
     bash: Bash,
     services: &Services,
-) -> ToolFactory {
+) -> SessionTools {
     let background = services.background();
     let shells = services.shells();
     let skill_shell: Arc<dyn Injector> = Arc::new(super::shell::SkillShell::new(
@@ -321,7 +328,8 @@ pub fn registry(
         runner.clone(),
         agents.clone(),
     ));
-    let _ = host.forker.set(Arc::downgrade(&forker));
+    let weak_forker = Arc::downgrade(&forker);
+    let _ = host.forker.set(weak_forker.clone());
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(
         Task::new(background.clone(), runner.clone(), agents),
         guard,
@@ -360,7 +368,10 @@ pub fn registry(
         tools.adopt_specs(shared);
         tools
     });
-    factory
+    SessionTools {
+        factory,
+        forker: weak_forker,
+    }
 }
 
 #[derive(Clone)]
