@@ -28,6 +28,8 @@ pub struct WorkingDirs {
     current: Mutex<VecDeque<(String, PathBuf)>>,
     /// The sessions that entered a git worktree: it is their root in place of `root`.
     worktrees: Mutex<HashMap<String, Entered>>,
+    /// The sessions `/cd` moved: their new root, as given and canonical.
+    moved: Mutex<HashMap<String, (PathBuf, PathBuf)>>,
 }
 
 /// A worktree a session entered, and where the session was before.
@@ -47,7 +49,26 @@ impl WorkingDirs {
             canonical_root,
             current: Mutex::default(),
             worktrees: Mutex::default(),
+            moved: Mutex::default(),
         }
+    }
+
+    /// `/cd`: `session` works in `dir` from now on, its root in place of the launch directory.
+    ///
+    /// # Errors
+    /// `dir` is not a directory.
+    pub fn move_to(&self, session: &str, dir: &Path) -> Result<PathBuf, String> {
+        let canonical = std::fs::canonicalize(dir)
+            .ok()
+            .filter(|path| path.is_dir())
+            .ok_or_else(|| format!("{} is not a directory", dir.display()))?;
+        self.forget(session);
+        let mut moved = self.moved.lock().unwrap_or_else(PoisonError::into_inner);
+        match canonical == self.canonical_root {
+            true => moved.remove(session),
+            false => moved.insert(session.to_owned(), (dir.to_path_buf(), canonical.clone())),
+        };
+        Ok(canonical)
     }
 
     /// The directory the session was launched in.
@@ -118,7 +139,13 @@ impl WorkingDirs {
                 entered.worktree.path().to_path_buf(),
                 entered.canonical.clone(),
             ),
-            None => (self.root.clone(), self.canonical_root.clone()),
+            None => self
+                .moved
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(session)
+                .cloned()
+                .unwrap_or_else(|| (self.root.clone(), self.canonical_root.clone())),
         }
     }
 

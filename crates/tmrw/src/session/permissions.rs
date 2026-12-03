@@ -537,6 +537,18 @@ impl Permissions {
         self.dirs.leave(session)
     }
 
+    /// `/cd`: `session` works in `dir` from now on, which joins the working directories (the
+    /// permissions and the MCP roots); where it now is, canonical.
+    ///
+    /// # Errors
+    /// `dir` is not a directory.
+    pub fn move_to(&self, session: &str, dir: &Path) -> Result<PathBuf, String> {
+        let canonical = self.dirs.move_to(session, dir)?;
+        self.write().policy.enter_worktree(session, &canonical);
+        self.add_directories([canonical.as_path()]);
+        Ok(canonical)
+    }
+
     /// The directory the session was launched in.
     pub fn launch_dir(&self) -> &Path {
         self.dirs.launch_root()

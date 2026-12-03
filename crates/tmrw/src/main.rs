@@ -169,6 +169,13 @@ async fn run() -> ExitCode {
 
 /// A session: `-p`, or the terminal client.
 async fn session(cli: Cli) -> ExitCode {
+    // `-C/--cd`: the session starts there, as if launched in it.
+    if let Some(dir) = &cli.cd
+        && let Err(error) = std::env::set_current_dir(dir)
+    {
+        eprintln!("Error: cannot change to {}: {error}", dir.display());
+        return ExitCode::FAILURE;
+    }
     let options = match RunOptions::from_cli(cli) {
         Ok(options) => options,
         Err(message) => {

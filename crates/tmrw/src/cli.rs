@@ -288,6 +288,10 @@ pub struct Cli {
     #[arg(long, value_name = "PATH")]
     pub plugin_dir: Vec<PathBuf>,
 
+    /// Start the session in this directory, as Codex's `--cd`
+    #[arg(short = 'C', long = "cd", value_name = "DIR")]
+    pub cd: Option<PathBuf>,
+
     /// More directories the model can access, beside the working directory
     #[arg(long, value_name = "DIRECTORIES", num_args = 1..)]
     pub add_dir: Vec<PathBuf>,

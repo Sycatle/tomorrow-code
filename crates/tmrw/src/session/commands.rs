@@ -11,6 +11,7 @@ use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
 use tmrw_tui::{Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands};
 
 use super::add_dir::DirectoryAdder;
+use super::cd::SessionDir;
 use super::hooks::PromptExpansion;
 use super::output_style::StyleChoice;
 use super::permissions::Permissions;
@@ -84,6 +85,10 @@ const OUTPUT_STYLE: &str = "output-style";
 
 /// The name of `/add-dir`, in the terminal and in `-p`.
 const ADD_DIR: &str = "add-dir";
+
+/// The name of `/cd`, and of `/pwd`.
+const CD: &str = "cd";
+const PWD: &str = "pwd";
 
 /// The prompt of `/debug`, `{log}` the debug log and `{issue}` what the person describes.
 const DEBUG_PROMPT: &str = include_str!("debug.md");
@@ -251,6 +256,8 @@ pub struct SessionCommands {
     style: Option<StyleChoice>,
     /// What `/add-dir` adds to.
     adder: Option<DirectoryAdder>,
+    /// What `/cd` moves and `/pwd` shows.
+    dir: Option<SessionDir>,
     /// Where `/skill-doctor` reads the uses.
     doctor: Option<SkillDoctor>,
 }
@@ -276,6 +283,7 @@ impl SessionCommands {
             memory: None,
             style: None,
             adder: None,
+            dir: None,
             doctor: None,
         }
     }
@@ -284,6 +292,14 @@ impl SessionCommands {
     pub fn with_adder(self, adder: DirectoryAdder) -> Self {
         Self {
             adder: Some(adder),
+            ..self
+        }
+    }
+
+    /// The same commands, with `/cd` and `/pwd` acting on `dir`.
+    pub fn with_dir(self, dir: SessionDir) -> Self {
+        Self {
+            dir: Some(dir),
             ..self
         }
     }
@@ -347,6 +363,13 @@ impl SessionCommands {
             && let Some((ADD_DIR, args)) = command(prompt)
         {
             return Expansion::Local(adder.add(args, session).await);
+        }
+        if let Some(dir) = &self.dir {
+            match command(prompt) {
+                Some((CD, args)) => return Expansion::Local(dir.cd(args, session)),
+                Some((PWD, _)) => return Expansion::Local(dir.pwd(session)),
+                _ => {}
+            }
         }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {
@@ -450,6 +473,7 @@ impl SlashCommands for SessionCommands {
             || (name == MEMORY && self.memory.is_some())
             || (name == OUTPUT_STYLE && self.style.is_some())
             || (name == ADD_DIR && self.adder.is_some())
+            || ((name == CD || name == PWD) && self.dir.is_some())
             || self
                 .skills
                 .find(name)
@@ -503,6 +527,12 @@ impl SlashCommands for SessionCommands {
                     .as_ref()
                     .map(|_| (ADD_DIR, "Add a new working directory")),
             )
+            .chain(self.dir.iter().flat_map(|_| {
+                [
+                    (CD, "Move this session to a new working directory"),
+                    (PWD, "Show the current working directory"),
+                ]
+            }))
             .map(|(name, summary)| MenuCommand {
                 name: name.to_owned(),
                 summary: summary.to_owned(),

@@ -10,6 +10,7 @@
 mod add_dir;
 mod agent_worktree;
 mod cache_ttl;
+mod cd;
 mod checkout;
 mod commands;
 mod file_watch;
@@ -670,6 +671,11 @@ impl Harness {
             permissions.clone(),
             skills.clone(),
             skill_source,
+            guard.hooks().clone(),
+        ))
+        .with_dir(cd::SessionDir::new(
+            home.clone(),
+            permissions.clone(),
             guard.hooks().clone(),
         ));
         let slash_commands = match audience {
