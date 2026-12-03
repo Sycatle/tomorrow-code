@@ -1393,7 +1393,8 @@ fn capabilities_are_declared_by_model() {
     let gpt5 = provider.capabilities("gpt-5.5");
     assert_eq!(gpt5.cache, CacheMode::Keyed);
     assert!(gpt5.effort && gpt5.thinking);
-    assert!(!gpt5.deferred_tools && !gpt5.server_tools);
+    assert!(!gpt5.deferred_tools && gpt5.server_tools);
+    assert!(!provider.capabilities("gpt-4.1-nano").server_tools);
     assert_eq!(gpt5.max_context, 272_000);
     let gpt41 = provider.capabilities("gpt-4.1");
     assert!(!gpt41.effort && !gpt41.thinking);

@@ -28,6 +28,8 @@ const REMOVAL_CAUSES: [(&str, MissCause); 5] = [
 pub(crate) struct Decoder {
     blocks: Vec<ContentBlock>,
     refused: bool,
+    /// The `web_search_call` items of the response: searches billed as Anthropic's are.
+    searches: u64,
     /// The settings of the conversation, to write after a compaction the server wrote without
     /// them: the one a client asked for (`compaction_trigger`) comes without a fresh update.
     restore: Option<Configuration>,
@@ -144,6 +146,12 @@ impl Decoder {
                     signature: format!("{REASONING_PREFIX}{carried}"),
                 });
             }
+            // A search the API ran: counted for the cost; the text that cites it is the answer.
+            "web_search_call" => {
+                if matches!(item["action"]["type"].as_str(), None | Some("search")) {
+                    self.searches += 1;
+                }
+            }
             // What the server compaction wrote: kept as it is, to be sent back in place of the
             // conversation it replaces.
             "compaction" => self.blocks.push(compaction_block(item)),
@@ -182,7 +190,10 @@ impl Decoder {
                 role: Role::Assistant,
                 content: blocks,
             },
-            usage: usage(&response["usage"]),
+            usage: Usage {
+                web_search_requests: std::mem::take(&mut self.searches),
+                ..usage(&response["usage"])
+            },
             stop_reason,
         }
     }

@@ -289,7 +289,7 @@ impl Provider for OpenAiProvider {
         Capabilities {
             cache: CacheMode::Keyed,
             deferred_tools: false,
-            server_tools: false,
+            server_tools: searches_web(&model),
             effort: reasoning,
             thinking: reasoning,
             images: reads_images(&model),
@@ -1052,6 +1052,18 @@ fn is_reasoning(model: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
 }
 
+/// Whether the Responses API runs its `web_search` tool for the model: the families since GPT-4o
+/// but the nano ones, and the reasoning models since o3 but `o3-mini`. `model` is lowercase.
+fn searches_web(model: &str) -> bool {
+    if model.contains("nano") || model.starts_with("o3-mini") {
+        return false;
+    }
+    ["gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "o3", "o4"]
+        .iter()
+        .any(|family| model.starts_with(family))
+        || model.contains("codex")
+}
+
 /// Whether the model takes images: the families since GPT-4o, and the reasoning models that are
 /// not the small text-only ones (`o1-mini`, `o3-mini`, `o1-preview`). `model` is lowercase.
 fn reads_images(model: &str) -> bool {
@@ -1199,8 +1211,8 @@ impl Configuration {
     }
 }
 
-/// The tools as the Responses API takes them: functions, the deferred ones only once referenced.
-/// The tools the API runs itself are not sent.
+/// The tools as the Responses API takes them: functions, the deferred ones only once referenced,
+/// and the API's own `web_search` for `WebSearch`.
 #[derive(Clone, PartialEq)]
 struct Tools(Referenced);
 
@@ -1211,11 +1223,38 @@ impl ToolFormat for Tools {
         shared::array(
             self.0
                 .sent(specs)
-                .filter(|tool| !tool.is_server())
-                .map(function_tool)
+                .filter_map(|tool| match tool.is_server() {
+                    true => server_tool(tool),
+                    false => Some(function_tool(tool)),
+                })
                 .collect(),
         )
     }
+}
+
+/// The Responses form of a tool the API runs itself: Anthropic's `web_search` becomes OpenAI's.
+/// The Responses API only takes domains to keep, not domains to leave out: with blocked domains
+/// the tool is not sent, as nothing would keep them out of the results.
+fn server_tool(tool: &ToolSpec) -> Option<Value> {
+    let definition = &tool.input_schema;
+    let search = definition["name"] == "web_search"
+        || definition["type"]
+            .as_str()
+            .is_some_and(|kind| kind.starts_with("web_search"));
+    let blocked = definition["blocked_domains"]
+        .as_array()
+        .is_some_and(|domains| !domains.is_empty());
+    if !search || blocked {
+        return None;
+    }
+    let mut wire = json!({ "type": "web_search" });
+    if let Some(allowed) = definition["allowed_domains"]
+        .as_array()
+        .filter(|domains| !domains.is_empty())
+    {
+        wire["filters"] = json!({ "allowed_domains": allowed });
+    }
+    Some(wire)
 }
 
 fn function_tool(tool: &ToolSpec) -> Value {
