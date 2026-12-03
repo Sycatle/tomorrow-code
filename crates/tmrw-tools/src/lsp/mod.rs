@@ -1,9 +1,12 @@
 //! `LSP`: the code intelligence of the language servers that plugins declare, as Claude Code
 //! 2.1.330 offers it. A server starts at the first call on a file of its extensions, sees the
 //! file as it is on disk at each call, and answers in the compact form of Claude Code
-//! (`path:line:col`, paths relative to the session's directory).
+//! (`path:line:col`, paths relative to the session's directory). A file the session edits is
+//! shown to its server too, and what the servers publish is told to the model
+//! ([`LspDiagnostics`]).
 
 mod config;
+mod diagnostics;
 mod operation;
 mod rpc;
 mod server;
@@ -22,6 +25,7 @@ use tmrw_provider::ToolSpec;
 pub use config::LspServerConfig;
 
 use crate::{Tool, parse_input};
+use diagnostics::Diagnostics;
 use operation::{NO_CALL_ITEM, Operation, location_uri};
 use server::LspServer;
 
@@ -56,10 +60,82 @@ Note: LSP servers must be configured for the file type. If no server is availabl
 
 /// The tool, over the servers of the session's plugins.
 pub struct Lsp {
+    servers: Arc<Servers>,
+}
+
+/// The servers of the session's plugins, shared by the tool and the diagnostics.
+struct Servers {
     cwd: PathBuf,
     servers: Vec<LspServer>,
     /// Each extension, lower case with its dot, and the first server declared for it.
     by_extension: HashMap<String, usize>,
+    diagnostics: Arc<Diagnostics>,
+}
+
+impl Servers {
+    fn server_for(&self, extension: &str) -> Option<&LspServer> {
+        self.by_extension
+            .get(extension)
+            .and_then(|&index| self.servers.get(index))
+    }
+
+    /// Shows the file at the absolute `path`, just written, to its server, started now if it
+    /// is not, then tells it the file was saved, as Claude Code does after an edit.
+    async fn show_saved(&self, path: &Path) -> Result<(), String> {
+        let extension = extension_of(path);
+        let Some(server) = self.server_for(&extension) else {
+            return Ok(());
+        };
+        let live = server.live().await?;
+        let text = tokio::fs::read(path)
+            .await
+            .map_err(|error| error.to_string())?;
+        let uri = uri::from_path(path);
+        live.sync(
+            &uri,
+            server.config().language(&extension),
+            &String::from_utf8_lossy(&text),
+        );
+        live.saved(&uri);
+        Ok(())
+    }
+}
+
+/// The diagnostics the servers publish, told to the model as Claude Code 2.1.330 tells them:
+/// after each step of a conversation, those it was not told yet, in a `<new-diagnostics>` block.
+/// Clones share the same servers and the same diagnostics.
+#[derive(Clone)]
+pub struct LspDiagnostics {
+    servers: Arc<Servers>,
+}
+
+impl LspDiagnostics {
+    /// The file at the absolute `path` was written by the session: what was told of it may be
+    /// told again, and its server, if one handles it, is shown its new text in the background.
+    pub fn edited(&self, path: &Path) {
+        self.servers.diagnostics.edited(&path.to_string_lossy());
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (servers, path) = (self.servers.clone(), path.to_path_buf());
+        // As in Claude Code, a server that fails here fails again at the next LSP call, which
+        // says why.
+        runtime.spawn(async move {
+            let _ = servers.show_saved(&path).await;
+        });
+    }
+
+    /// What the model was not told yet, `None` when nothing is new.
+    pub fn take(&self) -> Option<String> {
+        self.servers.diagnostics.take()
+    }
+}
+
+/// The extension of `path`, lower case with its dot; empty without one.
+fn extension_of(path: &Path) -> String {
+    path.extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase()))
+        .unwrap_or_default()
 }
 
 impl Lsp {
@@ -77,6 +153,7 @@ impl Lsp {
             return None;
         }
         let env = Arc::new(env);
+        let diagnostics = Arc::new(Diagnostics::default());
         let mut by_extension = HashMap::new();
         let mut servers = Vec::new();
         for (index, (name, config)) in declared.into_iter().enumerate() {
@@ -91,23 +168,33 @@ impl Lsp {
                     )),
                 }
             }
-            servers.push(LspServer::new(name, config, cwd.clone(), env.clone()));
+            servers.push(LspServer::new(
+                name,
+                config,
+                cwd.clone(),
+                env.clone(),
+                &diagnostics,
+            ));
         }
         Some(Self {
-            cwd,
-            servers,
-            by_extension,
+            servers: Arc::new(Servers {
+                cwd,
+                servers,
+                by_extension,
+                diagnostics,
+            }),
         })
     }
 
-    fn server_for(&self, extension: &str) -> Option<&LspServer> {
-        self.by_extension
-            .get(extension)
-            .and_then(|&index| self.servers.get(index))
+    /// The diagnostics of these servers, for the session to tell.
+    pub fn diagnostics(&self) -> LspDiagnostics {
+        LspDiagnostics {
+            servers: self.servers.clone(),
+        }
     }
 
     async fn run(&self, input: Input) -> Result<String, String> {
-        let path = self.cwd.join(&input.file_path);
+        let path = self.servers.cwd.join(&input.file_path);
         let metadata = match tokio::fs::metadata(&path).await {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -121,17 +208,14 @@ impl Lsp {
             return Err(format!("Path is not a file: {}", input.file_path));
         }
         let operation = input.operation;
-        let extension = path
-            .extension()
-            .map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase()))
-            .unwrap_or_default();
+        let extension = extension_of(&path);
         if metadata.len() > MAX_FILE_BYTES {
             return Ok(format!(
                 "File too large for LSP analysis ({}MB exceeds 10MB limit)",
                 metadata.len().div_ceil(1_000_000)
             ));
         }
-        let Some(server) = self.server_for(&extension) else {
+        let Some(server) = self.servers.server_for(&extension) else {
             return Ok(format!(
                 "No LSP server available for file type: {extension}"
             ));
@@ -177,7 +261,7 @@ impl Lsp {
         if operation.drops_ignored() {
             result = self.drop_ignored(result).await;
         }
-        Ok(operation.format(&result, &self.cwd))
+        Ok(operation.format(&result, &self.servers.cwd))
     }
 
     /// `result` without the locations in files git ignores, as Claude Code leaves out what is
@@ -214,7 +298,7 @@ impl Lsp {
         let run = tokio::process::Command::new("git")
             .arg("check-ignore")
             .args(paths)
-            .current_dir(&self.cwd)
+            .current_dir(&self.servers.cwd)
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true)

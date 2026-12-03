@@ -12,7 +12,9 @@ const FAKE: &str = "TMRW_FAKE_LSP";
 
 /// Answers as a small server would, on stdin and stdout. Hover gives the text the document has
 /// now; a document whose text says `crash` ends the process; `workspace/symbol` echoes its
-/// query; `textDocument/definition` points at the second line of the file it is asked about.
+/// query; `textDocument/definition` points at the second line of the file it is asked about. A
+/// document whose text says `bad` gets an error published at each version, and a save gets a
+/// hint.
 #[test]
 #[ignore = "the fake language server: run by the other tests"]
 fn fake_server() {
@@ -31,12 +33,19 @@ fn fake_server() {
         let result = match message["method"].as_str().unwrap_or_default() {
             "initialize" => json!({ "capabilities": {} }),
             "textDocument/didOpen" => {
-                texts.insert(uri, params["textDocument"]["text"].as_str().unwrap().into());
+                let text = params["textDocument"]["text"].as_str().unwrap();
+                publish_bad(&mut output, &uri, text, &params["textDocument"]["version"]);
+                texts.insert(uri, text.into());
                 continue;
             }
             "textDocument/didChange" => {
                 let text = params["contentChanges"][0]["text"].as_str().unwrap();
+                publish_bad(&mut output, &uri, text, &params["textDocument"]["version"]);
                 texts.insert(uri, text.into());
+                continue;
+            }
+            "textDocument/didSave" => {
+                publish(&mut output, &uri, &Value::Null, "saved", 4);
                 continue;
             }
             "textDocument/hover" => {
@@ -71,6 +80,28 @@ fn fake_server() {
         );
     }
     std::process::exit(0);
+}
+
+fn publish_bad(output: &mut impl Write, uri: &str, text: &str, version: &Value) {
+    if text.contains("bad") {
+        publish(output, uri, version, "bad here", 1);
+    }
+}
+
+fn publish(output: &mut impl Write, uri: &str, version: &Value, message: &str, severity: u64) {
+    write(
+        output,
+        &json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
+            "uri": uri,
+            "version": version,
+            "diagnostics": [{
+                "range": { "start": { "line": 0, "character": 1 }, "end": { "line": 0, "character": 4 } },
+                "severity": severity,
+                "message": message,
+                "source": "fake",
+            }],
+        } }),
+    );
 }
 
 fn read(input: &mut impl BufRead) -> Option<Value> {
@@ -143,7 +174,10 @@ fn an_extension_two_servers_claim_goes_to_the_first() {
         &mut warnings,
     )
     .unwrap();
-    assert_eq!(lsp.server_for(".rs").map(LspServer::name), Some("a"));
+    assert_eq!(
+        lsp.servers.server_for(".rs").map(LspServer::name),
+        Some("a")
+    );
     assert_eq!(
         warnings,
         [r#"LSP: extension .rs already handled by "a"; "b" will not be used for .rs files"#]
@@ -280,4 +314,73 @@ async fn locations_in_files_git_ignores_are_left_out() {
         call(&lsp, definition("a.fk")).await.unwrap(),
         "Defined in a.fk:2:5"
     );
+}
+
+/// What the diagnostics tell within 10 s, until `wanted` is all there.
+async fn told(diagnostics: &LspDiagnostics, wanted: &[&str]) -> String {
+    let mut text = String::new();
+    for _ in 0..200 {
+        if let Some(new) = diagnostics.take() {
+            text.push_str(&new);
+        }
+        if wanted.iter().all(|part| text.contains(part)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    text
+}
+
+#[tokio::test]
+async fn an_edited_file_is_shown_to_its_server_and_what_it_publishes_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.fk");
+    std::fs::write(&file, "bad code").unwrap();
+    let lsp = tool(dir.path(), vec![fake(".fk")]);
+    let diagnostics = lsp.diagnostics();
+    // The server starts at the edit, is shown the file, then told it was saved.
+    diagnostics.edited(&file);
+    let text = told(&diagnostics, &["bad here", "saved"]).await;
+    assert!(text.starts_with(
+        "<new-diagnostics>The following new diagnostic issues were detected:\na.fk:\n  \u{2718} [Line 1:2] bad here (fake)"
+    ));
+    assert!(text.contains("  \u{2605} [Line 1:2] saved (fake)"));
+    // The same diagnostics, published again by the LSP tool's own view of the file, are not
+    // told twice; an edit lets them be told again.
+    let hover = json!({ "operation": "hover", "filePath": "a.fk", "line": 1, "character": 1 });
+    std::fs::write(&file, "bad again").unwrap();
+    call(&lsp, hover).await.unwrap();
+    assert_eq!(diagnostics.take(), None);
+    std::fs::write(&file, "still bad").unwrap();
+    diagnostics.edited(&file);
+    assert!(
+        told(&diagnostics, &["bad here", "saved"])
+            .await
+            .contains("bad here")
+    );
+    // A file no server handles is only forgotten.
+    diagnostics.edited(&dir.path().join("notes.txt"));
+    assert_eq!(diagnostics.take(), None);
+}
+
+#[tokio::test]
+async fn a_server_whose_diagnostics_are_off_tells_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.fk");
+    std::fs::write(&file, "bad code").unwrap();
+    let (name, config) = fake(".fk");
+    let config = LspServerConfig::from_json(&json!({
+        "command": config.command(),
+        "args": config.args(),
+        "extensionToLanguage": { ".fk": "fake" },
+        "env": config.env(),
+        "diagnostics": false,
+    }))
+    .unwrap();
+    let lsp = tool(dir.path(), vec![(name, config)]);
+    let hover = json!({ "operation": "hover", "filePath": "a.fk", "line": 1, "character": 1 });
+    assert_eq!(call(&lsp, hover).await.unwrap(), "bad code");
+    lsp.diagnostics().edited(&file);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(lsp.diagnostics().take(), None);
 }

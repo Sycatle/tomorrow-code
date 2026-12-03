@@ -428,6 +428,7 @@ impl Harness {
         // The language servers of the plugins, each started at the first call on a file of its.
         let lsp_servers = plugins.lsp_servers(&env.vars, &project_root, warnings);
         let lsp = tmrw_tools::Lsp::new(env.cwd.clone(), env.vars.clone(), lsp_servers, warnings);
+        let lsp_diagnostics = lsp.as_ref().map(tmrw_tools::Lsp::diagnostics);
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
@@ -597,7 +598,7 @@ impl Harness {
         let deferred = services.deferred();
         let offered = selection.clone();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
-            Box::new(reminders::Chained(vec![
+            let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![
                 Box::new(planning::PlanReminders::new(
                     plans.clone(),
                     id.0.clone(),
@@ -621,9 +622,13 @@ impl Harness {
                     },
                     past,
                 )),
-                // Last: what it told is read back from the end of the message on a resume.
-                Box::new(reminded_style.reminders(past)),
-            ])) as Box<dyn tmrw_core::Reminders>
+            ];
+            if let Some(diagnostics) = &lsp_diagnostics {
+                chain.push(Box::new(reminders::LspReminders::new(diagnostics.clone())));
+            }
+            // Last: what it told is read back from the end of the message on a resume.
+            chain.push(Box::new(reminded_style.reminders(past)));
+            Box::new(reminders::Chained(chain)) as Box<dyn tmrw_core::Reminders>
         });
         let framing = Arc::new(Framing {
             profiles,

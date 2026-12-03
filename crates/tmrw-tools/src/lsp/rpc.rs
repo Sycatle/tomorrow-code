@@ -59,15 +59,33 @@ impl RpcError {
     }
 }
 
-/// How the client answers what the server asks of it.
+/// What takes the diagnostics a server publishes.
+pub(super) type OnDiagnostics = Box<dyn Fn(&Value) + Send + Sync>;
+
+/// How the client answers what the server asks of it, and takes what it tells.
 pub(super) struct Inbound {
     /// What `workspace/configuration` reads, from the server's `settings`.
     settings: Option<Value>,
+    diagnostics: Option<OnDiagnostics>,
 }
 
 impl Inbound {
-    pub(super) fn new(settings: Option<Value>) -> Self {
-        Self { settings }
+    /// `diagnostics` takes the params of each `textDocument/publishDiagnostics`; without it,
+    /// they are dropped.
+    pub(super) fn new(settings: Option<Value>, diagnostics: Option<OnDiagnostics>) -> Self {
+        Self {
+            settings,
+            diagnostics,
+        }
+    }
+
+    /// A notification of the server: only its diagnostics are used.
+    fn notified(&self, method: &str, params: &Value) {
+        if method == "textDocument/publishDiagnostics"
+            && let Some(diagnostics) = &self.diagnostics
+        {
+            diagnostics(params);
+        }
     }
 
     /// As Claude Code answers: each `workspace/configuration` item is the section of the
@@ -285,8 +303,7 @@ async fn read_messages(
                 };
                 let _ = outgoing.send(frame(&reply));
             }
-            // Notifications: nothing of them is used yet.
-            (Some(_), None) => {}
+            (Some(method), None) => inbound.notified(method, &message["params"]),
             (None, Some(id)) => {
                 let Some(id) = id.as_u64() else { continue };
                 let answer = pending
@@ -382,7 +399,7 @@ mod tests {
 
     #[test]
     fn configuration_items_read_the_sections_of_the_settings() {
-        let inbound = Inbound::new(Some(json!({ "rust": { "check": { "all": true } } })));
+        let inbound = Inbound::new(Some(json!({ "rust": { "check": { "all": true } } })), None);
         let answer = inbound
             .answer(
                 "workspace/configuration",
@@ -394,10 +411,10 @@ mod tests {
             json!([{ "all": true }, null, { "rust": { "check": { "all": true } } }])
         );
         assert_eq!(
-            Inbound::new(None).answer("client/registerCapability", &json!({})),
+            Inbound::new(None, None).answer("client/registerCapability", &json!({})),
             Ok(Value::Null)
         );
-        let unknown = Inbound::new(None)
+        let unknown = Inbound::new(None, None)
             .answer("window/showDocument", &json!({}))
             .unwrap_err();
         assert_eq!(unknown.code(), Some(METHOD_NOT_FOUND));

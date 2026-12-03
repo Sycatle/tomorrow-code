@@ -10,7 +10,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::config::LspServerConfig;
-use super::rpc::{CONTENT_MODIFIED, Connection, Inbound, Launch};
+use super::diagnostics::Diagnostics;
+use super::rpc::{CONTENT_MODIFIED, Connection, Inbound, Launch, OnDiagnostics};
 
 /// The documents a server keeps open; the least recently used one is closed past this.
 const OPEN_DOCUMENTS: usize = 50;
@@ -28,6 +29,8 @@ pub(super) struct LspServer {
     cwd: PathBuf,
     /// The session's variables, which the server's own complete.
     env: Arc<HashMap<String, String>>,
+    /// Where its diagnostics go; `None` when its configuration turns them off.
+    diagnostics: Option<Arc<Diagnostics>>,
     state: tokio::sync::Mutex<State>,
 }
 
@@ -46,12 +49,15 @@ impl LspServer {
         config: LspServerConfig,
         cwd: PathBuf,
         env: Arc<HashMap<String, String>>,
+        diagnostics: &Arc<Diagnostics>,
     ) -> Self {
+        let diagnostics = config.diagnostics().then(|| diagnostics.clone());
         Self {
             name,
             config,
             cwd,
             env,
+            diagnostics,
             state: tokio::sync::Mutex::default(),
         }
     }
@@ -114,10 +120,23 @@ impl LspServer {
             env: self.config.env(),
             cwd: &self.cwd,
         };
+        let documents = Arc::new(Mutex::new(Documents::default()));
+        let on_diagnostics = self.diagnostics.clone().map(|diagnostics| {
+            let documents = documents.clone();
+            Box::new(move |params: &Value| {
+                diagnostics.publish(params, |uri| {
+                    documents
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .version(uri)
+                        .map(i64::from)
+                });
+            }) as OnDiagnostics
+        });
         let connection = Connection::spawn(
             &self.name,
             &launch,
-            Inbound::new(self.config.settings().cloned()),
+            Inbound::new(self.config.settings().cloned(), on_diagnostics),
         )
         .map_err(|error| error.to_string())?;
         let root = self
@@ -147,7 +166,7 @@ impl LspServer {
         Ok(Live {
             name: self.name.clone(),
             connection,
-            documents: Mutex::default(),
+            documents,
             request_timeout: self.config.request_timeout(),
         })
     }
@@ -208,7 +227,8 @@ impl LspServer {
 pub(super) struct Live {
     name: String,
     connection: Connection,
-    documents: Mutex<Documents>,
+    /// Shared with what takes the server's diagnostics, which drops those of an older version.
+    documents: Arc<Mutex<Documents>>,
     request_timeout: Duration,
 }
 
@@ -240,6 +260,22 @@ impl Live {
             self.connection.notify(
                 "textDocument/didClose",
                 json!({ "textDocument": { "uri": evicted } }),
+            );
+        }
+    }
+
+    /// The file at `uri`, shown with [`Self::sync`], was saved: the server is told so.
+    pub(super) fn saved(&self, uri: &str) {
+        let open = self
+            .documents
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .version(uri)
+            .is_some();
+        if open {
+            self.connection.notify(
+                "textDocument/didSave",
+                json!({ "textDocument": { "uri": uri } }),
             );
         }
     }
@@ -309,6 +345,11 @@ impl Documents {
         }
     }
 
+    /// The version the server has of the open document `uri`.
+    fn version(&self, uri: &str) -> Option<i32> {
+        self.known.get(uri).map(|(version, _)| *version)
+    }
+
     /// The documents closed to keep 50 open, the oldest first.
     fn evict(&mut self) -> Vec<String> {
         let mut evicted = Vec::new();
@@ -338,6 +379,7 @@ mod tests {
         assert_eq!(documents.touch("file:///a", 1), Shown::Opened(1));
         assert_eq!(documents.touch("file:///a", 1), Shown::Unchanged);
         assert_eq!(documents.touch("file:///a", 2), Shown::Changed(2));
+        assert_eq!(documents.version("file:///a"), Some(2));
         for n in 0..50 {
             documents.touch(&format!("file:///{n}"), 0);
         }

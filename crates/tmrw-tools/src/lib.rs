@@ -71,7 +71,7 @@ pub use edit_diff::{BashEditDiff, FileDiff, Hunk};
 pub use files::FileState;
 pub use glob::Glob;
 pub use grep::Grep;
-pub use lsp::{Lsp, LspServerConfig};
+pub use lsp::{Lsp, LspDiagnostics, LspServerConfig};
 pub use memory_cap::MemoryCap;
 pub use monitor::Monitor;
 pub use notebook::NotebookEdit;

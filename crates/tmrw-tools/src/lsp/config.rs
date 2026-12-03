@@ -27,11 +27,11 @@ pub struct LspServerConfig {
     request_timeout: Duration,
     restart_on_crash: bool,
     max_restarts: u32,
+    diagnostics: bool,
 }
 
 /// The fields as written. Those that are only checked: `transport`, as Claude Code speaks stdio
-/// whatever it says, `shutdownTimeout`, as a server is stopped with its session, and
-/// `diagnostics`.
+/// whatever it says, and `shutdownTimeout`, as a server is stopped with its session.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Written {
@@ -62,7 +62,6 @@ struct Written {
     #[serde(default)]
     max_restarts: Option<u32>,
     #[serde(default)]
-    #[allow(dead_code)]
     diagnostics: Option<bool>,
 }
 
@@ -111,6 +110,7 @@ impl LspServerConfig {
                 .unwrap_or(REQUEST_TIMEOUT),
             restart_on_crash: written.restart_on_crash.unwrap_or(true),
             max_restarts: written.max_restarts.unwrap_or(MAX_RESTARTS),
+            diagnostics: written.diagnostics.unwrap_or(true),
         })
     }
 
@@ -158,6 +158,11 @@ impl LspServerConfig {
         self.request_timeout
     }
 
+    /// Whether the diagnostics it publishes are told to the model.
+    pub(super) fn diagnostics(&self) -> bool {
+        self.diagnostics
+    }
+
     /// Whether a crash is followed by a restart at the next call, and after how many crashes
     /// the server is given up.
     pub(super) fn restarts(&self) -> Option<u32> {
@@ -187,6 +192,7 @@ mod tests {
         assert_eq!(config.restarts(), Some(3));
         assert_eq!(config.initialization_options(), &json!({}));
         assert_eq!(config.startup_timeout(), None);
+        assert!(config.diagnostics());
     }
 
     #[test]

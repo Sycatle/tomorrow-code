@@ -1,6 +1,6 @@
 //! What the session tells the model after each step: the reminders of plan mode, those of the
-//! instruction files, the skills that join the session, then the names of the deferred tools
-//! that have joined.
+//! instruction files, the skills that join the session, the names of the deferred tools that
+//! have joined, then the new diagnostics of the language servers.
 
 use std::path::PathBuf;
 
@@ -8,13 +8,16 @@ use serde_json::Value;
 use tmrw_context::{Changes, Nested};
 use tmrw_core::{Recalled, Reminders, Step};
 use tmrw_provider::ContentBlock;
-use tmrw_tools::{DeferredAnnouncer, Skills};
+use tmrw_tools::{DeferredAnnouncer, LspDiagnostics, Skills};
 
 use super::permissions::Permissions;
 
-/// The files the calls of the model touch: those it reads or writes, once their call succeeded.
+/// The files the calls of the model touch: those it reads or writes, or only those it writes,
+/// once their call succeeded.
 #[derive(Default)]
 struct Touched {
+    /// Reads are not counted.
+    writes_only: bool,
     /// The files the calls of the last message touch, by call.
     calls: Vec<(String, PathBuf)>,
     /// The files the calls that succeeded touched, not taken yet.
@@ -22,8 +25,17 @@ struct Touched {
 }
 
 impl Touched {
+    /// The files the calls write, not those they only read.
+    fn writes() -> Self {
+        Self {
+            writes_only: true,
+            ..Self::default()
+        }
+    }
+
     fn called(&mut self, id: &str, tool: &str, input: &Value) {
         let key = match tool {
+            "Read" if self.writes_only => return,
             "Read" | "Edit" | "Write" | "MultiEdit" => "file_path",
             "NotebookEdit" => "notebook_path",
             _ => return,
@@ -171,6 +183,39 @@ impl DeferredReminders {
 impl Reminders for DeferredReminders {
     fn after(&mut self, _step: Step<'_>) -> Option<String> {
         self.0.news()
+    }
+}
+
+/// The diagnostics the language servers publish, told after each step as Claude Code tells them;
+/// a file the model writes is shown to its server once the call succeeded.
+pub struct LspReminders {
+    diagnostics: LspDiagnostics,
+    written: Touched,
+}
+
+impl LspReminders {
+    pub fn new(diagnostics: LspDiagnostics) -> Self {
+        Self {
+            diagnostics,
+            written: Touched::writes(),
+        }
+    }
+}
+
+impl Reminders for LspReminders {
+    fn after(&mut self, _step: Step<'_>) -> Option<String> {
+        self.diagnostics.take()
+    }
+
+    fn called(&mut self, id: &str, tool: &str, input: &Value) {
+        self.written.called(id, tool, input);
+    }
+
+    fn answered(&mut self, results: &[ContentBlock]) {
+        self.written.answered(results);
+        for file in self.written.take() {
+            self.diagnostics.edited(&file);
+        }
     }
 }
 
