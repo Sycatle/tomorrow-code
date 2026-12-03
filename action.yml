@@ -1,0 +1,40 @@
+name: tmrw
+description: Run tmrw on an issue or pull request event, only for authors with write access
+inputs:
+  trigger_phrase:
+    description: The phrase that calls tmrw in a comment, an issue body or a review
+    default: "@tmrw"
+  prompt:
+    description: A prompt that replaces the text of the event
+    default: ""
+  allowed_tools:
+    description: Tools tmrw may use, comma separated
+    default: ""
+  max_turns:
+    description: Stop after this many model turns
+    default: "30"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EVENT_PATH: ${{ github.event_path }}
+        ACTOR: ${{ github.actor }}
+        REPO: ${{ github.repository }}
+        TRIGGER: ${{ inputs.trigger_phrase }}
+        PROMPT: ${{ inputs.prompt }}
+        TOOLS: ${{ inputs.allowed_tools }}
+        TURNS: ${{ inputs.max_turns }}
+      run: |
+        set -euo pipefail
+        permission=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq .permission)
+        case "$permission" in admin|maintain|write) ;; *) echo "$ACTOR has no write access"; exit 0 ;; esac
+        text=$(jq -r '.comment.body // .review.body // .issue.body // .pull_request.body // ""' "$EVENT_PATH")
+        title=$(jq -r '.issue.title // .pull_request.title // ""' "$EVENT_PATH")
+        number=$(jq -r '.issue.number // .pull_request.number // ""' "$EVENT_PATH")
+        case "$text$title" in *"$TRIGGER"*) ;; *) echo "no $TRIGGER in the event"; exit 0 ;; esac
+        args=(-p "${PROMPT:-$text}" --max-turns "$TURNS")
+        if [ -n "$TOOLS" ]; then args+=(--allowedTools "$TOOLS"); fi
+        reply=$(tmrw "${args[@]}")
+        if [ -n "$number" ]; then gh issue comment "$number" --repo "$REPO" --body "$reply"; else echo "$reply"; fi

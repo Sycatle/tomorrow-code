@@ -80,6 +80,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Mcp,
     &Ide,
     &Desktop,
+    &InstallGithubApp,
     &Update,
     &ReleaseNotes,
     &Restart,
@@ -1618,6 +1619,34 @@ impl SlashCommand for Ide {
         match app.mcp() {
             Some(mcp) => mcp.command("ide".to_owned()),
             None => app.notice(Level::Warning, "/ide is not available in this session."),
+        }
+    }
+}
+
+/// `/install-github-app`: writes the workflow that answers `@tmrw` in the project.
+struct InstallGithubApp;
+
+impl SlashCommand for InstallGithubApp {
+    fn name(&self) -> &'static str {
+        "install-github-app"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Write the GitHub Actions workflow that answers @tmrw"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let output = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe)
+                .args(["github", "install"])
+                .output()
+        });
+        match output {
+            Ok(done) if done.status.success() => {
+                app.notice(Level::Info, String::from_utf8_lossy(&done.stdout).trim());
+            }
+            Ok(done) => app.notice(Level::Error, String::from_utf8_lossy(&done.stderr).trim()),
+            Err(error) => app.notice(Level::Error, format!("tmrw github install: {error}")),
         }
     }
 }

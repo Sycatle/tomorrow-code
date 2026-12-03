@@ -458,6 +458,11 @@ async fn run() -> ExitCode {
             let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Github(args)) => {
+            let project = std::env::current_dir().unwrap_or_default();
+            let code = args.run(&project, &mut io::stdout(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         Some(Command::Desktop(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

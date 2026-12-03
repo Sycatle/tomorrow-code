@@ -12,6 +12,7 @@ pub mod daemon;
 pub mod debug;
 pub mod debug_log;
 pub mod desktop;
+pub mod github;
 pub mod doctor;
 pub mod headless;
 pub mod import;

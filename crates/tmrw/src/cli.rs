@@ -551,6 +551,8 @@ pub enum Command {
     Web(crate::web_pair::WebArgs),
     /// Open the web client in a window of its own (Chromium in app mode)
     Desktop(crate::desktop::DesktopArgs),
+    /// Set up GitHub Actions: `install` writes the workflow that answers `@tmrw`
+    Github(crate::github::GithubArgs),
     /// Add, list, remove and run the routines of the project
     Schedule(crate::schedule_cli::ScheduleArgs),
     /// Queue a message for a live session, delivered at its next safe point
