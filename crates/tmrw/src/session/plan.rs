@@ -119,6 +119,10 @@ impl SessionPlan {
         let id = match options.session() {
             SessionChoice::Resume(term) => Self::lookup(&journal, &cwd, term)?
                 .ok_or_else(|| format!("No conversation found with session ID: {term}"))?,
+            SessionChoice::FromPr(pr) => journal
+                .session_for_pr(pr)
+                .map_err(store_error)?
+                .ok_or_else(|| format!("No session found linked to PR {pr}"))?,
             SessionChoice::Continue => journal
                 .latest_session(&cwd)
                 .map_err(store_error)?

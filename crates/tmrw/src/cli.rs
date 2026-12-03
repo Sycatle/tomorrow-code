@@ -67,6 +67,16 @@ pub struct Cli {
     )]
     pub resume: Option<String>,
 
+    /// Resume the session linked to a pull request (number or URL), or pick one from a list
+    #[arg(
+        long,
+        value_name = "PR",
+        num_args = 0..=1,
+        default_missing_value = "",
+        conflicts_with_all = ["continue_session", "resume"]
+    )]
+    pub from_pr: Option<String>,
+
     /// Continue the most recent conversation of the current directory
     #[arg(short = 'c', long = "continue")]
     pub continue_session: bool,

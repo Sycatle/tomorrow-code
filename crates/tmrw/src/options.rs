@@ -7,10 +7,10 @@ use tmrw_context::Autocompact;
 use tmrw_policy::SettingLayers;
 use tmrw_provider::Effort;
 
-use crate::model_settings::ModelSettings;
 use crate::cli::{
     Cli, InputFormat, LoginProvider, OutputFormat, PermissionMode, PermissionPrompts,
 };
+use crate::model_settings::ModelSettings;
 use crate::session::is_uuid;
 
 /// What a session finds by itself.
@@ -42,6 +42,8 @@ impl Discovery {
 pub enum SessionChoice {
     /// `-r`: a session id, or a search to pick one with (empty for the whole list).
     Resume(String),
+    /// `--from-pr`: the session linked to a pull request, by number or URL.
+    FromPr(String),
     /// `-c`: the most recent session of the directory.
     Continue,
     /// A new session, with the id `--session-id` gives it if any.
@@ -126,9 +128,7 @@ impl RunOptions {
         let fallback_models = cli.fallback_models()?;
         let models = tmrw_config::Dirs::from_env().map_or_else(
             |_| ModelSettings::default(),
-            |dirs| {
-                ModelSettings::read(&std::env::current_dir().unwrap_or_default(), dirs.config())
-            },
+            |dirs| ModelSettings::read(&std::env::current_dir().unwrap_or_default(), dirs.config()),
         );
         let model = cli.model_name_or(models.default_model());
         if let Some(asked) = cli.model.as_deref() {
@@ -165,7 +165,8 @@ impl RunOptions {
             layers,
             name: cli.name.filter(|name| !name.trim().is_empty()),
             persist: !cli.no_session_persistence,
-            fork: (cli.fork_session && (cli.resume.is_some() || cli.continue_session))
+            fork: (cli.fork_session
+                && (cli.resume.is_some() || cli.from_pr.is_some() || cli.continue_session))
                 .then(|| cli.session_id.clone()),
             prompt: cli.prompt,
             output_format: cli.output_format,
@@ -268,7 +269,9 @@ impl RunOptions {
             if !is_uuid(id) {
                 return Err("Invalid session ID. Must be a valid UUID.".into());
             }
-            if (cli.resume.is_some() || cli.continue_session) && !cli.fork_session {
+            if (cli.resume.is_some() || cli.from_pr.is_some() || cli.continue_session)
+                && !cli.fork_session
+            {
                 return Err(
                     "--session-id can only be used with --continue or --resume if \
                      --fork-session is also specified."
@@ -278,6 +281,12 @@ impl RunOptions {
         }
         Ok(match (&cli.resume, cli.continue_session) {
             (Some(resume), _) => SessionChoice::Resume(resume.clone()),
+            (None, _) if cli.from_pr.as_deref().is_some_and(|pr| pr.is_empty()) => {
+                SessionChoice::Resume(String::new())
+            }
+            (None, _) if cli.from_pr.is_some() => {
+                SessionChoice::FromPr(cli.from_pr.clone().unwrap_or_default())
+            }
             (None, true) => SessionChoice::Continue,
             (None, false) => SessionChoice::New(cli.session_id.clone()),
         })

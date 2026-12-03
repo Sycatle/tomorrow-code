@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use futures::stream::BoxStream;
 use futures::future::BoxFuture;
+use futures::stream::BoxStream;
 use serde_json::Value;
 use tmrw_policy::SettingsFiles;
 use tmrw_provider::{
@@ -73,13 +73,18 @@ impl ModelSettings {
         if name.eq_ignore_ascii_case("default") {
             return true;
         }
-        let expand = |name: &str| ClaudeModel::alias(name).unwrap_or(name).to_ascii_lowercase();
+        let expand = |name: &str| {
+            ClaudeModel::alias(name)
+                .unwrap_or(name)
+                .to_ascii_lowercase()
+        };
         let wanted = expand(name);
         list.iter().any(|entry| {
             let entry = entry.trim();
             entry.eq_ignore_ascii_case(name)
                 || expand(entry) == wanted
-                || (ClaudeModel::alias(entry).is_some() && wanted.contains(&entry.to_ascii_lowercase()))
+                || (ClaudeModel::alias(entry).is_some()
+                    && wanted.contains(&entry.to_ascii_lowercase()))
         })
     }
 
@@ -148,7 +153,10 @@ struct OverrideProvider {
 }
 
 impl Provider for OverrideProvider {
-    fn stream(&self, mut request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+    fn stream(
+        &self,
+        mut request: Request,
+    ) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         if let Some(id) = self.overrides.get(&request.model) {
             request.model.clone_from(id);
         }
@@ -175,7 +183,10 @@ impl Provider for OverrideProvider {
         self.inner.efforts(model)
     }
 
-    fn compact(&self, mut request: Request) -> BoxFuture<'static, Result<Compacted, ProviderError>> {
+    fn compact(
+        &self,
+        mut request: Request,
+    ) -> BoxFuture<'static, Result<Compacted, ProviderError>> {
         if let Some(id) = self.overrides.get(&request.model) {
             request.model.clone_from(id);
         }

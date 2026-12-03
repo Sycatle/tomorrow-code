@@ -20,7 +20,8 @@ pub struct SessionFile {
 impl SessionFile {
     /// The JSON-lines text of the file.
     pub fn to_jsonl(&self) -> String {
-        let mut text = json!({"tmrw_export": EXPORT_VERSION, "id": self.id, "cwd": self.cwd}).to_string();
+        let mut text =
+            json!({"tmrw_export": EXPORT_VERSION, "id": self.id, "cwd": self.cwd}).to_string();
         text.push('\n');
         for (role, content) in &self.messages {
             text.push_str(&json!({"role": role, "content": content}).to_string());
@@ -52,16 +53,15 @@ impl SessionFile {
         for (index, line) in lines.enumerate() {
             let row: Value = serde_json::from_str(line)
                 .map_err(|error| format!("line {}: {error}", index + 2))?;
-            let (Some(role), Some(content)) = (row["role"].as_str(), row["content"].as_str()) else {
+            let (Some(role), Some(content)) = (row["role"].as_str(), row["content"].as_str())
+            else {
                 return Err(format!("line {}: no role or content", index + 2));
             };
             messages.push((role.to_owned(), content.to_owned()));
         }
-        let hash = text
-            .bytes()
-            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-            });
+        let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
         Ok(Self {
             id: format!("imp-{hash:016x}"),
             cwd: header["cwd"].as_str().unwrap_or_default().to_owned(),
@@ -77,7 +77,11 @@ fn readable(content: &str) -> String {
             .iter()
             .map(|block| match block["type"].as_str() {
                 Some("text") => block["text"].as_str().unwrap_or_default().to_owned(),
-                Some("tool_use") => format!("`{}` {}", block["name"].as_str().unwrap_or("tool"), block["input"]),
+                Some("tool_use") => format!(
+                    "`{}` {}",
+                    block["name"].as_str().unwrap_or("tool"),
+                    block["input"]
+                ),
                 Some("tool_result") => format!("```\n{}\n```", block["content"]),
                 _ => String::new(),
             })
@@ -93,7 +97,9 @@ impl Journal {
     pub fn export_session(&self, id: &str) -> Result<Option<SessionFile>, Error> {
         let Some(cwd) = self
             .conn
-            .query_row("SELECT cwd FROM sessions WHERE id = ?1", [id], |row| row.get::<_, String>(0))
+            .query_row("SELECT cwd FROM sessions WHERE id = ?1", [id], |row| {
+                row.get::<_, String>(0)
+            })
             .optional()?
         else {
             return Ok(None);
@@ -103,7 +109,11 @@ impl Journal {
             .into_iter()
             .map(|message| (crate::role_name(message.role).to_owned(), message.json))
             .collect();
-        Ok(Some(SessionFile { id: id.to_owned(), cwd, messages }))
+        Ok(Some(SessionFile {
+            id: id.to_owned(),
+            cwd,
+            messages,
+        }))
     }
 
     /// Writes the file as a new session; false when a session of that id is already there.

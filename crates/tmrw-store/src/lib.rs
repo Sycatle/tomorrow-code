@@ -21,8 +21,8 @@ pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
 };
-pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
 pub use transfer::{EXPORT_VERSION, SessionFile};
+pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
 pub use writer::Writer;
 
 /// Messages read per query when a session is loaded: memory stays bounded by the page.
@@ -198,6 +198,18 @@ CREATE TRIGGER IF NOT EXISTS session_titles_no_update BEFORE UPDATE ON session_t
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS session_titles_no_delete BEFORE DELETE ON session_titles
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS session_prs (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    url TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_prs_by_number ON session_prs(number, seq);
+CREATE TRIGGER IF NOT EXISTS session_prs_no_update BEFORE UPDATE ON session_prs
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS session_prs_no_delete BEFORE DELETE ON session_prs
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TABLE IF NOT EXISTS typed_prompts (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     cwd TEXT NOT NULL,
@@ -362,7 +374,51 @@ impl Journal {
                 now_ms()
             ],
         )?;
+        for url in pull_request_urls(message.content_json()) {
+            self.record_pull_request(session_id, &url)?;
+        }
         Ok(())
+    }
+
+    /// Links the session to the pull request at `url`, once.
+    fn record_pull_request(&self, session_id: &str, url: &str) -> Result<(), Error> {
+        let Some(number) = pull_request_number(url) else {
+            return Ok(());
+        };
+        let known = self.conn.query_row(
+            "SELECT 1 FROM session_prs WHERE session_id = ?1 AND url = ?2",
+            params![session_id, url],
+            |_| Ok(()),
+        );
+        if known.optional()?.is_none() {
+            self.conn.execute(
+                "INSERT INTO session_prs (session_id, url, number, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![session_id, url, number, now_ms()],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The most recent session linked to the pull request `term`, a number or a URL:
+    /// `--from-pr`.
+    pub fn session_for_pr(&self, term: &str) -> Result<Option<String>, Error> {
+        let term = term.trim().trim_start_matches('#');
+        let (column, value): (&str, rusqlite::types::Value) = match term.parse::<i64>() {
+            Ok(number) => ("number", number.into()),
+            Err(_) => ("url", term.trim_end_matches('/').to_owned().into()),
+        };
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT session_id FROM session_prs WHERE {column} = ?1
+                     ORDER BY seq DESC LIMIT 1"
+                ),
+                params![value],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     /// The messages of a session in the order they were appended, as the journal holds them: a
@@ -1065,6 +1121,47 @@ impl Journal {
 /// opens fail with « database is locked » under heavy load (#161), so a run waits rather than dies.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The pull request or merge request URLs a tool result ends with: what `gh pr create` and
+/// `glab mr create` print, which links the session to the PR, as Claude Code does.
+fn pull_request_urls(content: &str) -> Vec<String> {
+    if !content.contains("tool_result")
+        || !(content.contains("/pull/") || content.contains("/merge_requests/"))
+    {
+        return Vec::new();
+    }
+    let Ok(blocks) = serde_json::from_str::<Vec<serde_json::Value>>(content) else {
+        return Vec::new();
+    };
+    blocks
+        .iter()
+        .filter(|block| block["type"] == "tool_result" && block["is_error"] != true)
+        .filter_map(|block| match &block["content"] {
+            serde_json::Value::String(text) => Some(text.clone()),
+            serde_json::Value::Array(parts) => parts
+                .iter()
+                .find_map(|part| part["text"].as_str().map(str::to_owned)),
+            _ => None,
+        })
+        .filter_map(|text| {
+            text.lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(str::to_owned)
+        })
+        .map(|line| line.trim().to_owned())
+        .filter(|line| line.starts_with("https://") && !line.contains(char::is_whitespace))
+        .filter(|line| pull_request_number(line).is_some())
+        .collect()
+}
+
+/// The number at the end of a `…/pull/<n>` or `…/merge_requests/<n>` URL.
+fn pull_request_number(url: &str) -> Option<i64> {
+    let (_, tail) = url
+        .split_once("/pull/")
+        .or_else(|| url.split_once("/merge_requests/"))?;
+    tail.trim_end_matches('/').parse().ok()
+}
+
 /// A connection with the schema migrated. WAL with `synchronous = NORMAL`: a commit survives
 /// the process being killed; only a power loss may take the last ones.
 fn connect(path: &Path) -> Result<Connection, Error> {
@@ -1195,6 +1292,7 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // `stagnations` is created with the schema.
         conn.pragma_update(None, "user_version", 18)?;
     }
+    // `session_prs` is created with the schema.
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
