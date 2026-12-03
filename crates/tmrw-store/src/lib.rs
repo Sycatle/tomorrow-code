@@ -408,6 +408,40 @@ impl Journal {
         Ok(messages)
     }
 
+    /// One page of the rows of `session_id` itself (a branch's earlier rows stay with the session
+    /// it came from): at most `limit` messages after sequence `after`, with their sequence, so
+    /// the TUI can re-read a folded turn without holding the whole history.
+    pub fn messages_page(
+        &self,
+        session_id: &str,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, JournaledMessage)>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT seq, role, content FROM messages WHERE session_id = ?1 AND seq > ?2
+             ORDER BY seq LIMIT ?3",
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut rows = statement.query(params![session_id, after, limit])?;
+        let mut page = Vec::new();
+        while let Some(row) = rows.next()? {
+            let role = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let content = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            page.push((
+                row.get(0)?,
+                JournaledMessage {
+                    role: match role {
+                        "assistant" => Role::Assistant,
+                        "system" => Role::System,
+                        _ => Role::User,
+                    },
+                    json: content.to_owned(),
+                },
+            ));
+        }
+        Ok(page)
+    }
+
     /// When each prompt of the person was sent, in milliseconds since the epoch, oldest first: the
     /// user messages with a text that is no reminder and no tool result, through the sessions a
     /// branch came from. `/rewind` puts the files back as they were at that time.
