@@ -807,7 +807,8 @@ impl Harness {
             .with_instructions(
                 judge_vars
                     .get("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")
-                    .is_some_and(|value| truthy(value)),
+                    .is_some_and(|value| truthy(value))
+                    .then(|| followed.nested.added_rules()),
             ),
         )
         .with_dir(cd::SessionDir::new(

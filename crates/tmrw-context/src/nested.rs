@@ -6,10 +6,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use crate::instructions::{ConditionalRule, Instructions, Reader, Sources, project_root};
+use crate::instructions::{
+    ConditionalRule, Instructions, Reader, Sources, heading, project_root,
+};
 
 /// What the model is told of the files under the working directory as the session reads them.
 #[derive(Debug, Clone)]
@@ -25,6 +28,31 @@ pub struct Nested {
     recalled: HashMap<PathBuf, String>,
     /// The files delivered since [`Self::take_loads`], for `InstructionsLoaded` hooks.
     loads: Vec<LazyLoad>,
+    /// The rules with `paths:` of the directories `/add-dir` adds, and how many were taken.
+    added: AddedRules,
+    added_taken: usize,
+}
+
+/// The rules with `paths:` of the directories `/add-dir` adds while the session runs, as
+/// `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` loads them: each conversation of the session
+/// takes them into its loading on demand.
+#[derive(Debug, Clone, Default)]
+pub struct AddedRules(Arc<Mutex<Vec<ConditionalRule>>>);
+
+impl AddedRules {
+    /// Adds the rules with `paths:` that `instructions`, those of an added directory, found.
+    pub fn add(&self, instructions: &Instructions) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(instructions.conditional().iter().cloned());
+    }
+
+    /// The rules added after the first `taken`.
+    fn since(&self, taken: usize) -> Vec<ConditionalRule> {
+        let rules = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        rules.get(taken..).unwrap_or_default().to_vec()
+    }
 }
 
 /// An instruction file delivered as the session read another, as `InstructionsLoaded` hooks hear
@@ -91,7 +119,21 @@ impl Nested {
             scanned: HashSet::new(),
             recalled: HashMap::new(),
             loads: Vec::new(),
+            added: AddedRules::default(),
+            added_taken: 0,
         }
+    }
+
+    /// Where `/add-dir` puts the rules with `paths:` of the directories it adds.
+    pub fn added_rules(&self) -> AddedRules {
+        self.added.clone()
+    }
+
+    /// Counts `path` as delivered: what changes in it is told as a change of the session, not
+    /// delivered again.
+    pub fn delivered(&mut self, path: &Path) {
+        self.reader.mark(path);
+        self.recalled.remove(path);
     }
 
     /// The files delivered since the last call, taken.
@@ -105,23 +147,8 @@ impl Nested {
     /// another reminder of the same notice says never equals the file: it is delivered again
     /// rather than missed.
     pub fn recall(&mut self, notice: &str) {
-        let lines = notice.lines().collect::<Vec<_>>();
-        let heading = |at: usize| {
-            let path = lines[at]
-                .strip_prefix(OPENING)
-                .and_then(|rest| rest.strip_suffix(':'))?;
-            // The copy follows on the next line; a notice of a change leaves a blank one.
-            let opens = (at == 0 || lines[at - 1].is_empty())
-                && lines.get(at + 1).is_some_and(|line| !line.is_empty());
-            opens.then_some(path)
-        };
-        let starts = (0..lines.len())
-            .filter_map(|at| heading(at).map(|path| (at, path)))
-            .collect::<Vec<_>>();
-        for (n, (at, path)) in starts.iter().enumerate() {
-            let end = starts.get(n + 1).map_or(lines.len(), |(next, _)| next - 1);
-            let copy = lines[at + 1..end].join("\n");
-            self.recalled.insert(PathBuf::from(path), copy);
+        if let Some((_, copies)) = deliveries(notice) {
+            self.recalled.extend(copies);
         }
     }
 
@@ -129,23 +156,26 @@ impl Nested {
     /// written; `None` when there is none it has not delivered yet.
     pub fn read(&mut self, file: &Path) -> Option<String> {
         let file = normalized(&self.cwd.join(file));
-        if !file.starts_with(&self.root) {
-            return None;
+        let added = self.added.since(self.added_taken);
+        self.added_taken += added.len();
+        self.rules.extend(added.into_iter().filter_map(Rule::new));
+        // Out of the project, only the rules of the added directories apply.
+        if file.starts_with(&self.root) {
+            let mut dirs = file
+                .parent()?
+                .ancestors()
+                .take_while(|dir| dir.starts_with(&self.root))
+                .filter(|dir| !self.cwd.starts_with(dir) && !self.scanned.contains(*dir))
+                .map(Path::to_path_buf)
+                .collect::<Vec<_>>();
+            dirs.reverse();
+            for dir in dirs {
+                self.reader.project_level(&dir);
+                self.scanned.insert(dir);
+            }
+            let found = self.reader.take_conditional();
+            self.rules.extend(found.into_iter().filter_map(Rule::new));
         }
-        let mut dirs = file
-            .parent()?
-            .ancestors()
-            .take_while(|dir| dir.starts_with(&self.root))
-            .filter(|dir| !self.cwd.starts_with(dir) && !self.scanned.contains(*dir))
-            .map(Path::to_path_buf)
-            .collect::<Vec<_>>();
-        dirs.reverse();
-        for dir in dirs {
-            self.reader.project_level(&dir);
-            self.scanned.insert(dir);
-        }
-        let found = self.reader.take_conditional();
-        self.rules.extend(found.into_iter().filter_map(Rule::new));
         let (matched, rest) = std::mem::take(&mut self.rules)
             .into_iter()
             .partition::<Vec<_>, _>(|rule| rule.matches(&file));
@@ -210,6 +240,39 @@ fn normalized(path: &Path) -> PathBuf {
 
 /// How Claude Code opens a file it reads with another.
 const OPENING: &str = "Contents of ";
+
+/// The files `notice` delivered as the session read others, each with its copy, and where the
+/// first of them opens; `None` when it delivered none. A copy that runs into what another
+/// reminder of the same notice says keeps it.
+pub(crate) fn deliveries(notice: &str) -> Option<(usize, Vec<(PathBuf, String)>)> {
+    let lines = notice.lines().collect::<Vec<_>>();
+    let heading_at = |at: usize| {
+        let line = lines[at];
+        // The files of the context message and of a change name their scope.
+        if heading(line, OPENING).is_some() {
+            return None;
+        }
+        let path = line.strip_prefix(OPENING)?.strip_suffix(':')?;
+        // The copy follows on the next line; a notice of a change leaves a blank one.
+        let opens = (at == 0 || lines[at - 1].is_empty())
+            && lines.get(at + 1).is_some_and(|line| !line.is_empty());
+        opens.then_some(path)
+    };
+    let starts = (0..lines.len())
+        .filter_map(|at| heading_at(at).map(|path| (at, path)))
+        .collect::<Vec<_>>();
+    let (first, _) = starts.first()?;
+    let offset = lines[..*first].iter().map(|line| line.len() + 1).sum();
+    let copies = starts
+        .iter()
+        .enumerate()
+        .map(|(n, (at, path))| {
+            let end = starts.get(n + 1).map_or(lines.len(), |(next, _)| next - 1);
+            (PathBuf::from(path), lines[at + 1..end].join("\n"))
+        })
+        .collect();
+    Some((offset, copies))
+}
 
 #[cfg(test)]
 mod tests {

@@ -4,6 +4,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use tmrw_context::AddedRules;
 use tmrw_hooks::{Fire, HookEvent, Hooks};
 use tmrw_tools::Skills;
 
@@ -21,8 +22,8 @@ pub struct DirectoryAdder {
     source: SkillSource,
     hooks: Hooks,
     /// `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`: the instruction files of an added
-    /// directory go to the model.
-    instructions: bool,
+    /// directory go to the model, its rules with `paths:` to the loading on demand.
+    instructions: Option<AddedRules>,
 }
 
 impl DirectoryAdder {
@@ -41,14 +42,15 @@ impl DirectoryAdder {
             skills,
             source,
             hooks,
-            instructions: false,
+            instructions: None,
         }
     }
 
-    /// The same adder, telling the model the instruction files of each directory added.
-    pub fn with_instructions(self, on: bool) -> Self {
+    /// The same adder, telling the model the instruction files of each directory added, and
+    /// putting its rules with `paths:` in `rules`.
+    pub fn with_instructions(self, rules: Option<AddedRules>) -> Self {
         Self {
-            instructions: on,
+            instructions: rules,
             ..self
         }
     }
@@ -78,8 +80,8 @@ impl DirectoryAdder {
         };
         self.permissions.add_directories([absolute.as_path()]);
         self.source.add_directory(&absolute, &self.skills);
-        if self.instructions {
-            self.tell_instructions(&absolute, session);
+        if let Some(rules) = &self.instructions {
+            self.tell_instructions(&absolute, session, rules);
         }
         let shown = absolute.display().to_string();
         let fire = Fire::new(HookEvent::DirectoryAdded, session)
@@ -121,7 +123,7 @@ impl DirectoryAdder {
 
     /// Tells the model, with its next call, the instruction files of `dir`, under the headings
     /// of the context message.
-    fn tell_instructions(&self, dir: &Path, session: &str) {
+    fn tell_instructions(&self, dir: &Path, session: &str, rules: &AddedRules) {
         let sources = tmrw_context::Sources {
             managed: None,
             user_dirs: &[],
@@ -131,7 +133,9 @@ impl DirectoryAdder {
             excludes: &[],
             memory: None,
         };
-        if let Some(text) = tmrw_context::Instructions::of_added(&sources, dir).render_files() {
+        let instructions = tmrw_context::Instructions::of_added(&sources, dir);
+        rules.add(&instructions);
+        if let Some(text) = instructions.render_files() {
             self.hooks.hold(session, text);
         }
     }
