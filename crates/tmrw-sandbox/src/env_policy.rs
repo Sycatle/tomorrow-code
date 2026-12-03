@@ -2,6 +2,7 @@
 //! as Codex's setting of that name. Nothing is removed unless the user's settings carry it.
 
 use std::ffi::OsStr;
+use std::sync::OnceLock;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde_json::Value;
@@ -49,7 +50,20 @@ fn strings(value: Option<&Value>) -> Option<Vec<String>> {
     )
 }
 
+static PROCESS: OnceLock<EnvPolicy> = OnceLock::new();
+
 impl EnvPolicy {
+    /// Makes `self` the policy of the processes tmrw starts besides Bash (hooks); the first
+    /// one installed stays.
+    pub fn install(self) {
+        let _ = PROCESS.set(self);
+    }
+
+    /// The installed policy, when there is one.
+    pub fn process() -> Option<&'static Self> {
+        PROCESS.get()
+    }
+
     /// The policy of a `shell_environment_policy` object, `None` when it is not one.
     pub fn from_settings(block: &Value) -> Option<Self> {
         let block = block.as_object()?;

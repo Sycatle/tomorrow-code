@@ -831,7 +831,10 @@ impl Harness {
             None => bash,
         };
         let bash = match crate::settings::shell_environment_policy(config_dir.as_deref()) {
-            Some(policy) => bash.with_env_policy(policy),
+            Some(policy) => {
+                policy.clone().install();
+                bash.with_env_policy(policy)
+            }
             None => bash,
         };
         // One memory cgroup for all the commands; without it, they run uncapped.

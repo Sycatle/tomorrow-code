@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
 use crate::edit_diff::EditWatch;
-use crate::env_policy::EnvPolicy;
+use tmrw_sandbox::EnvPolicy;
 use crate::output_cap::OutputCap;
 use crate::shadow::ShadowRepo;
 use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells, kill_group};

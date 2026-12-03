@@ -16,6 +16,7 @@ base64.workspace = true
 getrandom.workspace = true
 rcgen.workspace = true
 regex.workspace = true
+globset.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 rustls.workspace = true

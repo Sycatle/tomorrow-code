@@ -18,7 +18,6 @@ mod cron;
 mod deferred;
 mod edit;
 mod edit_diff;
-mod env_policy;
 mod file_tree;
 mod files;
 mod glob;
@@ -87,7 +86,7 @@ pub use cron::{CronCreate, CronDelete, CronList, ScheduleWakeup, entry as cron_e
 pub use deferred::{DeferredTools, UPFRONT_DESCRIPTION_CHARS};
 pub use edit::Edit;
 pub use edit_diff::{BashEditDiff, FileDiff, Hunk};
-pub use env_policy::EnvPolicy;
+pub use tmrw_sandbox::EnvPolicy;
 pub use files::FileState;
 pub use glob::{Glob, ReadDenials};
 pub use grep::Grep;
