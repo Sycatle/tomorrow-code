@@ -1139,18 +1139,25 @@ impl Finished {
     /// The report of subagent `id` saved under the scratch directory, for the notification's
     /// `output-file`; none when it cannot be written.
     fn agent_output(id: &str, report: &str) -> Option<PathBuf> {
+        let path = Self::agent_output_path(id);
+        let dir = path.parent()?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(dir).ok()?;
+        std::fs::write(&path, report).ok()?;
+        Some(path)
+    }
+
+    /// Where the report of subagent `id` lands once it ends, named at launch as `output_file`.
+    fn agent_output_path(id: &str) -> PathBuf {
         let name: String = id
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
             .collect();
-        let dir = crate::scratch_dir().join("agents");
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&dir).ok()?;
-        let path = dir.join(format!("{name}.output"));
-        std::fs::write(&path, report).ok()?;
-        Some(path)
+        crate::scratch_dir()
+            .join("agents")
+            .join(format!("{name}.output"))
     }
 
     /// A subagent that ended with its report, or with the error that stopped it.
@@ -1907,11 +1914,13 @@ impl Task {
                 "Async agent launched successfully. (This tool result is internal metadata \u{2014} \
                  never quote or paste any part of it, including the agentId below, into a \
                  user-facing reply.)\nagentId: {id} (internal ID - do not mention to user. Use SendMessage \
-                 with to: '{id}', summary: '<5-10 word recap>' to continue this agent.)\nThe \
+                 with to: '{id}', summary: '<5-10 word recap>' to continue this agent.)\n\
+                 output_file: {}\nThe \
                  agent is working in the background. You will be notified automatically when it \
                  completes. You know nothing about its results until that notification arrives \
                  \u{2014} do not report, assume, or predict them; continue other work or respond to \
-                 the user in the meantime."
+                 the user in the meantime.",
+                Finished::agent_output_path(&id).display()
             )),
         }
     }
