@@ -219,6 +219,7 @@ async fn run() -> ExitCode {
             let code = tmrw::daemon::run(args, &dirs, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
+        Some(Command::Serve(_)) => serve(cli).await,
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,
         Some(Command::Completion { shell }) => match Cli::completion(shell, &mut io::stdout()) {
@@ -671,4 +672,24 @@ async fn login_account(provider: LoginProvider, name: &str, api_key: bool) -> Ex
             ExitCode::FAILURE
         }
     }
+}
+
+/// `tmrw serve --stdio`: the session of `-p`, driven by the core's protocol.
+async fn serve(cli: Cli) -> ExitCode {
+    let options = match RunOptions::from_cli(cli) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (env, provider, preflight) = match wire(&options, None) {
+        Ok(wired) => wired,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    drop(preflight);
+    ExitCode::from(tmrw::serve::run(&options, env, provider).await as u8)
 }

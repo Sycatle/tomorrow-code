@@ -31,6 +31,7 @@ mod queue;
 mod relay;
 mod reminders;
 mod route;
+pub mod rpc;
 mod snapshots;
 mod stagger;
 mod stagnation;
