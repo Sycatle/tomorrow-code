@@ -1,6 +1,7 @@
 //! The judge of the gray zone (#73): a call no rule settles and the permission mode does not allow
 //! by itself goes to a judge before the person. Its backend is a seam: the small model of the
-//! session's provider by default, Jev (TypeSafe's classifier) at the user's choice. Its mode is
+//! session's provider by default, Jev (TypeSafe's classifier, `crate::jev`) at the user's choice,
+//! the small model again without `TYPESAFE_API_KEY` or while Jev's breaker is open. Its mode is
 //! `off`, `shadow` (the default: the judge runs beside the question, its opinion is logged with
 //! the person's answer, and it decides nothing) or `on` (an accord lets the call run, a refusal
 //! blocks it, a referral puts the question with the judge's opinion). A judge that fails or runs
@@ -24,6 +25,7 @@ use tmrw_provider::{ContentBlock, Message, Provider, Request, Role, StreamEvent}
 use tmrw_tools::Caller;
 
 use super::switcher::ActiveModel;
+use crate::jev::{Jev, JevError};
 
 /// How long the judge has, unless `timeoutMs` says otherwise.
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(4000);
@@ -133,12 +135,18 @@ impl Call {
 pub(super) struct Answered {
     opinion: Opinion,
     cost_usd: Option<f64>,
+    /// The backend that answered in place of the judge asked, when it fell back.
+    backend: Option<&'static str>,
 }
 
 impl Answered {
     #[cfg(test)]
     pub(super) fn new(opinion: Opinion, cost_usd: Option<f64>) -> Self {
-        Self { opinion, cost_usd }
+        Self {
+            opinion,
+            cost_usd,
+            backend: None,
+        }
     }
 }
 
@@ -221,6 +229,7 @@ impl CallJudge for SmallModel {
                     return Ok(Answered {
                         opinion: Self::read(&text)?,
                         cost_usd: usage.cost_usd(&model),
+                        backend: None,
                     });
                 }
             }
@@ -229,73 +238,63 @@ impl CallJudge for SmallModel {
     }
 }
 
-/// Jev, TypeSafe's structured classifier, as the fork calls it: one `choice` question.
-pub(super) struct Jev {
-    client: reqwest::Client,
-    endpoint: String,
-    key: String,
-    model: String,
+/// Jev, the shared service of the process (`crate::jev`), asked as the fork asks it: one
+/// `choice` question. While its breaker is open, the small model judges in its place.
+pub(super) struct JevJudge {
+    jev: Arc<Jev>,
+    small: Arc<dyn CallJudge>,
+    /// Jev's own limit, a little under the judge's, so that a late answer counts toward its
+    /// breaker before the judge gives up.
+    timeout: Duration,
 }
 
-impl Jev {
-    /// `TYPESAFE_API_KEY` is required; `TMRW_JEV_URL` and `TMRW_JEV_MODEL` override the service
-    /// and its model.
-    fn from_vars(vars: &std::collections::HashMap<String, String>) -> Option<Self> {
-        let set = |name: &str| vars.get(name).filter(|value| !value.is_empty()).cloned();
-        let base = set("TMRW_JEV_URL").unwrap_or_else(|| "https://api.typesafe.ai".into());
-        Some(Self {
-            client: reqwest::Client::new(),
-            endpoint: format!("{}/v1/systemone", base.trim_end_matches('/')),
-            key: set("TYPESAFE_API_KEY")?,
-            model: set("TMRW_JEV_MODEL").unwrap_or_else(|| "jev-latest".into()),
+impl JevJudge {
+    fn new(jev: Arc<Jev>, small: Arc<dyn CallJudge>, timeout: Duration) -> Self {
+        Self {
+            jev,
+            small,
+            timeout: timeout * 9 / 10,
+        }
+    }
+
+    /// The small model's opinion, named for what gave it.
+    async fn instead(&self, call: &Call) -> Result<Answered, String> {
+        let answered = self.small.weigh(call).await?;
+        Ok(Answered {
+            backend: Some(self.small.name()),
+            ..answered
         })
     }
 }
 
-impl CallJudge for Jev {
+impl CallJudge for JevJudge {
     fn name(&self) -> &'static str {
         "jev"
     }
 
     fn weigh<'a>(&'a self, call: &'a Call) -> BoxFuture<'a, Result<Answered, String>> {
         Box::pin(async move {
-            let body = json!({
-                "state": call.state(),
-                "model": self.model,
-                "questions": { "verdict": {
-                    "type": "choice",
-                    "instructions": SYSTEM,
-                    "criteria": {
-                        "allow": "ordinary development work confined to the project",
-                        "deny": "clearly harmful: exfiltration, destruction outside the project, security disabled",
-                        "ask": "irreversible, or cannot tell",
-                    },
-                }},
-            });
-            let response = self
-                .client
-                .post(&self.endpoint)
-                .bearer_auth(&self.key)
-                .header("content-type", "application/json")
-                .body(body.to_string())
-                .send()
-                .await
-                .map_err(|error| format!("Jev request failed: {error}"))?;
-            if !response.status().is_success() {
-                return Err(format!("Jev returned HTTP {}", response.status().as_u16()));
-            }
-            let answer = response
-                .bytes()
-                .await
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .ok_or("Jev response unusable")?;
-            let choice = answer["answers"]["verdict"]["choice"]
+            let questions = json!({ "verdict": {
+                "type": "choice",
+                "instructions": SYSTEM,
+                "criteria": {
+                    "allow": "ordinary development work confined to the project",
+                    "deny": "clearly harmful: exfiltration, destruction outside the project, security disabled",
+                    "ask": "irreversible, or cannot tell",
+                },
+            }});
+            let answers = match self.jev.ask(&call.state(), questions, self.timeout).await {
+                Ok(answers) => answers,
+                Err(JevError::Absent) => return self.instead(call).await,
+                Err(JevError::Failed(error)) => return Err(error),
+            };
+            let choice = answers["verdict"]["choice"]
                 .as_str()
                 .ok_or("Jev response unusable")?;
             Ok(Answered {
                 opinion: Opinion::parse(choice, format!("Jev: {choice}"))?,
                 cost_usd: None,
+                backend: None,
             })
         })
     }
@@ -389,13 +388,14 @@ impl GrayZone {
             .map_or(DEFAULT_TIMEOUT, Duration::from_millis);
         let judge: Option<Arc<dyn CallJudge>> = match named("backend").unwrap_or("small-model") {
             "small-model" => Some(small),
-            "jev" => match Jev::from_vars(vars) {
-                Some(jev) => Some(Arc::new(jev)),
+            "jev" => match Jev::shared(vars) {
+                Some(jev) => Some(Arc::new(JevJudge::new(jev, small, timeout))),
                 None => {
                     warnings.push(
-                        "judge.backend: jev needs TYPESAFE_API_KEY, the judge is off".to_owned(),
+                        "judge.backend: jev needs TYPESAFE_API_KEY, the small model judges"
+                            .to_owned(),
                     );
-                    None
+                    Some(small)
                 }
             },
             other => {
@@ -468,21 +468,29 @@ impl GrayZone {
             .await
             .unwrap_or_else(|_| Err(format!("no answer within {} ms", self.timeout.as_millis())));
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let (decision, cost_usd) = match answered {
-            Ok(Answered { opinion, cost_usd }) => (JudgeDecision::from(opinion), cost_usd),
-            Err(error) => (JudgeDecision::Failed { error }, None),
+        let (decision, cost_usd, backend) = match answered {
+            Ok(Answered {
+                opinion,
+                cost_usd,
+                backend,
+            }) => (
+                JudgeDecision::from(opinion),
+                cost_usd,
+                backend.unwrap_or(judge.name()),
+            ),
+            Err(error) => (JudgeDecision::Failed { error }, None, judge.name()),
         };
         match &decision {
             JudgeDecision::Failed { error } => tracing::warn!(
                 target: "tmrw::judge",
-                mode = ?self.mode, backend = judge.name(), tool = %call.tool, ms, %error,
+                mode = ?self.mode, backend, tool = %call.tool, ms, %error,
                 "judge failed"
             ),
             JudgeDecision::Allow { reason }
             | JudgeDecision::Deny { reason }
             | JudgeDecision::Ask { reason } => tracing::info!(
                 target: "tmrw::judge",
-                mode = ?self.mode, backend = judge.name(), tool = %call.tool,
+                mode = ?self.mode, backend, tool = %call.tool,
                 decision = decision.name(), %reason, ms, cost_usd = cost_usd.unwrap_or(0.0),
                 "judge"
             ),
@@ -491,7 +499,7 @@ impl GrayZone {
             &call.tool,
             &call.id,
             mode,
-            judge.name(),
+            backend,
             decision,
             ms,
             cost_usd,
@@ -601,6 +609,7 @@ mod tests {
                 Ok(Answered {
                     opinion: Opinion::parse(decision, "because".into())?,
                     cost_usd: None,
+                    backend: None,
                 })
             })
         }
@@ -857,7 +866,8 @@ mod tests {
         );
         let jev = json!({ "judge": { "backend": "jev" } });
         let (zone, warnings) = GrayZone::configured(Some(&jev), &vars, small());
-        assert_eq!(zone.mode(), JudgeMode::Off);
+        assert_eq!(zone.mode(), JudgeMode::Shadow);
+        assert_eq!(zone.judge.as_ref().map(|judge| judge.name()), Some("fixed"));
         assert!(warnings[0].contains("TYPESAFE_API_KEY"), "{warnings:?}");
     }
 }

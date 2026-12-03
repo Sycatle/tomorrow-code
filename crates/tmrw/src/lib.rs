@@ -9,6 +9,7 @@ pub mod debug_log;
 pub mod doctor;
 pub mod headless;
 pub mod interactive;
+pub mod jev;
 pub mod login;
 pub mod options;
 pub mod session;
