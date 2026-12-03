@@ -189,7 +189,7 @@ impl RunOptions {
             max_budget_usd: cli.max_budget_usd,
             permission_prompt_tool: cli.permission_prompt_tool,
             permission_prompts: cli.permission_prompts,
-            mcp_config: cli.mcp_config,
+            mcp_config: chrome_config(cli.chrome && !cli.no_chrome).into_iter().chain(cli.mcp_config).collect(),
             strict_mcp_config: cli.strict_mcp_config,
             channels: cli
                 .channels
@@ -484,4 +484,21 @@ impl RunOptions {
     pub fn add_dir(&self) -> &[PathBuf] {
         &self.add_dir
     }
+}
+
+/// `--chrome`: the browser server as an inline `--mcp-config` entry, ahead of the user's own so
+/// that a server of the same name wins. The backend is chrome-devtools unless
+/// `TMRW_CHROME_BACKEND=playwright`.
+fn chrome_config(enabled: bool) -> Option<String> {
+    if !enabled {
+        return None;
+    }
+    let (name, package) = match std::env::var("TMRW_CHROME_BACKEND").as_deref() {
+        Ok("playwright") => ("playwright", "@playwright/mcp@latest"),
+        _ => ("chrome-devtools", "chrome-devtools-mcp@latest"),
+    };
+    Some(
+        serde_json::json!({"mcpServers": {name: {"command": "npx", "args": ["-y", package]}}})
+            .to_string(),
+    )
 }

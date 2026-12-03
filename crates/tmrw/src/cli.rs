@@ -242,6 +242,15 @@ pub struct Cli {
     #[arg(long, num_args = 1.., value_name = "CONFIGS")]
     pub mcp_config: Vec<String>,
 
+    /// Enable the browser integration (the chrome-devtools MCP server; TMRW_CHROME_BACKEND=playwright
+    /// picks Playwright)
+    #[arg(long, overrides_with = "no_chrome")]
+    pub chrome: bool,
+
+    /// Disable the browser integration
+    #[arg(long, overrides_with = "chrome")]
+    pub no_chrome: bool,
+
     /// MCP servers whose channel notifications reach the session (`server:<name>` or
     /// `plugin:<name>@<marketplace>`)
     #[arg(long, num_args = 1.., value_name = "SERVERS")]

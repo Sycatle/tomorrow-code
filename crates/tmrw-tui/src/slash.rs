@@ -62,6 +62,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &VimToggle,
     &VoiceToggle,
     &ScrollSpeed,
+    &Chrome,
     &ThemeCommand,
     &Recap,
     &Full,
@@ -1364,6 +1365,33 @@ impl SlashCommand for Mcp {
         match app.mcp() {
             Some(mcp) => mcp.command(args.to_owned()),
             None => app.notice(Level::Warning, "/mcp is not available in this session."),
+        }
+    }
+}
+
+/// `/chrome`: the state of the browser server of `--chrome`, or `enable`, `disable`, `reconnect`.
+struct Chrome;
+
+impl SlashCommand for Chrome {
+    fn name(&self) -> &'static str {
+        "chrome"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Browser integration (/chrome enable|disable|reconnect)"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(mcp) = app.mcp() else {
+            app.notice(Level::Warning, "/chrome is not available in this session.");
+            return;
+        };
+        match args.trim() {
+            "" | "status" => mcp.command(String::new()),
+            action @ ("enable" | "disable" | "reconnect") => {
+                mcp.command(format!("{action} chrome-devtools"))
+            }
+            _ => app.notice(Level::Error, "Usage: /chrome [enable|disable|reconnect]"),
         }
     }
 }
