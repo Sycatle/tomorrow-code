@@ -1726,7 +1726,7 @@ impl App {
         if self.choose(&action) {
             return self.asked.take();
         }
-        if self.navigate(&action) || self.resume(&action) {
+        if self.navigate(&action) || self.resume(&action) || self.select_image(&action) {
             return None;
         }
         if let Read::Taken(command) = self.after_interrupt(&action) {
@@ -2593,6 +2593,45 @@ impl App {
             self.refresh_suggestions();
         }
         true
+    }
+
+    /// The images under the input: ↓ from the last line selects them (Claude Code's `Attachments`
+    /// context), ←→ move, Tab previews, Delete or Backspace removes the image and its chip, ↓ or
+    /// Esc goes back. Any other key goes back and acts in the input.
+    fn select_image(&mut self, action: &Action) -> bool {
+        if !self.attachments.is_selecting() {
+            let last_line = self.composer.cursor().0 + 1 == self.composer.lines().len();
+            return matches!(action, Action::Down)
+                && last_line
+                && self.browsing.is_none()
+                && self.attachments.select(&self.composer.text());
+        }
+        match action {
+            Action::Left => self.attachments.step(false),
+            Action::Right => self.attachments.step(true),
+            Action::Complete => {
+                if let Some(image) = self.attachments.selected() {
+                    let description = image.describe();
+                    self.notice(Level::Info, description);
+                }
+            }
+            Action::Delete | Action::Backspace => {
+                if let Some(chip) = self.attachments.remove_selected() {
+                    self.composer.remove(&chip);
+                    self.notice(Level::Info, format!("Removed {chip}"));
+                }
+            }
+            Action::Down | Action::Interrupt => self.attachments.leave(),
+            _ => {
+                self.attachments.leave();
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn attachments(&self) -> &Attachments {
+        &self.attachments
     }
 
     /// Works out the suggestions for the word before the cursor.

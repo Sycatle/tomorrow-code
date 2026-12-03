@@ -59,6 +59,9 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             }
         }
     }
+    if !app.dialog().is_open() {
+        stack.extend(image_row(app, width));
+    }
     let [conversation, wait, input, status] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(stack.len() as u16),
@@ -1889,6 +1892,46 @@ fn task_rows(app: &App, width: usize) -> Vec<Line<'static>> {
             ])
         })
         .collect()
+}
+
+/// The images that go with the prompt, each with what it costs:
+/// `[Image #1] ~410 tokens  [Image #2] ~1.6k tokens  (↓ to select)`. The selected one is
+/// reversed and the keys of the selection follow.
+fn image_row(app: &App, width: usize) -> Option<Line<'static>> {
+    let theme = app.theme();
+    let dim = Style::new().fg(theme.dim);
+    let text = app.composer().text();
+    let attachments = app.attachments();
+    let selected = attachments.selected().map(crate::images::Image::chip);
+    let mut spans = Vec::new();
+    for image in attachments.shown(&text) {
+        let chip = image.chip();
+        let style = match selected.as_deref() == Some(chip.as_str()) {
+            true => Style::new().add_modifier(Modifier::REVERSED),
+            false => Style::new(),
+        };
+        if !spans.is_empty() {
+            spans.push(Span::raw("  "));
+        }
+        spans.push(Span::styled(chip, style));
+        spans.push(Span::styled(
+            format!(" {}", crate::images::tokens_label(image.tokens())),
+            dim,
+        ));
+    }
+    if spans.is_empty() {
+        return None;
+    }
+    let keys = match selected {
+        Some(_) => "  ←→ · tab to preview · del to remove · esc to cancel",
+        None => "  (↓ to select)",
+    };
+    spans.push(Span::styled(keys, dim));
+    let mut line = Line::from(spans);
+    if spans_width(&line.spans) > width {
+        line = Line::from(wrap::truncate(&line.to_string(), width.max(1)));
+    }
+    Some(line)
 }
 
 /// Over this many rows the pile over the input is stacked; under it, it takes one line.

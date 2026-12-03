@@ -37,14 +37,85 @@ impl Image {
         ImageSource::base64(self.mime, &self.data)
     }
 
-    /// `[Image #1] image/png, 12.3 KB`.
+    /// `[Image #1] image/png, 640×480, 12.3 KB, ~410 tokens`.
     pub(crate) fn describe(&self) -> String {
+        let size = dimensions(self.mime, &self.data)
+            .map(|(width, height)| format!("{width}×{height}, "))
+            .unwrap_or_default();
         format!(
-            "{} {}, {:.1} KB",
+            "{} {}, {size}{:.1} KB, {}",
             self.chip(),
             self.mime,
-            self.data.len() as f64 / 1024.0
+            self.data.len() as f64 / 1024.0,
+            tokens_label(self.tokens())
         )
+    }
+
+    /// What the image costs the model, as the API counts it: width × height / 750 once it is
+    /// scaled to fit 1568 pixels on its long side and 1.15 megapixels.
+    pub(crate) fn tokens(&self) -> u64 {
+        dimensions(self.mime, &self.data).map_or(MAX_TOKENS, |(width, height)| {
+            let (width, height) = (f64::from(width), f64::from(height));
+            let scale = (LONG_EDGE / width.max(height))
+                .min((MAX_PIXELS / (width * height)).sqrt())
+                .min(1.0);
+            let tokens = (width * scale) * (height * scale) / 750.0;
+            (tokens.ceil() as u64).clamp(1, MAX_TOKENS)
+        })
+    }
+}
+
+/// The long side the API scales an image down to.
+const LONG_EDGE: f64 = 1568.0;
+/// The pixels the API scales an image down to.
+const MAX_PIXELS: f64 = 1_150_000.0;
+/// The most an image costs: what an image of unknown size is counted.
+const MAX_TOKENS: u64 = 1600;
+
+/// `~410 tokens`, `~1.2k tokens`.
+pub(crate) fn tokens_label(tokens: u64) -> String {
+    match tokens {
+        0..1000 => format!("~{tokens} tokens"),
+        _ => format!("~{:.1}k tokens", tokens as f64 / 1000.0),
+    }
+}
+
+/// Width and height read from the header of a PNG, GIF, JPEG or WebP.
+fn dimensions(mime: &str, data: &[u8]) -> Option<(u32, u32)> {
+    let be16 = |at: usize| Some(u32::from(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?)));
+    let le16 = |at: usize| Some(u32::from(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?)));
+    let be32 = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+    let le24 = |at: usize| {
+        let bytes = data.get(at..at + 3)?;
+        Some(u32::from(bytes[0]) | u32::from(bytes[1]) << 8 | u32::from(bytes[2]) << 16)
+    };
+    match mime {
+        "image/png" => Some((be32(16)?, be32(20)?)),
+        "image/gif" => Some((le16(6)?, le16(8)?)),
+        "image/jpeg" => {
+            let mut at = 2;
+            loop {
+                if *data.get(at)? != 0xFF {
+                    return None;
+                }
+                let marker = *data.get(at + 1)?;
+                let length = be16(at + 2)? as usize;
+                if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+                    return Some((be16(at + 7)?, be16(at + 5)?));
+                }
+                at += 2 + length;
+            }
+        }
+        "image/webp" => match data.get(12..16)? {
+            b"VP8 " => Some((le16(26)? & 0x3FFF, le16(28)? & 0x3FFF)),
+            b"VP8L" => {
+                let bits = u32::from_le_bytes(data.get(21..25)?.try_into().ok()?);
+                Some(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1))
+            }
+            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -52,11 +123,14 @@ fn chip(number: usize) -> String {
     format!("[Image #{number}]")
 }
 
-/// The images of the session, numbered in the order they came.
+/// The images of the session, numbered in the order they came. Under the input they can be
+/// selected, as in the `Attachments` context of Claude Code: ←→ move, Tab previews, Delete or
+/// Backspace removes, ↓ or Esc leaves.
 #[derive(Debug, Default)]
 pub(crate) struct Attachments {
     images: Vec<Image>,
     last: usize,
+    selected: Option<usize>,
 }
 
 impl Attachments {
@@ -84,6 +158,7 @@ impl Attachments {
     /// The images whose chip is still in `text`: the ones that go with the prompt. Empties the
     /// list: the next prompt starts with none.
     pub(crate) fn take_in(&mut self, text: &str) -> Vec<Image> {
+        self.selected = None;
         let mut images = std::mem::take(&mut self.images);
         images.retain(|image| text.contains(&image.chip()));
         images
@@ -93,6 +168,58 @@ impl Attachments {
     pub(crate) fn reset(&mut self) {
         self.images.clear();
         self.last = 0;
+        self.selected = None;
+    }
+
+    /// The images attached to the prompt being written, those whose chip is still in `text`.
+    pub(crate) fn shown<'a>(&'a self, text: &'a str) -> impl Iterator<Item = &'a Image> + 'a {
+        self.images
+            .iter()
+            .filter(move |image| text.contains(&image.chip()))
+    }
+
+    /// The image selected under the input, by its number.
+    pub(crate) fn selected(&self) -> Option<&Image> {
+        self.images.get(self.selected?)
+    }
+
+    pub(crate) fn is_selecting(&self) -> bool {
+        self.selected.is_some()
+    }
+
+    /// ↓ from the input: selects the last image of `text`. False when it has none.
+    pub(crate) fn select(&mut self, text: &str) -> bool {
+        self.images.retain(|image| text.contains(&image.chip()));
+        self.selected = self.images.len().checked_sub(1);
+        self.selected.is_some()
+    }
+
+    /// → or ←: the next or the previous image, round.
+    pub(crate) fn step(&mut self, forward: bool) {
+        let count = self.images.len();
+        if let Some(at) = self.selected.filter(|_| count > 0) {
+            self.selected = Some(match forward {
+                true => (at + 1) % count,
+                false => (at + count - 1) % count,
+            });
+        }
+    }
+
+    /// ↓ or Esc: back to the input.
+    pub(crate) fn leave(&mut self) {
+        self.selected = None;
+    }
+
+    /// Removes the selected image and returns its chip; the selection moves to the one before,
+    /// and ends with the last image.
+    pub(crate) fn remove_selected(&mut self) -> Option<String> {
+        let at = self.selected?;
+        let image = self.images.remove(at);
+        self.selected = match self.images.is_empty() {
+            true => None,
+            false => Some(at.saturating_sub(1).min(self.images.len() - 1)),
+        };
+        Some(image.chip())
     }
 }
 
@@ -322,6 +449,42 @@ mod tests {
             attachments.add("image/png", vec![4]).unwrap().chip(),
             "[Image #1]"
         );
+    }
+
+    #[test]
+    fn an_image_costs_its_scaled_pixels_over_750() {
+        let mut png = PNG_MAGIC.to_vec();
+        png.extend([0, 0, 0, 13, b'I', b'H', b'D', b'R']);
+        png.extend(200u32.to_be_bytes());
+        png.extend(150u32.to_be_bytes());
+        let mut attachments = Attachments::default();
+        let image = attachments.add("image/png", png).unwrap();
+
+        assert_eq!(image.tokens(), 40);
+        assert!(image.describe().contains("200×150"), "{}", image.describe());
+        assert_eq!(tokens_label(1590), "~1.6k tokens");
+        let mut big = PNG_MAGIC.to_vec();
+        big.extend([0; 8]);
+        big.extend(4000u32.to_be_bytes());
+        big.extend(3000u32.to_be_bytes());
+        assert_eq!(attachments.add("image/png", big).unwrap().tokens(), 1534);
+    }
+
+    #[test]
+    fn a_selected_image_is_removed_and_the_selection_moves_back() {
+        let mut attachments = Attachments::default();
+        for _ in 0..3 {
+            attachments.add("image/png", vec![0]).unwrap();
+        }
+        let text = "[Image #1] [Image #2] [Image #3]";
+        assert!(attachments.select(text));
+        attachments.step(true);
+        assert_eq!(attachments.selected().unwrap().chip(), "[Image #1]");
+        attachments.step(true);
+
+        assert_eq!(attachments.remove_selected().as_deref(), Some("[Image #2]"));
+        assert_eq!(attachments.selected().unwrap().chip(), "[Image #1]");
+        assert!(!Attachments::default().select(text), "nothing attached");
     }
 
     #[test]

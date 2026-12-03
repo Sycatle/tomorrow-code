@@ -195,6 +195,27 @@ impl Composer {
         self.lines[self.row].truncate(from);
     }
 
+    /// Removes the first `text` found on a line, with one blank after it, and keeps the cursor
+    /// on the character it was on.
+    pub fn remove(&mut self, text: &str) {
+        let Some((row, at)) = self
+            .lines
+            .iter()
+            .enumerate()
+            .find_map(|(row, line)| line.find(text).map(|at| (row, at)))
+        else {
+            return;
+        };
+        let line = &mut self.lines[row];
+        let end = at + text.len();
+        let end = end + usize::from(line[end..].starts_with(' '));
+        let (from, removed) = (line[..at].chars().count(), line[at..end].chars().count());
+        line.replace_range(at..end, "");
+        if row == self.row && self.col > from {
+            self.col = from.max(self.col.saturating_sub(removed));
+        }
+    }
+
     pub fn line_start(&mut self) {
         self.col = 0;
     }
