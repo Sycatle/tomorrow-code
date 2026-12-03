@@ -497,9 +497,7 @@ impl SessionHooks {
 /// `text` in a system reminder, as a block of a user message: what hooks tell the model where
 /// it reads no system message.
 pub(crate) fn reminder_block(text: &str) -> ContentBlock {
-    ContentBlock::Text {
-        text: reminder(text),
-    }
+    ContentBlock::text(reminder(text))
 }
 
 fn reminder(text: &str) -> String {
@@ -508,10 +506,7 @@ fn reminder(text: &str) -> String {
 
 /// Strings that are already system reminders, as text blocks.
 pub(crate) fn text_blocks(texts: Vec<String>) -> Vec<ContentBlock> {
-    texts
-        .into_iter()
-        .map(|text| ContentBlock::Text { text })
-        .collect()
+    texts.into_iter().map(ContentBlock::text).collect()
 }
 
 #[cfg(test)]

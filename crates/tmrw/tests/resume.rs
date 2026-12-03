@@ -372,7 +372,7 @@ fn a_run_killed_during_a_tool_call_resumes_with_an_interrupted_result() {
         .into_iter()
         .filter(|row| row.role == Role::User)
         .map(|row| match &parsed(&row).content[0] {
-            ContentBlock::Text { text } => text.clone(),
+            ContentBlock::Text { text, .. } => text.clone(),
             other => panic!("{other:?}"),
         })
         .collect::<Vec<_>>();

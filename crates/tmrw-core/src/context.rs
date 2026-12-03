@@ -1151,7 +1151,7 @@ impl Session {
             };
             let asked = Message {
                 role: Role::User,
-                content: vec![ContentBlock::Text { text }],
+                content: vec![ContentBlock::text(text)],
             };
             let request = self.request(self.history.request_after(asked), Compaction::Off);
             let (message, usage, stop_reason) = match self.collect(request).await? {
@@ -1164,7 +1164,7 @@ impl Session {
                 .content
                 .iter()
                 .filter_map(|block| match block {
-                    ContentBlock::Text { text } => Some(text.as_str()),
+                    ContentBlock::Text { text, .. } => Some(text.as_str()),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -1592,7 +1592,7 @@ mod tests {
     fn text(role: Role, text: &str) -> Message {
         Message {
             role,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         }
     }
 

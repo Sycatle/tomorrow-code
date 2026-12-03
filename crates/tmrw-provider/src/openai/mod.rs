@@ -1346,7 +1346,9 @@ fn items(message: &Message, updates: bool) -> Vec<Value> {
     };
     for block in &message.content {
         match block {
-            ContentBlock::Text { text: part } => text.push(json!({ "type": kind, "text": part })),
+            ContentBlock::Text { text: part, .. } => {
+                text.push(json!({ "type": kind, "text": part }))
+            }
             ContentBlock::Image { source } => text.push(json!({
                 "type": "input_image",
                 "image_url": source.data_url(),
@@ -1631,7 +1633,7 @@ mod tests {
         let say = |role, text: &str| -> crate::SharedMessage {
             Message {
                 role,
-                content: vec![ContentBlock::Text { text: text.into() }],
+                content: vec![ContentBlock::text(text)],
             }
             .into()
         };

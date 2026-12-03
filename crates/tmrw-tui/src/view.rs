@@ -3411,15 +3411,11 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         app.replay(&[
             Message {
                 role: Role::User,
-                content: vec![ContentBlock::Text {
-                    text: "earlier question".into(),
-                }],
+                content: vec![ContentBlock::text("earlier question")],
             },
             Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text {
-                    text: "earlier answer".into(),
-                }],
+                content: vec![ContentBlock::text("earlier answer")],
             },
         ]);
 
@@ -3964,7 +3960,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             session_id: session(),
             message: Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text { text: "ok".into() }],
+                content: vec![ContentBlock::text("ok")],
             },
             usage: tmrw_provider::Usage {
                 input_tokens,

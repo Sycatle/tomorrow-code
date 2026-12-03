@@ -124,14 +124,12 @@ impl WebFetch {
             messages: vec![
                 Message {
                     role: Role::User,
-                    content: vec![ContentBlock::Text {
-                        text: format!(
-                            "Web page content from {url}:\n---\n{markdown}\n---\n\n{prompt}\n\n\
+                    content: vec![ContentBlock::text(format!(
+                        "Web page content from {url}:\n---\n{markdown}\n---\n\n{prompt}\n\n\
                              Answer from the page content only, concisely. If the page does not \
                              contain the answer, say so. Quote at most 125 characters verbatim and \
                              paraphrase the rest."
-                        ),
-                    }],
+                    ))],
                 }
                 .into(),
             ]
@@ -149,7 +147,7 @@ impl WebFetch {
                     .content
                     .iter()
                     .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
+                        ContentBlock::Text { text, .. } => Some(text.as_str()),
                         _ => None,
                     })
                     .collect::<String>();

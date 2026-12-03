@@ -82,9 +82,7 @@ impl NextRequest {
             base,
             added: SharedMessage::new(&Message {
                 role: Role::User,
-                content: vec![ContentBlock::Text {
-                    text: "And the tests?".into(),
-                }],
+                content: vec![ContentBlock::text("And the tests?")],
             }),
         }
     }

@@ -198,7 +198,7 @@ impl CallJudge for SmallModel {
                 messages: vec![
                     Message {
                         role: Role::User,
-                        content: vec![ContentBlock::Text { text: call.state() }],
+                        content: vec![ContentBlock::text(call.state())],
                     }
                     .into(),
                 ]
@@ -214,7 +214,7 @@ impl CallJudge for SmallModel {
                         .content
                         .iter()
                         .filter_map(|block| match block {
-                            ContentBlock::Text { text } => Some(text.as_str()),
+                            ContentBlock::Text { text, .. } => Some(text.as_str()),
                             _ => None,
                         })
                         .collect::<String>();

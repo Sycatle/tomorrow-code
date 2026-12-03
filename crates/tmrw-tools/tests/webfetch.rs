@@ -28,7 +28,7 @@ impl FakeProvider {
     fn page_text(&self) -> String {
         let requests = self.requests.lock().unwrap();
         let message = requests.last().unwrap().messages[0].message();
-        let ContentBlock::Text { text } = &message.content[0] else {
+        let ContentBlock::Text { text, .. } = &message.content[0] else {
             panic!("the request is a text message")
         };
         text.clone()
@@ -41,7 +41,7 @@ impl Provider for FakeProvider {
         let event = self.answer.clone().map(|text| StreamEvent::MessageDone {
             message: Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text { text }],
+                content: vec![ContentBlock::text(text)],
             },
             usage: Usage::default(),
             stop_reason: StopReason::EndTurn,

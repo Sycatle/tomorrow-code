@@ -157,7 +157,7 @@ impl Partial {
         match self.open {
             Some(open) if Kind::of(block) == Some(open) => {
                 self.streamed.pop();
-                events.extend(signature(self.next - 1, block));
+                events.extend(closing(self.next - 1, block));
                 events.extend(self.close());
             }
             _ => {
@@ -227,7 +227,7 @@ impl Partial {
                     "index": index,
                     "delta": kind.delta(block_text(block)),
                 }));
-                events.extend(signature(index, block));
+                events.extend(closing(index, block));
             }
             (None, ContentBlock::ToolUse { id, name, input }) => {
                 events.push(json!({
@@ -261,21 +261,32 @@ impl Partial {
 /// The text a text or thinking block holds; empty for the others.
 fn block_text(block: &ContentBlock) -> &str {
     match block {
-        ContentBlock::Text { text } | ContentBlock::Thinking { thinking: text, .. } => text,
+        ContentBlock::Text { text, .. } | ContentBlock::Thinking { thinking: text, .. } => text,
         _ => "",
     }
 }
 
-/// The `signature_delta` that ends a signed thinking block, as the API sends it.
-fn signature(index: usize, block: &ContentBlock) -> Option<Value> {
-    match block {
-        ContentBlock::Thinking { signature, .. } if !signature.is_empty() => Some(json!({
-            "type": "content_block_delta",
-            "index": index,
-            "delta": { "type": "signature_delta", "signature": signature },
-        })),
+/// The deltas that end a block besides its text: the `signature_delta` of a signed thinking
+/// block, and one `citations_delta` per source a text cites, which the API sends among the text
+/// deltas and which come here once the block is whole.
+fn closing(index: usize, block: &ContentBlock) -> impl Iterator<Item = Value> + '_ {
+    let delta = move |delta: Value| json!({ "type": "content_block_delta", "index": index, "delta": delta });
+    let signature = match block {
+        ContentBlock::Thinking { signature, .. } if !signature.is_empty() => Some(delta(
+            json!({ "type": "signature_delta", "signature": signature }),
+        )),
         _ => None,
-    }
+    };
+    let citations = match block {
+        ContentBlock::Text { citations, .. } => Some(citations.iter()),
+        _ => None,
+    };
+    signature.into_iter().chain(
+        citations
+            .into_iter()
+            .flatten()
+            .map(move |citation| delta(json!({ "type": "citations_delta", "citation": citation }))),
+    )
 }
 
 /// An id in the API's shape.
@@ -304,7 +315,7 @@ mod tests {
     }
 
     fn text(text: &str) -> ContentBlock {
-        ContentBlock::Text { text: text.into() }
+        ContentBlock::text(text)
     }
 
     fn tool_use() -> ContentBlock {
@@ -380,6 +391,34 @@ mod tests {
             .filter_map(|event| event["delta"]["text"].as_str())
             .collect();
         assert_eq!(texts, ["first", "second"]);
+    }
+
+    #[test]
+    fn the_citations_of_a_text_close_its_block_as_citations_deltas() {
+        let (mut partial, reply) = (Partial::default(), Reply::new());
+        let citation = json!({ "type": "web_search_result_location", "url": "https://a.test" });
+        let cited: ContentBlock = serde_json::from_value(json!({
+            "type": "text", "text": "Paris.", "citations": [citation],
+        }))
+        .unwrap();
+        let mut events = partial.delta("m", &reply, Kind::Text, "Paris.");
+        events.extend(partial.block("m", &reply, &cited));
+
+        assert_eq!(
+            types(&events),
+            [
+                "message_start",
+                "content_block_start",
+                "content_block_delta",
+                "content_block_delta",
+                "content_block_stop",
+            ]
+        );
+        assert_eq!(
+            events[3]["delta"],
+            json!({ "type": "citations_delta", "citation": citation })
+        );
+        assert_eq!(events[3]["index"], 0);
     }
 
     #[test]

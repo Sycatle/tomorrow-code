@@ -48,9 +48,7 @@ async fn replays_text_thinking_tool_use_and_usage() {
         thinking: "The user wants the weather.".into(),
         signature: "EqQBCgIYAhIM".into(),
     };
-    let text = ContentBlock::Text {
-        text: "Let me check the weather.".into(),
-    };
+    let text = ContentBlock::text("Let me check the weather.");
     let tool_use = ContentBlock::ToolUse {
         id: "toolu_01Fixture".into(),
         name: "get_weather".into(),
@@ -694,7 +692,7 @@ async fn a_message_that_is_not_rebuilt_goes_out_exactly_as_it_was_given() {
         req.messages.push(
             Message {
                 role,
-                content: vec![ContentBlock::Text { text: text.into() }],
+                content: vec![ContentBlock::text(text)],
             }
             .into(),
         );
@@ -728,7 +726,7 @@ async fn a_legacy_tail_message_keeps_its_text_around_the_breakpoint_then_goes_as
         second.messages.push(
             Message {
                 role,
-                content: vec![ContentBlock::Text { text: text.into() }],
+                content: vec![ContentBlock::text(text)],
             }
             .into(),
         );
@@ -862,9 +860,7 @@ async fn a_server_tool_is_sent_as_its_definition_and_its_blocks_come_back_unchan
                     tool_use_id: "srvtoolu_1".into(),
                     content: results.clone(),
                 },
-                ContentBlock::Text {
-                    text: "Paris has 2 million people.".into(),
-                },
+                ContentBlock::text("Paris has 2 million people."),
             ],
         }
         .into(),
@@ -916,9 +912,7 @@ async fn the_tail_point_skips_thinking_blocks() {
         Message {
             role: Role::Assistant,
             content: vec![
-                ContentBlock::Text {
-                    text: "done".into(),
-                },
+                ContentBlock::text("done"),
                 ContentBlock::Thinking {
                     thinking: "hm".into(),
                     signature: "sig".into(),
@@ -974,12 +968,8 @@ fn with_frozen_context() -> Request {
     messages[0] = Message {
         role: Role::User,
         content: vec![
-            ContentBlock::Text {
-                text: "<system-reminder>project</system-reminder>".into(),
-            },
-            ContentBlock::Text {
-                text: "Weather in Paris?".into(),
-            },
+            ContentBlock::text("<system-reminder>project</system-reminder>"),
+            ContentBlock::text("Weather in Paris?"),
         ],
     }
     .into();
@@ -1041,7 +1031,7 @@ async fn an_api_key_request_puts_the_frozen_context_between_the_system_and_the_h
             next.messages.push(
                 Message {
                     role: Role::Assistant,
-                    content: vec![ContentBlock::Text { text: "ok".into() }],
+                    content: vec![ContentBlock::text("ok")],
                 }
                 .into(),
             );
@@ -1113,7 +1103,7 @@ fn opening(role: Option<&str>, prompt: &str) -> Request {
     .into_iter()
     .chain(role)
     .chain([prompt])
-    .map(|text| ContentBlock::Text { text: text.into() })
+    .map(ContentBlock::text)
     .collect();
     req.messages = vec![
         Message {
@@ -1416,7 +1406,7 @@ async fn a_compaction_block_the_api_wrote_goes_back_as_it_came() {
     next.messages.push(
         Message {
             role: Role::User,
-            content: vec![ContentBlock::Text { text: "go".into() }],
+            content: vec![ContentBlock::text("go")],
         }
         .into(),
     );

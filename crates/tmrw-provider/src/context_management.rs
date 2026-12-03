@@ -345,9 +345,7 @@ impl SystemNotice {
             });
         }
         if !self.text.is_empty() {
-            content.push(ContentBlock::Text {
-                text: self.text.clone(),
-            });
+            content.push(ContentBlock::text(self.text.clone()));
         }
         content.extend(self.tools.iter().map(ToolChange::block));
         Message {

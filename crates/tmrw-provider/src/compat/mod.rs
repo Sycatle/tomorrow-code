@@ -554,7 +554,7 @@ fn messages(short_ids: bool, message: &Message) -> String {
     }
     for block in &message.content {
         match block {
-            ContentBlock::Text { text: part } if !part.is_empty() => text.push(part.as_str()),
+            ContentBlock::Text { text: part, .. } if !part.is_empty() => text.push(part.as_str()),
             ContentBlock::ToolUse {
                 id: call_id,
                 name,
@@ -606,7 +606,7 @@ fn user_parts(message: &Message) -> Vec<Value> {
         .content
         .iter()
         .filter_map(|block| match block {
-            ContentBlock::Text { text } if !text.is_empty() => {
+            ContentBlock::Text { text, .. } if !text.is_empty() => {
                 Some(json!({ "type": "text", "text": text }))
             }
             ContentBlock::Image { source } => Some(json!({

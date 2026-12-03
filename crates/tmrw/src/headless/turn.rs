@@ -220,7 +220,7 @@ fn answer_after_search(message: &Message, resumed: bool) -> Option<String> {
         message.content[after..]
             .iter()
             .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
+                ContentBlock::Text { text, .. } => Some(text.as_str()),
                 _ => None,
             })
             .collect()

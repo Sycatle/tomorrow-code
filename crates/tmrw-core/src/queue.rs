@@ -185,13 +185,11 @@ impl PromptQueue {
         let mut blocks = Vec::with_capacity(steered.len());
         for waiting in steered {
             let shown = waiting.prompt.text.clone();
-            blocks.push(ContentBlock::Text {
-                text: format!(
-                    "<system-reminder>\nThe user sent the following message:\n{}\n\nPlease \
+            blocks.push(ContentBlock::text(format!(
+                "<system-reminder>\nThe user sent the following message:\n{}\n\nPlease \
                      address this message and continue with your tasks.\n</system-reminder>",
-                    waiting.read()
-                ),
-            });
+                waiting.read()
+            )));
             self.delivered(shown, Delivery::Steered).await?;
         }
         self.changed().await?;
@@ -286,7 +284,7 @@ mod tests {
         let blocks = queue.steer().await.ok().unwrap();
 
         assert!(
-            matches!(&blocks[..], [ContentBlock::Text { text }] if text.contains("also the CLI"))
+            matches!(&blocks[..], [ContentBlock::Text { text, .. }] if text.contains("also the CLI"))
         );
         assert_eq!(
             events.recv().await,

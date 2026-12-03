@@ -119,9 +119,7 @@ fn with_update(request: Request, effort: Effort) -> Request {
     };
     let asked = Message {
         role: Role::User,
-        content: vec![ContentBlock::Text {
-            text: "Weather in Paris?".into(),
-        }],
+        content: vec![ContentBlock::text("Weather in Paris?")],
     };
     let messages: Vec<SharedMessage> = vec![asked.into(), held.into()];
     Request {
@@ -216,12 +214,7 @@ async fn a_text_turn_streams_deltas_and_ends_with_the_message_and_its_usage() {
     assert_eq!(deltas, ["Hello", "!"]);
     let (message, usage, stop) = done(&events);
     // The recorded reasoning item has no encrypted content: it cannot be sent back, so it is not kept.
-    assert_eq!(
-        message.content,
-        [ContentBlock::Text {
-            text: "Hello!".into()
-        }]
-    );
+    assert_eq!(message.content, [ContentBlock::text("Hello!")]);
     assert_eq!((usage.input_tokens, usage.output_tokens), (20, 18));
     assert_eq!(*stop, StopReason::EndTurn);
 }

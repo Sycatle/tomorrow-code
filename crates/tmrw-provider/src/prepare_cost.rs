@@ -100,16 +100,12 @@ fn turn(at: usize) -> [SharedMessage; 4] {
     [
         Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: words(30, at),
-            }],
+            content: vec![ContentBlock::text(words(30, at))],
         },
         Message {
             role: Role::Assistant,
             content: vec![
-                ContentBlock::Text {
-                    text: words(20, at + 1),
-                },
+                ContentBlock::text(words(20, at + 1)),
                 ContentBlock::ToolUse {
                     id: id.clone(),
                     name: "Read".into(),
@@ -128,9 +124,7 @@ fn turn(at: usize) -> [SharedMessage; 4] {
         },
         Message {
             role: Role::Assistant,
-            content: vec![ContentBlock::Text {
-                text: words(60, at + 3),
-            }],
+            content: vec![ContentBlock::text(words(60, at + 3))],
         },
     ]
     .map(|message| SharedMessage::new(&message))
@@ -222,12 +216,12 @@ fn the_request_after_another_costs_the_messages_added_not_the_conversation() {
 fn frozen_request(turns: usize) -> Request {
     let head = Message {
         role: Role::User,
-        content: vec![ContentBlock::Text {
-            text: (0..20_000)
+        content: vec![ContentBlock::text(
+            (0..20_000)
                 .map(|word| format!("c{}", word % 997))
                 .collect::<Vec<_>>()
                 .join(" "),
-        }],
+        )],
     };
     let mut messages: Transcript = std::iter::once(SharedMessage::new(&head)).collect();
     for message in (0..turns).flat_map(turn) {

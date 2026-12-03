@@ -167,7 +167,7 @@ impl Provider for Cached {
         let done = futures::stream::iter([Ok(StreamEvent::MessageDone {
             message: Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text { text }],
+                content: vec![ContentBlock::text(text)],
             },
             usage,
             stop_reason: StopReason::EndTurn,

@@ -312,7 +312,7 @@ impl Session {
     async fn ping(&mut self) -> Result<bool, Closed> {
         self.ping_cache(Message {
             role: Role::User,
-            content: vec![ContentBlock::Text { text: PING.into() }],
+            content: vec![ContentBlock::text(PING)],
         })
         .await
     }
@@ -388,9 +388,7 @@ impl Session {
         .await?;
         let mut content = abandoned.prompt;
         if !abandoned.executed.is_empty() {
-            content.push(ContentBlock::Text {
-                text: executed_note(&abandoned.executed),
-            });
+            content.push(ContentBlock::text(executed_note(&abandoned.executed)));
         }
         self.record(Message {
             role: Role::User,

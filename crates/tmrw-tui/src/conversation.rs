@@ -720,7 +720,7 @@ impl Conversation {
     fn replay_user(&mut self, blocks: &[ContentBlock]) {
         for block in blocks {
             match block {
-                ContentBlock::Text { text } => self.say(text.clone()),
+                ContentBlock::Text { text, .. } => self.say(text.clone()),
                 ContentBlock::Image { source } => self.say(format!("[{}]", source.media_type())),
                 ContentBlock::ToolResult {
                     tool_use_id,
@@ -986,7 +986,7 @@ impl Conversation {
     fn add_assistant_blocks(&mut self, blocks: &[ContentBlock], with_tool_calls: bool) {
         for block in blocks {
             match block {
-                ContentBlock::Text { text } => self.push(Entry::Assistant(text.clone())),
+                ContentBlock::Text { text, .. } => self.push(Entry::Assistant(text.clone())),
                 ContentBlock::Thinking { thinking, .. } => self.push(Entry::Thinking {
                     chars: thinking.chars().count(),
                 }),
@@ -1204,9 +1204,7 @@ mod tests {
         for event in [
             text("Hel"),
             text("lo"),
-            message(vec![ContentBlock::Text {
-                text: "Hello".into(),
-            }]),
+            message(vec![ContentBlock::text("Hello")]),
             call("a", "Bash", json!({"command": "ls -la\nmore"})),
             result("a", "one\ntwo\nthree", false),
             text("Done"),
@@ -1270,7 +1268,7 @@ mod tests {
                     thinking: "hmm".into(),
                     signature: String::new(),
                 },
-                ContentBlock::Text { text: "Hi".into() },
+                ContentBlock::text("Hi"),
                 ContentBlock::ToolUse {
                     id: "a".into(),
                     name: "Read".into(),
@@ -1399,11 +1397,11 @@ mod tests {
     fn a_replayed_session_folds_every_turn_but_the_last() {
         let user = |text: &str| Message {
             role: Role::User,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         };
         let answer = Message {
             role: Role::Assistant,
-            content: vec![ContentBlock::Text { text: "ok".into() }],
+            content: vec![ContentBlock::text("ok")],
         };
         let mut conversation = Conversation::new("m");
 
@@ -1433,7 +1431,7 @@ mod tests {
         let mut conversation = Conversation::new("m");
 
         conversation.replay(&[
-            user(vec![ContentBlock::Text { text: "go".into() }]),
+            user(vec![ContentBlock::text("go")]),
             assistant(vec![use_of("a"), use_of("b")]),
             user(vec![ContentBlock::ToolResult {
                 tool_use_id: "a".into(),

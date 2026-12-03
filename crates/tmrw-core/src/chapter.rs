@@ -74,7 +74,7 @@ fn role(role: Role) -> &'static str {
 /// A block as a line of text; the reasoning is not part of what was said.
 fn render(block: &ContentBlock) -> Option<String> {
     match block {
-        ContentBlock::Text { text } => Some(text.clone()),
+        ContentBlock::Text { text, .. } => Some(text.clone()),
         ContentBlock::Thinking { .. } => None,
         ContentBlock::ToolUse { id, name, input }
         | ContentBlock::ServerToolUse { id, name, input } => {
@@ -112,7 +112,7 @@ mod tests {
     fn row(role: Role, text: &str) -> JournaledMessage {
         let message = Message {
             role,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         };
         JournaledMessage {
             role,

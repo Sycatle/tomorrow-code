@@ -1164,9 +1164,7 @@ impl Session {
             // What the user sent meanwhile steers the turn from here.
             results.extend(self.prompts.steer().await?);
             if asked_to_end && failed {
-                results.push(ContentBlock::Text {
-                    text: NOT_ENDED.into(),
-                });
+                results.push(ContentBlock::text(NOT_ENDED));
             }
             let answered = results
                 .iter()
@@ -1353,7 +1351,7 @@ impl Session {
                 .cloned()
                 .chain(self.environment.iter().map(|text| text.to_string()))
                 .chain(self.role.iter().map(|text| text.to_string()))
-                .map(|text| ContentBlock::Text { text })
+                .map(ContentBlock::text)
                 .collect::<Vec<_>>(),
             false => Vec::new(),
         };
@@ -1375,7 +1373,7 @@ impl Session {
         let content = images
             .into_iter()
             .map(|source| ContentBlock::Image { source })
-            .chain(std::iter::once(ContentBlock::Text { text }))
+            .chain(std::iter::once(ContentBlock::text(text)))
             .collect();
         self.record(Message {
             role: Role::User,
@@ -1485,7 +1483,7 @@ impl Session {
         let text = format!("<system-reminder>\n{text}\n</system-reminder>");
         self.record(Message {
             role: Role::User,
-            content: vec![ContentBlock::Text { text }],
+            content: vec![ContentBlock::text(text)],
         })
         .await;
         true
@@ -1621,7 +1619,7 @@ impl Session {
             .await?;
             let mut text = item.notification().to_owned();
             masking::mask(&mut text);
-            blocks.push(ContentBlock::Text { text });
+            blocks.push(ContentBlock::text(text));
         }
         Ok(blocks)
     }

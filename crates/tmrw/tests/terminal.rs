@@ -69,7 +69,7 @@ impl Provider for Scripted {
 fn answer(text: &str) -> (Script, bool) {
     let message = Message {
         role: Role::Assistant,
-        content: vec![ContentBlock::Text { text: text.into() }],
+        content: vec![ContentBlock::text(text)],
     };
     (
         vec![
@@ -348,12 +348,7 @@ async fn continuing_shows_the_past_and_the_model_gets_it_back() {
     assert_eq!(past.len(), 2);
     assert_eq!(past[0].role, Role::User);
     assert_eq!(past[1].role, Role::Assistant);
-    assert_eq!(
-        past[1].content,
-        vec![ContentBlock::Text {
-            text: "Four.".into()
-        }]
-    );
+    assert_eq!(past[1].content, vec![ContentBlock::text("Four.")]);
     say(&mut connection, "and 3+3?").await;
     assert_eq!(provider.requests()[0].messages.len(), 3);
     drop(connection);
@@ -731,10 +726,12 @@ async fn both_clients_open_the_conversation_with_the_instructions_and_leave_the_
         let first = with.messages.iter().next().unwrap().message();
         assert_eq!(first.role, Role::User);
         let [
-            ContentBlock::Text { text: context },
-            ContentBlock::Text { text: environment },
-            ContentBlock::Text { text: prompt },
-            ContentBlock::Text { text: deferred },
+            ContentBlock::Text { text: context, .. },
+            ContentBlock::Text {
+                text: environment, ..
+            },
+            ContentBlock::Text { text: prompt, .. },
+            ContentBlock::Text { text: deferred, .. },
         ] = &first.content[..]
         else {
             panic!(
@@ -871,7 +868,7 @@ async fn a_resume_sends_the_context_it_started_with_even_when_the_files_changed(
     let (started, resumed) = (&provider.requests()[0], &again.requests()[0]);
     assert!(resumed.frozen_head);
     assert_eq!(head(started), head(resumed));
-    let ContentBlock::Text { text } = head(resumed) else {
+    let ContentBlock::Text { text, .. } = head(resumed) else {
         panic!("a text block");
     };
     assert!(text.contains("Use tabs.") && !text.contains("Use spaces."));

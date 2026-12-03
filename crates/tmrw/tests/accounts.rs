@@ -331,7 +331,7 @@ impl Provider for Switching {
         let done = StreamEvent::MessageDone {
             message: Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text { text: "ok".into() }],
+                content: vec![ContentBlock::text("ok")],
             },
             usage: Usage::default(),
             stop_reason: StopReason::EndTurn,

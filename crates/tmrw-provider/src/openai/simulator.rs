@@ -87,7 +87,7 @@ fn message(role: Role, content: Vec<ContentBlock>) -> crate::SharedMessage {
 }
 
 fn text(text: &str) -> ContentBlock {
-    ContentBlock::Text { text: text.into() }
+    ContentBlock::text(text)
 }
 
 fn call(id: &str) -> ContentBlock {

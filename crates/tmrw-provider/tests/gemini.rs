@@ -176,12 +176,7 @@ async fn a_text_turn_goes_to_the_api_with_the_key_header_and_counts_thinking_as_
         .collect();
     assert_eq!(deltas, ["Hello!"]);
     let (message, usage, stop) = done(&events);
-    assert_eq!(
-        message.content,
-        [ContentBlock::Text {
-            text: "Hello!".into()
-        }]
-    );
+    assert_eq!(message.content, [ContentBlock::text("Hello!")]);
     // 2 tokens of answer and 16 of thinking, which Gemini bills as output.
     assert_eq!((usage.input_tokens, usage.output_tokens), (11, 18));
     assert_eq!(*stop, StopReason::EndTurn);
@@ -345,16 +340,12 @@ async fn thoughts_stream_and_their_signatures_go_back_where_they_came_from() {
                 thinking: "Let me think about it.".into(),
                 signature: String::new(),
             },
-            ContentBlock::Text {
-                text: "The answer".into()
-            },
+            ContentBlock::text("The answer"),
             ContentBlock::Thinking {
                 thinking: String::new(),
                 signature: "gemini-signature:SIG-TEXT".into(),
             },
-            ContentBlock::Text {
-                text: " is 4.".into()
-            },
+            ContentBlock::text(" is 4."),
         ]
     );
     assert_eq!((usage.input_tokens, usage.output_tokens), (30, 12));
@@ -364,9 +355,7 @@ async fn thoughts_stream_and_their_signatures_go_back_where_they_came_from() {
     asked.messages.push(
         Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: "And 5?".into(),
-            }],
+            content: vec![ContentBlock::text("And 5?")],
         }
         .into(),
     );
@@ -395,7 +384,7 @@ async fn gemini_3_gets_the_placeholder_signature_for_a_call_nobody_signed() {
         messages: vec![
             Message {
                 role: Role::User,
-                content: vec![ContentBlock::Text { text: "go".into() }],
+                content: vec![ContentBlock::text("go")],
             }
             .into(),
             // A call made by another model: no Gemini signature in the history.
@@ -766,7 +755,7 @@ async fn a_google_login_talks_to_code_assist_with_a_project_and_unwraps_the_answ
     let events = run(&provider, gemini()).await;
 
     let (message, usage, _) = done(&events);
-    assert_eq!(message.content, [ContentBlock::Text { text: "Hi!".into() }]);
+    assert_eq!(message.content, [ContentBlock::text("Hi!")]);
     assert_eq!((usage.input_tokens, usage.output_tokens), (8, 2));
     let requests = server.requests();
     assert_eq!(requests[0].path, "/v1internal:loadCodeAssist");

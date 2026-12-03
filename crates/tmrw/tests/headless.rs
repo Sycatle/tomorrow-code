@@ -108,7 +108,7 @@ fn text_reply(text: &str) -> Script {
         Ok(StreamEvent::MessageDone {
             message: Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text { text: text.into() }],
+                content: vec![ContentBlock::text(text)],
             },
             usage: usage(10, 4),
             stop_reason: StopReason::EndTurn,
@@ -676,7 +676,7 @@ fn system_texts(request: &Request) -> Vec<String> {
         .filter(|message| message.role() == Role::System)
         .flat_map(|message| message.message().content)
         .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text),
+            ContentBlock::Text { text, .. } => Some(text),
             _ => None,
         })
         .collect()
@@ -1064,7 +1064,7 @@ async fn resume_keeps_the_session_and_sends_the_journaled_history() {
     let texts = sent
         .iter()
         .map(|message| match message.content.last().unwrap() {
-            ContentBlock::Text { text } => text.as_str(),
+            ContentBlock::Text { text, .. } => text.as_str(),
             other => panic!("{other:?}"),
         })
         .collect::<Vec<_>>();
@@ -1189,7 +1189,7 @@ fn told_messages(request: &Request) -> Vec<Message> {
         .into_iter()
         .filter_map(|mut message| {
             message.content.retain(|block| {
-                !matches!(block, ContentBlock::Text { text } if text.contains(DEFERRED_NOTICE))
+                !matches!(block, ContentBlock::Text { text, .. } if text.contains(DEFERRED_NOTICE))
             });
             (!message.content.is_empty()).then_some(message)
         })
@@ -1214,7 +1214,7 @@ fn parsed(row: &tmrw_core::JournaledMessage) -> Message {
 fn say(role: Role, text: &str) -> Message {
     Message {
         role,
-        content: vec![ContentBlock::Text { text: text.into() }],
+        content: vec![ContentBlock::text(text)],
     }
 }
 
@@ -1424,9 +1424,7 @@ async fn continue_after_a_kill_during_a_tool_call_answers_the_orphan_call() {
                 content: tmrw_store::INTERRUPTED.into(),
                 is_error: true,
             },
-            ContentBlock::Text {
-                text: "go on".into()
-            },
+            ContentBlock::text("go on"),
         ]
     );
 
@@ -1471,12 +1469,8 @@ async fn continue_after_a_kill_while_the_model_was_answering_keeps_the_roles_alt
     assert_eq!(
         sent[0].content,
         vec![
-            ContentBlock::Text {
-                text: "first question".into()
-            },
-            ContentBlock::Text {
-                text: "are you there".into()
-            },
+            ContentBlock::text("first question"),
+            ContentBlock::text("are you there"),
         ]
     );
 }
@@ -1527,7 +1521,7 @@ async fn the_prompt_can_come_from_stdin() {
     assert_eq!(outcome.code, 0);
     assert!(matches!(
         told_messages(&provider.requests()[0])[0].content.last(),
-        Some(ContentBlock::Text { text }) if text == "from stdin\n"
+        Some(ContentBlock::Text { text, .. }) if text == "from stdin\n"
     ));
 }
 
@@ -1585,9 +1579,7 @@ async fn a_stream_json_message_brings_its_images_to_the_model() {
             "{blocks:?}"
         );
         assert!(
-            blocks.contains(&ContentBlock::Text {
-                text: "what is it?".into()
-            }),
+            blocks.contains(&ContentBlock::text("what is it?")),
             "{blocks:?}"
         );
     }
@@ -1605,7 +1597,7 @@ async fn a_stream_json_message_may_be_a_plain_text() {
     assert_eq!(outcome.code, 0, "{}", outcome.err);
     assert!(matches!(
         told_messages(&provider.requests()[0])[0].content.last(),
-        Some(ContentBlock::Text { text }) if text == "just text"
+        Some(ContentBlock::Text { text, .. }) if text == "just text"
     ));
 }
 
@@ -1637,7 +1629,7 @@ async fn successive_stream_json_messages_are_successive_turns_of_one_conversatio
         .iter()
         .flat_map(|message| &message.content)
         .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
+            ContentBlock::Text { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -2155,7 +2147,7 @@ async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_
     assert_eq!(child.system, parent.system);
     assert!(messages_of(child)[0].content.iter().any(|block| matches!(
         block,
-        ContentBlock::Text { text } if text.starts_with("<system-reminder>\n# role\nYou review code.")
+        ContentBlock::Text { text, .. } if text.starts_with("<system-reminder>\n# role\nYou review code.")
     )));
     assert_eq!(tool_names(child), ["Read", "Bash"]);
     assert_eq!(child.messages.len(), 1, "a context of its own");
@@ -2176,9 +2168,7 @@ async fn a_markdown_agent_runs_with_its_tools_and_model_under_the_policy_of_the_
     );
     assert_eq!(
         parsed(&messages[4]).content,
-        [ContentBlock::Text {
-            text: "Review: looks fine".into()
-        }]
+        [ContentBlock::text("Review: looks fine")]
     );
     assert_eq!(
         journal
@@ -2230,7 +2220,7 @@ async fn the_agents_of_the_command_line_replace_those_of_the_project() {
             .iter()
             .any(|block| matches!(
                 block,
-                ContentBlock::Text { text } if text.contains("You are a code reviewer")
+                ContentBlock::Text { text, .. } if text.contains("You are a code reviewer")
             ))
     );
 
@@ -2759,7 +2749,7 @@ fn deferred_notices(request: &Request) -> Vec<String> {
         .into_iter()
         .flat_map(|message| message.content)
         .filter_map(|block| match block {
-            ContentBlock::Text { text } if text.contains(DEFERRED_NOTICE) => Some(text),
+            ContentBlock::Text { text, .. } if text.contains(DEFERRED_NOTICE) => Some(text),
             _ => None,
         })
         .collect()
@@ -2894,9 +2884,7 @@ async fn an_unreadable_mcp_config_exits_one_before_calling_the_model() {
 
 fn search_blocks() -> Vec<ContentBlock> {
     vec![
-        ContentBlock::Text {
-            text: "Je cherche.".into(),
-        },
+        ContentBlock::text("Je cherche."),
         ContentBlock::ServerToolUse {
             id: "srvtoolu_1".into(),
             name: "web_search".into(),
@@ -2912,9 +2900,7 @@ fn search_blocks() -> Vec<ContentBlock> {
                 "page_age": null
             }]),
         },
-        ContentBlock::Text {
-            text: "Environ 2,1 millions.".into(),
-        },
+        ContentBlock::text("Environ 2,1 millions."),
     ]
 }
 
@@ -3169,7 +3155,9 @@ fn prompt_text(request: &Request) -> String {
         .iter()
         .rev()
         .find_map(|block| match block {
-            ContentBlock::Text { text } if !text.contains(DEFERRED_NOTICE) => Some(text.clone()),
+            ContentBlock::Text { text, .. } if !text.contains(DEFERRED_NOTICE) => {
+                Some(text.clone())
+            }
             _ => None,
         })
         .unwrap()
@@ -3871,7 +3859,7 @@ async fn blocks_marked_complete_come_with_their_assistant_line_and_a_search_spli
         tool_use_id: "srvtoolu_1".into(),
         content: json!([]),
     };
-    let text = |text: &str| ContentBlock::Text { text: text.into() };
+    let text = |text: &str| ContentBlock::text(text);
     let done = |block: &ContentBlock| {
         Ok(StreamEvent::BlockDone {
             block: block.clone(),
@@ -4161,7 +4149,7 @@ async fn a_turn_without_the_structured_output_is_reminded_once() {
         .unwrap_or_default();
     assert!(
         reminder.iter().any(|block| matches!(block,
-            ContentBlock::Text { text } if text.contains("You MUST call the StructuredOutput tool"))),
+            ContentBlock::Text { text, .. } if text.contains("You MUST call the StructuredOutput tool"))),
         "{reminder:?}"
     );
     let result = serde_json::from_str::<Value>(&outcome.out).unwrap();

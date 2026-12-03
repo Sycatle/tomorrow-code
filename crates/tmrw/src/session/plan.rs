@@ -171,13 +171,13 @@ impl SessionPlan {
                 let content = serde_json::from_str::<Vec<ContentBlock>>(&row.json).ok()?;
                 let context = matches!(
                     content.first(),
-                    Some(ContentBlock::Text { text })
+                    Some(ContentBlock::Text { text, .. })
                         if Instructions::is_context(text) || Environment::is_environment(text)
                 );
                 let notice = row.role == Role::System
                     || !content.is_empty()
                         && content.iter().all(|block| {
-                            matches!(block, ContentBlock::Text { text }
+                            matches!(block, ContentBlock::Text { text, .. }
                             if text.starts_with("<system-reminder>"))
                         });
                 if context || notice {
@@ -201,7 +201,7 @@ impl SessionPlan {
         let has_environment = serde_json::from_str::<Vec<ContentBlock>>(&first.json)
             .is_ok_and(|content| {
                 content.iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if Environment::is_environment(text))
+                    matches!(block, ContentBlock::Text { text, .. } if Environment::is_environment(text))
                 })
             });
         match has_environment {

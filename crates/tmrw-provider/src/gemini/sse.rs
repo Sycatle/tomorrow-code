@@ -174,8 +174,8 @@ impl Decoder {
         }
         events.push(StreamEvent::TextDelta { text: text.into() });
         match (self.blocks.last_mut(), signature) {
-            (Some(ContentBlock::Text { text: kept }), None) => kept.push_str(text),
-            _ => self.blocks.push(ContentBlock::Text { text: text.into() }),
+            (Some(ContentBlock::Text { text: kept, .. }), None) => kept.push_str(text),
+            _ => self.blocks.push(ContentBlock::text(text)),
         }
     }
 }

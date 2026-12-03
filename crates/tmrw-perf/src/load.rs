@@ -110,7 +110,7 @@ impl Provider for Scripted {
             events.push(Ok(StreamEvent::MessageDone {
                 message: Message {
                     role: Role::Assistant,
-                    content: vec![ContentBlock::Text { text: reply }],
+                    content: vec![ContentBlock::text(reply)],
                 },
                 usage,
                 stop_reason: StopReason::EndTurn,
@@ -124,7 +124,7 @@ impl Provider for Scripted {
                     message: Message {
                         role: Role::Assistant,
                         content: vec![
-                            ContentBlock::Text { text: say.into() },
+                            ContentBlock::text(say),
                             ContentBlock::ToolUse {
                                 id: "toolu_live".into(),
                                 name: "Read".into(),

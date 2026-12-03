@@ -106,9 +106,7 @@ impl Decoder {
         self.done = true;
         let mut content = Vec::new();
         if !self.text.is_empty() {
-            content.push(ContentBlock::Text {
-                text: std::mem::take(&mut self.text),
-            });
+            content.push(ContentBlock::text(std::mem::take(&mut self.text)));
         }
         for call in std::mem::take(&mut self.calls) {
             let input = repair::parse_arguments(&call.arguments).unwrap_or_else(|| {

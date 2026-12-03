@@ -423,6 +423,10 @@ pub struct Message {
 pub enum ContentBlock {
     Text {
         text: String,
+        /// The sources the text cites (a `web_search` answer), as the API wrote them. Absent
+        /// from most blocks, where it holds nothing and allocates nothing.
+        #[serde(default, skip_serializing_if = "Citations::is_empty")]
+        citations: Citations,
     },
     Thinking {
         thinking: String,
@@ -602,6 +606,14 @@ impl DocumentSource {
 }
 
 impl ContentBlock {
+    /// A text block that cites nothing.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            citations: Citations::default(),
+        }
+    }
+
     /// A block that only a `system` message holds: its options and the tools it offers or
     /// withdraws.
     pub fn is_system_only(&self) -> bool {
@@ -622,6 +634,35 @@ impl ContentBlock {
     /// compaction keeps the last one in force.
     pub fn is_configuration_update(&self) -> bool {
         matches!(self, Self::Thinking { signature, .. } if signature.starts_with(openai::CONFIGURATION_PREFIX))
+    }
+}
+
+/// The citations of a text block: each one where a part of the text comes from
+/// (`web_search_result_location` with its `url`, `title`, `cited_text` and `encrypted_index`, or
+/// another location the API defines). Opaque, kept in the order the stream gave them and sent
+/// back unchanged: the API checks what it encrypted. `null` reads as none.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Citations(Vec<Value>);
+
+impl Citations {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// One more citation, from a `citations_delta`.
+    pub fn push(&mut self, citation: Value) {
+        self.0.push(citation);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Value> {
+        self.0.iter()
+    }
+}
+
+impl<'de> Deserialize<'de> for Citations {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Option::<Vec<Value>>::deserialize(deserializer).map(|list| Self(list.unwrap_or_default()))
     }
 }
 

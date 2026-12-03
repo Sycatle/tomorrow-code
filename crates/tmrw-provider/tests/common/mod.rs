@@ -268,9 +268,7 @@ pub fn request() -> Request {
         messages: vec![
             Message {
                 role: Role::User,
-                content: vec![ContentBlock::Text {
-                    text: "Weather in Paris?".into(),
-                }],
+                content: vec![ContentBlock::text("Weather in Paris?")],
             }
             .into(),
         ]
@@ -295,9 +293,7 @@ pub fn pasted(model: &str) -> Request {
                     ContentBlock::Image {
                         source: tmrw_provider::ImageSource::base64("image/png", PICTURE),
                     },
-                    ContentBlock::Text {
-                        text: "What is this?".into(),
-                    },
+                    ContentBlock::text("What is this?"),
                 ],
             }
             .into(),

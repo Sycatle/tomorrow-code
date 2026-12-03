@@ -126,7 +126,7 @@ impl Index {
             .iter()
             .any(|block| matches!(block, ContentBlock::Compaction { content: Some(_) }));
         let cacheable = blocks.iter().any(|block| match block {
-            ContentBlock::Text { text } => !text.is_empty(),
+            ContentBlock::Text { text, .. } => !text.is_empty(),
             ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. } => true,
             _ => false,
         });
@@ -557,7 +557,7 @@ mod tests {
     fn text(role: Role, text: &str) -> Message {
         Message {
             role,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         }
     }
 
@@ -566,7 +566,7 @@ mod tests {
         let with = SharedMessage::new(&Message {
             role: Role::User,
             content: vec![
-                ContentBlock::Text { text: "a".into() },
+                ContentBlock::text("a"),
                 ContentBlock::Image {
                     source: crate::ImageSource::base64("image/png", b"AA"),
                 },
@@ -717,9 +717,7 @@ mod tests {
                 ContentBlock::Compaction {
                     content: Some("the work so far".into()),
                 },
-                ContentBlock::Text {
-                    text: "go on".into(),
-                },
+                ContentBlock::text("go on"),
                 ContentBlock::ToolUse {
                     id: "t1".into(),
                     name: "Read".into(),
@@ -885,9 +883,11 @@ mod tests {
         assert!(std::ptr::eq(kept.shared().content_json().as_ptr(), bytes));
 
         let mut mixed = text(Role::User, "a");
-        mixed.content.push(ContentBlock::Text { text: " ".into() });
+        mixed.content.push(ContentBlock::text(" "));
         let trimmed = Recorded::new(mixed)
-            .without(|block| matches!(block, ContentBlock::Text { text } if text.trim().is_empty()))
+            .without(
+                |block| matches!(block, ContentBlock::Text { text, .. } if text.trim().is_empty()),
+            )
             .expect("one block is left");
         assert_eq!(trimmed.message().content.len(), 1);
         assert_eq!(trimmed.shared().message(), *trimmed.message());

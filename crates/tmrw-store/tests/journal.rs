@@ -13,7 +13,7 @@ use tmrw_store::{Journal, Writer};
 fn user(text: &str) -> SharedMessage {
     SharedMessage::new(&Message {
         role: Role::User,
-        content: vec![ContentBlock::Text { text: text.into() }],
+        content: vec![ContentBlock::text(text)],
     })
 }
 
@@ -28,7 +28,7 @@ fn row(message: &SharedMessage) -> JournaledMessage {
 fn assistant_text(text: &str) -> Message {
     Message {
         role: Role::Assistant,
-        content: vec![ContentBlock::Text { text: text.into() }],
+        content: vec![ContentBlock::text(text)],
     }
 }
 
@@ -48,7 +48,7 @@ fn messages_round_trip_in_order_with_every_block_kind() {
                 thinking: "hm".into(),
                 signature: "sig".into(),
             },
-            ContentBlock::Text { text: "ok".into() },
+            ContentBlock::text("ok"),
             ContentBlock::ToolUse {
                 id: "t1".into(),
                 name: "Read".into(),
@@ -67,7 +67,7 @@ fn messages_round_trip_in_order_with_every_block_kind() {
     let all = [
         SharedMessage::new(&Message {
             role: Role::User,
-            content: vec![ContentBlock::Text { text: "hi".into() }],
+            content: vec![ContentBlock::text("hi")],
         }),
         SharedMessage::new(&assistant),
         SharedMessage::new(&result),
@@ -104,9 +104,7 @@ fn an_image_is_stored_once_in_its_message_and_comes_back_with_the_same_bytes() {
             ContentBlock::Image {
                 source: ImageSource::base64("image/png", &picture),
             },
-            ContentBlock::Text {
-                text: "what is it?".into(),
-            },
+            ContentBlock::text("what is it?"),
         ],
     });
     journal.append("s1", &asked).unwrap();
@@ -261,9 +259,7 @@ fn the_opening_of_a_session_keeps_the_text_of_a_prompt_and_not_its_images() {
                     ContentBlock::Image {
                         source: ImageSource::base64("image/png", &picture),
                     },
-                    ContentBlock::Text {
-                        text: "what is it?".into(),
-                    },
+                    ContentBlock::text("what is it?"),
                 ],
             }),
         )
@@ -273,12 +269,7 @@ fn the_opening_of_a_session_keeps_the_text_of_a_prompt_and_not_its_images() {
 
     assert_eq!(sessions[0].opening.len(), 1);
     let blocks: Vec<ContentBlock> = serde_json::from_str(&sessions[0].opening[0]).unwrap();
-    assert_eq!(
-        blocks,
-        [ContentBlock::Text {
-            text: "what is it?".into()
-        }]
-    );
+    assert_eq!(blocks, [ContentBlock::text("what is it?")]);
     assert!(sessions[0].opening[0].len() < 100);
 }
 
@@ -473,7 +464,7 @@ async fn the_writer_keeps_every_message_of_concurrent_sessions() {
             .map(|row| {
                 let message = Recorded::parse(row.role, row.json).unwrap();
                 match &message.message().content[0] {
-                    ContentBlock::Text { text } => text.clone(),
+                    ContentBlock::Text { text, .. } => text.clone(),
                     other => panic!("{other:?}"),
                 }
             })

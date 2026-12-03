@@ -27,7 +27,7 @@ impl Provider for Echo {
         futures::stream::iter([Ok(StreamEvent::MessageDone {
             message: Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text { text: "ok".into() }],
+                content: vec![ContentBlock::text("ok")],
             },
             usage: Usage::default(),
             stop_reason: StopReason::EndTurn,

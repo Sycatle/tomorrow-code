@@ -28,7 +28,7 @@ use super::History;
 fn reminders_only(content: &[ContentBlock]) -> bool {
     !content.is_empty()
         && content.iter().all(|block| {
-            matches!(block, ContentBlock::Text { text } if text.starts_with("<system-reminder>"))
+            matches!(block, ContentBlock::Text { text, .. } if text.starts_with("<system-reminder>"))
         })
 }
 
@@ -39,7 +39,7 @@ impl History {
     /// Adds `recorded` to the conversation. A message the repair leaves as it is keeps its bytes,
     /// so the journal and the requests share them.
     pub(super) fn fold(&mut self, recorded: Recorded) {
-        let blank = |block: &ContentBlock| matches!(block, ContentBlock::Text { text } if text.trim().is_empty());
+        let blank = |block: &ContentBlock| matches!(block, ContentBlock::Text { text, .. } if text.trim().is_empty());
         // The options of a message and the tools it offers belong to the system role.
         let system = recorded.role() == Role::System;
         let Some(recorded) =
@@ -232,7 +232,7 @@ mod tests {
     fn text(role: Role, text: &str) -> Message {
         Message {
             role,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         }
     }
 
@@ -272,9 +272,7 @@ mod tests {
     #[test]
     fn a_valid_conversation_is_left_as_it_is() {
         let mut notified = results(&["a", "b"]);
-        notified.content.push(ContentBlock::Text {
-            text: "background".into(),
-        });
+        notified.content.push(ContentBlock::text("background"));
         let valid = vec![
             text(Role::User, "go"),
             calls(&["a", "b"]),
@@ -307,13 +305,7 @@ mod tests {
         assert_eq!(repaired.len(), 3);
         assert_eq!(
             repaired[2].content,
-            vec![
-                cut("a"),
-                cut("b"),
-                ContentBlock::Text {
-                    text: "continue".into()
-                }
-            ]
+            vec![cut("a"), cut("b"), ContentBlock::text("continue")]
         );
     }
 
@@ -352,9 +344,7 @@ mod tests {
     #[test]
     fn strays_and_repeated_results_go() {
         let mut doubled = results(&["a", "a", "zzz"]);
-        doubled.content.push(ContentBlock::Text {
-            text: "note".into(),
-        });
+        doubled.content.push(ContentBlock::text("note"));
         let history = vec![
             text(Role::User, "go"),
             calls(&["a"]),
@@ -366,12 +356,7 @@ mod tests {
         assert_eq!(repaired.len(), 4);
         assert_eq!(
             repaired[2].content,
-            vec![
-                done("a"),
-                ContentBlock::Text {
-                    text: "note".into()
-                }
-            ]
+            vec![done("a"), ContentBlock::text("note")]
         );
     }
 
@@ -382,7 +367,7 @@ mod tests {
             text(Role::User, "two"),
             Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text { text: " ".into() }],
+                content: vec![ContentBlock::text(" ")],
             },
             text(Role::Assistant, "answer"),
             text(Role::Assistant, "more"),

@@ -382,7 +382,9 @@ impl Session {
                     ContentBlock::ToolResult { content, .. } => {
                         parts.tool_outputs += content.text().len() as u64;
                     }
-                    ContentBlock::Text { text } if head => parts.instructions += text.len() as u64,
+                    ContentBlock::Text { text, .. } if head => {
+                        parts.instructions += text.len() as u64
+                    }
                     ContentBlock::Image { .. } => parts.history += IMAGE_BYTES,
                     block => {
                         parts.history +=

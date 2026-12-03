@@ -2,7 +2,8 @@
 
 use crate::context_management::AppliedEdit;
 use crate::{
-    ContentBlock, ErrorKind, Message, ProviderError, Role, StopReason, StreamEvent, Usage,
+    Citations, ContentBlock, ErrorKind, Message, ProviderError, Role, StopReason, StreamEvent,
+    Usage,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -129,6 +130,8 @@ enum WireBlock {
     Text {
         #[serde(default)]
         text: String,
+        #[serde(default)]
+        citations: Citations,
     },
     Thinking {
         #[serde(default)]
@@ -165,6 +168,10 @@ enum WireDelta {
     TextDelta {
         text: String,
     },
+    /// One more source the text cites, before the text that cites it.
+    CitationsDelta {
+        citation: Value,
+    },
     ThinkingDelta {
         thinking: String,
     },
@@ -199,7 +206,10 @@ pub(crate) struct WireError {
 /// A block being assembled. Block kinds the contract has no variant for (redacted thinking, ...)
 /// are tracked as `Skipped` so their deltas are dropped.
 enum Partial {
-    Text(String),
+    Text {
+        text: String,
+        citations: Citations,
+    },
     Thinking {
         thinking: String,
         signature: String,
@@ -270,7 +280,7 @@ impl Decoder {
                 content_block,
             } => {
                 let partial = match content_block {
-                    WireBlock::Text { text } => Partial::Text(text),
+                    WireBlock::Text { text, citations } => Partial::Text { text, citations },
                     WireBlock::Thinking {
                         thinking,
                         signature,
@@ -302,10 +312,14 @@ impl Decoder {
             }
             Wire::ContentBlockDelta { index, delta } => {
                 match (self.partials.get_mut(&index), delta) {
-                    (Some(Partial::Text(text)), WireDelta::TextDelta { text: more }) => {
+                    (Some(Partial::Text { text, .. }), WireDelta::TextDelta { text: more }) => {
                         text.push_str(&more);
                         out.push(StreamEvent::TextDelta { text: more });
                     }
+                    (
+                        Some(Partial::Text { citations, .. }),
+                        WireDelta::CitationsDelta { citation },
+                    ) => citations.push(citation),
                     (
                         Some(Partial::Thinking { thinking, .. }),
                         WireDelta::ThinkingDelta { thinking: more },
@@ -330,7 +344,9 @@ impl Decoder {
             }
             Wire::ContentBlockStop { index } => {
                 let block = match self.partials.remove(&index) {
-                    Some(Partial::Text(text)) => Some(ContentBlock::Text { text }),
+                    Some(Partial::Text { text, citations }) => {
+                        Some(ContentBlock::Text { text, citations })
+                    }
                     Some(Partial::Thinking {
                         thinking,
                         signature,
@@ -578,6 +594,48 @@ mod tests {
                 },
             ])
         );
+    }
+
+    #[test]
+    fn the_citations_of_a_text_are_gathered_from_their_deltas_and_sent_back_unchanged() {
+        let citation = r#"{"type":"web_search_result_location","url":"https://a.test","title":"A","encrypted_index":"Eo8BCioI","cited_text":"Paris is the capital."}"#;
+        let events = [
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}"#,
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"","citations":null}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Plain."}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"","citations":[]}}"#,
+            &format!(
+                r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"citations_delta","citation":{citation}}}}}"#
+            ),
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"The capital is Paris."}}"#,
+            r#"{"type":"content_block_stop","index":1}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":40}}"#,
+            r#"{"type":"message_stop"}"#,
+        ];
+        let mut decoder = Decoder::default();
+        let events = events
+            .iter()
+            .flat_map(|data| decoder.feed(data).unwrap())
+            .collect::<Vec<_>>();
+        let Some(StreamEvent::MessageDone { message, .. }) = events.last() else {
+            panic!("no message: {events:?}");
+        };
+        let ContentBlock::Text { citations, .. } = &message.content[0] else {
+            panic!("not a text: {:?}", message.content[0]);
+        };
+        assert!(citations.is_empty());
+        let sent = serde_json::to_value(&message.content).unwrap();
+        let citation: Value = serde_json::from_str(citation).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!([
+                { "type": "text", "text": "Plain." },
+                { "type": "text", "text": "The capital is Paris.", "citations": [citation] },
+            ])
+        );
+        let read: Vec<ContentBlock> = serde_json::from_value(sent).unwrap();
+        assert_eq!(read, message.content);
     }
 
     #[test]

@@ -232,12 +232,7 @@ mod tests {
 
     /// A request whose history references `mcp__a__one` when `referenced`.
     fn request(tools: ToolSpecs, system: &str, referenced: bool) -> Request {
-        let mut messages = vec![message(
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "hello".into(),
-            }],
-        )];
+        let mut messages = vec![message(Role::User, vec![ContentBlock::text("hello")])];
         if referenced {
             messages.push(message(
                 Role::Assistant,

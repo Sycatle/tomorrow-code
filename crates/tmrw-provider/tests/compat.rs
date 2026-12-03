@@ -162,12 +162,7 @@ async fn a_text_turn_goes_to_the_named_endpoint_with_its_key_and_the_model_witho
         .collect();
     assert_eq!(deltas, ["Hello", "!"]);
     let (message, usage, stop) = done(&events);
-    assert_eq!(
-        message.content,
-        [ContentBlock::Text {
-            text: "Hello!".into()
-        }]
-    );
+    assert_eq!(message.content, [ContentBlock::text("Hello!")]);
     assert_eq!((usage.input_tokens, usage.output_tokens), (21, 3));
     assert_eq!(*stop, StopReason::EndTurn);
 
@@ -293,9 +288,7 @@ async fn an_ollama_stream_with_reasoning_and_calls_that_all_have_index_zero() {
     assert_eq!(
         message.content,
         [
-            ContentBlock::Text {
-                text: "Checking both.".into()
-            },
+            ContentBlock::text("Checking both."),
             ContentBlock::ToolUse {
                 id: "call_aaa".into(),
                 name: "get_weather".into(),
@@ -349,9 +342,7 @@ async fn the_history_goes_out_as_chat_messages_with_tool_results_as_tool_message
     asked.messages = vec![
         Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: "Weather?".into(),
-            }],
+            content: vec![ContentBlock::text("Weather?")],
         }
         .into(),
         Message {
@@ -361,9 +352,7 @@ async fn the_history_goes_out_as_chat_messages_with_tool_results_as_tool_message
                     thinking: "hmm".into(),
                     signature: "sig".into(),
                 },
-                ContentBlock::Text {
-                    text: "Let me see.".into(),
-                },
+                ContentBlock::text("Let me see."),
                 ContentBlock::ToolUse {
                     id: "toolu_1".into(),
                     name: "get_weather".into(),
@@ -380,9 +369,7 @@ async fn the_history_goes_out_as_chat_messages_with_tool_results_as_tool_message
                     content: ToolContent::Text("18 C".into()),
                     is_error: false,
                 },
-                ContentBlock::Text {
-                    text: "And tomorrow?".into(),
-                },
+                ContentBlock::text("And tomorrow?"),
             ],
         }
         .into(),
@@ -698,9 +685,7 @@ async fn a_pasted_image_goes_out_as_typed_parts_and_a_plain_message_stays_a_stri
     asked.messages.push(
         Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: "Again?".into(),
-            }],
+            content: vec![ContentBlock::text("Again?")],
         }
         .into(),
     );

@@ -86,7 +86,7 @@ fn text_reply(text: &str, input: u64, output: u64) -> Script {
         Ok(StreamEvent::MessageDone {
             message: Message {
                 role: Role::Assistant,
-                content: vec![ContentBlock::Text { text: text.into() }],
+                content: vec![ContentBlock::text(text)],
             },
             usage: usage(input, output),
             stop_reason: StopReason::EndTurn,
@@ -557,12 +557,7 @@ async fn history_carries_over_between_turns() {
 
     let second = sent(&provider.requests()[1]);
     assert_eq!(second.len(), 3);
-    assert_eq!(
-        second[2].content,
-        [ContentBlock::Text {
-            text: "second".into()
-        }]
-    );
+    assert_eq!(second[2].content, [ContentBlock::text("second")]);
 }
 
 #[tokio::test]
@@ -698,9 +693,7 @@ async fn interrupt_cancels_the_running_tool_and_keeps_history_valid() {
                 content: INTERRUPTED.into(),
                 is_error: true,
             },
-            ContentBlock::Text {
-                text: "are you there?".into()
-            }
+            ContentBlock::text("are you there?")
         ]
     );
 }
@@ -746,7 +739,7 @@ async fn an_interrupted_turn_says_what_it_kept_and_resumes_where_it_was_cut() {
         &last.content[0],
         ContentBlock::ToolResult { tool_use_id, .. } if tool_use_id == "toolu_2"
     ));
-    let ContentBlock::Text { text } = last.content.last().unwrap() else {
+    let ContentBlock::Text { text, .. } = last.content.last().unwrap() else {
         panic!("the resume follows the cut call: {last:?}");
     };
     assert!(text.contains("interrupted you"), "{text}");
@@ -811,7 +804,7 @@ async fn a_prompt_sent_during_a_turn_steers_it_after_the_tools_and_one_sent_idle
         "{events:?}"
     );
     let history = sent(&provider.requests()[1]);
-    let ContentBlock::Text { text } = history[2].content.last().unwrap() else {
+    let ContentBlock::Text { text, .. } = history[2].content.last().unwrap() else {
         panic!("the steer follows the results: {history:?}");
     };
     assert!(text.contains("The user sent the following message:\nalso the CLI"));
@@ -870,9 +863,7 @@ async fn an_interrupted_session_resumes_from_its_journal() {
                 content: INTERRUPTED.into(),
                 is_error: true,
             },
-            ContentBlock::Text {
-                text: "are you there?".into(),
-            },
+            ContentBlock::text("are you there?"),
         ],
     });
     assert_eq!(sent(&provider.requests()[1]), expected);
@@ -1343,9 +1334,7 @@ impl Provider for Chatty {
     fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         let talk = Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: "talk".into(),
-            }],
+            content: vec![ContentBlock::text("talk")],
         };
         let deltas = if request
             .messages
@@ -1391,11 +1380,11 @@ async fn resume_starts_the_session_with_the_given_history() {
     let history = vec![
         Message {
             role: Role::User,
-            content: vec![ContentBlock::Text { text: "one".into() }],
+            content: vec![ContentBlock::text("one")],
         },
         Message {
             role: Role::Assistant,
-            content: vec![ContentBlock::Text { text: "two".into() }],
+            content: vec![ContentBlock::text("two")],
         },
     ];
 
@@ -1447,7 +1436,7 @@ async fn a_requests_messages_are_the_bytes_that_were_journaled() {
 async fn a_session_does_not_start_on_a_message_it_cannot_read() {
     let ok = row(&Message {
         role: Role::User,
-        content: vec![ContentBlock::Text { text: "go".into() }],
+        content: vec![ContentBlock::text("go")],
     });
     let broken = |json: &str| JournaledMessage {
         role: Role::Assistant,
@@ -1494,7 +1483,7 @@ fn cached_reply(
     script.push(Ok(StreamEvent::MessageDone {
         message: Message {
             role: Role::Assistant,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         },
         usage: Usage {
             input_tokens: input,
@@ -1685,9 +1674,7 @@ async fn a_prompt_with_an_image_is_one_message_journaled_once_and_replayed_with_
             ContentBlock::Image {
                 source: image.clone()
             },
-            ContentBlock::Text {
-                text: "what is it?".into()
-            },
+            ContentBlock::text("what is it?"),
         ]
     );
     assert!(std::ptr::eq(
@@ -2109,11 +2096,11 @@ async fn session_start_fires_on_a_real_opening_and_not_when_the_core_reopens_a_c
     let history = vec![
         Message {
             role: Role::User,
-            content: vec![ContentBlock::Text { text: "hi".into() }],
+            content: vec![ContentBlock::text("hi")],
         },
         Message {
             role: Role::Assistant,
-            content: vec![ContentBlock::Text { text: "one".into() }],
+            content: vec![ContentBlock::text("one")],
         },
     ];
     let mut reopened = Harness::resume(&core, sid(), history);
@@ -2168,10 +2155,9 @@ async fn an_async_rewake_hook_that_exits_2_wakes_the_idle_session() {
     let last = sent(&provider.requests()[1]).pop().unwrap();
     assert_eq!(
         last.content,
-        [ContentBlock::Text {
-            text: "<system-reminder>\nUserPromptSubmit hook: the build broke\n</system-reminder>"
-                .into()
-        }]
+        [ContentBlock::text(
+            "<system-reminder>\nUserPromptSubmit hook: the build broke\n</system-reminder>"
+        )]
     );
 }
 
@@ -2232,7 +2218,7 @@ async fn a_turn_ends_while_a_monitor_runs_and_its_event_starts_a_turn_of_its_own
     assert_eq!(requests.len(), 3);
     let last = sent(&requests[2]).pop().unwrap();
     assert_eq!(last.role, Role::User);
-    let ContentBlock::Text { text } = &last.content[0] else {
+    let ContentBlock::Text { text, .. } = &last.content[0] else {
         panic!("{last:?}");
     };
     assert!(text.contains("<event>hit</event>"), "{text}");
@@ -2277,7 +2263,7 @@ async fn a_hunk_the_person_takes_back_is_told_to_the_model_with_the_next_prompt(
 
     let told = |request: &Request| {
         sent(request).iter().flat_map(|message| &message.content).any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.contains("The user took back every change of f.txt"))
+            matches!(block, ContentBlock::Text { text, .. } if text.contains("The user took back every change of f.txt"))
         })
     };
     let requests = provider.requests();

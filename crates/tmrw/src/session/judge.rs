@@ -44,7 +44,7 @@ impl HookJudge {
                     .content
                     .iter()
                     .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
+                        ContentBlock::Text { text, .. } => Some(text.as_str()),
                         _ => None,
                     })
                     .collect());
@@ -59,13 +59,11 @@ impl HookJudge {
     fn request(judgement: &Judgement, model: String) -> Request {
         let mut content = Vec::new();
         if let Some(transcript) = &judgement.transcript {
-            content.push(ContentBlock::Text {
-                text: format!("<transcript>\n{transcript}\n</transcript>"),
-            });
+            content.push(ContentBlock::text(format!(
+                "<transcript>\n{transcript}\n</transcript>"
+            )));
         }
-        content.push(ContentBlock::Text {
-            text: judgement.prompt.clone(),
-        });
+        content.push(ContentBlock::text(judgement.prompt.clone()));
         Request {
             model,
             system: judgement.system.clone().into(),

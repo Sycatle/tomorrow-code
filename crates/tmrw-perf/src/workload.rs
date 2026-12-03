@@ -123,16 +123,12 @@ pub fn history(turns: usize, seed: u64) -> Vec<Message> {
         let reply_len = 250 + rng.below(450) as usize;
         messages.push(Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: text(&mut rng, prompt_len),
-            }],
+            content: vec![ContentBlock::text(text(&mut rng, prompt_len))],
         });
         messages.push(Message {
             role: Role::Assistant,
             content: vec![
-                ContentBlock::Text {
-                    text: text(&mut rng, 120),
-                },
+                ContentBlock::text(text(&mut rng, 120)),
                 ContentBlock::ToolUse {
                     id: id.clone(),
                     name: name.into(),
@@ -150,9 +146,7 @@ pub fn history(turns: usize, seed: u64) -> Vec<Message> {
         });
         messages.push(Message {
             role: Role::Assistant,
-            content: vec![ContentBlock::Text {
-                text: text(&mut rng, reply_len),
-            }],
+            content: vec![ContentBlock::text(text(&mut rng, reply_len))],
         });
     }
     messages

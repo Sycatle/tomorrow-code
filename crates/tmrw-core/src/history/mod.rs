@@ -286,7 +286,9 @@ impl History {
             return None;
         }
         match first.message().content.into_iter().next() {
-            Some(ContentBlock::Text { text }) if tmrw_context::Instructions::is_context(&text) => {
+            Some(ContentBlock::Text { text, .. })
+                if tmrw_context::Instructions::is_context(&text) =>
+            {
                 Some(text)
             }
             _ => None,
@@ -304,7 +306,7 @@ impl History {
             let role = message.role();
             let results = message.has_tool_results();
             for block in message.message().content {
-                let ContentBlock::Text { text } = block else {
+                let ContentBlock::Text { text, .. } = block else {
                     continue;
                 };
                 if role == Role::System {
@@ -353,7 +355,7 @@ impl History {
             };
             for block in &message.content {
                 let line = match block {
-                    ContentBlock::Text { text } => text.clone(),
+                    ContentBlock::Text { text, .. } => text.clone(),
                     ContentBlock::ToolUse { name, input, .. } => format!("[called {name} {input}]"),
                     ContentBlock::ToolResult { content, .. } => {
                         format!("[result] {}", content.text())
@@ -382,7 +384,7 @@ impl History {
                     .content
                     .iter()
                     .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
+                        ContentBlock::Text { text, .. } => Some(text.as_str()),
                         _ => None,
                     })
                     .collect::<Vec<_>>()
@@ -437,7 +439,7 @@ mod tests {
     fn text(role: Role, text: &str) -> Message {
         Message {
             role,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         }
     }
 
@@ -696,10 +698,7 @@ mod tests {
         history.record(text(Role::User, "more"));
         history.record(Message {
             role: Role::Assistant,
-            content: vec![
-                ContentBlock::Text { text: "one".into() },
-                ContentBlock::Text { text: "two".into() },
-            ],
+            content: vec![ContentBlock::text("one"), ContentBlock::text("two")],
         });
         assert_eq!(history.last_text(), "one\ntwo");
     }
@@ -711,7 +710,7 @@ mod tests {
                 ContentBlock::Compaction {
                     content: Some("the summary".into()),
                 },
-                ContentBlock::Text { text: text.into() },
+                ContentBlock::text(text),
             ],
         }
     }
@@ -791,9 +790,7 @@ mod tests {
             clear_at: None,
             effort: Some(Effort::High),
         };
-        let note = ContentBlock::Text {
-            text: "note".into(),
-        };
+        let note = ContentBlock::text("note");
         // A user message loses them, and is left out when nothing else is in it.
         history.record(Message {
             role: Role::User,

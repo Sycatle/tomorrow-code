@@ -115,9 +115,7 @@ impl Provider for Script {
             ),
             _ if last.contains("tool_result") && n < 4 => call("Big", json!({})),
             _ => (
-                ContentBlock::Text {
-                    text: format!("answer {n}"),
-                },
+                ContentBlock::text(format!("answer {n}")),
                 StopReason::EndTurn,
             ),
         };

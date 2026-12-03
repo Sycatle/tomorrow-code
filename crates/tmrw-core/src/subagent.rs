@@ -420,11 +420,7 @@ impl Subagents {
             session.record_prompt(prompt, Vec::new()).await;
             // As in Claude Code, its skills follow its task, each in a message of its own.
             for skill in preloaded {
-                let content = skill
-                    .blocks()
-                    .into_iter()
-                    .map(|text| ContentBlock::Text { text })
-                    .collect();
+                let content = skill.blocks().into_iter().map(ContentBlock::text).collect();
                 session
                     .record(Message {
                         role: Role::User,

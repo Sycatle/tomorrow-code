@@ -610,7 +610,7 @@ fn title(opening: &[String]) -> String {
         .filter_map(|json| serde_json::from_str::<Vec<ContentBlock>>(json).ok())
         .flatten()
         .find_map(|block| match block {
-            ContentBlock::Text { text }
+            ContentBlock::Text { text, .. }
                 if !Instructions::is_context(&text) && !Environment::is_environment(&text) =>
             {
                 text.lines()

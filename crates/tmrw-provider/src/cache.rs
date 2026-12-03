@@ -557,7 +557,7 @@ mod tests {
     fn text(role: Role, text: &str) -> SharedMessage {
         SharedMessage::new(&Message {
             role,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         })
     }
 

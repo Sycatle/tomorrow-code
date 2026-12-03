@@ -90,12 +90,7 @@ fn reply(content: ContentBlock, stop_reason: StopReason) -> Script {
 }
 
 fn done() -> Script {
-    reply(
-        ContentBlock::Text {
-            text: "done".into(),
-        },
-        StopReason::EndTurn,
-    )
+    reply(ContentBlock::text("done"), StopReason::EndTurn)
 }
 
 fn fixture() -> PathBuf {

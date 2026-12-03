@@ -249,13 +249,13 @@ impl Provider for Simulated {
                     && !told(&request).contains("previous summary was cut short")))
         {
             let text = "<analysis>thinking</analysis><summary>1. Primary Request and".to_owned();
-            (ContentBlock::Text { text }, StopReason::MaxTokens)
+            (ContentBlock::text(text), StopReason::MaxTokens)
         } else if asked {
             let text = format!("<analysis>thinking</analysis><summary>summary {n}</summary>");
-            (ContentBlock::Text { text }, StopReason::EndTurn)
+            (ContentBlock::text(text), StopReason::EndTurn)
         } else if ends_on_a_result(&request) {
             let text = format!("answer {n}");
-            (ContentBlock::Text { text }, StopReason::EndTurn)
+            (ContentBlock::text(text), StopReason::EndTurn)
         } else {
             let call = ContentBlock::ToolUse {
                 id: format!("toolu_{n}"),
@@ -624,7 +624,7 @@ fn text_of(message: &SharedMessage) -> String {
         .content
         .iter()
         .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.clone()),
+            ContentBlock::Text { text, .. } => Some(text.clone()),
             ContentBlock::ToolResult { content, .. } => Some(content.text()),
             _ => None,
         })

@@ -92,7 +92,7 @@ impl History {
             self.compact(&format!("{summary}\n\n{read}"), 0);
         } else {
             let mut items = blocks.to_vec();
-            items.push(ContentBlock::Text { text: read });
+            items.push(ContentBlock::text(read));
             self.compact_opaque(&items, 0);
         }
         let message = self.transcript.len() - 1;
@@ -196,7 +196,7 @@ mod tests {
     fn text(role: Role, text: &str) -> Message {
         Message {
             role,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         }
     }
 
@@ -232,7 +232,7 @@ mod tests {
                     .content
                     .iter()
                     .map(|block| match block {
-                        ContentBlock::Text { text } => text.clone(),
+                        ContentBlock::Text { text, .. } => text.clone(),
                         other => format!("{other:?}"),
                     })
                     .collect::<Vec<_>>()
@@ -272,12 +272,7 @@ mod tests {
 
         let abandoned = history.abandon_chapter().expect("one prompt since");
         assert_eq!(abandoned.chapter, 2);
-        assert_eq!(
-            abandoned.prompt,
-            vec![ContentBlock::Text {
-                text: "next".into()
-            }]
-        );
+        assert_eq!(abandoned.prompt, vec![ContentBlock::text("next")]);
         assert_eq!(
             abandoned.executed,
             vec![r#"Bash({"command":"ls"})"#.to_owned()]
@@ -354,9 +349,7 @@ mod tests {
     #[test]
     fn a_chapter_of_opaque_items_ends_with_the_note() {
         let mut history = worked();
-        let items = [ContentBlock::Text {
-            text: "item".into(),
-        }];
+        let items = [ContentBlock::text("item")];
         history.open_chapter("", &items);
         history.record(text(Role::User, "next"));
 

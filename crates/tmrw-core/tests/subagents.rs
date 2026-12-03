@@ -95,7 +95,7 @@ fn shared_prefix(request: &Request) -> String {
         .messages
         .first()
         .and_then(|first| match first.message().content.first() {
-            Some(ContentBlock::Text { text }) if text.starts_with("<project>") => {
+            Some(ContentBlock::Text { text, .. }) if text.starts_with("<project>") => {
                 Some(text.clone())
             }
             _ => None,
@@ -165,10 +165,7 @@ fn reply(content: Vec<ContentBlock>, stop_reason: StopReason) -> Script {
 }
 
 fn text(text: &str) -> Script {
-    reply(
-        vec![ContentBlock::Text { text: text.into() }],
-        StopReason::EndTurn,
-    )
+    reply(vec![ContentBlock::text(text)], StopReason::EndTurn)
 }
 
 fn tool_use(id: &str, name: &str, input: Value) -> ContentBlock {
@@ -197,7 +194,7 @@ fn texts(request: &Request) -> Vec<String> {
         .iter()
         .flat_map(|message| message.message().content)
         .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.clone()),
+            ContentBlock::Text { text, .. } => Some(text.clone()),
             ContentBlock::ToolResult { content, .. } => Some(content.text()),
             _ => None,
         })
@@ -654,9 +651,7 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
             .collect::<Vec<_>>(),
         [Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: "find the entry point".into()
-            }],
+            content: vec![ContentBlock::text("find the entry point")],
         }],
         "the subagent sees its prompt and nothing of the conversation"
     );
@@ -831,20 +826,11 @@ async fn a_subagent_opens_with_the_project_context_ahead_of_its_prompt() {
     assert!(!explore.frozen_head);
     assert_eq!(
         explore.messages.iter().next().unwrap().message().content,
-        [ContentBlock::Text {
-            text: "look".into()
-        }]
+        [ContentBlock::text("look")]
     );
     assert_eq!(
         child.messages.iter().next().unwrap().message().content,
-        [
-            ContentBlock::Text {
-                text: context.into()
-            },
-            ContentBlock::Text {
-                text: "find it".into()
-            }
-        ]
+        [ContentBlock::text(context), ContentBlock::text("find it")]
     );
     assert!(!router.parent()[0].frozen_head);
 }
@@ -957,12 +943,7 @@ async fn subagents_of_every_role_send_the_prefix_of_the_parent_and_their_role_af
     // Explore and Plan leave the project's instructions out, as in Claude Code.
     assert_eq!(
         first,
-        [
-            ContentBlock::Text { text: role },
-            ContentBlock::Text {
-                text: "find it".into()
-            },
-        ]
+        [ContentBlock::text(role), ContentBlock::text("find it"),]
     );
 }
 
@@ -1281,7 +1262,7 @@ async fn the_skills_of_an_agent_follow_its_task_under_their_frame() {
     let texts = message
         .iter()
         .map(|block| match block {
-            ContentBlock::Text { text } => text.as_str(),
+            ContentBlock::Text { text, .. } => text.as_str(),
             other => panic!("{other:?}"),
         })
         .collect::<Vec<_>>();

@@ -1692,9 +1692,7 @@ mod tests {
         fn working(turns: usize) -> Vec<SharedMessage> {
             let mut messages = vec![message(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "fix the build".into(),
-                }],
+                vec![ContentBlock::text("fix the build")],
             )];
             for turn in 0..turns {
                 messages.push(message(
@@ -1788,12 +1786,8 @@ mod tests {
             messages[0] = message(
                 Role::User,
                 vec![
-                    ContentBlock::Text {
-                        text: "<context>".into(),
-                    },
-                    ContentBlock::Text {
-                        text: "fix the build".into(),
-                    },
+                    ContentBlock::text("<context>"),
+                    ContentBlock::text("fix the build"),
                 ],
             );
             let request = Request {
@@ -1875,10 +1869,8 @@ mod tests {
                 message(
                     Role::User,
                     vec![
-                        ContentBlock::Text {
-                            text: "fix } {\"x\": [1,2] \\ \" the build".into(),
-                        },
-                        ContentBlock::Text { text: "".into() },
+                        ContentBlock::text("fix } {\"x\": [1,2] \\ \" the build"),
+                        ContentBlock::text(""),
                     ],
                 ),
                 message(
@@ -1888,9 +1880,7 @@ mod tests {
                             thinking: "hmm {".into(),
                             signature: "sig".into(),
                         },
-                        ContentBlock::Text {
-                            text: "on it".into(),
-                        },
+                        ContentBlock::text("on it"),
                         ContentBlock::ToolUse {
                             id: "toolu_a".into(),
                             name: "Read".into(),
@@ -1913,30 +1903,18 @@ mod tests {
                         signature: "sig".into(),
                     }],
                 ),
-                message(
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "and then?".into(),
-                    }],
-                ),
+                message(Role::User, vec![ContentBlock::text("and then?")]),
                 message(
                     Role::Assistant,
                     vec![
-                        ContentBlock::Text {
-                            text: "done".into(),
-                        },
+                        ContentBlock::text("done"),
                         ContentBlock::Thinking {
                             thinking: "late".into(),
                             signature: "sig".into(),
                         },
                     ],
                 ),
-                message(
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "thanks".into(),
-                    }],
-                ),
+                message(Role::User, vec![ContentBlock::text("thanks")]),
             ]
         }
 
@@ -1993,15 +1971,10 @@ mod tests {
                     ContentBlock::Compaction {
                         content: Some("the work so far".into()),
                     },
-                    ContentBlock::Text {
-                        text: "going on".into(),
-                    },
+                    ContentBlock::text("going on"),
                 ],
             ));
-            messages.push(message(
-                Role::User,
-                vec![ContentBlock::Text { text: "ok".into() }],
-            ));
+            messages.push(message(Role::User, vec![ContentBlock::text("ok")]));
             let request = request("claude-opus-5-5", messages.clone());
 
             let text = prepare(&request, false, &[]).body.text();
@@ -2019,14 +1992,8 @@ mod tests {
             assert_eq!(sent["messages"][3]["content"][0]["type"], "compaction");
 
             // A turn later the summary is the previous turn's own end: the usual point.
-            messages.push(message(
-                Role::Assistant,
-                vec![ContentBlock::Text { text: "a".into() }],
-            ));
-            messages.push(message(
-                Role::User,
-                vec![ContentBlock::Text { text: "b".into() }],
-            ));
+            messages.push(message(Role::Assistant, vec![ContentBlock::text("a")]));
+            messages.push(message(Role::User, vec![ContentBlock::text("b")]));
             let later = body(
                 &Request {
                     messages: messages.into(),
@@ -2140,12 +2107,7 @@ mod tests {
         fn with_system(blocks: Vec<ContentBlock>) -> Vec<SharedMessage> {
             let mut messages = working(1);
             messages.push(message(Role::System, blocks));
-            messages.push(message(
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "next".into(),
-                }],
-            ));
+            messages.push(message(Role::User, vec![ContentBlock::text("next")]));
             messages
         }
 
@@ -2190,9 +2152,7 @@ mod tests {
         #[test]
         fn a_model_without_the_effort_per_message_loses_it_and_keeps_the_rest_of_the_message() {
             let mut blocks = effort_message(Effort::High);
-            blocks.push(ContentBlock::Text {
-                text: "Check the diff first.".into(),
-            });
+            blocks.push(ContentBlock::text("Check the diff first."));
             // Opus 4.8 takes system messages, not the effort in them.
             let request = request("claude-opus-4-8", with_system(blocks));
             let prepared = prepare(&request, true, &[]);
@@ -2287,23 +2247,17 @@ mod tests {
                     clear_at: Some(crate::ClearAt::NextUserMessage),
                     effort: Some(Effort::High),
                 },
-                ContentBlock::Text {
-                    text: "Look at the diff first.".into(),
-                },
+                ContentBlock::text("Look at the diff first."),
             ];
             let mut transcript: Transcript = with_system(reminder).into();
             for turn in 0..40 {
                 transcript.push(message(
                     Role::Assistant,
-                    vec![ContentBlock::Text {
-                        text: format!("a{turn}"),
-                    }],
+                    vec![ContentBlock::text(format!("a{turn}"))],
                 ));
                 transcript.push(message(
                     Role::User,
-                    vec![ContentBlock::Text {
-                        text: format!("u{turn}"),
-                    }],
+                    vec![ContentBlock::text(format!("u{turn}"))],
                 ));
             }
             let refused = [Feature::EffortMessages];
@@ -2324,15 +2278,11 @@ mod tests {
             for turn in 40..44 {
                 transcript.push(message(
                     Role::Assistant,
-                    vec![ContentBlock::Text {
-                        text: format!("a{turn}"),
-                    }],
+                    vec![ContentBlock::text(format!("a{turn}"))],
                 ));
                 transcript.push(message(
                     Role::User,
-                    vec![ContentBlock::Text {
-                        text: format!("u{turn}"),
-                    }],
+                    vec![ContentBlock::text(format!("u{turn}"))],
                 ));
             }
             let second = adapted(&transcript);

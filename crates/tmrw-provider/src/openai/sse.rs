@@ -107,7 +107,7 @@ impl Decoder {
                     };
                     self.refused |= refusal;
                     if let Some(text) = part[field].as_str().filter(|text| !text.is_empty()) {
-                        self.blocks.push(ContentBlock::Text { text: text.into() });
+                        self.blocks.push(ContentBlock::text(text));
                     }
                 }
             }

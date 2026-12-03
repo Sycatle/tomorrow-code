@@ -91,12 +91,7 @@ fn bash_then_done(command: &str) -> Vec<Script> {
             },
             StopReason::ToolUse,
         ),
-        reply(
-            ContentBlock::Text {
-                text: "done".into(),
-            },
-            StopReason::EndTurn,
-        ),
+        reply(ContentBlock::text("done"), StopReason::EndTurn),
     ]
 }
 
@@ -568,12 +563,7 @@ async fn the_cwd_of_a_tool_hook_follows_the_directory_of_the_shell() {
     let provider = Scripted::new(vec![
         bash("toolu_1", "mkdir -p sub && cd sub"),
         bash("toolu_2", "true"),
-        reply(
-            ContentBlock::Text {
-                text: "done".into(),
-            },
-            StopReason::EndTurn,
-        ),
+        reply(ContentBlock::text("done"), StopReason::EndTurn),
     ]);
 
     project
@@ -602,7 +592,7 @@ impl Scripted {
             .map(SharedMessage::message)
             .flat_map(|message| message.content)
             .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text),
+                ContentBlock::Text { text, .. } => Some(text),
                 ContentBlock::ToolResult { content, .. } => Some(content.text()),
                 _ => None,
             })
@@ -611,12 +601,7 @@ impl Scripted {
 }
 
 fn done() -> Vec<Script> {
-    vec![reply(
-        ContentBlock::Text {
-            text: "done".into(),
-        },
-        StopReason::EndTurn,
-    )]
+    vec![reply(ContentBlock::text("done"), StopReason::EndTurn)]
 }
 
 #[tokio::test]
@@ -779,10 +764,7 @@ impl Scripted {
 }
 
 fn says(text: &str) -> Script {
-    reply(
-        ContentBlock::Text { text: text.into() },
-        StopReason::EndTurn,
-    )
+    reply(ContentBlock::text(text), StopReason::EndTurn)
 }
 
 #[tokio::test]
@@ -1572,12 +1554,7 @@ async fn system_init_names_the_directories_of_add_dir() {
     let project = Project::with_settings(json!({}));
     let other = project.dir.path().join("other");
     std::fs::create_dir_all(&other).unwrap();
-    let provider = Scripted::new(vec![reply(
-        ContentBlock::Text {
-            text: "done".into(),
-        },
-        StopReason::EndTurn,
-    )]);
+    let provider = Scripted::new(vec![reply(ContentBlock::text("done"), StopReason::EndTurn)]);
 
     let (code, out) = project
         .run_output(

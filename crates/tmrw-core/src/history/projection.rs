@@ -84,7 +84,7 @@ impl History {
             opening_blocks(first)
                 .iter()
                 .map(|block| match block {
-                    ContentBlock::Text { text } => text.len() as u64,
+                    ContentBlock::Text { text, .. } => text.len() as u64,
                     _ => 0,
                 })
                 .sum()
@@ -145,10 +145,8 @@ impl History {
                 content: head,
             });
         }
-        let mut resumed = vec![ContentBlock::Text {
-            text: continuation(summary),
-        }];
-        resumed.extend(next.facts.carried().map(|text| ContentBlock::Text { text }));
+        let mut resumed = vec![ContentBlock::text(continuation(summary))];
+        resumed.extend(next.facts.carried().map(ContentBlock::text));
         next.record(Message {
             role: Role::User,
             content: resumed,
@@ -181,7 +179,7 @@ impl History {
             });
         }
         let mut resumed = items.to_vec();
-        resumed.extend(next.facts.carried().map(|text| ContentBlock::Text { text }));
+        resumed.extend(next.facts.carried().map(ContentBlock::text));
         next.record(Message {
             role: Role::User,
             content: resumed,
@@ -327,7 +325,7 @@ fn opening_blocks(first: &SharedMessage) -> Vec<ContentBlock> {
         .content
         .into_iter()
         .take_while(|block| {
-            matches!(block, ContentBlock::Text { text }
+            matches!(block, ContentBlock::Text { text, .. }
                 if Instructions::is_context(text)
                     || Environment::is_environment(text)
                     || AgentRole::is_role(text))
@@ -345,7 +343,7 @@ mod tests {
     fn text(role: Role, text: &str) -> Message {
         Message {
             role,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            content: vec![ContentBlock::text(text)],
         }
     }
 
@@ -525,12 +523,8 @@ mod tests {
         history.record(Message {
             role: Role::User,
             content: vec![
-                ContentBlock::Text {
-                    text: context.into(),
-                },
-                ContentBlock::Text {
-                    text: "first prompt".into(),
-                },
+                ContentBlock::text(context),
+                ContentBlock::text("first prompt"),
             ],
         });
         history.record(text(Role::Assistant, "answer"));
@@ -539,12 +533,7 @@ mod tests {
         assert_eq!(sent.len(), 1);
         let content = sent[0].message().content;
         assert_eq!(content.len(), 2);
-        assert_eq!(
-            content[0],
-            ContentBlock::Text {
-                text: context.into()
-            }
-        );
+        assert_eq!(content[0], ContentBlock::text(context));
         assert!(!sent[0].content_json().contains("first prompt"));
     }
 
@@ -596,12 +585,8 @@ mod tests {
         history.record(Message {
             role: Role::User,
             content: vec![
-                ContentBlock::Text {
-                    text: context.into(),
-                },
-                ContentBlock::Text {
-                    text: "first prompt".into(),
-                },
+                ContentBlock::text(context),
+                ContentBlock::text("first prompt"),
             ],
         });
         history.record(text(Role::Assistant, "answer"));
@@ -612,7 +597,7 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].role(), Role::User);
         let content = sent[0].message().content;
-        assert!(matches!(&content[0], ContentBlock::Text { text } if text == context));
+        assert!(matches!(&content[0], ContentBlock::Text { text, .. } if text == context));
         assert_eq!(content[1..], [item("a"), item("b")]);
         assert!(!sent[0].content_json().contains("first prompt"));
         assert_eq!(history.bytes(), sent.iter().map(size).sum::<u64>());
@@ -629,11 +614,7 @@ mod tests {
         };
         history.record(Message {
             role: Role::Assistant,
-            content: vec![
-                item("a"),
-                reasoning.clone(),
-                ContentBlock::Text { text: "ok".into() },
-            ],
+            content: vec![item("a"), reasoning.clone(), ContentBlock::text("ok")],
         });
         compacted_by_the_provider(&mut history, vec![item("a")], 1);
 

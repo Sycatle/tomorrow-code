@@ -523,9 +523,7 @@ mod tests {
     fn a_body_shares_the_bytes_of_the_messages() {
         let message = SharedMessage::new(&Message {
             role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: "hello".into(),
-            }],
+            content: vec![ContentBlock::text("hello")],
         });
         let body = Body::new(json!({ "model": "m" }), "messages", |body| {
             body.item([message.content_bytes()]);

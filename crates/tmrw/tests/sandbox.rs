@@ -33,9 +33,7 @@ impl Provider for OneBash {
                 name: "Bash".into(),
                 input: self.input.clone(),
             }],
-            _ => vec![ContentBlock::Text {
-                text: "done".into(),
-            }],
+            _ => vec![ContentBlock::text("done")],
         };
         let stop_reason = match *calls {
             1 => StopReason::ToolUse,
