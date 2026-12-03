@@ -695,8 +695,8 @@ impl CompletionGate for TaskEvents {
     }
 }
 
-/// `TeammateIdle`, fired when a teammate ends its turn. It decides nothing here: the teammate
-/// is over, its report goes to the lead.
+/// `TeammateIdle`, fired when a teammate ends its turn. A hook that refuses (exit 2) keeps the
+/// teammate working: its feedback is the next message it gets.
 pub struct TeammateIdle {
     hooks: Hooks,
 }
@@ -715,14 +715,12 @@ impl TeammateIdle {
 }
 
 impl tmrw_tools::IdleGate for TeammateIdle {
-    fn idle(&self, session: &str, team: &str, teammate: &str) -> BoxFuture<'_, ()> {
+    fn idle(&self, session: &str, team: &str, teammate: &str) -> BoxFuture<'_, Option<String>> {
         let fire = Fire::new(HookEvent::TeammateIdle, session)
             .scope(session)
             .field("teammate_name", teammate.to_owned())
             .field("team_name", team.to_owned());
-        Box::pin(async move {
-            self.hooks.fire(fire).await;
-        })
+        Box::pin(async move { self.hooks.fire(fire).await.block_feedback() })
     }
 
     fn completed(

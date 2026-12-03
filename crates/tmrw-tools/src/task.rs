@@ -1016,7 +1016,8 @@ pub struct Background {
 
 /// What a teammate that ended its turn tells: the `TeammateIdle` hooks of Claude Code.
 pub trait IdleGate: Send + Sync {
-    fn idle(&self, session: &str, team: &str, teammate: &str) -> BoxFuture<'_, ()>;
+    /// `Some(feedback)` when a hook refused the idleness (exit 2): the teammate works on.
+    fn idle(&self, session: &str, team: &str, teammate: &str) -> BoxFuture<'_, Option<String>>;
 
     /// The teammate's task is done: the `TaskCompleted` hooks of Claude Code.
     fn completed(
@@ -1533,6 +1534,7 @@ impl Background {
         let description = launch.description.clone();
         let teammate = launch.team.clone().zip(launch.name.clone());
         let stop = background.enlist(&id, launch.name.clone(), &description, &session);
+        let relaunch = launch.clone();
         self.book.write(&id, launch);
         let agent = id.clone();
         // Not left to itself: a person (`halt`), `TaskStop` or the stop of the agent that launched
@@ -1549,7 +1551,11 @@ impl Background {
             {
                 gate.completed(&session, team, name, &agent, &description)
                     .await;
-                gate.idle(&session, team, name).await;
+                if let Some(feedback) = gate.idle(&session, team, name).await
+                    && background.keep_working(&agent, relaunch.clone(), feedback).await
+                {
+                    return;
+                }
             }
             let finished = match ended {
                 Ok(outcome) => Finished::agent(
@@ -1568,6 +1574,30 @@ impl Background {
             drop(slot);
         });
         id
+    }
+
+    /// A `TeammateIdle` hook refused the end of teammate `id`: opens it again with `feedback`,
+    /// reporting where it did. `false` when it cannot be resumed.
+    async fn keep_working(self: &Arc<Self>, id: &str, launch: Launch, feedback: String) -> bool {
+        let Some(runner) = self.runner() else {
+            return false;
+        };
+        let Ok(slot) = self.acquire() else {
+            return false;
+        };
+        let run = SubagentRun {
+            agent: launch.agent.clone(),
+            description: launch.description.clone(),
+            prompt: feedback,
+            parent: launch.parent.clone(),
+        };
+        match runner.resume(run, id.to_owned()).await {
+            Ok(started) => {
+                self.follow(started, slot, launch);
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     /// A person may prompt the main sessions: their turn ends while monitors run, and what the
