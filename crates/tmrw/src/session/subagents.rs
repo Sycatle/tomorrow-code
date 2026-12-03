@@ -729,7 +729,21 @@ impl SubagentHost for Host {
     }
 
     fn finish<'a>(&'a self, child: &'a str) -> BoxFuture<'a, Option<KeptWorktree>> {
-        Box::pin(self.worktrees.finish(child))
+        Box::pin(async move {
+            // The turn of a subagent ends with its task: files that another agent of the
+            // repository changed too are told, once per file and per pair, to both.
+            let hooks = self.guard.hooks();
+            for overlap in self.worktrees.overlaps(child).await {
+                let told = format!(
+                    "Both this agent and another changed {} in separate worktrees of the same \
+                     repository: expect a merge conflict, and coordinate the change.",
+                    overlap.file
+                );
+                hooks.hold(&overlap.first, told.clone());
+                hooks.hold(&overlap.second, told);
+            }
+            self.worktrees.finish(child).await
+        })
     }
 
     fn preload<'a>(&'a self, agent: &'a AgentDef, child: &'a str) -> BoxFuture<'a, Vec<Preloaded>> {

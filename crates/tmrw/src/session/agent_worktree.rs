@@ -146,6 +146,11 @@ impl AgentWorktrees {
         Ok(())
     }
 
+    /// The files `child` changed that another agent changed too, new since the last call.
+    pub(crate) async fn overlaps(&self, child: &str) -> Vec<tmrw_worktree::Overlap> {
+        self.service.overlaps(child).await
+    }
+
     /// Where the subagent `child` works, if it has a worktree.
     pub(crate) fn path_of(&self, child: &str) -> Option<PathBuf> {
         self.lock().get(child).map(|worktree| worktree.made.path.clone())
