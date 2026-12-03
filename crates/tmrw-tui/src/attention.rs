@@ -89,11 +89,13 @@ fn through_tmux(sequence: &str, tmux: bool) -> String {
 /// window `window` (best effort, nothing happens without `notify-send` and `xdotool`).
 fn raise_on_click(window: &str, message: &str) {
     let script = r#"[ "$(notify-send -w -A focus=Focus tmrw "$2" 2>/dev/null)" = focus ] && xdotool windowactivate "$1""#;
-    let _ = std::process::Command::new("sh")
+    let mut command = std::process::Command::new("sh");
+    command
         .args(["-c", script, "tmrw", window, message])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let _ = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, command)
         .spawn();
 }
 

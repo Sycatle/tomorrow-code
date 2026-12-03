@@ -23,12 +23,14 @@ pub struct Presence {
 impl Presence {
     /// Starts `command` (through `sh -c`) for the project in `cwd`; `None` when it does not start.
     pub fn start(command: &str, cwd: &Path) -> Option<Self> {
-        let mut child = Command::new("sh")
+        let mut adapter = Command::new("sh");
+        adapter
             .arg("-c")
             .arg(command)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, adapter)
             .spawn()
             .map_err(|error| tracing::debug!("the presence adapter does not start: {error}"))
             .ok()?;

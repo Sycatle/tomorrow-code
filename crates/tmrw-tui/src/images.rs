@@ -377,11 +377,13 @@ enum Capture {
 
 /// What `program` prints on its standard output, if it ends well within [`CLIPBOARD_TIMEOUT`].
 fn capture(program: &str, args: &[&str]) -> Result<Vec<u8>, Capture> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, command)
         .spawn()
         .map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => Capture::Missing,
