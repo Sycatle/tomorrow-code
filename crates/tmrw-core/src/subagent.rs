@@ -14,8 +14,8 @@ use tmrw_provider::{
     Usage, route,
 };
 use tmrw_tools::{
-    AgentDef, Background, OnBehalfOf, Preloaded, SkillTurns, Started, SubagentRun, SubagentRunner,
-    Tool, ToolRegistry, current_approver,
+    AgentDef, Background, DeferredTools, OnBehalfOf, Preloaded, SkillTurns, Started, SubagentRun,
+    SubagentRunner, Tool, ToolRegistry, current_approver,
 };
 use tokio::sync::mpsc;
 
@@ -134,6 +134,16 @@ pub trait SubagentHost: Send + Sync {
         Box::pin(async { Vec::new() })
     }
 
+    /// The tools of the servers of its own that `agent` names (`mcpServers` of its definition),
+    /// started for its conversation `child` until [`Self::close`]; none by default.
+    fn connect<'a>(
+        &'a self,
+        _agent: &'a AgentDef,
+        _child: &'a str,
+    ) -> BoxFuture<'a, Vec<Arc<dyn Tool>>> {
+        Box::pin(async { Vec::new() })
+    }
+
     /// Names the session of a subagent.
     fn open(&self, run: &SubagentRun) -> Result<Child, String>;
 
@@ -224,7 +234,14 @@ impl Subagents {
         let _ = self.task.set(Arc::downgrade(task));
     }
 
-    fn registry(&self, run: &SubagentRun, depth: u32, deferred_tools: bool) -> ToolRegistry {
+    /// The registry of a subagent, and when its agent has servers of its own, the deferred set
+    /// of its own their tools join, which expects them.
+    fn registry(
+        &self,
+        run: &SubagentRun,
+        depth: u32,
+        deferred_tools: bool,
+    ) -> (ToolRegistry, Option<DeferredTools>) {
         let mut tools = self.host.tools();
         if self.background.may_launch(depth)
             && let Some(task) = self.task.get().and_then(Weak::upgrade)
@@ -234,10 +251,15 @@ impl Subagents {
         let agent = run.agent.clone();
         tools.retain(move |name| agent.allows(name));
         self.allowed.restrict(&mut tools);
+        let own = run.agent.own_servers().map(|_| {
+            let own = tools.own_deferred();
+            own.expect(1);
+            own
+        });
         // After the filter: a subagent that keeps an MCP tool can always search for it.
         tools.enable_tool_search(deferred_tools);
         tools.set_background(self.background.clone());
-        tools
+        (tools, own)
     }
 }
 
@@ -255,7 +277,7 @@ impl SubagentRunner for Subagents {
         let capabilities = provider.capabilities(&model);
         let id = child.id;
         let (events, mut sink) = mpsc::channel(1);
-        let tools = self.registry(&run, depth, capabilities.deferred_tools);
+        let (tools, own) = self.registry(&run, depth, capabilities.deferred_tools);
         let specs_version = tools.deferred_version();
         // `start` runs inside the call of `Task`: the approver in scope is the parent's, and a
         // background subagent keeps it after that call is over.
@@ -369,6 +391,11 @@ impl SubagentRunner for Subagents {
                 session.warmer = stagger.enter(key).await;
             }
             session.hooks.subagent_start().await;
+            // Its servers have answered, or failed, before it starts, as in Claude Code.
+            if let Some(own) = own {
+                own.add(closing.host.connect(&definition, &session.id.0).await);
+                own.answered();
+            }
             let preloaded = closing.host.preload(&definition, &session.id.0).await;
             session.record_prompt(prompt, Vec::new()).await;
             // As in Claude Code, its skills follow its task, each in a message of its own.

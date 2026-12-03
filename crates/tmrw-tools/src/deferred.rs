@@ -21,6 +21,9 @@ pub struct DeferredTools(Arc<Shared>);
 
 struct Shared {
     tools: RwLock<Vec<(String, Arc<dyn Tool>)>>,
+    /// The set this one lies over ([`DeferredTools::layer`]): its tools are read here too, after
+    /// those of this set on a shared name.
+    base: Option<DeferredTools>,
     version: AtomicU64,
     /// The sources that have not answered yet, and may still add tools.
     expected: AtomicUsize,
@@ -33,6 +36,7 @@ impl Default for Shared {
     fn default() -> Self {
         Self {
             tools: RwLock::default(),
+            base: None,
             version: AtomicU64::default(),
             expected: AtomicUsize::default(),
             upfront_chars: UPFRONT_DESCRIPTION_CHARS,
@@ -69,6 +73,47 @@ impl DeferredTools {
         }))
     }
 
+    /// A new set over this one: it reads the tools of this set, as they come, beside its own,
+    /// which this set never sees.
+    pub fn layer(&self) -> Self {
+        Self(Arc::new(Shared {
+            base: Some(self.clone()),
+            upfront_chars: self.0.upfront_chars,
+            ..Shared::default()
+        }))
+    }
+
+    /// The tools of the set and of those under it, by name.
+    fn read<R>(&self, read: impl FnOnce(&[(String, Arc<dyn Tool>)]) -> R) -> R {
+        let own = self.0.tools.read().unwrap_or_else(PoisonError::into_inner);
+        match &self.0.base {
+            None => read(&own),
+            Some(_) => {
+                drop(own);
+                read(&self.layered())
+            }
+        }
+    }
+
+    /// The tools of the set, then those of the sets under it on the names it does not hold.
+    fn layered(&self) -> Vec<(String, Arc<dyn Tool>)> {
+        let mut all = self
+            .0
+            .tools
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(base) = &self.0.base else {
+            return all;
+        };
+        for (name, tool) in base.layered() {
+            if let Err(at) = all.binary_search_by(|(known, _)| known.as_str().cmp(&name)) {
+                all.insert(at, (name, tool));
+            }
+        }
+        all
+    }
+
     /// `sources` more sources, MCP servers still connecting, will add tools or give up.
     pub fn expect(&self, sources: usize) {
         self.0.expected.fetch_add(sources, Ordering::SeqCst);
@@ -93,48 +138,48 @@ impl DeferredTools {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .is_empty()
+            || self.0.base.as_ref().is_some_and(Self::is_open)
+    }
+
+    /// Whether the set lies over another ([`Self::layer`]) and still expects tools of its own.
+    pub(crate) fn awaits_own(&self) -> bool {
+        self.0.base.is_some() && self.0.expected.load(Ordering::SeqCst) > 0
     }
 
     /// Whether a tool `keep` lets through is in the set.
     pub(crate) fn any(&self, keep: impl Fn(&str) -> bool) -> bool {
-        self.0
-            .tools
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(|(name, _)| keep(name))
+        self.read(|tools| tools.iter().any(|(name, _)| keep(name)))
     }
 
     /// Changes with every tool added.
     pub fn version(&self) -> u64 {
-        self.0.version.load(Ordering::SeqCst)
+        let base = self.0.base.as_ref().map_or(0, Self::version);
+        self.0.version.load(Ordering::SeqCst) + base
     }
 
     /// The names of the tools `keep` lets through, in the order of [`Self::specs`].
     pub(crate) fn names(&self, keep: impl Fn(&str) -> bool) -> Vec<String> {
-        self.0
-            .tools
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|(name, _)| keep(name))
-            .map(|(name, _)| name.clone())
-            .collect()
+        self.read(|tools| {
+            tools
+                .iter()
+                .filter(|(name, _)| keep(name))
+                .map(|(name, _)| name.clone())
+                .collect()
+        })
     }
 
     /// The specs of the tools `keep` lets through, marked `defer_loading`, by name.
     pub(crate) fn specs(&self, keep: impl Fn(&str) -> bool) -> Vec<ToolSpec> {
-        self.0
-            .tools
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|(name, _)| keep(name))
-            .map(|(_, tool)| ToolSpec {
-                defer_loading: true,
-                ..tool.spec()
-            })
-            .collect()
+        self.read(|tools| {
+            tools
+                .iter()
+                .filter(|(name, _)| keep(name))
+                .map(|(_, tool)| ToolSpec {
+                    defer_loading: true,
+                    ..tool.spec()
+                })
+                .collect()
+        })
     }
 
     /// The specs of the tools `keep` lets through, by name, for a request that lists them up
@@ -155,10 +200,13 @@ impl DeferredTools {
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        let set = self.0.tools.read().unwrap_or_else(PoisonError::into_inner);
-        set.binary_search_by(|(known, _)| known.as_str().cmp(name))
-            .ok()
-            .map(|at| set[at].1.clone())
+        let own = {
+            let set = self.0.tools.read().unwrap_or_else(PoisonError::into_inner);
+            set.binary_search_by(|(known, _)| known.as_str().cmp(name))
+                .ok()
+                .map(|at| set[at].1.clone())
+        };
+        own.or_else(|| self.0.base.as_ref()?.get(name))
     }
 }
 
@@ -229,6 +277,22 @@ mod tests {
 
         set.add([tool("a")]);
         assert!(set.is_open());
+    }
+
+    #[test]
+    fn a_layer_reads_the_set_under_it_which_never_sees_the_layer() {
+        let set = DeferredTools::default();
+        set.add([tool("b")]);
+        let layer = set.layer();
+        let before = layer.version();
+        layer.add([tool("c")]);
+        set.add([tool("a")]);
+
+        assert_eq!(names(&layer), ["a", "b", "c"]);
+        assert_eq!(names(&set), ["a", "b"]);
+        assert!(layer.get("a").is_some() && layer.get("c").is_some());
+        assert!(set.get("c").is_none());
+        assert!(layer.version() > before + 1, "both additions move it");
     }
 
     #[test]

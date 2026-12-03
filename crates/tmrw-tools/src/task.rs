@@ -137,6 +137,9 @@ pub struct AgentDef {
     /// `skills` of the frontmatter: the skills loaded into its context before its task, as
     /// written.
     pub skills: Vec<String>,
+    /// `mcpServers` of the frontmatter, as written: the name of a server of the session, or
+    /// `{name: config}` of a server of its own, which the host starts for it and stops at its end.
+    pub mcp_servers: Vec<Value>,
     /// Whether `Task` launches it: what Claude Code tells every agent it launches follows its
     /// prompt ([`Self::instructions`]).
     pub briefed: bool,
@@ -171,16 +174,49 @@ impl AgentDef {
         self
     }
 
-    /// Whether the agent may use the tool `name`: not disallowed, and listed when `tools` is set.
+    /// Whether the agent may use the tool `name`: not disallowed, and listed when `tools` is set,
+    /// unless a server of its own brings it, as in Claude Code.
     pub fn allows(&self, name: &str) -> bool {
         !self
             .disallowed_tools
             .iter()
             .any(|entry| entry_names(entry, name))
-            && self
+            && (self
                 .tools
                 .as_ref()
                 .is_none_or(|tools| tools.iter().any(|entry| entry_names(entry, name)))
+                || self.serves(name))
+    }
+
+    /// The servers of its own: the `{name: config}` entries of `mcpServers`, as
+    /// `{"mcpServers": …}` of an MCP configuration; `None` without any. An entry with more than
+    /// one name is left out, as Claude Code leaves it out.
+    pub fn own_servers(&self) -> Option<Value> {
+        let servers = self
+            .own_entries()
+            .map(|(name, config)| (name.clone(), config.clone()))
+            .collect::<serde_json::Map<_, _>>();
+        (!servers.is_empty()).then(|| serde_json::json!({ "mcpServers": servers }))
+    }
+
+    /// The `{name: config}` entries of `mcpServers` that name one server.
+    fn own_entries(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.mcp_servers
+            .iter()
+            .filter_map(Value::as_object)
+            .filter(|entry| entry.len() == 1)
+            .flatten()
+    }
+
+    /// Whether `tool` comes from a server of its own.
+    fn serves(&self, tool: &str) -> bool {
+        let Some(rest) = tool.strip_prefix("mcp__") else {
+            return false;
+        };
+        self.own_entries().any(|(server, _)| {
+            rest.strip_prefix(mcp_name_part(server).as_str())
+                .is_some_and(|rest| rest.starts_with("__"))
+        })
     }
 
     /// The definition `Task` runs: its prompt followed by what Claude Code tells every agent it
@@ -218,6 +254,20 @@ fn entry_names(entry: &str, tool: &str) -> bool {
                         .is_some_and(|rest| rest.starts_with("__")))
         }
     }
+}
+
+/// A server or tool name as `mcp__server__tool` writes it: Claude Code keeps letters, digits, `_`
+/// and `-`, and turns the rest into `_`.
+pub fn mcp_name_part(name: &str) -> String {
+    name.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// What Explore and Plan may not use, as in Claude Code 2.1.330 (`Agent` names `Task`);
@@ -538,6 +588,11 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
         omit_claude_md: flag("omitClaudeMd"),
         permission_mode: text("permissionMode"),
         skills: list("skills").unwrap_or_default(),
+        mcp_servers: def
+            .get("mcpServers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
         ..AgentDef::default()
     }
     .remembering(text("memory").as_deref().and_then(MemoryScope::parse)))
@@ -622,6 +677,9 @@ impl<'a> AgentFile<'a> {
             background: self.flag("background"),
             permission_mode: self.text_of("permissionMode"),
             skills: self.list_of("skills").unwrap_or_default(),
+            mcp_servers: crate::yaml::nested(&self.header, "mcpServers")
+                .and_then(|servers| servers.as_array().cloned())
+                .unwrap_or_default(),
             prompt: self.prompt,
             ..AgentDef::default()
         }
@@ -692,7 +750,9 @@ fn plugin_agent(parts: &PluginParts, path: &Path, namespace: &[String]) -> Optio
         .unwrap_or_else(|| format!("Agent from {} plugin", parts.name()));
     let mut def = file.into_def(name, description);
     def.prompt = parts.vars().expand(&def.prompt);
+    // Claude Code ignores the hooks and the servers of a plugin's agents.
     def.hooks = None;
+    def.mcp_servers.clear();
     def.file = Some(path.to_path_buf());
     Some(def)
 }
@@ -1889,6 +1949,41 @@ mod tests {
         assert_eq!(
             (junk.max_turns, junk.background, junk.omit_claude_md),
             (None, false, false)
+        );
+    }
+
+    #[test]
+    fn the_servers_of_an_agent_are_its_own_when_they_carry_their_config() {
+        let agent = parse_agent(
+            "---\nname: a\ndescription: d\ntools: Read\nmcpServers:\n  - github\n  - my db:\n      command: db-server\n      args: [--ro]\n---\nbody",
+        )
+        .unwrap();
+        assert_eq!(agent.mcp_servers.len(), 2, "{:?}", agent.mcp_servers);
+        assert_eq!(agent.mcp_servers[0], "github");
+        assert_eq!(
+            agent.own_servers(),
+            Some(
+                serde_json::json!({ "mcpServers": { "my db": { "command": "db-server", "args": ["--ro"] } } })
+            )
+        );
+        assert!(agent.allows("Read"));
+        assert!(
+            agent.allows("mcp__my_db__query"),
+            "its own servers need no listing"
+        );
+        assert!(!agent.allows("mcp__github__issues"));
+        assert!(!agent.allows("mcp__my_dbx__query"));
+        let json = agents_of_json(
+            r#"{"b": {"description": "d", "prompt": "p", "disallowedTools": ["mcp__x"], "mcpServers": [{"x": {"command": "x"}}]}}"#,
+        )
+        .0;
+        assert!(json[0].own_servers().is_some());
+        assert!(!json[0].allows("mcp__x__y"), "disallowed all the same");
+        assert_eq!(
+            parse_agent("---\nname: a\ndescription: d\n---\nb")
+                .unwrap()
+                .own_servers(),
+            None
         );
     }
 

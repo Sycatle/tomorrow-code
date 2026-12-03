@@ -2453,6 +2453,55 @@ fn tool_results(request: &Request) -> Vec<(String, bool)> {
 }
 
 #[tokio::test]
+async fn an_agent_brings_its_own_server_which_only_it_sees() {
+    let server = support::HttpServer::start(0).await;
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.work().join(".claude/agents")).unwrap();
+    std::fs::write(
+        sandbox.work().join(".claude/agents/helper.md"),
+        format!(
+            "---\nname: helper\ndescription: Echoes\ntools: Read\nmcpServers:\n  - fake:\n      type: http\n      url: {}/mcp\n---\nYou echo.\n",
+            server.url
+        ),
+    )
+    .unwrap();
+    let provider = Scripted::new(vec![
+        task_call("toolu_1", "helper", "echo hi"),
+        tool_reply(
+            "toolu_2",
+            "ToolSearch",
+            json!({ "query": "select:mcp__fake__echo" }),
+        ),
+        tool_reply("toolu_3", "mcp__fake__echo", json!({ "text": "hi" })),
+        text_reply("echoed"),
+        text_reply("Done."),
+    ]);
+
+    let outcome = sandbox
+        .run(&["go", "--allowedTools", "mcp__fake__echo"], &provider)
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 5);
+    assert!(!tool_names(&requests[0]).contains(&"mcp__fake__echo"));
+    let names = tool_names(&requests[1]);
+    assert_eq!(names[..2], ["Read", "ToolSearch"], "{names:?}");
+    assert!(
+        names[2..]
+            .iter()
+            .all(|name| name.starts_with("mcp__fake__"))
+            && names.contains(&"mcp__fake__echo"),
+        "its tools list need not name its own server: {names:?}"
+    );
+    assert_eq!(
+        tool_results(&requests[3]).last().unwrap(),
+        &("echo: hi".to_string(), false)
+    );
+    assert!(!tool_names(&requests[4]).contains(&"mcp__fake__echo"));
+}
+
+#[tokio::test]
 async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search() {
     let server = support::HttpServer::start(44).await;
     let sandbox = Sandbox::new();

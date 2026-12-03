@@ -89,7 +89,7 @@ pub use structured_output::StructuredOutput;
 pub use task::{
     AgentDef, Background, CALLER, Caller, Finished, Forker, MAX_CONCURRENT, MAX_DEPTH, Slot,
     Started, SubagentLimits, SubagentRun, SubagentRunner, Task, Working, agents_of_json,
-    builtin_agents, load_agents, parse_agent,
+    builtin_agents, load_agents, mcp_name_part, parse_agent,
 };
 pub use tasks::{
     CompletionGate, CreationGate, TaskBoards, TaskCreate, TaskGet, TaskList, TaskSummary,
@@ -467,6 +467,16 @@ impl ToolRegistry {
         self.deferred.add([Arc::new(tool) as Arc<dyn Tool>]);
     }
 
+    /// A set of deferred tools of this registry's own, over the set it reads, which it returns:
+    /// a tool that joins it is listed and callable here, and in no other registry.
+    pub fn own_deferred(&mut self) -> DeferredTools {
+        let own = self.deferred.layer();
+        self.deferred = own.clone();
+        self.install_search();
+        self.forget_specs();
+        own
+    }
+
     /// Reads the deferred tools from `set`, which other registries read too and which may grow
     /// while the session runs: a tool that joins it later is listed and callable at once. It
     /// replaces the tools registered here.
@@ -653,11 +663,14 @@ impl DeferredView {
 
     /// Whether there is a reason to search: a tool this view offers is there, or, with no filter,
     /// one may come. A filter cannot tell about a tool that has not arrived, so a registry
-    /// narrowed before its server answered does not get the search.
+    /// narrowed before its server answered does not get the search, unless the server is its own
+    /// ([`ToolRegistry::own_deferred`]).
     fn is_open(&self) -> bool {
         match self.filter {
             None => self.set.is_open(),
-            Some(_) => self.set.any(|name| self.allows(name)),
+            // A layer of a registry's own waits for tools brought for it, which its filter lets
+            // through.
+            Some(_) => self.set.awaits_own() || self.set.any(|name| self.allows(name)),
         }
     }
 

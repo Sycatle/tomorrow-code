@@ -13,7 +13,7 @@ use tmrw_core::{
     Child, ContextPolicy, Inherited, Journal, SubagentHost, Subagents, ToolFactory,
     ToolOutputBudget,
 };
-use tmrw_mcp::WaitForMcpServers;
+use tmrw_mcp::{Manager, Settings, Status, WaitForMcpServers};
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
@@ -238,6 +238,7 @@ pub fn registry(
         boards: target.boards.clone(),
         glob: target.glob,
         config_dir: target.config_dir,
+        servers: AgentServers::default(),
     });
     // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
     // sandbox and shells, and changes files as Bash may.
@@ -385,6 +386,8 @@ struct Host {
     forker: Arc<OnceLock<Weak<dyn Forker>>>,
     /// Where an agent of `memory: user` keeps its memory.
     config_dir: Option<PathBuf>,
+    /// The servers of their own that the running subagents brought.
+    servers: AgentServers,
 }
 
 impl Host {
@@ -566,8 +569,75 @@ impl SubagentHost for Host {
         })
     }
 
+    fn connect<'a>(
+        &'a self,
+        agent: &'a AgentDef,
+        child: &'a str,
+    ) -> BoxFuture<'a, Vec<Arc<dyn Tool>>> {
+        Box::pin(async move {
+            let Some(config) = agent.own_servers() else {
+                return Vec::new();
+            };
+            let mut settings = Settings::new(self.cwd.clone(), std::env::vars().collect());
+            settings.config = vec![config.to_string()];
+            settings.strict = true;
+            let manager = match Manager::start(settings).await {
+                Ok(manager) => manager,
+                Err(error) => {
+                    tracing::warn!("[Agent: {}] MCP servers skipped: {error}", agent.name);
+                    return Vec::new();
+                }
+            };
+            for server in manager.servers() {
+                if let Status::Failed(why) = server.status {
+                    tracing::warn!(
+                        "[Agent: {}] Failed to connect to MCP server '{}': {why}",
+                        agent.name,
+                        server.name
+                    );
+                }
+            }
+            let tools = manager
+                .tools()
+                .into_iter()
+                .map(|tool| Arc::new(Guarded::new(tool, &self.guard)) as Arc<dyn Tool>)
+                .collect();
+            self.servers.hold(child, manager);
+            tools
+        })
+    }
+
     fn close(&self, child: &str) {
         self.guard.permissions().forget(child);
+        self.servers.stop(child);
+    }
+}
+
+/// The MCP servers the subagents brought (`mcpServers` of their definitions), by subagent, until
+/// it ends.
+#[derive(Clone, Default)]
+struct AgentServers(Arc<Mutex<HashMap<String, Manager>>>);
+
+impl AgentServers {
+    fn hold(&self, child: &str, manager: Manager) {
+        self.lock().insert(child.to_owned(), manager);
+    }
+
+    /// Stops the servers of `child`, in the background: its run is over.
+    fn stop(&self, child: &str) {
+        let Some(manager) = self.lock().remove(child) else {
+            return;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(manager.shutdown());
+            }
+            Err(_) => drop(manager),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Manager>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

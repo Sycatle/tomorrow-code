@@ -66,18 +66,7 @@ impl McpTool {
     }
 }
 
-/// Claude Code keeps letters, digits, `_` and `-` in the names, and turns the rest into `_`.
-pub(crate) fn normalize(name: &str) -> String {
-    name.chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
+pub(crate) use tmrw_tools::mcp_name_part as normalize;
 
 impl Tool for McpTool {
     fn spec(&self) -> ToolSpec {
