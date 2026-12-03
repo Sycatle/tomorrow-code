@@ -13,13 +13,13 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
 use crate::edit_diff::EditWatch;
-use tmrw_sandbox::MemoryCap;
 use crate::output_cap::OutputCap;
 use crate::shadow::ShadowRepo;
 use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells, kill_group};
 use crate::task::CALLER;
 use crate::workdir::{CwdMarker, WorkingDirs};
 use crate::{Failure, Reported, ReportedCall, Tool, parse_input};
+use tmrw_sandbox::MemoryCap;
 
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;

@@ -48,7 +48,9 @@ pub(super) async fn serve(upstream: &Upstream, mut client: Client) -> io::Result
             .await?;
         return upstream.tunnel(&host, admission, client, stream).await;
     }
-    upstream.plain(&host, request.forward(), client, stream).await
+    upstream
+        .plain(&host, request.forward(), client, stream)
+        .await
 }
 
 /// Claude Code's answer past `maxTunnels`.

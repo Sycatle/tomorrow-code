@@ -8,8 +8,9 @@ mod scheduler;
 
 pub use cron::Cron;
 pub use file::{UNREADABLE, Unreadable};
-pub use job::{Job, Jitter, Kind};
+pub use job::{Jitter, Job, Kind};
 pub use loops::{
-    AUTONOMOUS, AUTONOMOUS_DYNAMIC, LOOP_FILE, LOOP_FILE_DYNAMIC, LoopFile, LoopTicks, PREAMBLE, label,
+    AUTONOMOUS, AUTONOMOUS_DYNAMIC, LOOP_FILE, LOOP_FILE_DYNAMIC, LoopFile, LoopTicks, PREAMBLE,
+    label,
 };
 pub use scheduler::{Fire, Refusal, Scheduler};

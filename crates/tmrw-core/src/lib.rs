@@ -14,10 +14,8 @@ mod cost;
 mod desk;
 mod edit;
 mod effort;
-mod pace;
 mod fork;
 mod forked;
-mod subtask;
 mod gauge;
 mod goal;
 mod history;
@@ -27,6 +25,7 @@ mod interruption;
 mod masking;
 mod narrative;
 mod outputs;
+mod pace;
 mod peers;
 mod proposal;
 mod queue;
@@ -38,6 +37,7 @@ mod stagger;
 mod stagnation;
 mod steering;
 mod subagent;
+mod subtask;
 mod telemetry;
 mod waiting;
 
@@ -49,9 +49,9 @@ use tmrw_provider::{
     SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{
-    Answer, ApprovedMode, BashEditDiff, Caution, FileDiff, ForkedSkill, Hunk, Inquiry, InquiryOption,
-    InquiryQuestion, Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope,
-    DeferredCall, SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
+    Answer, ApprovedMode, BashEditDiff, Caution, DeferredCall, FileDiff, ForkedSkill, Hunk,
+    Inquiry, InquiryOption, InquiryQuestion, Question, Refusal, Reply, ReviewedFile, ReviewedHunk,
+    RuleScope, SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -59,11 +59,11 @@ pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
+pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use goal::{
     ActiveGoal, GOAL_LIMIT, GoalNotice, NO_GOAL, PAUSE_REASON_LIMIT, PROPOSED_GOAL_LIMIT,
     SessionGoal, clears_goal, goal_directive,
 };
-pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
 pub use inbox::{
@@ -143,7 +143,9 @@ pub enum Command {
     Resume,
     /// Runs the call `id` that a `PreToolUse` hook deferred, still unanswered at the end of the
     /// conversation (`-p --resume`), then goes on with the turn. Queued like a prompt.
-    RunDeferred { id: String },
+    RunDeferred {
+        id: String,
+    },
     /// Runs a skill of `context: fork` the person typed (`/name args`), as Claude Code 2.1.330
     /// does: its agent works as a call of `Task` would, asking the person through this session,
     /// and the conversation keeps what was typed and the report, without asking the model.

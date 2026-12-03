@@ -97,7 +97,10 @@ impl SearchBudget {
     /// The limits `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION` and
     /// `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` set, if any: the budget starts full.
     pub fn configure(&self, vars: &HashMap<String, String>) {
-        let number = |key: &str| vars.get(key).and_then(|value| value.trim().parse::<u32>().ok());
+        let number = |key: &str| {
+            vars.get(key)
+                .and_then(|value| value.trim().parse::<u32>().ok())
+        };
         let mut searches = self.lock();
         if let Some(max) = number("CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION") {
             searches.max = max;
@@ -167,7 +170,8 @@ impl Searches {
         let now = Instant::now();
         let hours = now.duration_since(self.since).as_secs_f64() / 3600.0;
         self.since = now;
-        self.left = (self.left + hours * f64::from(self.rate(interactive))).min(f64::from(self.max));
+        self.left =
+            (self.left + hours * f64::from(self.rate(interactive))).min(f64::from(self.max));
         let used_up = self.left < 1.0;
         if !used_up {
             self.told.clear();

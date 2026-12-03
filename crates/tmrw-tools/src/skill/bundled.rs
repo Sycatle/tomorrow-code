@@ -11,7 +11,10 @@ pub const KILL_SWITCH: &str =
     "by the disableBundledSkills setting or CLAUDE_CODE_DISABLE_BUNDLED_SKILLS env var";
 
 const RUN_EXAMPLES: [(&str, &str); 6] = [
-    ("examples/cli.md", include_str!("bundled/run/examples/cli.md")),
+    (
+        "examples/cli.md",
+        include_str!("bundled/run/examples/cli.md"),
+    ),
     (
         "examples/electron.md",
         include_str!("bundled/run/examples/electron.md"),
@@ -28,7 +31,10 @@ const RUN_EXAMPLES: [(&str, &str); 6] = [
         "examples/server.md",
         include_str!("bundled/run/examples/server.md"),
     ),
-    ("examples/tui.md", include_str!("bundled/run/examples/tui.md")),
+    (
+        "examples/tui.md",
+        include_str!("bundled/run/examples/tui.md"),
+    ),
 ];
 
 const VERIFY_EXAMPLES: [(&str, &str); 2] = [
@@ -67,11 +73,7 @@ const DATAVIZ_FILES: [(&str, &str); 5] = [
 
 /// Each bundled skill: its name, its `SKILL.md`, and the files beside it.
 const SKILLS: [(&str, &str, &[(&str, &str)]); 8] = [
-    (
-        "simplify",
-        include_str!("bundled/simplify/SKILL.md"),
-        &[],
-    ),
+    ("simplify", include_str!("bundled/simplify/SKILL.md"), &[]),
     (
         "security-review",
         include_str!("bundled/security-review/SKILL.md"),

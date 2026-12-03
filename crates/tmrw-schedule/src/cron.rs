@@ -161,7 +161,12 @@ impl Cron {
 
     /// The first minute after `after` that it matches, in `zone`, within a year. A local time
     /// the clock skips is passed over, except for a one-shot, which takes the time it lands on.
-    pub fn next_after(&self, after: Timestamp, zone: &TimeZone, one_shot: bool) -> Option<Timestamp> {
+    pub fn next_after(
+        &self,
+        after: Timestamp,
+        zone: &TimeZone,
+        one_shot: bool,
+    ) -> Option<Timestamp> {
         let start = zone.to_datetime(after);
         let mut at = start
             .date()
@@ -207,7 +212,8 @@ impl Cron {
         let [minute, hour, day, month, weekday] = fields.as_slice() else {
             return self.text.clone();
         };
-        let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit()) && !text.is_empty();
+        let digits =
+            |text: &str| text.bytes().all(|byte| byte.is_ascii_digit()) && !text.is_empty();
         let every = |text: &str| {
             text.strip_prefix("*/")
                 .filter(|n| digits(n))
@@ -249,10 +255,7 @@ impl Cron {
         if !digits(minute) || !digits(hour) {
             return self.text.clone();
         }
-        let time = clock(
-            minute.parse().unwrap_or(0),
-            hour.parse().unwrap_or(0),
-        );
+        let time = clock(minute.parse().unwrap_or(0), hour.parse().unwrap_or(0));
         if rest_any {
             return format!("Every day at {time}");
         }
@@ -294,7 +297,14 @@ mod tests {
 
     #[test]
     fn refuses_what_claude_code_refuses() {
-        for bad in ["* * * *", "60 * * * *", "*/0 * * * *", "5-1 * * * *", "MON * * * *", "1/2 * * * *"] {
+        for bad in [
+            "* * * *",
+            "60 * * * *",
+            "*/0 * * * *",
+            "5-1 * * * *",
+            "MON * * * *",
+            "1/2 * * * *",
+        ] {
             assert!(Cron::parse(bad).is_none(), "{bad}");
         }
         assert!(Cron::parse("0 9 * * 7").is_some());
@@ -307,15 +317,30 @@ mod tests {
         let next = cron.next_after(utc("2026-12-03T10:00:00Z"), &TimeZone::UTC, false);
         assert_eq!(next, Some(utc("2026-12-03T14:30:00Z")));
         let feb = Cron::parse("0 0 30 2 *").unwrap();
-        assert_eq!(feb.next_after(utc("2026-12-03T10:00:00Z"), &TimeZone::UTC, false), None);
+        assert_eq!(
+            feb.next_after(utc("2026-12-03T10:00:00Z"), &TimeZone::UTC, false),
+            None
+        );
     }
 
     #[test]
     fn says_the_cadence() {
-        assert_eq!(Cron::parse("*/5 * * * *").unwrap().human(), "Every 5 minutes");
-        assert_eq!(Cron::parse("7 * * * *").unwrap().human(), "Every hour at :07");
-        assert_eq!(Cron::parse("0 9 * * 1-5").unwrap().human(), "Weekdays at 9:00 AM");
-        assert_eq!(Cron::parse("30 14 * * *").unwrap().human(), "Every day at 2:30 PM");
+        assert_eq!(
+            Cron::parse("*/5 * * * *").unwrap().human(),
+            "Every 5 minutes"
+        );
+        assert_eq!(
+            Cron::parse("7 * * * *").unwrap().human(),
+            "Every hour at :07"
+        );
+        assert_eq!(
+            Cron::parse("0 9 * * 1-5").unwrap().human(),
+            "Weekdays at 9:00 AM"
+        );
+        assert_eq!(
+            Cron::parse("30 14 * * *").unwrap().human(),
+            "Every day at 2:30 PM"
+        );
         assert_eq!(Cron::parse("0 */2 * * *").unwrap().human(), "Every 2 hours");
     }
 }

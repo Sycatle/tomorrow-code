@@ -31,13 +31,13 @@ use crate::hooked::{
 };
 use crate::narrative::PlanClock;
 use crate::outputs::{OutputRoom, ToolOutputs};
+use crate::pace::Pacer;
 use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::route::{StepEnd, StepLog};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
-use crate::pace::Pacer;
 use crate::stagnation::{Stagnation, StagnationThresholds, Stuck};
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
@@ -764,7 +764,8 @@ impl Routes {
             return Ok(());
         };
         let condition = goal.clear();
-        self.tell_goal(goal, GoalNotice::Cleared { condition }).await
+        self.tell_goal(goal, GoalNotice::Cleared { condition })
+            .await
     }
 
     async fn tell_goal(&self, goal: &SessionGoal, notice: GoalNotice) -> Result<(), Closed> {
@@ -2057,8 +2058,11 @@ impl Session {
             journal.stagnation(&self.id, &stuck).await;
         }
         if self.provider.capabilities(&self.model).system_messages {
-            self.notice(SystemNotice::text(stuck.reminder(), ClearAt::NextUserMessage))
-                .await;
+            self.notice(SystemNotice::text(
+                stuck.reminder(),
+                ClearAt::NextUserMessage,
+            ))
+            .await;
         }
         self.emit(Event::Stagnation {
             session_id: self.id.clone(),
@@ -2274,12 +2278,16 @@ impl Session {
             .transcript()
             .last()
             .and_then(|message| {
-                message.message().content.iter().find_map(|block| match block {
-                    ContentBlock::ToolUse { id: call, input, .. } if **call == **id => {
-                        Some(input.clone())
-                    }
-                    _ => None,
-                })
+                message
+                    .message()
+                    .content
+                    .iter()
+                    .find_map(|block| match block {
+                        ContentBlock::ToolUse {
+                            id: call, input, ..
+                        } if **call == **id => Some(input.clone()),
+                        _ => None,
+                    })
             })
             .unwrap_or_default();
         let event = crate::SecurityEvent::Deferred(tmrw_tools::DeferredCall {
@@ -2309,12 +2317,20 @@ impl Session {
             .then(|| self.history.transcript().last().cloned())
             .flatten()
             .and_then(|message| {
-                message.message().content.iter().find_map(|block| match block {
-                    ContentBlock::ToolUse { id: call, name, input } if call == id => {
-                        Some((Arc::<str>::from(id), name.clone(), input.clone()))
-                    }
-                    _ => None,
-                })
+                message
+                    .message()
+                    .content
+                    .iter()
+                    .find_map(|block| match block {
+                        ContentBlock::ToolUse {
+                            id: call,
+                            name,
+                            input,
+                        } if call == id => {
+                            Some((Arc::<str>::from(id), name.clone(), input.clone()))
+                        }
+                        _ => None,
+                    })
             });
         let Some(call) = call else {
             return Ok(Event::TurnEnd {

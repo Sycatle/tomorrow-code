@@ -252,9 +252,11 @@ impl SessionGoal {
         }
         let condition = normalize(condition);
         if condition.is_empty() {
-            return Err("The goal condition is empty once whitespace and invisible characters \
+            return Err(
+                "The goal condition is empty once whitespace and invisible characters \
                         are removed. Provide a visible condition."
-                .to_owned());
+                    .to_owned(),
+            );
         }
         let length = condition.chars().count();
         if length > limit {
@@ -293,9 +295,11 @@ impl SessionGoal {
     pub fn pause(&self, reason: &str) -> Result<ActiveGoal, String> {
         let reason = normalize(reason);
         if reason.is_empty() {
-            return Err("The reason is empty once whitespace and invisible characters are \
+            return Err(
+                "The reason is empty once whitespace and invisible characters are \
                         removed. Give a visible reason."
-                .to_owned());
+                    .to_owned(),
+            );
         }
         let mut goal = self.lock();
         let Some(active) = goal.as_mut() else {
@@ -425,7 +429,10 @@ mod tests {
     #[test]
     fn a_condition_is_normalized_and_bounded() {
         let goal = SessionGoal::default();
-        assert_eq!(goal.set("  tests pass\u{200b} ", 4000), Ok("tests pass".into()));
+        assert_eq!(
+            goal.set("  tests pass\u{200b} ", 4000),
+            Ok("tests pass".into())
+        );
         assert!(goal.set("\u{200b} ", 4000).is_err());
         assert_eq!(
             goal.set("abcdef", 5),

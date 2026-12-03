@@ -75,8 +75,8 @@ impl TaskFile {
             .map(Job::to_entry)
             .chain(tasks.kept.iter().cloned())
             .collect();
-        let mut text = serde_json::to_string_pretty(&json!({ "tasks": entries }))
-            .map_err(io::Error::other)?;
+        let mut text =
+            serde_json::to_string_pretty(&json!({ "tasks": entries })).map_err(io::Error::other)?;
         text.push('\n');
         let staging = dir.join(format!(".scheduled_tasks.json.{}", std::process::id()));
         let mut file = fs::File::create(&staging)?;

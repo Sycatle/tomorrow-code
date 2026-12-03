@@ -27,7 +27,9 @@ pub(crate) async fn serve(sink: &SkillSink, server: &str, peer: &Peer<RoleClient
         return;
     }
     let listed = peer.list_all_skills().await.unwrap_or_default();
-    let dir = tmrw_tools::scratch_dir().join("mcp-skills").join(folder(server));
+    let dir = tmrw_tools::scratch_dir()
+        .join("mcp-skills")
+        .join(folder(server));
     let mut defs = Vec::new();
     for skill in listed {
         let name = skill.frontmatter.name.clone();

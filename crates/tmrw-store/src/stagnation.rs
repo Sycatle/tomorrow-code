@@ -32,9 +32,9 @@ impl Journal {
     /// The thresholds of stagnation a session reached, oldest first. A row this version does not
     /// read (a signal of a later one) is left out.
     pub fn stagnations(&self, session_id: &str) -> Result<Vec<Stuck>, Error> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT stuck FROM stagnations WHERE session_id = ?1 ORDER BY seq",
-        )?;
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT stuck FROM stagnations WHERE session_id = ?1 ORDER BY seq")?;
         let rows = statement.query_map([session_id], |row| row.get::<_, String>(0))?;
         let mut found = Vec::new();
         for row in rows {

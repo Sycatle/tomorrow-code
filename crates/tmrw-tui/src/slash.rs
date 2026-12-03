@@ -471,9 +471,10 @@ impl SlashCommand for Goal {
 
     fn run(&self, app: &mut App, args: &str) {
         if args.is_empty() {
-            let status = app
-                .goal()
-                .map_or_else(|| tmrw_core::NO_GOAL.to_owned(), tmrw_core::ActiveGoal::status);
+            let status = app.goal().map_or_else(
+                || tmrw_core::NO_GOAL.to_owned(),
+                tmrw_core::ActiveGoal::status,
+            );
             app.notice(Level::Info, status);
             return;
         }
@@ -601,7 +602,11 @@ impl SlashCommand for ThemeCommand {
                     _ => "",
                 };
                 let item = Item::new(Choice::Theme(name.clone()), name.clone(), detail);
-                if name == current { item.current() } else { item }
+                if name == current {
+                    item.current()
+                } else {
+                    item
+                }
             })
             .collect();
         app.pick(Picker::new("Theme", items));
@@ -657,7 +662,9 @@ impl SlashCommand for VimToggle {
 
     fn run(&self, app: &mut App, _args: &str) {
         let message = match app.toggle_vim() {
-            true => "Editor mode set to vim. Use Escape key to toggle between INSERT and NORMAL modes.",
+            true => {
+                "Editor mode set to vim. Use Escape key to toggle between INSERT and NORMAL modes."
+            }
             false => "Editor mode set to normal. Using standard (readline) keyboard bindings.",
         };
         app.notice(Level::Info, message);

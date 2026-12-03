@@ -14,9 +14,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::agents_panel::Drawn;
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
-use crate::conversation::{
-    Denial, Doing, Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn,
-};
+use crate::conversation::{Denial, Doing, Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
 use crate::inquiry::{self, Form, Page};
 use crate::links::Link;
 use crate::mode::ModeBadge;
@@ -1373,9 +1371,13 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
             let mut spans = vec![Span::raw(prefix)];
             match selection {
                 Some((from, to)) => {
-                    let from = from.saturating_sub(line_offset).clamp(range.start, range.end);
+                    let from = from
+                        .saturating_sub(line_offset)
+                        .clamp(range.start, range.end);
                     let to = to.saturating_sub(line_offset).clamp(range.start, range.end);
-                    spans.push(Span::raw(chars[range.start..from].iter().collect::<String>()));
+                    spans.push(Span::raw(
+                        chars[range.start..from].iter().collect::<String>(),
+                    ));
                     spans.push(Span::styled(
                         chars[from..to].iter().collect::<String>(),
                         Style::new().add_modifier(Modifier::REVERSED),

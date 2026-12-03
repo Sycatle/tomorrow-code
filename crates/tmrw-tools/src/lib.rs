@@ -65,8 +65,8 @@ pub use agent_runs::{StopCause, StoppedBy, SubagentEnd};
 pub use announcer::DeferredAnnouncer;
 pub use apply_patch::ApplyPatch;
 pub use approval::{
-    APPROVER, Answer, ApprovedMode, Approver, Caution, Inquiry, InquiryOption, InquiryQuestion, OnBehalfOf,
-    Question, Reply, RuleScope, Topic, ask_user, current_approver,
+    APPROVER, Answer, ApprovedMode, Approver, Caution, Inquiry, InquiryOption, InquiryQuestion,
+    OnBehalfOf, Question, Reply, RuleScope, Topic, ask_user, current_approver,
 };
 pub use ask::AskUserQuestion;
 pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};
@@ -79,7 +79,6 @@ pub use glob::{Glob, ReadDenials};
 pub use grep::Grep;
 pub use isolation::{Isolation, KeptWorktree, Report};
 pub use lsp::{Lsp, LspDiagnostics, LspServerConfig, LspShown};
-pub use tmrw_sandbox::{EnvScrub, MemoryCap, ProcessClass};
 pub use monitor::Monitor;
 pub use notebook::NotebookEdit;
 pub use outputs::{OutputArchive, OutputShelf, SHELF};
@@ -90,14 +89,14 @@ pub use refusal::Refusal;
 pub use repl::{PART_CHARS as REPL_PART_CHARS, Repl, ReplTools};
 pub use review::{ReviewedFile, ReviewedHunk, TurnReview};
 pub use security::{DeferredCall, SecurityEvent};
-pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use send_message::SendMessage;
+pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use shell::{Shells, TaskStop};
 pub use skill::bundled;
 pub use skill::{
-    Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, Invoker, LoadedSkill, Origin,
-    Preloaded, Preloads, Reloaded, Skill, SkillDef, SkillOverrides, SkillTurns, Skills, Steering,
-    TurnGrants, Visibility,
+    Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, Invoker, LoadedSkill,
+    Origin, Preloaded, Preloads, Reloaded, Skill, SkillDef, SkillOverrides, SkillTurns, Skills,
+    Steering, TurnGrants, Visibility,
 };
 pub use structured_output::StructuredOutput;
 pub use task::{
@@ -109,6 +108,7 @@ pub use tasks::{
     CompletionGate, CreationGate, TaskBoards, TaskCreate, TaskGet, TaskList, TaskSummary,
     TaskUpdate,
 };
+pub use tmrw_sandbox::{EnvScrub, MemoryCap, ProcessClass};
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;
 pub use webfetch::WebFetch;
@@ -239,7 +239,9 @@ impl Reported {
     pub fn deferred() -> Self {
         Self {
             deferred: true,
-            ..Self::new(Err(Failure::error("The call was deferred by a hook.".to_owned())))
+            ..Self::new(Err(Failure::error(
+                "The call was deferred by a hook.".to_owned(),
+            )))
         }
     }
 

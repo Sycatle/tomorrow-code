@@ -24,7 +24,11 @@ fn files(text: &str, none: &str) -> Value {
 fn grep(input: &Value, text: String) -> Value {
     match input.get("output_mode").and_then(Value::as_str) {
         Some("content" | "count") => {
-            let content = if text == "No matches found" { String::new() } else { text };
+            let content = if text == "No matches found" {
+                String::new()
+            } else {
+                text
+            };
             let lines = content.lines().count();
             json!({ "content": content, "numLines": lines })
         }
@@ -60,10 +64,23 @@ mod tests {
 
     #[test]
     fn shapes_the_file_tools() {
-        assert_eq!(shape("Glob", &json!({}), "a.rs\nb.rs".into())["filenames"], json!(["a.rs", "b.rs"]));
-        assert_eq!(shape("Glob", &json!({}), "No files found".into())["numFiles"], 0);
-        let read = shape("Read", &json!({"file_path": "/x"}), "     1\tfn a() {}\n     2\t}".into());
+        assert_eq!(
+            shape("Glob", &json!({}), "a.rs\nb.rs".into())["filenames"],
+            json!(["a.rs", "b.rs"])
+        );
+        assert_eq!(
+            shape("Glob", &json!({}), "No files found".into())["numFiles"],
+            0
+        );
+        let read = shape(
+            "Read",
+            &json!({"file_path": "/x"}),
+            "     1\tfn a() {}\n     2\t}".into(),
+        );
         assert_eq!(read["file"]["content"], "fn a() {}\n}");
-        assert_eq!(shape("Other", &json!({}), "{\"a\":1}".into()), json!({"a": 1}));
+        assert_eq!(
+            shape("Other", &json!({}), "{\"a\":1}".into()),
+            json!({"a": 1})
+        );
     }
 }

@@ -1094,7 +1094,8 @@ impl Conversation {
             // The screen tells it in a notice.
             Event::Subtask { .. } => {}
             // The screen shows them over the conversation, out of it.
-            Event::AsideAnswer { .. } | Event::Recap { .. }
+            Event::AsideAnswer { .. }
+            | Event::Recap { .. }
             | Event::ActiveGoal { .. }
             | Event::Goal { .. } => {}
             // The report of a skill the person typed answers in place of the model.
@@ -1118,9 +1119,10 @@ impl Conversation {
                 self.end_turn(Outcome::Failed);
             }
             Event::HookWarning { message, .. } => self.notice(Level::Warning, message.clone()),
-            Event::Stagnation { stuck, .. } => {
-                self.notice(Level::Info, format!("stuck: {} · replanning", stuck.reason()))
-            }
+            Event::Stagnation { stuck, .. } => self.notice(
+                Level::Info,
+                format!("stuck: {} · replanning", stuck.reason()),
+            ),
             // As Claude Code: no turn was open, the person is told the compaction failed.
             Event::Error { message, .. } if self.compacting => {
                 self.compacting = false;

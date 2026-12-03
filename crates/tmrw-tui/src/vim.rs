@@ -148,7 +148,10 @@ impl Vim {
         }
         // `dd`, `cc`, `yy`: whole lines.
         if let Some(op) = self.pending
-            && matches!((op, ch), (Pending::Delete, 'd') | (Pending::Change, 'c') | (Pending::Yank, 'y'))
+            && matches!(
+                (op, ch),
+                (Pending::Delete, 'd') | (Pending::Change, 'c') | (Pending::Yank, 'y')
+            )
         {
             self.pending = None;
             let (start, end) = lines_around(&text, at, count);
@@ -330,7 +333,14 @@ impl Vim {
     }
 
     /// `p` (after the cursor) or `P` (before) the register, `count` times.
-    fn put(&mut self, composer: &mut Composer, text: &[char], at: usize, after: bool, count: usize) {
+    fn put(
+        &mut self,
+        composer: &mut Composer,
+        text: &[char],
+        at: usize,
+        after: bool,
+        count: usize,
+    ) {
         let (taken, lines) = self.register.clone();
         if taken.is_empty() {
             return;
@@ -389,7 +399,9 @@ fn motion(text: &[char], at: usize, ch: char, count: usize) -> Option<usize> {
             'e' => word_end(text, from),
             '0' => line_start(text, from),
             '^' => first_blank(text, line_start(text, from)),
-            '$' => line_end(text, from).saturating_sub(1).max(line_start(text, from)),
+            '$' => line_end(text, from)
+                .saturating_sub(1)
+                .max(line_start(text, from)),
             'G' => line_start(text, text.len()),
             _ => return None,
         })
@@ -419,7 +431,9 @@ fn line_end(text: &[char], at: usize) -> usize {
 
 fn first_blank(text: &[char], start: usize) -> usize {
     let end = line_end(text, start);
-    (start..end).find(|i| !text[*i].is_whitespace()).unwrap_or(start)
+    (start..end)
+        .find(|i| !text[*i].is_whitespace())
+        .unwrap_or(start)
 }
 
 /// The cursor of the normal mode rests on a character, never past the end of the line.

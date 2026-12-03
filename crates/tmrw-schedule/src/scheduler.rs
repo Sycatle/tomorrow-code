@@ -8,7 +8,7 @@ use jiff::tz::TimeZone;
 use tokio::sync::Notify;
 
 use crate::cron::Cron;
-use crate::file::{SchedulerLock, TaskFile, Tasks, Unreadable, UNREADABLE, now_ms};
+use crate::file::{SchedulerLock, TaskFile, Tasks, UNREADABLE, Unreadable, now_ms};
 use crate::job::{Jitter, Job, Origin};
 
 /// Claude Code's ceiling on jobs.
@@ -28,9 +28,9 @@ pub enum Refusal {
 impl Refusal {
     pub fn message(&self) -> String {
         match self {
-            Self::Invalid(cron) => format!(
-                "Invalid cron expression '{cron}'. Expected 5 fields: M H DoM Mon DoW."
-            ),
+            Self::Invalid(cron) => {
+                format!("Invalid cron expression '{cron}'. Expected 5 fields: M H DoM Mon DoW.")
+            }
             Self::TooMany(max) => format!("Too many scheduled jobs (max {max}). Cancel one first."),
             Self::NotFound(id) => format!("No scheduled job with id '{id}'"),
             Self::Unreadable => UNREADABLE.to_owned(),
@@ -90,14 +90,32 @@ impl Scheduler {
         Ok(all)
     }
 
-    pub fn create(&mut self, cron: &str, prompt: &str, recurring: bool, durable: bool) -> Result<Job, Refusal> {
+    pub fn create(
+        &mut self,
+        cron: &str,
+        prompt: &str,
+        recurring: bool,
+        durable: bool,
+    ) -> Result<Job, Refusal> {
         let parsed = Cron::parse(cron).ok_or_else(|| Refusal::Invalid(cron.to_owned()))?;
-        let mut stored = if durable { self.durable()? } else { Tasks::default() };
+        let mut stored = if durable {
+            self.durable()?
+        } else {
+            Tasks::default()
+        };
         if self.jobs.len() + stored.jobs.len() >= MAX_JOBS {
             return Err(Refusal::TooMany(MAX_JOBS));
         }
-        let max_age = (recurring && self.jitter.recurring_max_age_ms > 0).then_some(self.jitter.recurring_max_age_ms);
-        let mut job = Job::new(new_id(), parsed, prompt.to_owned(), now_ms(), recurring, max_age);
+        let max_age = (recurring && self.jitter.recurring_max_age_ms > 0)
+            .then_some(self.jitter.recurring_max_age_ms);
+        let mut job = Job::new(
+            new_id(),
+            parsed,
+            prompt.to_owned(),
+            now_ms(),
+            recurring,
+            max_age,
+        );
         if durable {
             job = job.made_durable(Origin {
                 session: Some(self.session.clone()),
@@ -131,7 +149,10 @@ impl Scheduler {
 
     /// The instant (ms) of the next fire, or `None` when nothing is armed.
     pub fn next_fire(&self) -> Option<i64> {
-        let mut fires = self.jobs.iter().filter_map(|job| job.next_fire(&self.zone, &self.jitter));
+        let mut fires = self
+            .jobs
+            .iter()
+            .filter_map(|job| job.next_fire(&self.zone, &self.jitter));
         let session = fires.next().into_iter().chain(fires).min();
         let stored = self
             .runs_durable()
@@ -153,7 +174,8 @@ impl Scheduler {
     pub fn due(&mut self, now: i64) -> Vec<Fire> {
         let mut fires = Vec::new();
         let (zone, jitter) = (self.zone.clone(), self.jitter);
-        self.jobs.retain_mut(|job| Self::step(job, now, &zone, &jitter, &mut fires));
+        self.jobs
+            .retain_mut(|job| Self::step(job, now, &zone, &jitter, &mut fires));
         if !self.runs_durable() {
             return fires;
         }
@@ -163,7 +185,11 @@ impl Scheduler {
         let before = fires.len();
         let session = self.session.clone();
         stored.jobs.retain_mut(|job| {
-            let ours = job.origin().session.as_deref().is_none_or(|owner| owner == session)
+            let ours = job
+                .origin()
+                .session
+                .as_deref()
+                .is_none_or(|owner| owner == session)
                 || !job.origin().pid.is_some_and(crate::file::alive);
             !ours || Self::step(job, now, &zone, &jitter, &mut fires)
         });
@@ -174,7 +200,13 @@ impl Scheduler {
     }
 
     /// Whether `job` stays; a fire is pushed when it came due.
-    fn step(job: &mut Job, now: i64, zone: &TimeZone, jitter: &Jitter, fires: &mut Vec<Fire>) -> bool {
+    fn step(
+        job: &mut Job,
+        now: i64,
+        zone: &TimeZone,
+        jitter: &Jitter,
+        fires: &mut Vec<Fire>,
+    ) -> bool {
         if job.next_fire(zone, jitter).is_none_or(|at| at > now) {
             return true;
         }
@@ -189,7 +221,10 @@ impl Scheduler {
     }
 
     fn mine(&self, job: &Job) -> bool {
-        job.origin().session.as_deref().is_none_or(|owner| owner == self.session)
+        job.origin()
+            .session
+            .as_deref()
+            .is_none_or(|owner| owner == self.session)
             || !job.origin().pid.is_some_and(crate::file::alive)
     }
 

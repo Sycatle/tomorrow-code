@@ -177,10 +177,8 @@ impl Journal {
                              WHERE source = ?1 AND reference > ?2 GROUP BY reference)
              ORDER BY o.reference LIMIT ?3"
         ))?;
-        let rows = statement.query_map(
-            params![source, after.unwrap_or(""), page(limit)],
-            observed,
-        )?;
+        let rows =
+            statement.query_map(params![source, after.unwrap_or(""), page(limit)], observed)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -242,7 +240,8 @@ impl Journal {
             "SELECT session_id FROM session_work WHERE source = ?1 AND reference = ?2
              GROUP BY session_id ORDER BY MIN(seq) LIMIT ?3",
         )?;
-        let rows = statement.query_map(params![source, reference, page(limit)], |row| row.get(0))?;
+        let rows =
+            statement.query_map(params![source, reference, page(limit)], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

@@ -11,8 +11,8 @@ use tmrw_core::{
 };
 use tmrw_policy::{SettingLayers, SettingsFiles};
 use tmrw_provider::ToolSpec;
-use tmrw_tools::{Answer, CALLER, Question, Tool, Topic, ask_user};
 use tmrw_tools::Expansion;
+use tmrw_tools::{Answer, CALLER, Question, Tool, Topic, ask_user};
 
 use super::permissions::Permissions;
 use crate::cli::PermissionMode;
@@ -24,8 +24,7 @@ pub const PAUSE: &str = "PauseGoal";
 /// The name of `/goal`.
 pub const COMMAND: &str = "goal";
 
-const UNTRUSTED: &str =
-    "/goal is only available in trusted workspaces. Restart, accept the trust dialog, and try again.";
+const UNTRUSTED: &str = "/goal is only available in trusted workspaces. Restart, accept the trust dialog, and try again.";
 const HOOKS_RESTRICTED: &str = "/goal can't run while hooks are restricted (disableAllHooks or \
 allowManagedHooksOnly is set in settings or by policy).";
 
@@ -108,7 +107,8 @@ impl GoalSettings {
             if let Some(off) = json.get("disableAllHooks").and_then(Value::as_bool) {
                 disabled = off;
             }
-            managed_only |= json.get("allowManagedHooksOnly").and_then(Value::as_bool) == Some(true);
+            managed_only |=
+                json.get("allowManagedHooksOnly").and_then(Value::as_bool) == Some(true);
             settings.proposals = match json.get("modelProposedGoals").and_then(Value::as_str) {
                 Some("auto") => Proposals::Auto,
                 Some("alwaysAsk") => Proposals::AlwaysAsk,
@@ -225,14 +225,18 @@ impl Tool for SetGoal {
                 return Err(format!("{SET} cannot be used in agent contexts"));
             }
             if self.proposals == Proposals::Disabled {
-                return Err("The user has disabled model-proposed goals in their settings. Do \
+                return Err(
+                    "The user has disabled model-proposed goals in their settings. Do \
                             not propose goals; the user can set one themselves with /goal."
-                    .into());
+                        .into(),
+                );
             }
             if self.permissions.mode() == PermissionMode::Plan {
-                return Err("Plan mode is active, so a goal cannot be proposed yet. Keep \
+                return Err(
+                    "Plan mode is active, so a goal cannot be proposed yet. Keep \
                             planning; propose the goal after the plan is approved."
-                    .into());
+                        .into(),
+                );
             }
             let condition = input["condition"].as_str().unwrap_or_default();
             let ask = self.proposals == Proposals::AlwaysAsk
@@ -240,10 +244,12 @@ impl Tool for SetGoal {
                 || self.goal.active().is_some();
             if !ask {
                 self.goal.set(condition, PROPOSED_GOAL_LIMIT)?;
-                return Ok("The goal is set, without an approval dialog. The user can see it and \
+                return Ok(
+                    "The goal is set, without an approval dialog. The user can see it and \
                            can clear it with /goal clear. The stop check applies from your next \
                            stop."
-                    .into());
+                        .into(),
+                );
             }
             if let Some(refusal) = self.goal.refusal() {
                 return Err(refusal.to_owned());
@@ -265,11 +271,13 @@ impl Tool for SetGoal {
                 return Ok(format!("Goal set: {condition}"));
             }
             // A decline is not reported, as in Claude Code.
-            Ok("Sent the goal proposal to the user for approval. If they approve, any previously \
+            Ok(
+                "Sent the goal proposal to the user for approval. If they approve, any previously \
                 set goal ends, the proposed goal is set, and you will receive a \"Goal set\" \
                 message; until they answer, any previously set goal remains in effect. A decline \
                 is not reported."
-                .into())
+                    .into(),
+            )
         })
     }
 }
@@ -352,15 +360,19 @@ impl Tool for PauseGoal {
                 return Err(format!("{PAUSE} cannot be used in agent contexts"));
             }
             if self.proposals == Proposals::Disabled {
-                return Err("Pausing a goal is only available in interactive local sessions, \
+                return Err(
+                    "Pausing a goal is only available in interactive local sessions, \
                             and only while model-proposed goals are on."
-                    .into());
+                        .into(),
+                );
             }
             self.goal
                 .pause(input["reason"].as_str().unwrap_or_default())?;
-            Ok("The goal is paused. The stop check will not send you back until the user sends \
+            Ok(
+                "The goal is paused. The stop check will not send you back until the user sends \
                 a message."
-                .into())
+                    .into(),
+            )
         })
     }
 }
@@ -376,7 +388,10 @@ mod tests {
             ..GoalSettings::default()
         };
         assert_eq!(restricted.refusal(false).as_deref(), Some(HOOKS_RESTRICTED));
-        assert_eq!(GoalSettings::default().refusal(false).as_deref(), Some(UNTRUSTED));
+        assert_eq!(
+            GoalSettings::default().refusal(false).as_deref(),
+            Some(UNTRUSTED)
+        );
         assert_eq!(GoalSettings::default().refusal(true), None);
     }
 }

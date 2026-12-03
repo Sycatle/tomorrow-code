@@ -31,7 +31,12 @@ pub struct EvalOutput {
 
 impl EvalOutput {
     pub(crate) fn new(code: &str, stdout: String, stderr: String) -> Self {
-        Self { code: code.to_owned(), stdout, stderr, ..Self::default() }
+        Self {
+            code: code.to_owned(),
+            stdout,
+            stderr,
+            ..Self::default()
+        }
     }
 
     pub(crate) fn returned(mut self, result: Option<String>) -> Self {
@@ -82,7 +87,10 @@ impl EvalOutput {
     pub fn to_json(&self) -> Value {
         let mut object = Map::new();
         object.insert("code".into(), json!(self.code));
-        object.insert("result".into(), self.result.as_ref().map_or(Value::Null, |r| json!(r)));
+        object.insert(
+            "result".into(),
+            self.result.as_ref().map_or(Value::Null, |r| json!(r)),
+        );
         object.insert("stdout".into(), json!(self.stdout));
         object.insert("stderr".into(), json!(self.stderr));
         if let Some(error) = &self.error {

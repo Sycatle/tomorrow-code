@@ -57,7 +57,10 @@ pub fn measure() -> Vec<Measured> {
         Box::new(SendMessage::new(Arc::clone(&background))),
         Box::new(Repl::new(ReplTools::default())),
     ];
-    tools.iter().map(|tool| Measured::of(tool.as_ref())).collect()
+    tools
+        .iter()
+        .map(|tool| Measured::of(tool.as_ref()))
+        .collect()
 }
 
 /// The table `tmrw-perf tools` prints: one row a tool, then the total without `REPL`.
@@ -79,7 +82,10 @@ pub fn render(measured: &[Measured]) -> String {
     out.push_str(&format!(
         "{:<18} {:>12} {:>12} {:>10}\n",
         "block (no REPL)",
-        block.iter().map(|tool| tool.description_chars).sum::<usize>(),
+        block
+            .iter()
+            .map(|tool| tool.description_chars)
+            .sum::<usize>(),
         block.iter().map(|tool| tool.schema_chars).sum::<usize>(),
         block.iter().map(|tool| tool.tokens()).sum::<usize>()
     ));

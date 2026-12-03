@@ -361,9 +361,9 @@ impl Glob {
         }
         found.sort();
         match self.denials.as_ref().filter(|denials| (denials.any)()) {
-            Some(denials) => Ok(found.render_judged(stopped, |shown| {
-                (denials.covers)(&cwd.join(shown))
-            })),
+            Some(denials) => {
+                Ok(found.render_judged(stopped, |shown| (denials.covers)(&cwd.join(shown))))
+            }
             None => Ok(found.render(stopped)),
         }
     }

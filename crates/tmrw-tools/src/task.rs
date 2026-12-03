@@ -18,12 +18,12 @@ use tokio::sync::Notify;
 
 use crate::agent_memory::MemoryScope;
 use crate::agent_runs::{AgentRuns, AgentStop, StopCause, StoppedBy};
-use crate::send_message::{Addressbook, Launch};
-use crate::websearch::SearchBudget;
 use crate::isolation::{Isolation, Report};
 use crate::plugin::PluginParts;
+use crate::send_message::{Addressbook, Launch};
 use crate::shell::MEMORY_PRESSURE;
 use crate::skill::ExtensionRoots;
+use crate::websearch::SearchBudget;
 use crate::{Steering, Tool, parse_input};
 
 /// Subagent layers below the main conversation, as in Claude Code 2.1.330: the agents of the
@@ -1200,7 +1200,9 @@ impl Finished {
         _output: &Path,
     ) -> Self {
         let notification = match &outcome {
-            Ok(children) => format!("<event kind=\"repl-eval\" eval=\"{eval}\">\n{children}</event>"),
+            Ok(children) => {
+                format!("<event kind=\"repl-eval\" eval=\"{eval}\">\n{children}</event>")
+            }
             Err(_) => format!(
                 "<event kind=\"repl-eval\" eval=\"{eval}\" cancelled=\"other\">\n<error>The \
                  script was stopped before it ended.</error>\n</event>"
@@ -1919,7 +1921,11 @@ enum Launched {
 /// The name of the fork `/subtask` sends off with `task`, as Claude Code 2.1.330 derives it: the
 /// first three words, lowercase, in a slug of at most 24 characters.
 fn subtask_name(task: &str) -> String {
-    let words = task.split_whitespace().take(3).collect::<Vec<_>>().join("-");
+    let words = task
+        .split_whitespace()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("-");
     let mut slug = String::new();
     for c in words.to_lowercase().chars() {
         if c.is_ascii_lowercase() || c.is_ascii_digit() || (c == '-' && !slug.ends_with('-')) {

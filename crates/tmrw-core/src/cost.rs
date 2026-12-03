@@ -107,7 +107,8 @@ impl TreeCost {
 }
 
 /// What the tool result of a call the concluding turn refuses says.
-pub(crate) const NOT_RUN: &str = "Not run: the budget of the session is spent. Conclude without tools.";
+pub(crate) const NOT_RUN: &str =
+    "Not run: the budget of the session is spent. Conclude without tools.";
 
 /// The counter a session shares with its subagents and the calls made for it.
 #[derive(Clone, Default)]
@@ -128,13 +129,19 @@ impl CostCounter {
     /// model has no known price and nothing was counted.
     pub(crate) fn add(&self, model: &str, usage: Usage) -> Option<TreeCost> {
         let cost = usage.call_cost_usd(model)?;
-        let mut spent = self.spent_usd.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut spent = self
+            .spent_usd
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *spent += cost;
         Some(TreeCost::new(*spent, self.limit_usd))
     }
 
     pub(crate) fn now(&self) -> TreeCost {
-        let spent = *self.spent_usd.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let spent = *self
+            .spent_usd
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         TreeCost::new(spent, self.limit_usd)
     }
 }

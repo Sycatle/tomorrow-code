@@ -199,7 +199,11 @@ mod tests {
         assert_eq!(state.due(), Some(Effort::XHigh));
         state.deeper(false);
         state.ask(Effort::High);
-        assert_eq!(state.due(), Some(Effort::High), "a level chosen wins over the table");
+        assert_eq!(
+            state.due(),
+            Some(Effort::High),
+            "a level chosen wins over the table"
+        );
     }
 
     #[test]

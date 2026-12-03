@@ -108,7 +108,9 @@ impl Terminator {
                     KeyUsagePurpose::CrlSign,
                     KeyUsagePurpose::DigitalSignature,
                 ];
-                let cert = params.self_signed(&key).map_err(|error| error.to_string())?;
+                let cert = params
+                    .self_signed(&key)
+                    .map_err(|error| error.to_string())?;
                 (Issuer::new(params, key), cert.pem())
             }
         };
@@ -175,7 +177,11 @@ impl Terminator {
     /// bytes are seen, as in Claude Code.
     pub fn admit(&self, host: &str) -> Admission {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        if self.exclude.iter().any(|domain| host_matches(domain, &host)) {
+        if self
+            .exclude
+            .iter()
+            .any(|domain| host_matches(domain, &host))
+        {
             return Admission::Opaque;
         }
         match self.tunnels.clone().try_acquire_owned() {
@@ -211,14 +217,17 @@ impl Terminator {
 
     /// The server side for `host`, its certificate signed by the CA, made once per host.
     fn leaf(&self, host: &str) -> io::Result<Arc<ServerConfig>> {
-        let mut leaves = self.leaves.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut leaves = self
+            .leaves
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         if let Some(config) = leaves.get(host) {
             return Ok(config.clone());
         }
         let other = |error: String| io::Error::other(format!("tlsTerminate: {error}"));
         let key = KeyPair::generate().map_err(|error| other(error.to_string()))?;
-        let mut params =
-            CertificateParams::new(vec![host.to_owned()]).map_err(|error| other(error.to_string()))?;
+        let mut params = CertificateParams::new(vec![host.to_owned()])
+            .map_err(|error| other(error.to_string()))?;
         params.distinguished_name.push(DnType::CommonName, host);
         let cert = params
             .signed_by(&key, &self.issuer)

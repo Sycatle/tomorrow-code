@@ -9,8 +9,8 @@ use tmrw_hooks::{HookEvent, Hooks};
 use tmrw_mcp::Roster;
 use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
 use tmrw_tui::{
-    AgentDraft, AgentRow, AutoMemoryToggle, Expanded, MemoryDialog, MemoryRow, MenuCommand,
-    Origin, Shown, SkillRow, SlashCommands,
+    AgentDraft, AgentRow, AutoMemoryToggle, Expanded, MemoryDialog, MemoryRow, MenuCommand, Origin,
+    Shown, SkillRow, SlashCommands,
 };
 
 use super::add_dir::DirectoryAdder;

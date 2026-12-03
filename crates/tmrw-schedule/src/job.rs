@@ -114,7 +114,14 @@ impl Job {
         }
     }
 
-    pub(crate) fn wakeup(id: String, cron: Cron, prompt: String, created_at: i64, scheduled_for: i64, reason: Option<String>) -> Self {
+    pub(crate) fn wakeup(
+        id: String,
+        cron: Cron,
+        prompt: String,
+        created_at: i64,
+        scheduled_for: i64,
+        reason: Option<String>,
+    ) -> Self {
         let mut job = Self::new(id, cron, prompt, created_at, false, None);
         job.kind = Kind::Wakeup {
             scheduled_for,
@@ -182,22 +189,32 @@ impl Job {
             return Some(scheduled_for);
         }
         match self.recurring {
-            true => self.next_recurring(self.last_fired_at.unwrap_or(self.created_at), zone, jitter),
+            true => {
+                self.next_recurring(self.last_fired_at.unwrap_or(self.created_at), zone, jitter)
+            }
             false => {
                 let at = next(&self.cron, self.created_at, zone, true)?;
-                let minute = zone.to_datetime(Timestamp::from_millisecond(at).ok()?).minute();
+                let minute = zone
+                    .to_datetime(Timestamp::from_millisecond(at).ok()?)
+                    .minute();
                 if minute % jitter.one_shot_minute_mod != 0 {
                     return Some(at);
                 }
                 let early = jitter.one_shot_floor_ms
-                    + (self.offset() * (jitter.one_shot_max_ms - jitter.one_shot_floor_ms) as f64) as i64;
+                    + (self.offset() * (jitter.one_shot_max_ms - jitter.one_shot_floor_ms) as f64)
+                        as i64;
                 Some((at - early).max(self.created_at))
             }
         }
     }
 
     /// The fire of a recurring job after `from`.
-    pub(crate) fn next_recurring(&self, from: i64, zone: &TimeZone, jitter: &Jitter) -> Option<i64> {
+    pub(crate) fn next_recurring(
+        &self,
+        from: i64,
+        zone: &TimeZone,
+        jitter: &Jitter,
+    ) -> Option<i64> {
         let at = next(&self.cron, from, zone, false)?;
         let Some(after) = next(&self.cron, at, zone, false) else {
             return Some(at);
@@ -301,8 +318,14 @@ impl Job {
             created_at,
             recurring: flag("recurring"),
             permanent: flag("permanent"),
-            last_fired_at: object.get("lastFiredAt").and_then(Value::as_f64).map(|at| at as i64),
-            max_age_ms: object.get("maxAgeMs").and_then(Value::as_f64).map(|age| age as i64),
+            last_fired_at: object
+                .get("lastFiredAt")
+                .and_then(Value::as_f64)
+                .map(|at| at as i64),
+            max_age_ms: object
+                .get("maxAgeMs")
+                .and_then(Value::as_f64)
+                .map(|age| age as i64),
             durable: true,
             kind: Kind::Cron,
             origin: Origin {
