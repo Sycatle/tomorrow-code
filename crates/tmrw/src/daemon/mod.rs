@@ -5,6 +5,7 @@ mod client;
 mod log;
 pub(crate) mod protocol;
 mod server;
+mod service;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use clap::{Args, Subcommand};
 pub use client::{CallError, Client};
 pub use protocol::{DaemonStatus, Origin, RpcError, VERSION, format_uptime};
 pub use server::{StartError, Supervisor};
+pub use service::{Service, ensure, health};
 
 /// How long `daemon stop` waits for the daemon to go.
 const STOP_WAIT: Duration = Duration::from_secs(10);
@@ -36,6 +38,14 @@ enum DaemonCommand {
         #[arg(long, value_enum, default_value = "foreground", hide = true)]
         origin: Origin,
     },
+    /// Install and start the systemd user service
+    Install,
+    /// Stop and remove the systemd user service
+    Uninstall,
+    /// Start the installed service
+    Start,
+    /// Restart the installed service
+    Restart,
     /// Show daemon pid, version, uptime
     Status,
     /// Tail the daemon log (Ctrl-C to stop)
@@ -93,6 +103,7 @@ pub async fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> i32 {
+    let log_file = args.log_file.clone();
     let paths = DaemonPaths::from_dirs(dirs, args.log_file);
     let command = match args.command {
         Some(command) => command,
@@ -102,13 +113,19 @@ pub async fn run(
         None => {
             let _ = writeln!(
                 err,
-                "Usage: tmrw daemon <run|status|logs|stop> [options]. See `tmrw daemon --help`."
+                "Usage: tmrw daemon <run|install|uninstall|start|restart|status|logs|stop> [options]. See `tmrw daemon --help`."
             );
             return 1;
         }
     };
     match command {
         DaemonCommand::Run { origin } => run_supervisor(paths, origin, err).await,
+        DaemonCommand::Install => service_call(dirs, out, err, |service, out| {
+            service.install(log_file.as_deref(), out)
+        }),
+        DaemonCommand::Uninstall => service_call(dirs, out, err, |service, out| service.uninstall(out)),
+        DaemonCommand::Start => service_call(dirs, out, err, |service, _| service.start()),
+        DaemonCommand::Restart => service_call(dirs, out, err, |service, _| service.restart()),
         DaemonCommand::Status => status(&paths, out, err).await,
         DaemonCommand::Logs => match log::follow(paths.log(), out, err) {
             Ok(()) => 0,
@@ -139,6 +156,9 @@ async fn run_supervisor(paths: DaemonPaths, origin: Origin, err: &mut impl Write
         supervisor.paths().log().display()
     );
     supervisor.serve().await;
+    if origin == Origin::Transient {
+        let _ = writeln!(err, "{}", service::TRANSIENT_STOP);
+    }
     0
 }
 
@@ -219,4 +239,19 @@ async fn stop(
 
 async fn connect(paths: &DaemonPaths) -> Result<Client, CallError> {
     Client::connect(paths.socket()).await
+}
+
+fn service_call(
+    dirs: &tmrw_config::Dirs,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    call: impl FnOnce(&Service, &mut dyn Write) -> Result<(), String>,
+) -> i32 {
+    match call(&Service::new(dirs), out) {
+        Ok(()) => 0,
+        Err(error) => {
+            let _ = writeln!(err, "{error}");
+            1
+        }
+    }
 }

@@ -22,6 +22,10 @@ pub struct Cli {
     #[allow(dead_code)]
     version: Option<bool>,
 
+    /// Run without the background daemon
+    #[arg(long, global = true)]
+    pub no_daemon: bool,
+
     /// Print the response and exit, as `claude -p`
     #[arg(short, long)]
     pub print: bool,

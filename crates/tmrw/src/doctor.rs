@@ -94,6 +94,12 @@ impl Checkup {
             );
         }
         problems.extend(file_problems);
+        let (daemon, daemon_problems) = crate::daemon::health(
+            &crate::daemon::Service::new(&self.dirs),
+            &crate::daemon::DaemonPaths::from_dirs(&self.dirs, None),
+        );
+        push(&mut text, "Daemon", &daemon);
+        problems.extend(daemon_problems);
         if !problems.is_empty() {
             push(&mut text, lang.pick("Problèmes", "Problems"), &problems);
         }

@@ -1,0 +1,230 @@
+//! The systemd user unit of the daemon, the transient daemon started on demand, and the health
+//! that `tmrw doctor` reports.
+
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::protocol::{self, DaemonStatus, Request, Response};
+use super::{Client, DaemonPaths};
+
+const UNIT: &str = "tmrw.service";
+/// Marks the linger that the install itself turned on.
+const LINGER_MARK: &str = "tmrw-linger";
+/// How long an on-demand daemon has to open its socket.
+const SPAWN_WAIT: Duration = Duration::from_secs(5);
+
+/// What `daemon stop` of a transient daemon tells the sessions that outlive it.
+pub const TRANSIENT_STOP: &str =
+    "Background sessions still running will stop in about a minute. Run 'tmrw agents' to keep them.";
+
+/// The unit file and the systemd calls around it.
+pub struct Service {
+    unit: PathBuf,
+    mark: PathBuf,
+}
+
+impl Service {
+    pub fn new(dirs: &tmrw_config::Dirs) -> Self {
+        let home = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .unwrap_or_else(|| dirs.config().to_path_buf());
+        Self {
+            unit: home.join("systemd").join("user").join(UNIT),
+            mark: dirs.state().join(LINGER_MARK),
+        }
+    }
+
+    pub fn installed(&self) -> bool {
+        self.unit.exists()
+    }
+
+    pub fn install(&self, log: Option<&Path>, out: &mut dyn Write) -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|error| format!("cannot find tmrw: {error}"))?;
+        let mut exec = format!("{} daemon", exe.display());
+        if let Some(log) = log {
+            exec.push_str(&format!(" --log-file {}", log.display()));
+        }
+        exec.push_str(" run --origin service");
+        let text = format!(
+            "[Unit]\nDescription=Tomorrow Code background sessions\n\n[Service]\nExecStart={exec}\n\
+             Restart=on-failure\n\n[Install]\nWantedBy=default.target\n"
+        );
+        if let Some(dir) = self.unit.parent() {
+            std::fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+        }
+        std::fs::write(&self.unit, text)
+            .map_err(|error| format!("cannot write {}: {error}", self.unit.display()))?;
+        systemctl(&["daemon-reload"])?;
+        systemctl(&["enable", "--now", UNIT])?;
+        let _ = writeln!(out, "installed {}", self.unit.display());
+        self.enable_linger(out);
+        let _ = writeln!(out, "Run 'tmrw daemon uninstall' to undo.");
+        Ok(())
+    }
+
+    pub fn uninstall(&self, out: &mut dyn Write) -> Result<(), String> {
+        if !self.installed() {
+            let _ = writeln!(out, "no background service installed");
+            return Ok(());
+        }
+        let _ = systemctl(&["disable", "--now", UNIT]);
+        std::fs::remove_file(&self.unit)
+            .map_err(|error| format!("cannot remove {}: {error}", self.unit.display()))?;
+        let _ = systemctl(&["daemon-reload"]);
+        if self.mark.exists() {
+            if let Some(user) = std::env::var_os("USER") {
+                let _ = Command::new("loginctl").arg("disable-linger").arg(user).status();
+            }
+            let _ = std::fs::remove_file(&self.mark);
+        }
+        let _ = writeln!(out, "removed {}", self.unit.display());
+        Ok(())
+    }
+
+    pub fn start(&self) -> Result<(), String> {
+        self.require()?;
+        systemctl(&["start", UNIT])
+    }
+
+    pub fn restart(&self) -> Result<(), String> {
+        self.require()?;
+        systemctl(&["restart", UNIT])
+    }
+
+    fn require(&self) -> Result<(), String> {
+        if self.installed() {
+            Ok(())
+        } else {
+            Err("no background service installed. Run 'tmrw daemon install'.".to_owned())
+        }
+    }
+
+    /// Turns the linger on when it is off, so the daemon runs with no session open.
+    fn enable_linger(&self, out: &mut dyn Write) {
+        let Some(user) = std::env::var_os("USER") else {
+            return;
+        };
+        let on = Command::new("loginctl")
+            .arg("show-user")
+            .arg(&user)
+            .args(["--property=Linger", "--value"])
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim() == "yes")
+            .unwrap_or(true);
+        if on {
+            return;
+        }
+        let enabled = Command::new("loginctl")
+            .arg("enable-linger")
+            .arg(&user)
+            .status()
+            .is_ok_and(|status| status.success());
+        if enabled {
+            if let Some(dir) = self.mark.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(&self.mark, "");
+            let _ = writeln!(out, "enabled linger: the daemon keeps running with no session open");
+        }
+    }
+}
+
+fn systemctl(args: &[&str]) -> Result<(), String> {
+    let status = Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .status()
+        .map_err(|error| format!("cannot run systemctl: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("systemctl --user {} failed", args.join(" ")))
+    }
+}
+
+/// Connects to the daemon; with none running and `no_daemon` unset, starts a transient one.
+pub async fn ensure(paths: &DaemonPaths, no_daemon: bool) -> Result<Client, super::CallError> {
+    match Client::connect(paths.socket()).await {
+        Err(super::CallError::NotRunning) if !no_daemon => {}
+        other => return other,
+    }
+    let exe = std::env::current_exe()?;
+    Command::new(exe)
+        .args(["daemon", "--log-file"])
+        .arg(paths.log())
+        .args(["run", "--origin", "transient"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = tokio::time::Instant::now() + SPAWN_WAIT;
+    loop {
+        match Client::connect(paths.socket()).await {
+            Err(super::CallError::NotRunning) if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The lines `tmrw doctor` gives for the daemon, and whether one is a problem. Nothing is written.
+pub fn health(service: &Service, paths: &DaemonPaths) -> (Vec<String>, Vec<String>) {
+    let mut lines = vec![if service.installed() {
+        "Service: installed".to_owned()
+    } else {
+        "Service: not installed".to_owned()
+    }];
+    let mut problems = Vec::new();
+    match probe(paths.socket()) {
+        Ok(status) => {
+            lines.push(format!(
+                "Daemon: running (pid={}, version {}, {})",
+                status.pid,
+                status.version,
+                status.origin.name()
+            ));
+            if status.version != protocol::VERSION {
+                problems.push(format!(
+                    "the daemon is version {}, tmrw is {}: run 'tmrw daemon restart'",
+                    status.version,
+                    protocol::VERSION
+                ));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+            || error.kind() == io::ErrorKind::ConnectionRefused =>
+        {
+            lines.push("Daemon: not running".to_owned());
+            if service.installed() {
+                problems.push("the service is installed but the daemon is not reachable: run 'tmrw daemon start'".to_owned());
+            }
+        }
+        Err(error) => problems.push(format!("the daemon did not answer: {error}")),
+    }
+    (lines, problems)
+}
+
+/// One synchronous `status` call on the socket.
+fn probe(socket: &Path) -> io::Result<DaemonStatus> {
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut line = serde_json::to_vec(&Request::new(1, protocol::STATUS, Value::Null))
+        .map_err(io::Error::other)?;
+    line.push(b'\n');
+    stream.write_all(&line)?;
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer)?;
+    let response: Response = serde_json::from_str(&answer).map_err(io::Error::other)?;
+    let result = response
+        .into_result()
+        .map_err(|error| io::Error::other(error.message().to_owned()))?;
+    serde_json::from_value(json!(result)).map_err(io::Error::other)
+}
