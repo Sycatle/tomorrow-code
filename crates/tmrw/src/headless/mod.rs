@@ -464,7 +464,10 @@ async fn drive(
         if let Some(uuid) = &command
             && turns.format == OutputFormat::StreamJson
         {
-            emit(out, &output::command_lifecycle(&info.id, uuid, "started"))?;
+            let mut line = output::command_lifecycle(&info.id, uuid, "started");
+            let wakeup = harness.schedule().with(|scheduler| scheduler.wakeup());
+            output::wakeup_fields(&mut line, wakeup, &request.input.text);
+            emit(out, &line)?;
         }
         let expansion = match options.disable_slash_commands() {
             true => Expansion::Prompt(request.input.text),

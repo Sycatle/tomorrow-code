@@ -292,6 +292,17 @@ pub fn command_lifecycle(session_id: &str, command_uuid: &str, state: &str) -> V
     })
 }
 
+/// The wakeup fields of a `started` line: `schedule_wakeup` (`scheduled_for` in ms, `reason`) while a
+/// `ScheduleWakeup` waits, and `loop_wakeup` when the prompt that starts is itself a wakeup.
+pub fn wakeup_fields(line: &mut Value, wakeup: Option<(i64, Option<String>)>, prompt: &str) {
+    if let Some((scheduled_for, reason)) = wakeup {
+        line["schedule_wakeup"] = json!({ "scheduled_for": scheduled_for, "reason": reason });
+    }
+    if prompt.trim_start().starts_with("<scheduled-wakeup>") {
+        line["loop_wakeup"] = true.into();
+    }
+}
+
 /// A `rate_limit_event` line: what the `anthropic-ratelimit-unified-*` headers of the last
 /// response said, with Claude Code's names. Resets are Unix seconds, as the headers give them.
 pub fn rate_limit_event(session_id: &str, quota: &Quota) -> Value {
