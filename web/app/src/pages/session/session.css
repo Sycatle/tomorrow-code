@@ -431,3 +431,51 @@
     white-space: nowrap;
   }
 }
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px 4px 0;
+  font-size: 12px;
+  color: var(--muted, inherit);
+}
+.foot .gauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.foot .bar {
+  position: relative;
+  width: 56px;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.foot .bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: currentColor;
+}
+.foot .bar .mark {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: currentColor;
+}
+.foot .gauge.warn {
+  color: #b7791f;
+}
+.foot .gauge.hot {
+  color: #dd6b20;
+}
+.foot .gauge.bad {
+  color: #c53030;
+}
+.foot .keys {
+  margin-left: auto;
+  opacity: 0.7;
+}

@@ -58,6 +58,10 @@ export const fr = {
   "session.cache_pct": "cache",
   "session.cost": "coût",
   "session.budget": "du budget",
+  "session.limit_at": "limite vers",
+  "session.keys": "Entrée envoie · Alt-Entrée en file · / commandes · Échap interrompt · p panneau",
+  "session.slash.usage": "Usage incorrect : /help liste les commandes",
+  "session.slash.help": "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo",
 } as const;
 
 export const en: Record<keyof typeof fr, string> = {
@@ -120,4 +124,8 @@ export const en: Record<keyof typeof fr, string> = {
   "session.cache_pct": "cache",
   "session.cost": "cost",
   "session.budget": "of the budget",
+  "session.limit_at": "limit around",
+  "session.keys": "Enter sends · Alt-Enter queues · / commands · Esc interrupts · p panel",
+  "session.slash.usage": "Wrong usage: /help lists the commands",
+  "session.slash.help": "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo",
 };

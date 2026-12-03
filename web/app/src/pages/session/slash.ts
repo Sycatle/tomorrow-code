@@ -1,0 +1,71 @@
+import type { Autocompact } from "../../gen/Autocompact";
+import type { CoreCommand } from "../../gen/CoreCommand";
+import type { Effort } from "../../gen/Effort";
+
+const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** What a slash command of the input becomes: a command of the core, or a line to show. */
+export type SlashResult = { command: CoreCommand } | { say: string } | null;
+
+export const SLASH_COMMANDS = [
+  "compact",
+  "autocompact",
+  "context",
+  "full",
+  "pin",
+  "cost",
+  "status",
+  "help",
+  "effort",
+  "fast",
+  "resume",
+  "undo",
+] as const;
+
+function autocompact(arg: string): Autocompact | null {
+  if (arg === "on" || arg === "off") return arg;
+  const n = Number(arg);
+  return Number.isFinite(n) && arg !== "" ? { quality: n } : null;
+}
+
+/** Parses `/name args`; `null` when the text is not one of the commands the web carries. */
+export function parseSlash(
+  text: string,
+  say: { cost: string; status: string; help: string; usage: string },
+): SlashResult {
+  const m = /^\/([a-z-]+)\s*([\s\S]*)$/.exec(text.trim());
+  const name = m?.[1] ?? "";
+  if (!m || !(SLASH_COMMANDS as readonly string[]).includes(name)) return null;
+  const arg = (m[2] ?? "").trim();
+  switch (name) {
+    case "compact":
+      return { command: { type: "compact", instructions: arg || null } };
+    case "autocompact": {
+      const setting = autocompact(arg);
+      return setting ? { command: { type: "autocompact", setting } } : { say: say.usage };
+    }
+    case "context":
+      return { command: { type: "context" } };
+    case "full":
+      return { command: { type: "full" } };
+    case "pin":
+      return arg ? { command: { type: "pin", text: arg } } : { say: say.usage };
+    case "effort":
+      if (arg === "auto") return { command: { type: "auto_effort" } };
+      return EFFORTS.includes(arg as Effort)
+        ? { command: { type: "effort", effort: arg as Effort } }
+        : { say: say.usage };
+    case "fast":
+      return { command: { type: "fast", on: arg !== "off" } };
+    case "resume":
+      return { command: { type: "resume" } };
+    case "undo":
+      return { command: { type: "undo" } };
+    case "cost":
+      return { say: say.cost };
+    case "status":
+      return { say: say.status };
+    default:
+      return { say: say.help };
+  }
+}

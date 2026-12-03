@@ -8,6 +8,8 @@ import { t } from "../../i18n";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
 import { toast } from "../../ui";
+import { Foot } from "./Foot";
+import { parseSlash } from "./slash";
 
 const ST: Record<SessionState, string> = {
   waiting: "att",
@@ -144,17 +146,32 @@ export function SessionComposer(props: { d: SessionDetail }) {
     { label: t("session.perm.plan"), note: t("session.perm.plan_note"), value: "plan" },
   ];
 
-  const submit = () => {
+  const submit = (strict = false) => {
     const value = text().trim();
     if (!value) return field?.focus();
+    const h = props.d.head;
+    const slash = parseSlash(value, {
+      cost: `${t("session.cost")} ${h.cost}`,
+      status: `${h.model} · ${h.permission} · ${t("session.context_pct")} ${h.context_pct} %`,
+      help: t("session.slash.help"),
+      usage: t("session.slash.usage"),
+    });
+    if (slash) {
+      if ("command" in slash) void send({ cmd: "session", session: id(), command: slash.command });
+      else toast(slash.say, { ms: 4000 });
+      setText("");
+      if (field) field.style.height = "";
+      return;
+    }
+    const queue = strict || mode() === "queue";
     void send({
       cmd: "session",
       session: id(),
-      command: { type: "enqueue", text: value, after_turn: mode() === "queue" },
+      command: { type: "enqueue", text: value, after_turn: queue },
     });
     setText("");
     if (field) field.style.height = "";
-    toast(mode() === "queue" ? t("session.sent_queue") : t("session.sent_steer"));
+    toast(queue ? t("session.sent_queue") : t("session.sent_steer"));
   };
 
   return (
@@ -180,7 +197,7 @@ export function SessionComposer(props: { d: SessionDetail }) {
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            submit();
+            submit(e.altKey);
           }
         }}
       />
@@ -234,6 +251,7 @@ export function SessionComposer(props: { d: SessionDetail }) {
           <Icon name="up" />
         </button>
       </div>
+      <Foot d={props.d} />
     </form>
   );
 }

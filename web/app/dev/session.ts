@@ -220,6 +220,7 @@ export function detailFor(s: Session): SessionDetail {
     seq: 1,
     head: {
       id: s.id,
+      budget_pct: null,
       title: s.title,
       state: s.state,
       branch: s.branch,
