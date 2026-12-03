@@ -217,10 +217,16 @@ impl SessionHooks {
     }
 
     /// `SessionStart`, for a session that opened the way `source` says: its context goes with
-    /// the next prompt. Its exit code 2 is for the person only.
-    pub(crate) async fn session_start(&mut self, source: SessionStart, model: &str) {
+    /// the next prompt. Its exit code 2 is for the person only. What a hook gave as the first
+    /// message of a session that starts or resumes (`initialUserMessage`), which goes before
+    /// any prompt.
+    pub(crate) async fn session_start(
+        &mut self,
+        source: SessionStart,
+        model: &str,
+    ) -> Option<String> {
         if !self.hooks.listens(HookEvent::SessionStart) {
-            return;
+            return None;
         }
         let fire = self
             .fire(HookEvent::SessionStart)
@@ -229,6 +235,9 @@ impl SessionHooks {
             .field("model", model);
         let outcome = self.hooks.fire(fire).await;
         self.pending.extend(outcome.context());
+        matches!(source, SessionStart::Startup | SessionStart::Resume)
+            .then(|| outcome.initial_message().map(str::to_owned))
+            .flatten()
     }
 
     /// `PostModelSwitch`, once the conversation goes on with another model: its context goes

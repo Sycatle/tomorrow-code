@@ -24,7 +24,7 @@ mod update;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde_json::{Map, Value};
 use tmrw_policy::Policy;
@@ -200,6 +200,8 @@ struct Engine {
     conditions: Policy,
     launch: Launch,
     spill: Spill,
+    /// Reads the skills and commands again, after a `SessionStart` hook's `reloadSkills`.
+    skill_reload: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// The hooks of a session. Cheap to clone; the default has none.
@@ -252,7 +254,16 @@ impl Hooks {
             conditions,
             launch,
             spill: Spill::new(env.spill_dir),
+            skill_reload: OnceLock::new(),
         })))
+    }
+
+    /// What reads the skills and commands again when a `SessionStart` hook answers
+    /// `reloadSkills: true`; the first one given stays.
+    pub fn on_reload_skills(&self, reload: impl Fn() + Send + Sync + 'static) {
+        if let Some(engine) = &self.0 {
+            let _ = engine.skill_reload.set(Box::new(reload));
+        }
     }
 
     /// How many times in a row `Stop` hooks may send the model back to work.
@@ -512,6 +523,11 @@ impl Hooks {
         }
         if let (Some(titles), Some(title)) = (&engine.titles, outcome.session_title()) {
             titles.retitle(&session, title);
+        }
+        if outcome.reloads_skills()
+            && let Some(reload) = engine.skill_reload.get()
+        {
+            reload();
         }
         if let Some(paths) = outcome.watch_paths() {
             *engine

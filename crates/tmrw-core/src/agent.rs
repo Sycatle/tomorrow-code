@@ -694,10 +694,13 @@ async fn run_session(
         let opened = async move {
             match start {
                 Opening::Start(start) => hooks.session_start(start, &model).await,
-                Opening::Switched(switch) => hooks.post_model_switch(&switch).await,
+                Opening::Switched(switch) => {
+                    hooks.post_model_switch(&switch).await;
+                    None
+                }
             }
         };
-        until_interrupted(
+        let initial = until_interrupted(
             opened,
             &mut commands,
             &mut queued,
@@ -705,6 +708,10 @@ async fn run_session(
             &routes,
         )
         .await;
+        // A hook's `initialUserMessage` opens the session, before the prompts already queued.
+        if let Some(Some(text)) = initial {
+            queued.push_front(Queued::Prompt(Prompt::Sent(text, Vec::new())));
+        }
     }
     loop {
         let next = match queued.pop_front() {

@@ -103,6 +103,10 @@ pub struct Outcome {
     session_title: Option<String>,
     /// `suppressOriginalPrompt`: a block of a prompt does not quote it.
     suppress_prompt: bool,
+    /// `initialUserMessage` of `SessionStart`: the last hook's.
+    initial_message: Option<String>,
+    /// `reloadSkills` of `SessionStart`.
+    reload_skills: bool,
     #[cfg(test)]
     ran: usize,
 }
@@ -133,6 +137,8 @@ impl Outcome {
             retry: false,
             session_title: None,
             suppress_prompt: false,
+            initial_message: None,
+            reload_skills: false,
             #[cfg(test)]
             ran: 0,
         }
@@ -250,6 +256,15 @@ impl Outcome {
                     && !title.trim().is_empty()
                 {
                     self.session_title = Some(title.trim().to_owned());
+                }
+                if event == HookEvent::SessionStart {
+                    if let Some(message) = output.specific_str("initialUserMessage")
+                        && !message.trim().is_empty()
+                    {
+                        self.initial_message = Some(message.to_owned());
+                    }
+                    self.reload_skills |=
+                        output.specific.get("reloadSkills").and_then(Value::as_bool) == Some(true);
                 }
                 if let Some(paths) = output.specific.get("watchPaths").and_then(Value::as_array) {
                     self.watch_paths
@@ -551,6 +566,16 @@ impl Outcome {
     /// The title a hook gave the session (`sessionTitle`).
     pub fn session_title(&self) -> Option<&str> {
         self.session_title.as_deref()
+    }
+
+    /// The first message of the session a `SessionStart` hook gave (`initialUserMessage`).
+    pub fn initial_message(&self) -> Option<&str> {
+        self.initial_message.as_deref()
+    }
+
+    /// Whether a `SessionStart` hook asked that the skills be read again (`reloadSkills`).
+    pub fn reloads_skills(&self) -> bool {
+        self.reload_skills
     }
 
     /// Whether a hook asked that a blocked prompt not be quoted (`suppressOriginalPrompt`).

@@ -153,6 +153,15 @@ impl SkillSource {
         self.reload(skills);
     }
 
+    /// Reads the skills again into `skills` each time a `SessionStart` hook of `hooks` answers
+    /// `reloadSkills: true`.
+    pub fn reload_on_hook(&self, hooks: &tmrw_hooks::Hooks, skills: &Skills) {
+        let (source, skills) = (self.clone(), skills.clone());
+        hooks.on_reload_skills(move || {
+            source.reload(&skills);
+        });
+    }
+
     /// Reads the skills again into `skills`, and says what changed.
     fn reload(&self, skills: &Skills) -> String {
         let roots = self

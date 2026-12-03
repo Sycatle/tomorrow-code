@@ -723,6 +723,7 @@ impl Harness {
             &Guard::new(&permissions, ToolHooks::default()),
         ));
         let skill_source = commands::SkillSource::new(roots, permissions.clone());
+        skill_source.reload_on_hook(guard.hooks(), &skills);
         let slash_commands = SessionCommands::new(
             skills.clone(),
             Arc::new(SkillShell::new(bash.clone(), permissions.clone())),
