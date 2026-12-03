@@ -31,6 +31,10 @@ pub trait Reminders: Send + Sync {
     /// The results of the calls of the last message, before the session records them: a
     /// call whose result is an error touched nothing.
     fn answered(&mut self, _results: &[tmrw_provider::ContentBlock]) {}
+
+    /// The past of the conversation was summarized (a compaction, a chapter of the relay, or
+    /// the way back from one): what was told before it is no longer in the history.
+    fn summarized(&mut self) {}
 }
 
 /// What a conversation that opens holds of its past, in order, for its reminders to take up

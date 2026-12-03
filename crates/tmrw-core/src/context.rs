@@ -771,6 +771,9 @@ impl Session {
             .compact_now(trigger, instructions, decision, keep_summary)
             .await?;
         if let Event::Compacted { .. } = &compacted {
+            if let Some(reminders) = self.reminders.as_mut() {
+                reminders.summarized();
+            }
             self.hooks.post_compact(name, || summary).await;
         }
         Ok(compacted)

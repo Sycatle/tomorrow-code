@@ -184,6 +184,10 @@ impl Reminders for DeferredReminders {
     fn after(&mut self, _step: Step<'_>) -> Option<String> {
         self.0.news()
     }
+
+    fn summarized(&mut self) {
+        self.0.forget();
+    }
 }
 
 /// The diagnostics the language servers publish, told after each step as Claude Code tells them;
@@ -241,6 +245,12 @@ impl Reminders for Chained {
     fn answered(&mut self, results: &[ContentBlock]) {
         for reminders in &mut self.0 {
             reminders.answered(results);
+        }
+    }
+
+    fn summarized(&mut self) {
+        for reminders in &mut self.0 {
+            reminders.summarized();
         }
     }
 }

@@ -361,6 +361,9 @@ impl Session {
             .begin_chapter(prepared.summary, tokens_before, id)
             .await;
         self.relay.recourse.relayed();
+        if let Some(reminders) = self.reminders.as_mut() {
+            reminders.summarized();
+        }
         self.emit(Event::Chapter {
             session_id: self.id.clone(),
             chapter,
@@ -381,6 +384,9 @@ impl Session {
             ));
         };
         self.relay.recourse.undone();
+        if let Some(reminders) = self.reminders.as_mut() {
+            reminders.summarized();
+        }
         self.emit(Event::ChapterAbandoned {
             session_id: self.id.clone(),
             chapter: abandoned.chapter,

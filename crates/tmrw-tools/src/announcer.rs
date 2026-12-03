@@ -14,8 +14,26 @@ const NEWLY_AVAILABLE: &str = "The following deferred tools are now available vi
     InputValidationError. Use ToolSearch with query \"select:<name>[,<name>...]\" to load tool \
     schemas before calling them:";
 
+/// Claude Code's lead line when a server's tools are told as one row, `mcp__x__* (42)`.
+const SHORTENED: &str = "The following deferred tools are available via ToolSearch. Their \
+    schemas are NOT loaded. This list is shortened to save room: a row such as \
+    mcp__claude_ai_Slack__* (42) stands for 42 tools of that server, and their names are not \
+    shown. This list does not show all that you can do. Before you answer from memory, or say \
+    that a thing does not exist or cannot be done, on a matter that such a server may cover, \
+    search that server's tools. To search, use ToolSearch with a word of the server's name that \
+    other servers do not share, after a +, and then words for what you need, such as query \
+    \"+slack send message\". Query \"mcp__claude_ai_Slack__\" alone gives that server's first \
+    tools. A query cannot hold the *. For a tool whose full name you know, use query \
+    \"select:<name>[,<name>...]\". Load a tool's schema before you call it. The tools are:";
+
+/// Past this many tools of one server in a notice, Claude Code names the server, not its tools.
+const SERVER_ROW_AFTER: usize = 30;
+
+/// Claude Code's ending for the tools that left.
+const NOT_SEARCHED: &str = "Do not search for them \u{2014} ToolSearch will return no match";
+
 /// The deferred tools of one conversation that its model has been told of. Each call to
-/// [`Self::news`] names those that joined since, once.
+/// [`Self::news`] names those that joined since, once, and those that left.
 pub struct DeferredAnnouncer {
     set: DeferredTools,
     keep: Arc<dyn Fn(&str) -> bool + Send + Sync>,
@@ -37,7 +55,7 @@ impl DeferredAnnouncer {
     }
 
     /// Takes up `text`, a notice the conversation was given before: the tools it names are not
-    /// told again.
+    /// told again. A server told as one row is not taken up: its tools are told by name.
     pub fn recall(&mut self, text: &str) {
         for part in text.split(NEWLY_AVAILABLE).skip(1) {
             let names = part.lines().skip(1).take_while(|line| !line.is_empty());
@@ -45,23 +63,118 @@ impl DeferredAnnouncer {
         }
     }
 
-    /// The notice for the tools that joined since the last call, if any.
+    /// The conversation's past was summarized (a compaction, a new chapter): the notices it held
+    /// are gone, and every tool is told again at the next call.
+    pub fn forget(&mut self) {
+        self.told.clear();
+        self.seen = None;
+    }
+
+    /// The notice for the tools that joined or left since the last call, if any.
     pub fn news(&mut self) -> Option<String> {
         let version = self.set.version();
         if self.seen == Some(version) || !(self.keep)(TOOL_SEARCH) {
             return None;
         }
         self.seen = Some(version);
-        let new = self
-            .set
-            .names(|name| (self.keep)(name) && !self.told.contains(name));
-        if new.is_empty() {
-            return None;
+        let now = self.set.names(|name| (self.keep)(name));
+        let new: Vec<String> = now
+            .iter()
+            .filter(|name| !self.told.contains(*name))
+            .cloned()
+            .collect();
+        let gone: Vec<String> = self
+            .told
+            .iter()
+            .filter(|name| now.binary_search(name).is_err())
+            .cloned()
+            .collect();
+        let mut parts = Vec::new();
+        if !new.is_empty() {
+            let rows = server_rows(&new);
+            let lead = if rows.len() < new.len() {
+                SHORTENED
+            } else {
+                NEWLY_AVAILABLE
+            };
+            parts.push(format!("{lead}\n{}", rows.join("\n")));
         }
-        let notice = format!("{NEWLY_AVAILABLE}\n{}", new.join("\n"));
+        let (mcp, other): (Vec<String>, Vec<String>) =
+            gone.iter().cloned().partition(|name| name.starts_with("mcp__"));
+        if mcp.len() > SERVER_ROW_AFTER {
+            parts.push(format!(
+                "{} deferred tools are no longer available (MCP server disconnected): {}. \
+                 {NOT_SEARCHED}.",
+                mcp.len(),
+                counted(&mcp)
+            ));
+        } else if !mcp.is_empty() {
+            parts.push(format!(
+                "The following deferred tools are no longer available (their MCP server \
+                 disconnected). {NOT_SEARCHED}:\n{}",
+                mcp.join("\n")
+            ));
+        }
+        if !other.is_empty() {
+            parts.push(format!(
+                "The following deferred tools are no longer available in this session. \
+                 {NOT_SEARCHED}:\n{}",
+                other.join("\n")
+            ));
+        }
+        for name in &gone {
+            self.told.remove(name);
+        }
         self.told.extend(new);
-        Some(notice)
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
+}
+
+/// The server of an MCP tool, `mcp__x`.
+fn server(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix("mcp__")?;
+    let end = rest.find("__").map_or(name.len(), |at| at + "mcp__".len());
+    Some(&name[..end])
+}
+
+/// `names`, sorted, with the tools of a server that brings more than [`SERVER_ROW_AFTER`] as one
+/// row, `mcp__x__* (42)`, as Claude Code lists them.
+fn server_rows(names: &[String]) -> Vec<String> {
+    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    for server in names.iter().filter_map(|name| server(name)) {
+        *counts.entry(server).or_default() += 1;
+    }
+    let mut rows: Vec<String> = Vec::new();
+    for name in names {
+        let row = match server(name).map(|server| (server, counts[server])) {
+            Some((server, count)) if count > SERVER_ROW_AFTER => format!("{server}__* ({count})"),
+            _ => name.clone(),
+        };
+        if !rows.contains(&row) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+/// The tools of each server as one entry, `mcp__x__* (3)`, by name, comma separated.
+fn counted(names: &[String]) -> String {
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for name in names {
+        let key = server(name).map_or_else(|| name.clone(), |server| format!("{server}__*"));
+        *counts.entry(key).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(key, count)| {
+            if count > 1 {
+                format!("{key} ({count})")
+            } else {
+                key
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
@@ -123,6 +236,32 @@ mod tests {
 
         let mut unsearchable = DeferredAnnouncer::new(set, |name| name != TOOL_SEARCH);
         assert_eq!(unsearchable.news(), None, "the tools are listed up front");
+    }
+
+    #[test]
+    fn a_big_server_is_one_row_and_the_tools_that_leave_are_told() {
+        let set = DeferredTools::default();
+        let names: Vec<&'static str> = (0..31)
+            .map(|i| &*Box::leak(format!("mcp__big__t{i:02}").into_boxed_str()))
+            .collect();
+        set.add(names.iter().map(|name| tool(name)));
+        set.add([tool("mcp__small__x")]);
+        let mut announcer = DeferredAnnouncer::new(set.clone(), |_| true);
+        let notice = announcer.news().unwrap();
+        assert!(notice.starts_with(SHORTENED), "{notice}");
+        assert!(notice.ends_with(":\nmcp__big__* (31)\nmcp__small__x"), "{notice}");
+
+        set.withdraw(vec!["mcp__small__".into()]);
+        assert_eq!(
+            announcer.news().unwrap(),
+            "The following deferred tools are no longer available (their MCP server \
+             disconnected). Do not search for them \u{2014} ToolSearch will return no \
+             match:\nmcp__small__x"
+        );
+
+        announcer.forget();
+        set.withdraw(vec!["mcp__big__".into()]);
+        assert!(announcer.news().unwrap().ends_with(":\nmcp__small__x"), "told again");
     }
 
     #[test]

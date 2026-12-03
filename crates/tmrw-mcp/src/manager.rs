@@ -573,6 +573,21 @@ impl Roster {
         self.servers.values()
     }
 
+    /// The name prefixes (`mcp__x__`) of the tools of the servers that went away: failed, cut,
+    /// or waiting for a sign-in. Their tools are no longer offered.
+    pub fn withdrawn(&self) -> Vec<String> {
+        self.servers
+            .values()
+            .filter(|server| {
+                matches!(
+                    server.status(),
+                    Status::Failed(_) | Status::Disabled | Status::NeedsAuth
+                )
+            })
+            .map(|server| format!("mcp__{}__", normalize(server.name())))
+            .collect()
+    }
+
     /// Whether a connected server has resources: what makes the resource tools worth offering.
     pub fn offers_resources(&self) -> bool {
         self.servers

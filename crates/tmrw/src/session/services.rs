@@ -244,6 +244,7 @@ impl Pump {
         {
             self.deferred.add(resources);
         }
+        self.deferred.withdraw(self.roster.withdrawn());
         for _ in pending..self.unanswered {
             self.deferred.answered();
         }

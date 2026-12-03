@@ -10,7 +10,8 @@ use crate::Tool;
 
 /// The tools the model finds with `ToolSearch` and calls by name. Every registry of a session,
 /// and those of its subagents, reads the same set. A tool joins it with [`Self::add`]; none ever
-/// leaves, and the tools are kept by name, so that the order of the requests does not depend on
+/// leaves, but those of a source that went away are withdrawn ([`Self::withdraw`]) until it comes
+/// back, and the tools are kept by name, so that the order of the requests does not depend on
 /// which server answered first.
 ///
 /// Its specs go last in a request, marked `defer_loading`, after the cache breakpoint: a tool that
@@ -21,6 +22,8 @@ pub struct DeferredTools(Arc<Shared>);
 
 struct Shared {
     tools: RwLock<Vec<(String, Arc<dyn Tool>)>>,
+    /// The name prefixes of the tools withdrawn: their source went away.
+    withdrawn: RwLock<Vec<String>>,
     /// The set this one lies over ([`DeferredTools::layer`]): its tools are read here too, after
     /// those of this set on a shared name.
     base: Option<DeferredTools>,
@@ -36,6 +39,7 @@ impl Default for Shared {
     fn default() -> Self {
         Self {
             tools: RwLock::default(),
+            withdrawn: RwLock::default(),
             base: None,
             version: AtomicU64::default(),
             expected: AtomicUsize::default(),
@@ -64,6 +68,21 @@ impl DeferredTools {
         }
     }
 
+    /// Withdraws the tools whose names begin with one of `prefixes`, and only those: a source that
+    /// went away (an MCP server disconnected) takes its tools with it until it comes back.
+    pub fn withdraw(&self, mut prefixes: Vec<String>) {
+        prefixes.sort();
+        let mut withdrawn = self
+            .0
+            .withdrawn
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *withdrawn != prefixes {
+            *withdrawn = prefixes;
+            self.0.version.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
     /// An empty set whose tools, listed up front, keep `chars` characters of their descriptions
     /// in place of [`UPFRONT_DESCRIPTION_CHARS`].
     pub fn with_upfront_limit(chars: usize) -> Self {
@@ -86,9 +105,15 @@ impl DeferredTools {
     /// The tools of the set and of those under it, by name.
     fn read<R>(&self, read: impl FnOnce(&[(String, Arc<dyn Tool>)]) -> R) -> R {
         let own = self.0.tools.read().unwrap_or_else(PoisonError::into_inner);
+        let whole = self
+            .0
+            .withdrawn
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty();
         match &self.0.base {
-            None => read(&own),
-            Some(_) => {
+            None if whole => read(&own),
+            _ => {
                 drop(own);
                 read(&self.layered())
             }
@@ -97,12 +122,21 @@ impl DeferredTools {
 
     /// The tools of the set, then those of the sets under it on the names it does not hold.
     fn layered(&self) -> Vec<(String, Arc<dyn Tool>)> {
-        let mut all = self
+        let withdrawn = self
+            .0
+            .withdrawn
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut all: Vec<_> = self
             .0
             .tools
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+            .iter()
+            .filter(|(name, _)| !withdrawn.iter().any(|prefix| name.starts_with(prefix)))
+            .cloned()
+            .collect();
         let Some(base) = &self.0.base else {
             return all;
         };
@@ -200,7 +234,16 @@ impl DeferredTools {
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        let own = {
+        let withdrawn = self
+            .0
+            .withdrawn
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+        let own = if withdrawn {
+            None
+        } else {
             let set = self.0.tools.read().unwrap_or_else(PoisonError::into_inner);
             set.binary_search_by(|(known, _)| known.as_str().cmp(name))
                 .ok()
@@ -293,6 +336,20 @@ mod tests {
         assert!(layer.get("a").is_some() && layer.get("c").is_some());
         assert!(set.get("c").is_none());
         assert!(layer.version() > before + 1, "both additions move it");
+    }
+
+    #[test]
+    fn withdrawn_tools_leave_until_their_source_comes_back() {
+        let set = DeferredTools::default();
+        set.add([tool("mcp__a__x"), tool("mcp__b__y")]);
+        let before = set.version();
+        set.withdraw(vec!["mcp__a__".into()]);
+        assert_eq!(names(&set), ["mcp__b__y"]);
+        assert!(set.get("mcp__a__x").is_none());
+        assert_ne!(set.version(), before);
+
+        set.withdraw(Vec::new());
+        assert_eq!(names(&set), ["mcp__a__x", "mcp__b__y"]);
     }
 
     #[test]
