@@ -15,6 +15,7 @@ use crate::oauth::{Browser, SignIn, SystemBrowser, incomplete, unsupported};
 use crate::output;
 use crate::resources::ReadMcpResource;
 use crate::server::{Changes, Server, Supervisor};
+use crate::skills::SkillSink;
 use crate::tool::{Jobs, McpTool, normalize};
 use crate::transport::ServerTransport;
 
@@ -147,6 +148,8 @@ pub struct Roster {
     rejected: Arc<[ConfigError]>,
     /// Where a call that moves to the background runs, once the host gave it.
     jobs: Jobs,
+    /// Where the skills the servers serve go, once the host gave the session's.
+    skills: SkillSink,
 }
 
 /// The servers of a session. Their tools are exposed as deferred [`McpTool`]s.
@@ -271,6 +274,7 @@ impl Manager {
             changes,
             rejected: config.errors.into(),
             jobs: Jobs::default(),
+            skills: SkillSink::default(),
         };
         let control = Control {
             inner: Arc::new(Connections {
@@ -661,6 +665,29 @@ impl Roster {
     /// reports: the session's background commands, which `TaskStop` ends.
     pub fn run_background_in(&self, shells: Arc<tmrw_tools::Shells>) {
         let _ = self.jobs.set(shells);
+    }
+
+    /// Where the skills the servers serve join, as `server:skill`. The servers connected already
+    /// are asked for theirs.
+    pub fn serve_skills_to(&self, skills: tmrw_tools::Skills) {
+        if self.skills.set(skills).is_err() {
+            return;
+        }
+        for server in self.each() {
+            if let Ok(peer) = server.peer() {
+                let (sink, name) = (self.skills.clone(), server.name().to_owned());
+                tokio::spawn(async move { crate::skills::serve(&sink, &name, &peer).await });
+            }
+        }
+    }
+
+    /// The skills of `server`, listed again: on connecting.
+    pub(crate) fn relist_skills(&self, server: &Server, peer: rmcp::service::Peer<rmcp::RoleClient>) {
+        if self.skills.get().is_none() {
+            return;
+        }
+        let (sink, name) = (self.skills.clone(), server.name().to_owned());
+        tokio::spawn(async move { crate::skills::serve(&sink, &name, &peer).await });
     }
 
     /// The `--mcp-config` entries that failed validation: Claude Code's `mcp_server_errors`.

@@ -666,6 +666,8 @@ impl Harness {
         let (mut services, mcp_warnings) =
             Services::start(settings, &guard, startup, subagents).await?;
         hook_mcp.install(services.mcp_control().roster());
+        // The skills the servers serve join as `server:skill`.
+        services.mcp_control().roster().serve_skills_to(skills.clone());
         // Not in `-p`, which ends with its commands.
         if audience == Audience::Terminal && !reap_disabled {
             services.reap_under_pressure();

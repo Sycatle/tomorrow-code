@@ -19,6 +19,7 @@ mod panel;
 mod prompts;
 mod resources;
 mod server;
+mod skills;
 mod sse;
 mod tool;
 mod transport;

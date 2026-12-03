@@ -107,6 +107,8 @@ impl Sink {
     pub(crate) fn admit(&self, connected: &Connected) {
         self.roster
             .admit(&self.server, self.limits, &connected.tools);
+        self.roster
+            .relist_skills(&self.server, connected.client.peer().clone());
         self.server.set_prompts(connected.prompts.clone());
         if let Some(remembered) = &self.remembered {
             let resources = connected

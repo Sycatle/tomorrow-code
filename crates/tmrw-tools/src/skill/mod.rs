@@ -595,6 +595,15 @@ impl Skills {
         Some(later.reload(&self.defs, fresh.defs.to_vec()))
     }
 
+    /// The skills the MCP server `server` serves, named `server:skill` and without hooks, in
+    /// place of those it served before. The model hears of the new ones in a reminder
+    /// ([`Skills::untold`]).
+    pub fn serve(&self, server: &str, defs: Vec<SkillDef>) {
+        if let Some(mut later) = self.later_mut() {
+            later.serve(server, defs.into_iter().map(|def| def.scoped(server)).collect());
+        }
+    }
+
     /// The listing of the skills a reload added that the model was not told of yet.
     pub fn untold(&self) -> Option<String> {
         let untold = self.later_mut()?.untold();

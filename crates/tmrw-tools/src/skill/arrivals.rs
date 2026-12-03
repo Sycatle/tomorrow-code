@@ -82,6 +82,27 @@ impl Later {
         reloaded
     }
 
+    /// The skills an MCP server serves, `served`, named `server:skill`, in place of those it
+    /// served before; those it did not serve before are told to the model.
+    pub(crate) fn serve(&mut self, server: &str, served: Vec<SkillDef>) {
+        let prefix = format!("{server}:");
+        let before = self
+            .found
+            .iter()
+            .filter(|def| def.name().starts_with(&prefix))
+            .map(|def| def.name().to_owned())
+            .collect::<HashSet<_>>();
+        self.found.retain(|def| !def.name().starts_with(&prefix));
+        self.untold.retain(|def| !def.name().starts_with(&prefix));
+        self.untold.extend(
+            served
+                .iter()
+                .filter(|def| !before.contains(def.name()))
+                .cloned(),
+        );
+        self.found.extend(served);
+    }
+
     /// The skills a reload added that the model has not been told of.
     pub(crate) fn untold(&mut self) -> Vec<SkillDef> {
         std::mem::take(&mut self.untold)
