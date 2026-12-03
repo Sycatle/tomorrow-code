@@ -7,6 +7,8 @@ import type { PermissionMode } from "../../gen/PermissionMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
+import { NEW_SESSION } from "../../nav";
+import { navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
 import { toast } from "../../ui";
@@ -182,7 +184,8 @@ export function SessionComposer(props: { d: SessionDetail }) {
       usage: t("session.slash.usage"),
     });
     if (slash) {
-      if ("command" in slash) {
+      if ("fresh" in slash) navigate(NEW_SESSION.path);
+      else if ("command" in slash) {
         void send({ cmd: "session", session: id(), command: slash.command });
         if (slash.diff) setDiffOpen(true);
       } else toast(slash.say, { ms: 4000 });

@@ -102,7 +102,7 @@ export const fr = {
     "Entrée envoie · Maj-Tab mode · Alt-Entrée en file · / commandes · Échap interrompt · p panneau",
   "session.slash.usage": "Usage incorrect : /help liste les commandes",
   "session.slash.help":
-    "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo /diff",
+    "/compact [consignes] · /autocompact on|off|n · /context · /full · /pin texte · /cost · /status · /effort auto|low…max · /fast [off] · /resume · /undo · /diff [session] · /clear (/reset, /new) nouvelle session",
   "session.insp.title": "Récit complet",
   "session.insp.btn": "Récit (o)",
   "session.insp.interrupted": "Tour interrompu",
@@ -252,7 +252,7 @@ export const en: Record<keyof typeof fr, string> = {
   "session.waiting_others": "{n} other session(s) waiting for you",
   "session.slash.usage": "Wrong usage: /help lists the commands",
   "session.slash.help":
-    "/compact /autocompact /context /full /pin /cost /status /effort /fast /resume /undo /diff",
+    "/compact [focus] · /autocompact on|off|n · /context · /full · /pin text · /cost · /status · /effort auto|low…max · /fast [off] · /resume · /undo · /diff [session] · /clear (/reset, /new) new session",
   "session.insp.title": "Full narrative",
   "session.insp.btn": "Narrative (o)",
   "session.insp.interrupted": "Turn interrupted",
