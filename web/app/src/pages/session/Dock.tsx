@@ -212,6 +212,49 @@ export function SessionComposer(props: { d: SessionDetail }) {
   };
   const id = () => props.d.head.id;
 
+  const store = (k: string): string | null => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  };
+  const keep = (k: string, v: string) => {
+    try {
+      if (v) localStorage.setItem(k, v);
+      else localStorage.removeItem(k);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const draftKey = () => `tmrw.draft.${id()}`;
+  const history = (): string[] => {
+    try {
+      return JSON.parse(store("tmrw.prompts") ?? "[]") as string[];
+    } catch {
+      return [];
+    }
+  };
+  let walk = -1;
+  let walkDraft = "";
+  const remember = (value: string) => {
+    const kept = [value, ...history().filter((x) => x !== value)].slice(0, 100);
+    keep("tmrw.prompts", JSON.stringify(kept));
+    walk = -1;
+    keep(draftKey(), "");
+  };
+  /** ↑/↓ on a first or last line walks the prompts already sent. */
+  const walkHistory = (dir: 1 | -1) => {
+    const past = history();
+    const next = walk + dir;
+    if (next < -1 || next >= past.length) return false;
+    if (walk === -1) walkDraft = text();
+    walk = next;
+    setText(walk === -1 ? walkDraft : (past[walk] ?? ""));
+    return true;
+  };
+  setText(store(draftKey()) ?? "");
+
   /** ↑ on an empty input takes the last queued prompt back to edit it; Alt-↑ moves it first. */
   const recall = (alt: boolean) => {
     const last = props.d.queued[props.d.queued.length - 1];
@@ -247,6 +290,7 @@ export function SessionComposer(props: { d: SessionDetail }) {
   const submit = (strict = false) => {
     const value = text().trim();
     if (!value) return field?.focus();
+    remember(value);
     const h = props.d.head;
     const slash = parseSlash(value, {
       cost: `${t("session.cost")} ${h.cost}`,
@@ -373,6 +417,8 @@ export function SessionComposer(props: { d: SessionDetail }) {
         value={text()}
         onInput={(e) => {
           setText(e.currentTarget.value);
+          walk = -1;
+          keep(draftKey(), e.currentTarget.value);
           mention();
           e.currentTarget.style.height = "auto";
           e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 240)}px`;
@@ -394,13 +440,35 @@ export function SessionComposer(props: { d: SessionDetail }) {
             e.stopPropagation();
             return setMentions([]);
           }
-          if (e.key === "Tab" && e.shiftKey) {
+          if (e.ctrlKey && (e.key === "l" || e.key === "s")) {
+            e.preventDefault();
+            if (e.key === "s") keep(draftKey(), text());
+            else {
+              setText("");
+              keep(draftKey(), "");
+            }
+          } else if (e.key === "Tab" && e.shiftKey) {
             e.preventDefault();
             cyclePermission();
           } else if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             submit(e.altKey);
           } else if (e.key === "ArrowUp" && (e.altKey || text() === "") && recall(e.altKey)) {
+            e.preventDefault();
+          } else if (
+            (e.key === "ArrowUp" &&
+              !e.altKey &&
+              !text()
+                .slice(0, field?.selectionStart ?? 0)
+                .includes("\n") &&
+              walkHistory(1)) ||
+            (e.key === "ArrowDown" &&
+              walk >= 0 &&
+              !text()
+                .slice(field?.selectionEnd ?? 0)
+                .includes("\n") &&
+              walkHistory(-1))
+          ) {
             e.preventDefault();
           }
         }}
