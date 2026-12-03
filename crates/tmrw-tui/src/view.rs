@@ -661,7 +661,10 @@ fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
     if let Some((sessions, cost)) = app.day().filter(|(sessions, _)| *sessions > 0) {
         let waiting = app.waiting().len();
         lines.push(dim(
-            format!("  {}", words::welcome::intent(lang, sessions, waiting, cost)),
+            format!(
+                "  {}",
+                words::welcome::intent(lang, sessions, waiting, cost)
+            ),
             theme,
         ));
         lines.push(Line::from(""));

@@ -329,6 +329,18 @@ impl CallHooks<'_> {
         self.hooks.hooks.fire(fire).await.request_verdict().cloned()
     }
 
+    /// `Notification` of type `permission_prompt`, as the question about `tool` goes to the
+    /// person. Nothing waits for the hooks and none decides anything.
+    pub fn permission_prompt(&self, tool: &str) {
+        notify(
+            &self.hooks.hooks,
+            &self.caller.session,
+            "permission_prompt",
+            &format!("Claude needs your permission to use {tool}"),
+            Some("Permission needed"),
+        );
+    }
+
     /// `PermissionDenied`, after a refusal that no person or rule gave: the judge's in mode `on`.
     /// What the model reads after the refusal: a hook's `retry: true` and its context.
     pub async fn permission_denied(&self, tool: &str, input: &Value, reason: &str) -> Vec<String> {
@@ -400,6 +412,31 @@ pub(super) fn permission_suggestion(rule: &str) -> Value {
 
 /// The most `SessionEnd` hooks may take together, whatever their `timeout`s say.
 const SESSION_END_BUDGET: Duration = Duration::from_secs(60);
+
+/// `Notification` of `notification_type` in session `session`, in the background: these hooks
+/// decide nothing.
+pub fn notify(
+    hooks: &Hooks,
+    session: &str,
+    notification_type: &str,
+    message: &str,
+    title: Option<&str>,
+) {
+    if !hooks.listens(HookEvent::Notification) {
+        return;
+    }
+    let mut fire = Fire::new(HookEvent::Notification, session)
+        .target(notification_type)
+        .field("message", message)
+        .field("notification_type", notification_type);
+    if let Some(title) = title {
+        fire = fire.field("title", title);
+    }
+    let hooks = hooks.clone();
+    tokio::spawn(async move {
+        let _ = hooks.fire(fire).await;
+    });
+}
 
 /// `SessionEnd`, as session `session` ends for `reason` (`clear`, `resume`, `other`). Its
 /// answer changes nothing; each hook has 1.5 s unless it sets its own `timeout`.

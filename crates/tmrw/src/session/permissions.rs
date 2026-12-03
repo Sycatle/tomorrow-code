@@ -1204,6 +1204,9 @@ impl Permissions {
                 None => {}
             }
         }
+        if matches!(ask.kind(), AskKind::Mode | AskKind::Untrusted) {
+            hooks.permission_prompt(tool);
+        }
         // What no rule settles goes to the judge first: in mode `on` it decides or refers, in
         // `shadow` it runs beside the question.
         let mut opinion = None;

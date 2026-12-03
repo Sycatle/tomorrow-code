@@ -34,6 +34,17 @@ impl ElicitationHooks for SessionElicitationHooks {
         request: &'a ElicitationRequest,
     ) -> BoxFuture<'a, Option<ElicitationAnswer>> {
         Box::pin(async move {
+            let (kind, title) = match request.url {
+                Some(_) => ("elicitation_url_dialog", "MCP server request"),
+                None => ("elicitation_dialog", "MCP server request"),
+            };
+            super::hooks::notify(
+                &self.hooks,
+                &self.session,
+                kind,
+                &format!("{} needs your input", request.server),
+                Some(title),
+            );
             if !self.hooks.listens(HookEvent::Elicitation) {
                 return None;
             }
