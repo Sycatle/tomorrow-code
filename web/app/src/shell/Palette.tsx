@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { state } from "../data";
+import { send, state } from "../data";
 import { locale, setLocale, t } from "../i18n";
 import { ALL_PAGES } from "../nav";
 import { navigate } from "../router";
@@ -16,7 +16,11 @@ interface Entry {
 export default function Palette() {
   const [query, setQuery] = createSignal("");
   const [index, setIndex] = createSignal(0);
-  const close = () => setPaletteOpen(false);
+  const close = () => {
+    setTarget(null);
+    setPaletteOpen(false);
+  };
+  const [target, setTarget] = createSignal<{ id: string; title: string } | null>(null);
   let input: HTMLInputElement | undefined;
 
   const entries = createMemo<Entry[]>(() => [
@@ -57,6 +61,17 @@ export default function Palette() {
       hint: s.status,
       run: () => navigate(`/session?s=${s.id}`),
     })),
+    ...state.sessions
+      .filter((s) => s.state === "working" || s.state === "waiting" || s.state === "queued")
+      .map((s) => ({
+        group: t("palette.peers"),
+        label: t("palette.message_to", { name: s.title }),
+        hint: s.status,
+        run: () => {
+          setTarget({ id: s.id, title: s.title });
+          setPaletteOpen(true);
+        },
+      })),
     ...state.accounts.map((a) => ({
       group: t("palette.accounts"),
       label: t("palette.switch_to", { name: a.name }),
@@ -65,6 +80,7 @@ export default function Palette() {
     })),
   ]);
   const results = createMemo(() => {
+    if (target()) return [];
     const q = query().trim().toLowerCase();
     return q
       ? entries().filter((e) => `${e.label} ${e.hint} ${e.group}`.toLowerCase().includes(q))
@@ -72,7 +88,7 @@ export default function Palette() {
   });
   createEffect(() => {
     if (paletteOpen()) {
-      setQuery("");
+      if (!target()) setQuery("");
       setIndex(0);
       queueMicrotask(() => input?.focus());
     }
@@ -83,10 +99,19 @@ export default function Palette() {
   });
 
   const choose = (e: Entry) => {
-    close();
+    setPaletteOpen(false);
     e.run();
   };
   const onKey = (ev: KeyboardEvent) => {
+    const peer = target();
+    if (peer) {
+      if (ev.key === "Enter" && query().trim()) {
+        void send({ cmd: "session", session: peer.id, command: { type: "prompt", text: query().trim() } });
+        toast(t("palette.sent", { name: peer.title }));
+        close();
+      }
+      return;
+    }
     const n = results().length;
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();
@@ -108,7 +133,9 @@ export default function Palette() {
         <input
           ref={input}
           type="text"
-          placeholder={t("palette.placeholder")}
+          placeholder={
+            target() ? t("palette.message_placeholder", { name: target()!.title }) : t("palette.placeholder")
+          }
           aria-label={t("nav.search")}
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
@@ -116,7 +143,7 @@ export default function Palette() {
         />
         <ul role="listbox">
           <Show when={paletteOpen()}>
-            <For each={results()} fallback={<li class="empty">{t("palette.empty")}</li>}>
+            <For each={results()} fallback={<li class="empty">{target() ? "" : t("palette.empty")}</li>}>
               {(e, i) => (
                 <>
                   <Show when={i() === 0 || results()[i() - 1]?.group !== e.group}>
