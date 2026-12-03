@@ -69,8 +69,9 @@
 //!   `cancel_async_message` (a message read during a turn waits for the next one),
 //!   `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `get_settings`, `reload_plugins` and `get_context_usage` (the
 //!   core's measure by category), `apply_flag_settings` (laid over the flag level, `model` from the
-//!   next turn) and `seed_read_state` (accepted, nothing to seed). `mcp_set_servers`,
-//!   `rewind_files` and `mcp_message` are refused with Claude Code's error,
+//!   next turn) and `seed_read_state` (accepted, nothing to seed). `rewind_files` (the files back as before a
+//!   message sent with its `uuid`, with `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`). `mcp_set_servers`
+//!   and `mcp_message` are refused with Claude Code's error,
 //!   as is any other subtype. The `hooks` of `initialize` (events, matchers, `hookCallbackIds`)
 //!   run as hooks of the session: each firing is a `hook_callback` request to the host, whose
 //!   answer is read as the output of a command hook. `initialize` also takes `jsonSchema`,
@@ -463,6 +464,9 @@ async fn drive(
         }
         // A message the client sent with its `uuid` is followed as a command, as Claude Code does.
         let command = request.line["uuid"].as_str().map(str::to_owned);
+        if let Some(uuid) = &command {
+            link.host.sent(uuid);
+        }
         if let Some(uuid) = &command
             && turns.format == OutputFormat::StreamJson
         {
@@ -562,6 +566,9 @@ async fn drive(
                         match link.events.recv().await {
                             Some(Event::Context { report, .. }) => {
                                 link.host.context(&report, &turns.model, out)?;
+                            }
+                            Some(Event::Rewound { code, .. }) => {
+                                link.host.rewound(code.as_ref(), out)?;
                             }
                             Some(_) => {}
                             None => break,
@@ -817,7 +824,6 @@ impl Turns {
                 | Event::Stagnation { .. } => {}
                 // A headless run keeps no snapshots and asks for none.
                 Event::Undone { .. }
-                | Event::Rewound { .. }
                 | Event::Diff { .. }
                 | Event::Review { .. }
                 | Event::TurnSnapshot { .. }
@@ -857,6 +863,7 @@ impl Turns {
                 }
                 // The answer to the `get_context_usage` of an SDK client.
                 Event::Context { report, .. } => link.host.context(&report, &self.model, out)?,
+                Event::Rewound { code, .. } => link.host.rewound(code.as_ref(), out)?,
                 // The decisions are in the journal; a run has no one to tell, and no command that
                 // changes the settings.
                 Event::FastModeChanged { .. }

@@ -1712,7 +1712,7 @@ async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not
             + "\n"
     };
     let stdin =
-        control("r1", "initialize") + &control("r2", "rewind_files") + &user_line(json!("hi"));
+        control("r1", "initialize") + &control("r2", "mcp_set_servers") + &user_line(json!("hi"));
     let provider = Scripted::new(vec![text_reply("hello")]);
 
     let outcome = sandbox
@@ -1732,7 +1732,7 @@ async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not
     assert_eq!(refused["response"]["subtype"], "error");
     assert_eq!(
         refused["response"]["error"],
-        "Unsupported control request subtype: rewind_files"
+        "Unsupported control request subtype: mcp_set_servers"
     );
     assert_eq!(outcome.result()["result"], "hello");
 }

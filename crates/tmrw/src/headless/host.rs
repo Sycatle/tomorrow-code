@@ -39,6 +39,10 @@ pub struct Host<'a> {
     model: Option<String>,
     /// The `get_context_usage` requests waiting for the core's answer, by `request_id`.
     context: VecDeque<Value>,
+    /// The `rewind_files` requests waiting for the core's answer, by `request_id`.
+    rewinds: VecDeque<Value>,
+    /// The messages the client sent with a `uuid`, with the time (ms since the epoch) they were sent.
+    sent: Vec<(String, i64)>,
     /// `apply_flag_settings`: the settings the client laid over the flag level, merged.
     flags: Value,
 }
@@ -53,6 +57,8 @@ impl<'a> Host<'a> {
             model_now: info.model.clone(),
             model: None,
             context: VecDeque::new(),
+            rewinds: VecDeque::new(),
+            sent: Vec::new(),
             flags: Value::Object(serde_json::Map::new()),
         }
     }
@@ -139,15 +145,77 @@ impl<'a> Host<'a> {
                 }
                 Err("the session has ended".into())
             }
+            "rewind_files" => match self.rewind(line, commands).await {
+                Ok(None) => return Ok(reply),
+                other => other,
+            },
             other => Err(format!("Unsupported control request subtype: {other}")),
         };
         input::respond(out, &line["request_id"], answer)?;
         Ok(reply)
     }
 
-    /// Whether a `get_context_usage` waits for the core's [`tmrw_core::Event::Context`].
+    /// Whether a `get_context_usage` or a `rewind_files` waits for the core's answer.
     pub fn awaits_context(&self) -> bool {
-        !self.context.is_empty()
+        !self.context.is_empty() || !self.rewinds.is_empty()
+    }
+
+    /// Notes a message sent with its `uuid`, for `rewind_files` to find the time it was sent.
+    pub fn sent(&mut self, uuid: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as i64);
+        self.sent.push((uuid.to_owned(), now));
+    }
+
+    /// `rewind_files`: puts the files back as they were before the message `user_message_id`;
+    /// a `dry_run` only says it can. `None` while the core does it.
+    async fn rewind(
+        &mut self,
+        line: &Value,
+        commands: &mpsc::Sender<Command>,
+    ) -> Result<Option<Value>, String> {
+        let request = &line["request"];
+        let Some(uuid) = request["user_message_id"].as_str() else {
+            return Err("rewind_files: user_message_id must be a string".into());
+        };
+        let refuse = |error: String| Ok(Some(json!({ "canRewind": false, "error": error })));
+        let Some((_, since)) = self.sent.iter().find(|(id, _)| id == uuid) else {
+            return refuse(format!("No message found with ID: {uuid}"));
+        };
+        if !self.harness.checkpointing() {
+            return refuse("File checkpointing is not enabled".to_owned());
+        }
+        if request["dry_run"].as_bool() == Some(true) {
+            return Ok(Some(json!({ "canRewind": true })));
+        }
+        let rewind = Command::Rewind {
+            back: 1,
+            conversation: false,
+            code_since: Some(*since),
+        };
+        commands.send(rewind).await.map_err(|_| "the session has ended".to_owned())?;
+        self.rewinds.push_back(line["request_id"].clone());
+        Ok(None)
+    }
+
+    /// Answers the oldest `rewind_files` with what the core did to the files.
+    pub fn rewound(
+        &mut self,
+        code: Option<&Result<tmrw_core::Undo, tmrw_core::SnapshotError>>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let Some(request_id) = self.rewinds.pop_front() else {
+            return Ok(());
+        };
+        let answer = match code {
+            Some(Ok(tmrw_core::Undo::Restored { paths })) => {
+                json!({ "canRewind": true, "filesChanged": paths })
+            }
+            Some(Ok(tmrw_core::Undo::Nothing)) | None => json!({ "canRewind": true, "filesChanged": [] }),
+            Some(Err(_)) => json!({ "canRewind": false, "error": "The files could not be put back" }),
+        };
+        input::respond(out, &request_id, Ok(Some(answer)))
     }
 
     /// Answers the oldest `get_context_usage` with `report`, as Claude Code counts the context:

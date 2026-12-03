@@ -823,7 +823,9 @@ impl Harness {
         let context = instructions.render();
         // Snapshots are for `/undo` and `/diff`, which only the terminal client has. They live
         // beside the journal, one shadow git per project.
-        let checkpoints = (audience == Audience::Terminal)
+        let checkpoints = (audience == Audience::Terminal
+            || (audience == Audience::Headless
+                && std::env::var_os("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING").is_some()))
             .then(|| env.journal.parent())
             .flatten()
             .map(|data| {
@@ -1407,6 +1409,11 @@ impl Harness {
     /// The output style in force and the available ones, for the `initialize` answer.
     pub fn style_told(&self) -> Option<serde_json::Value> {
         self.commands.style_told()
+    }
+
+    /// Whether the files are snapshotted in this run (`rewind_files`).
+    pub fn checkpointing(&self) -> bool {
+        std::env::var_os("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING").is_some()
     }
 
     /// What reconnects, enables and disables the MCP servers of the session.
