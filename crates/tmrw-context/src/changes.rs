@@ -9,9 +9,10 @@ use std::time::SystemTime;
 use similar::TextDiff;
 
 use crate::instructions::{
-    InstructionFile, Instructions, NO_LONGER_PRESENT, Scope, Sources, heading, project_dirs,
-    render_file, sections,
+    InstructionFile, Instructions, NO_LONGER_PRESENT, Reader, Scope, Sources, heading,
+    project_dirs, render_file, sections,
 };
+use crate::nested::deliveries;
 
 /// Opens the notice, after Claude Code, whose copies replace the earlier ones.
 const HEADER: &str = "These instruction files changed — each change applies to its earlier \
@@ -31,6 +32,9 @@ pub struct Changes {
     /// The files known and the directories a new file would appear in, with their [`Stamp`] when
     /// the files were last read: while they hold, nothing is read again.
     watched: Vec<(PathBuf, Stamp)>,
+    /// The files delivered on demand (a subdirectory's, a rule with `paths:`), as the model
+    /// last read them, with their [`Stamp`] then.
+    delivered: Vec<(InstructionFile, Stamp)>,
     /// Whether `known` came from the journal of a resumed conversation, not from the disk: the
     /// files are read again whatever the stamps say.
     recalled: bool,
@@ -69,6 +73,7 @@ impl Changes {
                 .cloned()
                 .collect(),
             watched: Vec::new(),
+            delivered: Vec::new(),
             recalled: false,
         };
         changes.watch();
@@ -117,33 +122,21 @@ impl Changes {
 
     /// Reads the files again and says what changed since the model last read them, if anything.
     pub fn check(&mut self) -> Option<String> {
-        if !self.recalled && self.watched.iter().all(|(path, was)| stamp(path) == *was) {
-            return None;
+        let recalled = std::mem::take(&mut self.recalled);
+        let mut pieces = self.check_context(recalled);
+        pieces.extend(self.check_delivered(recalled));
+        (!pieces.is_empty()).then(|| format!("{HEADER}\n\n{}", pieces.join("\n\n")))
+    }
+
+    /// What changed among the files of the context message.
+    fn check_context(&mut self, recalled: bool) -> Vec<String> {
+        if !recalled && self.watched.iter().all(|(path, was)| stamp(path) == *was) {
+            return Vec::new();
         }
-        self.recalled = false;
-        let user_dirs = self
-            .user_dirs
-            .iter()
-            .map(PathBuf::as_path)
-            .collect::<Vec<_>>();
-        let additional = self
-            .additional
-            .iter()
-            .map(PathBuf::as_path)
-            .collect::<Vec<_>>();
-        let now = Instructions::load(&Sources {
-            managed: self.managed.as_deref(),
-            user_dirs: &user_dirs,
-            home: self.home.as_deref(),
-            cwd: &self.cwd,
-            additional: &additional,
-            excludes: &self.excludes,
-            memory: None,
-        })
-        .into_files();
+        let now = self.with_sources(|sources| Instructions::load(sources).into_files());
         if now == self.known {
             self.watch();
-            return None;
+            return Vec::new();
         }
         let mut pieces = Vec::new();
         for file in &now {
@@ -160,7 +153,112 @@ impl Changes {
         }
         self.known = now;
         self.watch();
-        (!pieces.is_empty()).then(|| format!("{HEADER}\n\n{}", pieces.join("\n\n")))
+        pieces
+    }
+
+    /// What changed among the files delivered on demand, as Claude Code 2.1.330 tells them.
+    fn check_delivered(&mut self, recalled: bool) -> Vec<String> {
+        let mut pieces = Vec::new();
+        let mut kept = Vec::new();
+        for (old, was) in std::mem::take(&mut self.delivered) {
+            let now = stamp(&old.path);
+            if !recalled && now == was {
+                kept.push((old, was));
+                continue;
+            }
+            let Some(new) = self.reread(&old) else {
+                pieces.push(format!("{NO_LONGER_PRESENT}{}", old.path.display()));
+                continue;
+            };
+            // A copy recalled from the journal may run into another reminder of its notice.
+            let same = old.content == new.content
+                || old
+                    .content
+                    .strip_prefix(&new.content)
+                    .is_some_and(|rest| rest.starts_with("\n\n"));
+            if !same {
+                pieces.push(change(&old, &new));
+            }
+            kept.push((new, now));
+        }
+        self.delivered = kept;
+        pieces
+    }
+
+    /// `file` as the disk holds it now, imports aside; `None` if it is gone.
+    fn reread(&self, file: &InstructionFile) -> Option<InstructionFile> {
+        self.with_sources(|sources| {
+            let mut reader = Reader::new(sources);
+            reader.read(&file.path, file.scope, 0);
+            reader
+                .take_files()
+                .into_iter()
+                .find(|read| read.path == file.path)
+        })
+    }
+
+    /// `run` with the sources the files are read from, without the auto memory.
+    fn with_sources<R>(&self, run: impl FnOnce(&Sources<'_>) -> R) -> R {
+        let user_dirs = self
+            .user_dirs
+            .iter()
+            .map(PathBuf::as_path)
+            .collect::<Vec<_>>();
+        let additional = self
+            .additional
+            .iter()
+            .map(PathBuf::as_path)
+            .collect::<Vec<_>>();
+        run(&Sources {
+            managed: self.managed.as_deref(),
+            user_dirs: &user_dirs,
+            home: self.home.as_deref(),
+            cwd: &self.cwd,
+            additional: &additional,
+            excludes: &self.excludes,
+            memory: None,
+        })
+    }
+
+    /// Follows the files `notice` delivered on demand, as the session read others: a change to
+    /// one is told after the next prompt.
+    pub fn follow(&mut self, notice: &str) {
+        for (path, content) in deliveries(notice).map(|(_, copies)| copies).unwrap_or_default() {
+            let stamp = stamp(&path);
+            self.deliver(path, content, stamp);
+        }
+    }
+
+    /// The files followed that were delivered on demand.
+    pub fn delivered_paths(&self) -> impl Iterator<Item = &Path> {
+        self.delivered.iter().map(|(file, _)| file.path.as_path())
+    }
+
+    fn deliver(&mut self, path: PathBuf, content: String, stamp: Stamp) {
+        let scope = self.scope_of(&path);
+        self.delivered.retain(|(file, _)| file.path != path);
+        self.delivered.push((
+            InstructionFile {
+                path,
+                scope,
+                content,
+                parent: None,
+            },
+            stamp,
+        ));
+    }
+
+    /// Whose instructions a file delivered on demand holds, from where it is.
+    fn scope_of(&self, path: &Path) -> Scope {
+        if path.file_name().is_some_and(|name| name == "CLAUDE.local.md") {
+            Scope::Local
+        } else if self.managed.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+            Scope::Managed
+        } else if self.user_dirs.iter().any(|dir| path.starts_with(dir)) {
+            Scope::User
+        } else {
+            Scope::Project
+        }
     }
 }
 
@@ -170,6 +268,17 @@ impl Changes {
     /// since, as they became. A file changed between the two sessions is then told after the
     /// next prompt. Any other notice changes nothing.
     pub fn recall(&mut self, notice: &str) {
+        // The files delivered on demand come after what the same notice said of the others.
+        let notice = match deliveries(notice) {
+            Some((at, copies)) => {
+                for (path, content) in copies {
+                    self.deliver(path, content, None);
+                }
+                self.recalled = true;
+                notice[..at].trim_end()
+            }
+            None => notice,
+        };
         if let Some(files) = Instructions::shown(notice) {
             self.known = files
                 .into_iter()
@@ -189,12 +298,18 @@ impl Changes {
     fn take_up(&mut self, piece: &str) {
         if let Some(gone) = piece.strip_prefix(NO_LONGER_PRESENT) {
             self.known.retain(|file| file.path != Path::new(gone));
+            self.delivered.retain(|(file, _)| file.path != Path::new(gone));
             return;
         }
         let Some((line, body)) = piece.split_once("\n\n") else {
             return;
         };
         if let Some((path, scope)) = heading(line, "Contents of ") {
+            if let Some((file, _)) = self.delivered.iter_mut().find(|(file, _)| file.path == path)
+            {
+                file.content = body.to_owned();
+                return;
+            }
             match self.known.iter_mut().find(|file| file.path == path) {
                 Some(file) => {
                     file.scope = scope;
@@ -211,7 +326,11 @@ impl Changes {
             && let Some(diff) = body
                 .strip_prefix("```diff\n")
                 .and_then(|diff| diff.strip_suffix("```"))
-            && let Some(file) = self.known.iter_mut().find(|file| file.path == path)
+            && let Some(file) = self
+                .known
+                .iter_mut()
+                .chain(self.delivered.iter_mut().map(|(file, _)| file))
+                .find(|file| file.path == path)
             && let Some(content) = patched(&file.content, diff)
         {
             file.content = content;

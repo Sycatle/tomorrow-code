@@ -78,6 +78,10 @@ impl InstructionReminders {
                 changes.recall(text);
             }
         }
+        // What changed in a file delivered on demand is told as a change, not delivered again.
+        for path in changes.delivered_paths() {
+            nested.delivered(path);
+        }
         Self {
             nested,
             changes,
@@ -94,7 +98,10 @@ impl Reminders for InstructionReminders {
             parts.extend(self.changes.check());
         }
         for file in self.touched.take() {
-            parts.extend(self.nested.read(&file));
+            if let Some(text) = self.nested.read(&file) {
+                self.changes.follow(&text);
+                parts.push(text);
+            }
         }
         let loads = self.nested.take_loads();
         if let Some((heard, session)) = &self.heard
