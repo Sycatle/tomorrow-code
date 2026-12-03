@@ -17,6 +17,7 @@ import { Lazy } from "../../lazy";
 import { href, param } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
+import { Resume } from "../shared/Resume";
 import { Queued, SessionComposer, Team } from "./Dock";
 import { ExitCard, TurnView } from "./Feed";
 import { type Overlay, Overlays } from "./Inspect";
@@ -226,6 +227,13 @@ export default function SessionPage() {
                 <div class="feed" ref={feed} onScroll={onScroll}>
                   <Show when={detail().head.state === "done" || detail().head.state === "failed"}>
                     <ExitCard d={detail()} />
+                  </Show>
+                  <Show when={detail().turns.length === 0}>
+                    <Resume
+                      project={detail().head.project}
+                      checkout={detail().checkout}
+                      exclude={detail().head.id}
+                    />
                   </Show>
                   <For each={detail().turns}>
                     {(turn, i) => {

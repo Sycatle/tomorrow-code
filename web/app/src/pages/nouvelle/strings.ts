@@ -18,6 +18,12 @@ export const fr = {
   "new.tip_drop": "glisser une capture ou un log",
   "new.tip_send": "lancer",
   "new.tip_line": "ligne",
+  "new.detached": "tête détachée",
+  "new.git_ahead": "{n} en avance",
+  "new.git_changed": "{n} fichiers modifiés",
+  "new.waiting_sessions": "{n} sessions attendent",
+  "new.last_sessions": "Dernières sessions du dossier",
+  "new.resume_enter": "Entrée reprend la première",
 } as const;
 
 export const en: Record<keyof typeof fr, string> = {
@@ -39,4 +45,10 @@ export const en: Record<keyof typeof fr, string> = {
   "new.tip_drop": "drop a screenshot or a log",
   "new.tip_send": "send",
   "new.tip_line": "new line",
+  "new.detached": "detached head",
+  "new.git_ahead": "{n} ahead",
+  "new.git_changed": "{n} files changed",
+  "new.waiting_sessions": "{n} sessions waiting",
+  "new.last_sessions": "Last sessions of the folder",
+  "new.resume_enter": "Enter resumes the first",
 };

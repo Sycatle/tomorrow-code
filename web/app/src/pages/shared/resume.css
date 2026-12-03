@@ -1,0 +1,30 @@
+.resume {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px auto 0;
+  max-width: 560px;
+  font-size: var(--fs-sm);
+  outline: none;
+}
+.resume-git {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: center;
+}
+.resume-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.resume-list small {
+  color: var(--faint);
+}
+.resume-list a {
+  color: inherit;
+  text-decoration: none;
+}
+.resume-list a:hover {
+  text-decoration: underline;
+}

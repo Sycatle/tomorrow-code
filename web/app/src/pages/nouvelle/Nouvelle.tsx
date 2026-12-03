@@ -6,6 +6,7 @@ import { t } from "../../i18n";
 import { href, param, project } from "../../router";
 import { Icon } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
+import { Resume } from "../shared/Resume";
 import { Composer, pick } from "../view/Composer";
 import "./nouvelle.css";
 
@@ -89,6 +90,7 @@ export default function Nouvelle() {
           </Show>
         </div>
 
+        <Resume project={target()?.id ?? project()} />
         <div class="starters">
           <For each={sorted()}>
             {(s) => (
