@@ -34,6 +34,7 @@ mod rewrite;
 mod run;
 mod shell;
 mod skills;
+mod skills_panel;
 mod slash;
 mod snapshots;
 mod statusline;
@@ -61,7 +62,7 @@ pub use permission::{
 };
 pub use run::run;
 pub use shell::{Shell, ShellOutput};
-pub use skills::{Expanded, MenuCommand, Origin, SlashCommands};
+pub use skills::{Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands};
 pub use statusline::StatusCommand;
 pub use theme::Theme;
 pub use trust::{TrustAnswer, TrustChange, TrustGroup, TrustItem, TrustPrompt, ask_trust};

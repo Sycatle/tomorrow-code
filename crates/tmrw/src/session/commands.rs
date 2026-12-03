@@ -8,7 +8,7 @@ use futures::future::BoxFuture;
 use tmrw_hooks::{HookEvent, Hooks};
 use tmrw_mcp::Roster;
 use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
-use tmrw_tui::{Expanded, MenuCommand, Origin, SlashCommands};
+use tmrw_tui::{Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands};
 
 use super::add_dir::DirectoryAdder;
 use super::hooks::PromptExpansion;
@@ -126,22 +126,7 @@ impl SkillSource {
 /// What `/skills` shows: each skill and command, the most costly in the listing of the `Skill`
 /// tool first, with where it comes from and how the settings show it.
 fn listing(skills: &Skills, root: &std::path::Path) -> String {
-    let mut rows = skills
-        .now()
-        .into_iter()
-        .map(|(def, visibility)| {
-            // About four characters a token, as Claude Code counts the listing.
-            let tokens = skills
-                .listing_line_of(&def)
-                .map_or(0, |line| line.chars().count().div_ceil(4));
-            let source = match (def.is_plugin(), def.file().starts_with(root)) {
-                (true, _) => "plugin",
-                (false, true) => "project",
-                (false, false) => "user",
-            };
-            (def, visibility, tokens, source)
-        })
-        .collect::<Vec<_>>();
+    let mut rows = costs(skills, root);
     if rows.is_empty() {
         return "No skills found.".to_owned();
     }
@@ -159,6 +144,55 @@ fn listing(skills: &Skills, root: &std::path::Path) -> String {
         format!("  {} · ~{tokens} tokens · {source}{shown}", def.name())
     }));
     out.join("\n")
+}
+
+/// Each skill and command of the session, with how the settings show it, what its line costs in
+/// the listing of the `Skill` tool and where it comes from.
+fn costs(
+    skills: &Skills,
+    root: &std::path::Path,
+) -> Vec<(tmrw_tools::SkillDef, Visibility, usize, &'static str)> {
+    skills
+        .now()
+        .into_iter()
+        .map(|(def, visibility)| {
+            // About four characters a token, as Claude Code counts the listing.
+            let tokens = skills
+                .listing_line_of(&def)
+                .map_or(0, |line| line.chars().count().div_ceil(4));
+            let source = match (def.is_plugin(), def.file().starts_with(root)) {
+                (true, _) => "plugin",
+                (false, true) => "project",
+                (false, false) => "user",
+            };
+            (def, visibility, tokens, source)
+        })
+        .collect()
+}
+
+/// Writes the visibilities of `changes` into `skillOverrides` of the project's local settings,
+/// the rest of the file as it was.
+fn save_overrides(root: &std::path::Path, changes: &[(String, Shown)]) -> Result<(), String> {
+    let local = root.join(".claude").join("settings.local.json");
+    let text = match std::fs::read_to_string(&local) {
+        Ok(text) if !text.trim().is_empty() => text,
+        Ok(_) => "{}".to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".to_owned(),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut document = tmrw_config::Document::new(text);
+    for (name, shown) in changes {
+        document
+            .set(
+                &["skillOverrides", name.as_str()],
+                &serde_json::Value::from(shown.name()),
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    if let Some(dir) = local.parent() {
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    }
+    std::fs::write(&local, document.text()).map_err(|error| error.to_string())
 }
 
 #[derive(Clone)]
@@ -327,6 +361,36 @@ impl SlashCommands for SessionCommands {
                 .find(name)
                 .is_some_and(|def| def.is_user_invocable())
             || self.mcp.knows_prompt(name)
+    }
+
+    fn skill_rows(&self) -> Option<Vec<SkillRow>> {
+        Some(
+            costs(&self.skills, &self.root)
+                .into_iter()
+                .map(|(def, visibility, tokens, source)| SkillRow {
+                    name: def.name().to_owned(),
+                    source: source.to_owned(),
+                    tokens,
+                    shown: match visibility {
+                        Visibility::On => Shown::On,
+                        Visibility::NameOnly => Shown::NameOnly,
+                        Visibility::UserInvocableOnly => Shown::UserInvocableOnly,
+                        Visibility::Off => Shown::Off,
+                    },
+                    plugin: def.is_plugin(),
+                })
+                .collect(),
+        )
+    }
+
+    fn save_visibility(&self, changes: &[(String, Shown)]) -> Result<(), String> {
+        save_overrides(&self.root, changes)?;
+        for (name, shown) in changes {
+            if let Some(visibility) = Visibility::named(shown.name()) {
+                self.skills.set_visibility(name, visibility);
+            }
+        }
+        Ok(())
     }
 
     fn menu(&self) -> Vec<MenuCommand> {

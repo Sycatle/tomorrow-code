@@ -53,6 +53,59 @@ pub struct MenuCommand {
     pub origin: Origin,
 }
 
+/// How `skillOverrides` shows a skill, from the least hidden to the most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    On,
+    NameOnly,
+    UserInvocableOnly,
+    Off,
+}
+
+impl Shown {
+    const ALL: [Self; 4] = [Self::On, Self::NameOnly, Self::UserInvocableOnly, Self::Off];
+
+    /// Its name in the settings.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::NameOnly => "name-only",
+            Self::UserInvocableOnly => "user-invocable-only",
+            Self::Off => "off",
+        }
+    }
+
+    /// The mark the `/skills` dialog shows before the name.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::On => "●",
+            Self::NameOnly => "◐",
+            Self::UserInvocableOnly => "◌",
+            Self::Off => "○",
+        }
+    }
+
+    /// The next one, toward `off` when `forward`, around.
+    pub(crate) fn step(self, forward: bool) -> Self {
+        let at = Self::ALL.iter().position(|shown| *shown == self).unwrap_or(0);
+        let len = Self::ALL.len();
+        Self::ALL[if forward { (at + 1) % len } else { (at + len - 1) % len }]
+    }
+}
+
+/// A skill of the `/skills` dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillRow {
+    pub name: String,
+    /// `project`, `user`, `plugin`...
+    pub source: String,
+    /// About what its line costs in the listing of the `Skill` tool.
+    pub tokens: usize,
+    pub shown: Shown,
+    /// A plugin's: `/plugin` manages it, not the dialog.
+    pub plugin: bool,
+}
+
 /// What the screen asks of the host for the skills and commands of the session.
 pub trait SlashCommands: Send + Sync + fmt::Debug {
     /// Whether `name` is a skill or command the user may invoke.
@@ -61,6 +114,22 @@ pub trait SlashCommands: Send + Sync + fmt::Debug {
     /// The skills, commands and MCP prompts the person may invoke now, for the `/` menu.
     fn menu(&self) -> Vec<MenuCommand> {
         Vec::new()
+    }
+
+    /// The skills of the `/skills` dialog; `None` when the host has no dialog and `/skills`
+    /// answers in text.
+    fn skill_rows(&self) -> Option<Vec<SkillRow>> {
+        None
+    }
+
+    /// Saves the visibilities the `/skills` dialog changed in the project's `skillOverrides`,
+    /// and applies them to the session.
+    ///
+    /// # Errors
+    /// Why the settings could not be written.
+    fn save_visibility(&self, changes: &[(String, Shown)]) -> Result<(), String> {
+        let _ = changes;
+        Err("the host keeps no settings".to_owned())
     }
 
     /// `text`, a prompt that names one, as the model gets it in the session `session`.

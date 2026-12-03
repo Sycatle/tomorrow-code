@@ -73,6 +73,8 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         frame.render_widget(Paragraph::new(rows), conversation);
     } else if app.pager().is_some() {
         draw_pager(app, frame, conversation);
+    } else if app.skills_panel().is_some() {
+        draw_skills(app, frame, conversation);
     } else if app.picker().is_some() {
         draw_picker(app, frame, conversation);
     } else if app.shows_details() {
@@ -315,6 +317,72 @@ fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
             Style::new()
         };
         rows.push(Line::from(Span::styled(text, style)));
+    }
+    frame.render_widget(Paragraph::new(rows), area);
+}
+
+/// The dialog of `/skills` over the conversation, as Claude Code 2.1.330 shows it: a title row,
+/// the search field, then a row per skill with its visibility, source and cost.
+fn draw_skills(app: &mut App, frame: &mut Frame, area: Rect) {
+    let theme = app.theme();
+    let Some(panel) = app.skills_panel_mut() else {
+        return;
+    };
+    let width = area.width as usize;
+    let title = wrap::truncate(
+        &format!(
+            "Skills · {} skills · sorted by tokens · ←→ visibility · Enter saves · Esc closes",
+            panel.len()
+        ),
+        width,
+    );
+    let field = match panel.filter() {
+        "" => Span::styled("Search skills…", Style::new().fg(theme.dim)),
+        filter => Span::raw(clean(filter)),
+    };
+    let mut rows = vec![
+        Line::from(Span::styled(
+            title,
+            Style::new().add_modifier(Modifier::BOLD),
+        )),
+        Line::from(vec![Span::raw(PROMPT), field]),
+    ];
+    if panel.is_empty() {
+        rows.push(dim(
+            &format!("  No skills match \"{}\"", clean(panel.filter())),
+            theme,
+        ));
+    }
+    let message = panel.message();
+    let room = (area.height as usize).saturating_sub(rows.len() + usize::from(message.is_some()));
+    let name_width = panel
+        .window(room)
+        .iter()
+        .map(|(row, _)| row.name.width())
+        .max()
+        .unwrap_or(0);
+    for (row, selected) in panel.window(room) {
+        let padding = " ".repeat(name_width - row.name.width());
+        let text = wrap::truncate(
+            &format!(
+                "{} {}{padding}  {:<19}  {:<8}  ~{} tokens",
+                row.shown.icon(),
+                clean(&row.name),
+                row.shown.name(),
+                row.source,
+                row.tokens
+            ),
+            width,
+        );
+        let style = if selected {
+            Style::new().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::new()
+        };
+        rows.push(Line::from(Span::styled(text, style)));
+    }
+    if let Some(message) = message {
+        rows.push(dim(message, theme));
     }
     frame.render_widget(Paragraph::new(rows), area);
 }

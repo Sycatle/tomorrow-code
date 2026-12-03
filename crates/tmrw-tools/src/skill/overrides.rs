@@ -1,6 +1,7 @@
 //! `skillOverrides` of Claude Code's settings: how each skill is shown, by its name.
 
 use std::collections::HashMap;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use serde_json::Value;
 
@@ -22,7 +23,12 @@ pub enum Visibility {
 
 impl Visibility {
     fn parse(value: &Value) -> Option<Self> {
-        match value.as_str()? {
+        Self::named(value.as_str()?)
+    }
+
+    /// The visibility named `name` in the settings.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
             "on" => Some(Self::On),
             "name-only" => Some(Self::NameOnly),
             "user-invocable-only" => Some(Self::UserInvocableOnly),
@@ -52,9 +58,10 @@ impl Visibility {
     }
 }
 
-/// The `skillOverrides` entries of the settings, by skill name.
+/// The `skillOverrides` entries of the settings, by skill name. Shared by its clones: an entry the
+/// `/skills` dialog sets applies to the whole session.
 #[derive(Debug, Clone, Default)]
-pub struct SkillOverrides(HashMap<String, Visibility>);
+pub struct SkillOverrides(Arc<RwLock<HashMap<String, Visibility>>>);
 
 impl SkillOverrides {
     /// The `skillOverrides` objects of the settings files, the most specific first: the first
@@ -71,21 +78,34 @@ impl SkillOverrides {
                 }
             }
         }
-        Self(entries)
+        Self(Arc::new(RwLock::new(entries)))
+    }
+
+    /// Shows the skill `name` as `visibility` from now on.
+    pub fn set(&self, name: &str, visibility: Visibility) {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned(), visibility);
+    }
+
+    fn entries(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, Visibility>> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How `def` is shown: the entry of its name, else of its other name.
     pub fn of(&self, def: &SkillDef) -> Visibility {
-        self.0
+        let entries = self.entries();
+        entries
             .get(def.name())
-            .or_else(|| def.alias().and_then(|alias| self.0.get(alias)))
+            .or_else(|| def.alias().and_then(|alias| entries.get(alias)))
             .copied()
             .unwrap_or_default()
     }
 
     /// Whether the model sees the skill named `name`.
     pub(crate) fn shows(&self, name: &str) -> bool {
-        self.0
+        self.entries()
             .get(name)
             .is_none_or(|visibility| visibility.for_model())
     }

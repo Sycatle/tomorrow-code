@@ -37,6 +37,7 @@ use crate::permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
 use crate::picker::{Choice as Picked, Picker};
+use crate::skills_panel::SkillsPanel;
 use crate::resume_point::ResumePoint;
 use crate::review::{Asked, Review};
 use crate::rewrite::Rewrite;
@@ -225,6 +226,8 @@ pub struct App {
     files: Option<FileIndex>,
     /// A list over the conversation (`/model`, `/resume`) that the keys go to.
     picker: Option<Picker>,
+    /// The dialog of `/skills`, over the conversation, that the keys go to.
+    skills_panel: Option<SkillsPanel>,
     /// The list under the input: the commands or the files that fit the word being typed.
     suggestions: Option<Suggestions>,
     /// The text the user sent the suggestions away for: they stay away until it changes.
@@ -341,6 +344,7 @@ impl App {
             host: None,
             files: None,
             picker: None,
+            skills_panel: None,
             suggestions: None,
             dismissed: None,
             switch: None,
@@ -684,6 +688,89 @@ impl App {
 
     pub(crate) fn picker_mut(&mut self) -> Option<&mut Picker> {
         self.picker.as_mut()
+    }
+
+    pub(crate) fn skills_panel(&self) -> Option<&SkillsPanel> {
+        self.skills_panel.as_ref()
+    }
+
+    pub(crate) fn skills_panel_mut(&mut self) -> Option<&mut SkillsPanel> {
+        self.skills_panel.as_mut()
+    }
+
+    /// `/skills` with a host that has the dialog: it opens, or says how to make a skill when
+    /// there is none, as Claude Code 2.1.330 does. `false` leaves `/skills` to the host's text.
+    fn open_skills(&mut self) -> bool {
+        let Some(rows) = self.commands.as_ref().and_then(|commands| commands.skill_rows()) else {
+            return false;
+        };
+        self.composer.take();
+        if rows.is_empty() {
+            self.notice(
+                Level::Info,
+                "No skills yet\nCreate skills in .claude/skills/ or ~/.claude/skills/",
+            );
+            return true;
+        }
+        self.skills_panel = Some(SkillsPanel::new(rows));
+        self.suggestions = None;
+        true
+    }
+
+    /// The keys of the `/skills` dialog: typing narrows it, ←→ change the visibility of the
+    /// skill under the cursor, Enter saves and closes, Esc closes without saving.
+    fn read_skills(&mut self, action: &Action) -> bool {
+        let Some(panel) = self.skills_panel.as_mut() else {
+            return false;
+        };
+        match action {
+            Action::Quit | Action::EndOfInput => return false,
+            Action::Insert(ch) => panel.type_char(*ch),
+            Action::Paste(text) => text.chars().for_each(|ch| panel.type_char(ch)),
+            Action::Backspace => panel.backspace(),
+            Action::Up | Action::ScrollUp(_) | Action::PageUp => panel.up(),
+            Action::Down | Action::ScrollDown(_) | Action::PageDown => panel.down(),
+            Action::Right | Action::Complete => panel.cycle(true),
+            Action::Left => panel.cycle(false),
+            Action::Interrupt => {
+                self.skills_panel = None;
+                self.notice(Level::Info, "Skills dialog dismissed");
+            }
+            Action::Submit => {
+                let changes = panel.changes();
+                self.skills_panel = None;
+                if changes.is_empty() {
+                    self.notice(Level::Info, "No changes");
+                    return true;
+                }
+                let saved = self
+                    .commands
+                    .as_ref()
+                    .map(|commands| commands.save_visibility(&changes));
+                match saved {
+                    Some(Ok(())) => {
+                        let list = changes
+                            .iter()
+                            .map(|(name, shown)| format!("{name}: {}", shown.name()))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        self.notice(
+                            Level::Info,
+                            format!("Updated skill visibility in this project ({list})"),
+                        );
+                    }
+                    Some(Err(error)) => {
+                        self.notice(
+                            Level::Error,
+                            format!("Couldn't save skill settings: {error}"),
+                        );
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     /// Puts `picker` over the conversation: the keys go to it until it is closed.
@@ -1420,6 +1507,9 @@ impl App {
         if let Read::Taken(command) = self.read_transcript(&action) {
             return command;
         }
+        if self.read_skills(&action) {
+            return None;
+        }
         // Choosing in a list can ask something of the core.
         if self.choose(&action) {
             return self.asked.take();
@@ -2036,6 +2126,9 @@ impl App {
         }
         if let Some(command) = line.strip_prefix('!') {
             self.submit_shell(command.trim());
+            return None;
+        }
+        if line.trim() == "/skills" && self.open_skills() {
             return None;
         }
         match slash::dispatch(self, &line) {

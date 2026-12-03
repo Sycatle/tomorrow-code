@@ -430,6 +430,12 @@ impl Skills {
         )
     }
 
+    /// Shows the skill `name` as `visibility` for the rest of the session, as the `/skills`
+    /// dialog saves it.
+    pub fn set_visibility(&self, name: &str, visibility: Visibility) {
+        self.overrides.set(name, visibility);
+    }
+
     /// The same skills, shown as the `skillOverrides` of the settings say.
     pub fn with_overrides(self, overrides: SkillOverrides) -> Self {
         Self {
