@@ -471,7 +471,9 @@ impl ReadMcpResourceDir {
             .join("\n");
         let count = entries.len();
         let noun = if count == 1 { "entry" } else { "entries" };
-        Ok(format!("Directory listing ({count} {noun}):\n{names}\n{json}"))
+        Ok(format!(
+            "Directory listing ({count} {noun}):\n{names}\n{json}"
+        ))
     }
 }
 

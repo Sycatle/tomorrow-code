@@ -793,6 +793,7 @@ impl Harness {
                 },
                 Some(_) => slash_commands,
             }
+            .with_importer_if(crate::import::Importer::new(&env.cwd, &judge_vars))
             .with_agents(agent_files::AgentFiles::new(
                 extensions.agents.clone(),
                 &project_root,

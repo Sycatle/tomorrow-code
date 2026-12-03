@@ -24,7 +24,7 @@ mod tool;
 mod transport;
 mod wait;
 
-pub use config::{ConfigError, Paths, Scope};
+pub use config::{ConfigError, Paths, Scope, declared, import_server};
 pub use elicit::{ElicitationAnswer, ElicitationHooks, ElicitationRequest};
 pub use handler::Roots;
 pub use manage::{Command, Kind, run};

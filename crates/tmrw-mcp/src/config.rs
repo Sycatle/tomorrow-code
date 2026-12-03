@@ -227,6 +227,27 @@ pub(crate) fn load(
 }
 
 /// The servers declared in one scope, unparsed.
+/// Whether a server of that name is declared in `scope`.
+pub fn declared(paths: &Paths, scope: Scope, name: &str) -> Result<bool, String> {
+    Ok(read_scope(paths, scope)?.contains_key(name))
+}
+
+/// Declares the server `name` in `scope`, as `tmrw import` brings it from another tool: a name
+/// already declared there is left as it is, and `false` says so.
+pub fn import_server(
+    paths: &Paths,
+    scope: Scope,
+    name: &str,
+    entry: Value,
+) -> Result<bool, String> {
+    if declared(paths, scope, name)? {
+        return Ok(false);
+    }
+    crate::transport::parse(&entry)?;
+    write_server(paths, scope, name, Some(entry))?;
+    Ok(true)
+}
+
 pub(crate) fn read_scope(paths: &Paths, scope: Scope) -> Result<Map<String, Value>, String> {
     let user_file = paths.claude_json.as_deref();
     match scope {

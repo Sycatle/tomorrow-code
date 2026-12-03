@@ -110,6 +110,9 @@ const SANDBOX: &str = "sandbox";
 const DOCTOR: &str = "doctor";
 const CHECKUP: &str = "checkup";
 
+/// The name of `/import`.
+const IMPORT: &str = "import";
+
 /// The prompt of `/debug`, `{log}` the debug log and `{issue}` what the person describes.
 const DEBUG_PROMPT: &str = include_str!("debug.md");
 
@@ -295,6 +298,8 @@ pub struct SessionCommands {
     doctor: Option<SkillDoctor>,
     /// What `/doctor` checks: `None` in `-p` and under `DISABLE_DOCTOR_COMMAND`.
     checkup: Option<crate::doctor::Checkup>,
+    /// What `/import` brings in: `None` in `-p`.
+    importer: Option<crate::import::Importer>,
     agents: Option<AgentFiles>,
 }
 
@@ -323,6 +328,7 @@ impl SessionCommands {
             rules: None,
             doctor: None,
             checkup: None,
+            importer: None,
             agents: None,
         }
     }
@@ -373,6 +379,11 @@ impl SessionCommands {
             checkup: Some(checkup),
             ..self
         }
+    }
+
+    /// The same commands, with `/import` bringing in through `importer` when there is one.
+    pub fn with_importer_if(self, importer: Option<crate::import::Importer>) -> Self {
+        Self { importer, ..self }
     }
 
     /// The report of `/skill-doctor` for the session `session`.
@@ -453,6 +464,11 @@ impl SessionCommands {
                     .await
                     .unwrap_or_else(|error| format!("The checkup failed: {error}")),
             );
+        }
+        if let Some(importer) = &self.importer
+            && let Some((IMPORT, args)) = command(prompt)
+        {
+            return Expansion::Local(importer.command(args).0);
         }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {
@@ -559,6 +575,7 @@ impl SlashCommands for SessionCommands {
             || ((name == CD || name == PWD) && self.dir.is_some())
             || ((name == PERMISSIONS || name == SANDBOX) && self.rules.is_some())
             || ((name == DOCTOR || name == CHECKUP) && self.checkup.is_some())
+            || (name == IMPORT && self.importer.is_some())
             || self
                 .skills
                 .find(name)
@@ -652,6 +669,12 @@ impl SlashCommands for SessionCommands {
                     ),
                     (CHECKUP, "Alias of /doctor"),
                 ]
+            }))
+            .chain(self.importer.as_ref().map(|_| {
+                (
+                    IMPORT,
+                    "Import config, instructions, MCP servers, commands, agents and skills from Codex, Gemini CLI, Cursor or opencode",
+                )
             }))
             .chain(self.rules.as_ref().into_iter().flat_map(|_| {
                 [

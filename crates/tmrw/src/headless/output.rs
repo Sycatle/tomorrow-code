@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 use tmrw_core::security::{JudgeDecision, JudgeOpinion};
 use tmrw_core::{PromptStop, SecurityEvent};
 use tmrw_hooks::HookLine;
-use tmrw_provider::{
-    CacheTurn, ContentBlock, ErrorKind, Quota, StopReason, ToolContent, Usage,
-};
+use tmrw_provider::{CacheTurn, ContentBlock, ErrorKind, Quota, StopReason, ToolContent, Usage};
 
 use crate::session::SessionInfo;
 
@@ -266,7 +264,9 @@ pub fn rate_limit_event(session_id: &str, quota: &Quota) -> Value {
         _ => quota.five_hour.as_ref(),
     };
     let mut info = json!({ "status": quota.status });
-    let reset = quota.reset.or_else(|| window.and_then(|window| window.reset));
+    let reset = quota
+        .reset
+        .or_else(|| window.and_then(|window| window.reset));
     if let Some(reset) = reset {
         info["resetsAt"] = reset.into();
     }

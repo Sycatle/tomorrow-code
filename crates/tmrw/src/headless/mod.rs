@@ -618,7 +618,8 @@ impl Turns {
             match event {
                 Event::MessageStart { usage, .. } => {
                     if stream {
-                        let requesting = output::status(&self.session_id, Some("requesting"), json!({}));
+                        let requesting =
+                            output::status(&self.session_id, Some("requesting"), json!({}));
                         emit(out, &requesting)?;
                     }
                     self.reply.start(usage);
@@ -740,7 +741,8 @@ impl Turns {
                 }
                 Event::CompactionFailed { message, .. } => {
                     if stream {
-                        let failed = json!({ "compact_result": "failed", "compact_error": message });
+                        let failed =
+                            json!({ "compact_result": "failed", "compact_error": message });
                         emit(out, &output::status(&self.session_id, None, failed))?;
                     }
                     writeln!(

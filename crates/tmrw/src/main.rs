@@ -155,6 +155,23 @@ async fn run() -> ExitCode {
             let code = doctor::run(&cwd, &dirs, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Import { sources, dry_run }) => {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let vars = std::env::vars().collect();
+            let Some(importer) = tmrw::import::Importer::new(&cwd, &vars) else {
+                eprintln!("Error: HOME is not set");
+                return ExitCode::FAILURE;
+            };
+            let args = sources
+                .iter()
+                .map(|source| format!("{source:?}").to_lowercase())
+                .chain(dry_run.then(|| "--dry-run".to_owned()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let (text, failed) = importer.command(&args);
+            print!("{text}");
+            ExitCode::from(u8::from(failed))
+        }
         Some(Command::Daemon(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

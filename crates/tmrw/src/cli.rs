@@ -353,8 +353,17 @@ pub enum Command {
     /// Read and write the settings of `tmrw.jsonc`
     #[command(subcommand)]
     Config(ConfigCommand),
-    /// Show the machine profile, the values the settings come to on it, and what is wrong
+    /// Check the machine, the logins and the settings files, and tell what is wrong
     Doctor,
+    /// Import instructions, MCP servers, commands, agents and skills from other coding agents
+    Import {
+        /// The tools to import from; all of them when none is named
+        #[arg(value_enum)]
+        sources: Vec<crate::import::Source>,
+        /// Show what would be imported without writing anything
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Run and control the supervisor of background sessions
     Daemon(crate::daemon::DaemonArgs),
     /// Run a prompt and exit, as `codex exec`: the same as `tmrw -p`, whose options go before
