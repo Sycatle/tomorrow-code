@@ -68,8 +68,9 @@
 //!   `set_max_thinking_tokens` (the nearest effort: tmrw sets no budget), `stop_task` and
 //!   `cancel_async_message` (a message read during a turn waits for the next one),
 //!   `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `get_settings`, `reload_plugins` and `get_context_usage` (the
-//!   core's measure by category). `mcp_set_servers`, `apply_flag_settings`,
-//!   `rewind_files`, `seed_read_state` and `mcp_message` are refused with Claude Code's error,
+//!   core's measure by category), `apply_flag_settings` (laid over the flag level, `model` from the
+//!   next turn) and `seed_read_state` (accepted, nothing to seed). `mcp_set_servers`,
+//!   `rewind_files` and `mcp_message` are refused with Claude Code's error,
 //!   as is any other subtype. The `hooks` of `initialize` (events, matchers, `hookCallbackIds`)
 //!   run as hooks of the session: each firing is a `hook_callback` request to the host, whose
 //!   answer is read as the output of a command hook. `initialize` also takes `jsonSchema`,

@@ -36,6 +36,8 @@ pub struct Host<'a> {
     model: Option<String>,
     /// The `get_context_usage` requests waiting for the core's answer, by `request_id`.
     context: VecDeque<Value>,
+    /// `apply_flag_settings`: the settings the client laid over the flag level, merged.
+    flags: Value,
 }
 
 impl<'a> Host<'a> {
@@ -46,6 +48,7 @@ impl<'a> Host<'a> {
             effort,
             model: None,
             context: VecDeque::new(),
+            flags: Value::Object(serde_json::Map::new()),
         }
     }
 
@@ -110,6 +113,12 @@ impl<'a> Host<'a> {
             "mcp_reconnect" => self.reconnect(request).await,
             "mcp_toggle" => self.toggle(request).await,
             "get_settings" => Ok(Some(self.settings())),
+            "apply_flag_settings" => self.apply_flags(request).map(|_| None),
+            // tmrw keeps no read-state cache to seed: the files are read again when edited.
+            "seed_read_state" => match request["path"].is_string() {
+                true => Ok(None),
+                false => Err("seed_read_state: path must be a string".into()),
+            },
             "reload_plugins" => Ok(Some(self.reload_plugins().await)),
             // Answered once the core tells how the context divides.
             "get_context_usage" => {
@@ -206,10 +215,26 @@ impl<'a> Host<'a> {
         }
     }
 
+    /// `apply_flag_settings`: lays `settings` over the flag level; a `model` takes effect from
+    /// the next turn, `null` removing the key.
+    fn apply_flags(&mut self, request: &Value) -> Result<(), String> {
+        let Some(settings) = request["settings"].as_object() else {
+            return Err("apply_flag_settings: settings must be an object".into());
+        };
+        if let Some(model) = settings.get("model").and_then(Value::as_str) {
+            self.model = Some(model.to_owned());
+        }
+        merge(&mut self.flags, &Value::Object(settings.clone()));
+        if let Value::Object(flags) = &mut self.flags {
+            flags.retain(|_, value| !value.is_null());
+        }
+        Ok(())
+    }
+
     /// `get_settings`: the settings files, the least specific first, and what they come to.
     fn settings(&self) -> Value {
         let mut effective = Value::Object(serde_json::Map::new());
-        let sources = self
+        let mut sources = self
             .harness
             .permissions()
             .settings_sources()
@@ -225,6 +250,10 @@ impl<'a> Host<'a> {
                 json!({ "source": name, "settings": settings })
             })
             .collect::<Vec<_>>();
+        if self.flags.as_object().is_some_and(|flags| !flags.is_empty()) {
+            merge(&mut effective, &self.flags);
+            sources.push(json!({ "source": "flagSettings", "settings": self.flags }));
+        }
         json!({ "effective": effective, "sources": sources })
     }
 
