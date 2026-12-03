@@ -672,6 +672,35 @@ impl CompletionGate for TaskEvents {
     }
 }
 
+/// `TeammateIdle`, fired when a teammate ends its turn. It decides nothing here: the teammate
+/// is over, its report goes to the lead.
+pub struct TeammateIdle {
+    hooks: Hooks,
+}
+
+impl TeammateIdle {
+    /// `None` when no `TeammateIdle` hook listens.
+    pub fn listening(hooks: &Hooks) -> Option<Arc<dyn tmrw_tools::IdleGate>> {
+        hooks.listens(HookEvent::TeammateIdle).then(|| {
+            Arc::new(Self {
+                hooks: hooks.clone(),
+            }) as Arc<dyn tmrw_tools::IdleGate>
+        })
+    }
+}
+
+impl tmrw_tools::IdleGate for TeammateIdle {
+    fn idle(&self, session: &str, team: &str, teammate: &str) -> BoxFuture<'_, ()> {
+        let fire = Fire::new(HookEvent::TeammateIdle, session)
+            .scope(session)
+            .field("teammate_name", teammate.to_owned())
+            .field("team_name", team.to_owned());
+        Box::pin(async move {
+            self.hooks.fire(fire).await;
+        })
+    }
+}
+
 /// `PreModelSwitch`, before `/model` makes `switch` in session `session`: `Err` with what to
 /// tell the person when a hook refuses it. Nothing here can ask the person to confirm: an `ask`
 /// refuses, as on the surfaces of Claude Code that cannot ask.

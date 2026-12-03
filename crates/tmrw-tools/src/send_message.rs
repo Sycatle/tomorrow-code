@@ -23,6 +23,8 @@ pub(crate) struct Launch {
     pub(crate) agent: AgentDef,
     pub(crate) description: String,
     pub(crate) name: Option<String>,
+    /// The team it joined as a teammate.
+    pub(crate) team: Option<String>,
     pub(crate) parent: Caller,
 }
 

@@ -28,7 +28,7 @@ use tmrw_tools::{
 use tmrw_schedule::Schedule;
 
 use super::agent_worktree::AgentWorktrees;
-use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
+use super::hooks::{ScopedSkill, TaskEvents, TeammateIdle, ToolHooks};
 use super::main_agent::MainAgent;
 use super::permissions::{Guard, Guarded};
 use super::selection::ToolSelection;
@@ -397,6 +397,9 @@ pub fn registry(
     }
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(task_tool, guard));
     runner.install(&task);
+    if let Some(gate) = TeammateIdle::listening(guard.hooks()) {
+        background.on_idle(gate);
+    }
     if let Some(teams) = teams {
         services.deferred().add([
             Arc::new(Guarded::new(

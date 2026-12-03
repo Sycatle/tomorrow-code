@@ -1010,6 +1010,13 @@ pub struct Background {
     runner: OnceLock<Weak<dyn SubagentRunner>>,
     /// The web searches every agent of the tree shares.
     searches: SearchBudget,
+    /// What a teammate that ended its turn tells ([`IdleGate`]), once the host installed it.
+    idle: OnceLock<Arc<dyn IdleGate>>,
+}
+
+/// What a teammate that ended its turn tells: the `TeammateIdle` hooks of Claude Code.
+pub trait IdleGate: Send + Sync {
+    fn idle(&self, session: &str, team: &str, teammate: &str) -> BoxFuture<'_, ()>;
 }
 
 /// What a background task watches to end when a person stops them all ([`Background::stop_all`]).
@@ -1434,6 +1441,7 @@ impl Background {
             book: Addressbook::default(),
             runner: OnceLock::new(),
             searches: SearchBudget::default(),
+            idle: OnceLock::new(),
         })
     }
 
@@ -1464,6 +1472,11 @@ impl Background {
     /// owns this.
     pub fn serve(&self, runner: &Arc<dyn SubagentRunner>) {
         let _ = self.runner.set(Arc::downgrade(runner));
+    }
+
+    /// `gate` hears of each teammate that ends its turn.
+    pub fn on_idle(&self, gate: Arc<dyn IdleGate>) {
+        let _ = self.idle.set(gate);
     }
 
     pub(crate) fn runner(&self) -> Option<Arc<dyn SubagentRunner>> {
@@ -1508,6 +1521,7 @@ impl Background {
             cause,
         } = started;
         let description = launch.description.clone();
+        let teammate = launch.team.clone().zip(launch.name.clone());
         let stop = background.enlist(&id, launch.name.clone(), &description, &session);
         self.book.write(&id, launch);
         let agent = id.clone();
@@ -1520,6 +1534,9 @@ impl Background {
                 by = stop.requested() => Err(by),
             };
             background.delist(&agent);
+            if let (Ok(_), Some((team, name)), Some(gate)) = (&ended, &teammate, background.idle.get()) {
+                gate.idle(&session, team, name).await;
+            }
             let finished = match ended {
                 Ok(outcome) => Finished::agent(
                     agent,
@@ -1928,12 +1945,14 @@ impl Task {
     /// Starts the agent `input` asks for: the report of one in the foreground, or the ID of one
     /// that works in the background.
     async fn start(&self, mut input: Input) -> Result<Launched, String> {
-        if let (Some(team), Some(teams)) = (input.team_name.take(), &self.teams) {
+        let mut team = None;
+        if let (Some(joined), Some(teams)) = (input.team_name.take(), &self.teams) {
             let Some(name) = input.name.clone().filter(|name| !name.trim().is_empty()) else {
                 return Err("A teammate needs a `name` besides its `team_name`.".into());
             };
             let kind = input.subagent_type.as_deref().unwrap_or(GENERAL_PURPOSE);
-            teams.join(&team, &name, kind)?;
+            teams.join(&joined, &name, kind)?;
+            team = Some(joined);
             input.run_in_background = Some(true);
         }
         let name = input.subagent_type.as_deref().unwrap_or(GENERAL_PURPOSE);
@@ -1971,6 +1990,7 @@ impl Task {
             agent: agent.clone(),
             description: input.description.clone(),
             name: input.name,
+            team,
             parent: parent.clone(),
         };
         let started = self
