@@ -85,6 +85,18 @@ fn through_tmux(sequence: &str, tmux: bool) -> String {
     }
 }
 
+/// Outside the terminals with a channel: a desktop notification, and a click on it raises the
+/// window `window` (best effort, nothing happens without `notify-send` and `xdotool`).
+fn raise_on_click(window: &str, message: &str) {
+    let script = r#"[ "$(notify-send -w -A focus=Focus tmrw "$2" 2>/dev/null)" = focus ] && xdotool windowactivate "$1""#;
+    let _ = std::process::Command::new("sh")
+        .args(["-c", script, "tmrw", window, message])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 /// What the screen wants the terminal to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Signal {
@@ -104,6 +116,8 @@ pub(crate) struct Attention {
     /// `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` leaves the title alone.
     titles: bool,
     focused: bool,
+    /// `WINDOWID` of an X11 terminal with no channel: a desktop notification whose click raises it.
+    window: Option<String>,
     title: Option<String>,
     /// The wait already told, so that it is told once.
     told: Option<String>,
@@ -126,6 +140,7 @@ impl Attention {
             titles: !set("CLAUDE_CODE_DISABLE_TERMINAL_TITLE"),
             channel: channel.resolve(&var),
             focused: true,
+            window: var("WINDOWID").filter(|id| !id.is_empty()),
             title: None,
             told: None,
             state: None,
@@ -153,6 +168,11 @@ impl Attention {
             written = true;
         }
         if signal.waits != self.told {
+            if let (Some(message), None, Some(window), false) =
+                (&signal.waits, self.channel, &self.window, self.focused)
+            {
+                raise_on_click(window, message);
+            }
             if let (Some(message), Some(channel), false) =
                 (&signal.waits, self.channel, self.focused)
             {
