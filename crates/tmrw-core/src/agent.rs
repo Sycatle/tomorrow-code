@@ -489,6 +489,7 @@ impl Queued {
                 images,
                 after_turn,
                 prepared,
+                now: _,
             } => {
                 let sent = Sent {
                     text,
@@ -499,7 +500,8 @@ impl Queued {
                 let id = prompts.push(sent).await?;
                 Ok(Some(Queued::Prompt(Prompt::Waiting(id))))
             }
-            Command::Unqueue { id } => prompts.remove(id).await.map(|()| None),
+            Command::Unqueue { id, to: None } => prompts.remove(id).await.map(|()| None),
+            Command::Unqueue { id, to: Some(to) } => prompts.reorder(id, to).await.map(|()| None),
             Command::Diff { scope } => {
                 routes.snapshots.diff(scope);
                 Ok(None)
@@ -599,10 +601,17 @@ fn until_interrupted<'a, T>(
                         queued.push_front(Queued::Full { cut: true });
                         break None;
                     }
-                    Some(command) => match Queued::taking(command, routes).await {
-                        Ok(next) => queued.extend(next),
-                        Err(Closed) => *commands_open = false,
-                    },
+                    Some(command) => {
+                        let now = matches!(command, Command::Enqueue { now: true, .. });
+                        match Queued::taking(command, routes).await {
+                            Ok(next) => queued.extend(next),
+                            Err(Closed) => *commands_open = false,
+                        }
+                        // Sent now: the turn stops and the queue opens the next one.
+                        if now {
+                            break None;
+                        }
+                    }
                     None => *commands_open = false,
                 },
             }

@@ -71,10 +71,13 @@ pub enum Action {
     /// `chat:openQuestions` (no key by default): opens the questions of the agents announced over
     /// the input; else sends, as Enter does.
     OpenQuestions,
-    /// Ctrl+Enter: sends now, as Enter does, without opening the questions of the agents.
+    /// Ctrl+Enter: sends now without opening the questions of the agents; while a turn runs, it
+    /// stops and the whole queue, the input last, opens the next one at once.
     SendNow,
     /// Ctrl+Q: the input waits in the queue for the end of the turn instead of steering it.
     QueueAfterTurn,
+    /// Alt+Up: the last queued prompt goes to the head of the queue.
+    QueueToFront,
     /// Ctrl+X Ctrl+K: stops the subagents and every task in the background.
     KillAgents,
     /// Ctrl+G: the input opens in the user's editor and comes back edited.
@@ -347,6 +350,18 @@ enum Read {
 struct Queued {
     typed: String,
     after_turn: bool,
+    now: bool,
+}
+
+/// How an input sent while a turn runs joins the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Queuing {
+    /// It steers the turn at its next safe point (Enter).
+    Steer,
+    /// It waits for the end of the turn (Ctrl+Q).
+    AfterTurn,
+    /// The turn stops and the queue opens the next one (Ctrl+Enter).
+    Now,
 }
 
 impl std::fmt::Debug for dyn PermissionControl {
@@ -1340,11 +1355,16 @@ impl App {
         }
         Some(match queued {
             None => self.prompt(text, images),
-            Some(Queued { typed, after_turn }) => Command::Enqueue {
+            Some(Queued {
+                typed,
+                after_turn,
+                now,
+            }) => Command::Enqueue {
                 text: typed,
                 images,
                 after_turn,
                 prepared: Some(self.noted(text)),
+                now,
             },
         })
     }
@@ -1369,7 +1389,8 @@ impl App {
     /// The input, sent while a turn runs: the core queues it and it steers the turn, or waits
     /// for its end when `after_turn` (Ctrl+Q) or when it is a command. A command or a prompt that
     /// mentions files is prepared first, one at a time, and queued as typed once ready.
-    fn enqueue(&mut self, after_turn: bool) -> Option<Command> {
+    fn enqueue(&mut self, queuing: Queuing) -> Option<Command> {
+        let (after_turn, now) = (queuing == Queuing::AfterTurn, queuing == Queuing::Now);
         let typed = self.composer.text();
         if typed.trim().is_empty() {
             return None;
@@ -1391,6 +1412,7 @@ impl App {
             typed: text.clone(),
             after_turn: after_turn
                 || skills::invoked(&text).is_some_and(|name| self.knows_command(name)),
+            now,
         };
         let (text, images) = match self.prepare(text, images, Some(queued)) {
             Ok(()) => return None,
@@ -1402,6 +1424,7 @@ impl App {
             images,
             after_turn,
             prepared,
+            now,
         })
     }
 
@@ -1411,7 +1434,18 @@ impl App {
     fn recall(&mut self) -> Option<Command> {
         let prompt = self.queue.pop()?;
         self.composer.paste(prompt.text());
-        Some(Command::Unqueue { id: prompt.id() })
+        Some(Command::Unqueue {
+            id: prompt.id(),
+            to: None,
+        })
+    }
+
+    /// Alt+Up: the last queued prompt goes first; pressed again, the one before it.
+    fn queue_to_front(&mut self) -> Option<Command> {
+        let prompt = self.queue.pop()?;
+        let id = prompt.id();
+        self.queue.insert(0, prompt);
+        Some(Command::Unqueue { id, to: Some(0) })
     }
 
     /// The `/name` prompt to load, once, with what loads it and the session it is for.
@@ -1792,17 +1826,30 @@ impl App {
                 self.dialog.open_announced();
             }
             Action::OpenQuestions if self.dialog.has_announced() => self.dialog.open_announced(),
+            // Enter or Ctrl+Enter on an empty input while prompts wait: the turn stops and they
+            // go now, as in Claude Code.
+            Action::Submit | Action::SendNow
+                if self.composer.is_empty() && self.is_running() && !self.queue.is_empty() =>
+            {
+                return Some(Command::Interrupt);
+            }
             Action::Submit | Action::OpenQuestions | Action::SendNow => {
-                let command = self.submit(false);
+                let queuing = match action {
+                    Action::SendNow => Queuing::Now,
+                    _ => Queuing::Steer,
+                };
+                let command = self.submit(queuing);
                 self.unstash_after_send();
                 return command;
             }
             // With no turn running, Ctrl+Q sends as Enter does.
             Action::QueueAfterTurn => {
-                let command = self.submit(true);
+                let command = self.submit(Queuing::AfterTurn);
                 self.unstash_after_send();
                 return command;
             }
+            Action::QueueToFront if self.composer.is_empty() => return self.queue_to_front(),
+            Action::QueueToFront => {}
             Action::KillAgents => return Some(Command::StopBackground),
             Action::ExternalEditor => self.edit_input(),
             Action::ClearInput => {
@@ -2525,7 +2572,7 @@ impl App {
 
     /// Enter, or Ctrl+Q (`after_turn`): during a turn, the input waits for its end instead of
     /// steering it.
-    fn submit(&mut self, after_turn: bool) -> Option<Command> {
+    fn submit(&mut self, queuing: Queuing) -> Option<Command> {
         if self.composer.continue_line() || self.composer.is_empty() {
             return None;
         }
@@ -2563,7 +2610,7 @@ impl App {
             return None;
         }
         if self.is_running() || !self.queue.is_empty() || self.preparing.is_some() {
-            return self.enqueue(after_turn);
+            return self.enqueue(queuing);
         }
         if self.busy.is_some() {
             self.hint = Some(Hint::FilesBusy);
@@ -2705,6 +2752,7 @@ mod tests {
                 images: Vec::new(),
                 after_turn: false,
                 prepared: None,
+                now: false,
             })
         );
 
@@ -2729,6 +2777,7 @@ mod tests {
                 images: Vec::new(),
                 after_turn: true,
                 prepared: None,
+                now: false,
             })
         );
     }
@@ -2753,7 +2802,7 @@ mod tests {
         app.apply(Action::Submit);
         app.on_event(&queue_of(&["two", "three"]));
 
-        assert_eq!(app.apply(Action::Up), Some(Command::Unqueue { id: 1 }));
+        assert_eq!(app.apply(Action::Up), Some(Command::Unqueue { id: 1, to: None }));
 
         assert_eq!(app.composer().text(), "three");
         assert_eq!(app.queued().len(), 1);
@@ -2781,6 +2830,7 @@ mod tests {
                 images: Vec::new(),
                 after_turn: false,
                 prepared: Some("read @src/main.rs\n<main.rs>".into()),
+                now: false,
             })
         );
         assert!(app.is_running(), "the turn still runs");

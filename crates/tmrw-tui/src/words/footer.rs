@@ -8,6 +8,10 @@ const QUEUE_KEY: Localized = Localized::new(
     "ctrl+q en file après le tour",
     "ctrl+q queue after the turn",
 );
+const QUEUED_KEYS: Localized = Localized::new(
+    "↑ pour modifier les messages en file, entrée pour les envoyer maintenant",
+    "Press up to edit queued messages, Enter to send them now",
+);
 const PREPARING: Localized = Localized::new(
     "Un message se prépare : attends-le",
     "A message is being prepared: wait for it",
@@ -43,6 +47,11 @@ pub(crate) fn interrupt(lang: Lang) -> &'static str {
 /// The key that holds the input for the end of the turn, while the agent works.
 pub(crate) fn queue_key(lang: Lang) -> &'static str {
     QUEUE_KEY.get(lang)
+}
+
+/// While prompts wait in the queue of the turn that runs: how to take them back or send them.
+pub(crate) fn queued_keys(lang: Lang) -> &'static str {
+    QUEUED_KEYS.get(lang)
 }
 
 /// A command or a prompt with mentions is still prepared: another one waits for it.

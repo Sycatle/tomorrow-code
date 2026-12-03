@@ -152,11 +152,18 @@ pub enum Command {
         /// expanded, the files an `@` mentions.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prepared: Option<String>,
+        /// Sends now (`chat:sendNow`, Ctrl+Enter): the turn that runs is interrupted and the
+        /// whole queue, this prompt last, opens the next turn at once.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
     },
-    /// Takes the queued prompt `id` out of the queue unsent (to edit it, or drop it). One that
-    /// already reached the model is ignored.
+    /// Takes the queued prompt `id` out of the queue unsent (to edit it, or drop it), or, with
+    /// `to`, moves it to that place of the queue (`0` first). One that already reached the model
+    /// is ignored.
     Unqueue {
         id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<usize>,
     },
     /// Sets how far the cost model rewrites the context by itself (`/autocompact`), for this
     /// session: queued like a prompt, answered with [`Event::ContextChanged`].

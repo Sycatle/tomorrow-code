@@ -139,6 +139,25 @@ impl PromptQueue {
         Ok(())
     }
 
+    /// Moves the prompt `id` to the place `to` of the queue (the last one past its end). One
+    /// that already left it is ignored.
+    pub(crate) async fn reorder(&self, id: u64, to: usize) -> Result<(), Closed> {
+        let moved = {
+            let mut queue = self.lock();
+            let Some(at) = queue.waiting.iter().position(|w| w.prompt.id == id) else {
+                return Ok(());
+            };
+            let waiting = queue.waiting.remove(at);
+            let to = to.min(queue.waiting.len());
+            queue.waiting.insert(to, waiting);
+            at != to
+        };
+        if moved {
+            self.changed().await?;
+        }
+        Ok(())
+    }
+
     /// The prompt of the turn that starts: `id` and every prompt still waiting with it, out of
     /// the queue, merged in order; `None` when `id` already left it.
     pub(crate) async fn start(&self, id: u64) -> Result<Option<Merged>, Closed> {

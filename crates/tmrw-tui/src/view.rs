@@ -2118,6 +2118,10 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         // for the end of the turn.
         match app.dialog().is_open() {
             true => Vec::new(),
+            false if !app.queued().is_empty() => vec![Span::styled(
+                wrap::truncate(words::footer::queued_keys(lang), room),
+                dim,
+            )],
             false => vec![Span::styled(
                 wrap::truncate(words::footer::queue_key(lang), room),
                 dim,
