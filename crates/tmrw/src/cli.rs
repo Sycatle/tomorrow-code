@@ -309,6 +309,18 @@ pub struct Cli {
     #[arg(long, value_name = "FILE-OR-JSON")]
     pub settings: Option<String>,
 
+    /// Override a key of tmrw.jsonc for this run (`key=value`, JSON or text; repeatable)
+    #[arg(long = "config", value_name = "KEY=VALUE")]
+    pub config: Vec<String>,
+
+    /// Refuse a tmrw.jsonc, or a --config, that holds a key tmrw does not know
+    #[arg(long)]
+    pub strict_config: bool,
+
+    /// Do not read the user's tmrw.jsonc
+    #[arg(long)]
+    pub ignore_user_config: bool,
+
     /// Comma-separated list of setting sources to load (user, project, local)
     #[arg(long, value_name = "SOURCES")]
     pub setting_sources: Option<String>,

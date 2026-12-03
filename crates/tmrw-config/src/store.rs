@@ -13,6 +13,7 @@ use crate::config::{FILE, project_file};
 use crate::jsonc;
 use crate::jsonc_edit::{Document, EditError};
 use crate::machine::Machine;
+use crate::overrides::Overrides;
 use crate::schema::{Group, Lang, Schema, Scope, Setting, ValueError};
 use crate::tuning::Tuning;
 
@@ -333,10 +334,21 @@ impl SettingsStore {
     }
 
     fn read_layers(&self) -> Result<Layers, SettingsError> {
-        Ok(Layers {
-            user: read_object(&self.user_file)?,
+        let overrides = Overrides::active();
+        let mut layers = Layers {
+            user: if overrides.is_some_and(Overrides::ignores_user) {
+                Value::Object(serde_json::Map::new())
+            } else {
+                read_object(&self.user_file)?
+            },
             project: read_object(&self.file_of(&Scope::Project))?,
-        })
+        };
+        for (key, value) in overrides.into_iter().flat_map(|o| o.values()) {
+            for layer in [&mut layers.user, &mut layers.project] {
+                layer[key.as_str()] = value.clone();
+            }
+        }
+        Ok(layers)
     }
 
     fn resolve(

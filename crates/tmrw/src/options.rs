@@ -117,6 +117,10 @@ impl RunOptions {
             Self::check_print(&cli)?;
         }
         let session = Self::session_choice(&cli)?;
+        if let Ok(dirs) = tmrw_config::Dirs::from_env() {
+            tmrw_config::Overrides::parse(&cli.config, cli.strict_config, cli.ignore_user_config)?
+                .install(&std::env::current_dir().unwrap_or_default(), dirs.config())?;
+        }
         let mut layers = SettingLayers::parse(
             cli.setting_sources.as_deref(),
             cli.settings.as_deref(),

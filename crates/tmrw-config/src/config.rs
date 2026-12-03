@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::jsonc;
+use crate::overrides::Overrides;
 
 pub(crate) const FILE: &str = "tmrw.jsonc";
 const LOCAL_FILE: &str = "tmrw.local.jsonc";
@@ -590,14 +591,14 @@ impl Layer {
 
 /// The files of a project, by priority (ADR 0019): the personal one, the shared one, and the
 /// `tmrw.jsonc` at the root that tmrw still reads.
-struct ProjectFiles {
-    local: PathBuf,
-    shared: PathBuf,
-    legacy: PathBuf,
+pub(crate) struct ProjectFiles {
+    pub(crate) local: PathBuf,
+    pub(crate) shared: PathBuf,
+    pub(crate) legacy: PathBuf,
 }
 
 impl ProjectFiles {
-    fn of(dir: &Path) -> Self {
+    pub(crate) fn of(dir: &Path) -> Self {
         let own = dir.join(PROJECT_DIR);
         Self {
             local: own.join(LOCAL_FILE),
@@ -631,7 +632,7 @@ pub fn project_root(cwd: &Path, home: Option<&Path>) -> PathBuf {
 }
 
 /// The `HOME` of the process, which bounds the search for the project root.
-fn home_from_env() -> Option<PathBuf> {
+pub(crate) fn home_from_env() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
@@ -679,9 +680,17 @@ impl Config {
             files.extend([project.local, project.shared, project.legacy]);
         }
         let mut layers: Vec<Layer> = files.iter().filter_map(|file| Layer::read(file)).collect();
-        let user = Layer::read(&user_dir.join(FILE));
+        let ignore_user = Overrides::active().is_some_and(Overrides::ignores_user);
+        let user = Layer::read(&user_dir.join(FILE)).filter(|_| !ignore_user);
         let has_user = user.is_some();
         layers.extend(user);
+        if let Some(overrides) = Overrides::active().filter(|o| !o.values().is_empty()) {
+            let value = Value::Object(overrides.values().clone());
+            layers.insert(
+                0,
+                Layer::Settings(Box::new(Settings::from_value(Path::new("--config"), &value))),
+            );
+        }
         Self {
             layers,
             user: has_user,

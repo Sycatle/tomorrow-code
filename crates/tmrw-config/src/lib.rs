@@ -6,6 +6,7 @@ mod env;
 mod jsonc;
 mod jsonc_edit;
 mod machine;
+mod overrides;
 mod probe;
 mod schema;
 mod store;
@@ -19,6 +20,7 @@ pub use dirs::{Dirs, NoHome};
 pub use env::Env;
 pub use jsonc::to_json as jsonc_to_json;
 pub use jsonc_edit::{Document, EditError};
+pub use overrides::Overrides;
 pub use machine::{Disk, FirstRun, Gpu, Machine, Memory, Report, Role, Section, Tool};
 pub use probe::Probe;
 pub use schema::{
