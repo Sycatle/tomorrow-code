@@ -183,6 +183,15 @@ async fn session(cli: Cli) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` needs bubblewrap, and makes tmrw non-dumpable.
+    match tmrw_sandbox::EnvScrub::process().isolate_process() {
+        Ok(None) => {}
+        Ok(Some(warning)) => eprintln!("Warning: {warning}"),
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return ExitCode::FAILURE;
+        }
+    }
     if !options.print() && (!io::stdin().is_terminal() || !io::stdout().is_terminal()) {
         eprintln!(
             "Error: the interactive mode needs a terminal. Use -p to run a prompt without one."

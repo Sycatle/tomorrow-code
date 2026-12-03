@@ -2,7 +2,9 @@
 //! `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is on, or in GitHub Actions unless it is off. Then Bash,
 //! Monitor and hooks start without the credentials Claude Code names, the files and folders
 //! that hold credentials, the variables whose name says they hold a secret and those whose value
-//! is a URL with a password. Off, the commands get tmrw's whole environment, as in Claude Code.
+//! is a URL with a password; the URL of a package registry loses its user and password but
+//! stays. MCP servers on stdio and the `statusLine` command start the same way. Off, the commands
+//! get tmrw's whole environment, as in Claude Code.
 
 use std::ffi::{OsStr, OsString};
 use std::sync::LazyLock;
@@ -86,9 +88,58 @@ const CREDENTIALS: &[&str] = &[
     "DISCORD_WEBHOOK",
     "DISCORD_WEBHOOK_URL",
     "TEAMS_WEBHOOK_URL",
+    "MS_TEAMS_WEBHOOK_URI",
+    "ANTHROPIC_IDENTITY_TOKEN",
+    "ANTHROPIC_IDENTITY_TOKEN_FILE",
+    "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
+    "CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE",
+    "AZURE_AUTH_LOCATION",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "ACTIONS_RUNTIME_TOKEN",
+    "ACTIONS_RUNTIME_URL",
+    "ALL_INPUTS",
+    "VSS_NUGET_EXTERNAL_FEED_ENDPOINTS",
+    "ARTIFACTS_CREDENTIALPROVIDER_EXTERNAL_FEED_ENDPOINTS",
+    "VSS_NUGET_ACCESSTOKEN",
+    "ARTIFACTS_CREDENTIALPROVIDER_ACCESSTOKEN",
+    "COMPOSER_AUTH",
+    "OVERRIDE_GITHUB_TOKEN",
+    "DEFAULT_WORKFLOW_TOKEN",
+    "SSH_SIGNING_KEY",
     "GITHUB_TOKEN",
     "GH_TOKEN",
 ];
+
+/// The URLs of package registries, which may carry a user that is a token
+/// (`https://TOKEN@registry/`): the scrub keeps the URL without its user and password.
+const REGISTRIES: &[&str] = &[
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "PIP_FIND_LINKS",
+    "UV_INDEX_URL",
+    "UV_EXTRA_INDEX_URL",
+    "UV_DEFAULT_INDEX",
+    "UV_INDEX",
+    "UV_FIND_LINKS",
+    "UV_PUBLISH_URL",
+    "TWINE_REPOSITORY_URL",
+    "FLIT_INDEX_URL",
+    "HATCH_INDEX_REPO",
+    "NPM_CONFIG_REGISTRY",
+    "YARN_REGISTRY",
+    "YARN_NPM_REGISTRY_SERVER",
+    "YARN_NPM_PUBLISH_REGISTRY",
+    "COREPACK_NPM_REGISTRY",
+    "BUN_CONFIG_REGISTRY",
+    "GOPROXY",
+];
+
+/// Claude Code 2.1.330's message when the scrub is on and bubblewrap is missing.
+pub const BWRAP_REQUIRED: &str = "bubblewrap is required for subprocess env scrubbing and \
+     isolation. Install with: sudo apt-get install -y bubblewrap, set sandbox.bwrapPath in \
+     managed settings, or set CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0 to disable (loses subprocess \
+     isolation).";
 
 /// Files and folders of credentials, and the agents that hand them out, that Claude Code
 /// withholds when it scrubs.
@@ -242,7 +293,10 @@ const NOT_SECRETS: &[&str] = &[
 /// The variables commands start without.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvScrub {
+    on: bool,
     removed: Vec<OsString>,
+    /// Registry URLs kept without their user and password.
+    rewritten: Vec<(OsString, String)>,
 }
 
 static PROCESS: LazyLock<EnvScrub> = LazyLock::new(|| EnvScrub::of(std::env::vars_os()));
@@ -273,12 +327,40 @@ impl EnvScrub {
         if !(on(&scrub) || on(&value("GITHUB_ACTIONS")) && !off) {
             return Self::default();
         }
-        let removed = vars
-            .into_iter()
-            .filter(|(name, value)| withheld(name, value))
-            .map(|(name, _)| name)
-            .collect();
-        Self { removed }
+        let mut scrub = Self {
+            on: true,
+            ..Self::default()
+        };
+        for (name, value) in vars {
+            if registry(&name) {
+                let stripped = without_users(&value.to_string_lossy());
+                if stripped.as_str() != value {
+                    scrub.rewritten.push((name, stripped));
+                }
+            } else if withheld(&name, &value) {
+                scrub.removed.push(name);
+            }
+        }
+        scrub
+    }
+
+    /// Whether the scrub is on.
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
+    /// What the scrub asks of tmrw itself before a session starts, as Claude Code does: bubblewrap
+    /// must be installed, and tmrw becomes non-dumpable, so that a command of the same user can
+    /// read neither its environment nor its memory through `/proc`. The error stops the session;
+    /// the warning says the process could not be made non-dumpable.
+    pub fn isolate_process(&self) -> Result<Option<String>, String> {
+        if !self.on {
+            return Ok(None);
+        }
+        if cfg!(target_os = "linux") && crate::find_in_path("bwrap").is_none() {
+            return Err(BWRAP_REQUIRED.to_owned());
+        }
+        Ok(non_dumpable().err())
     }
 
     /// The names to remove from a command's environment.
@@ -291,7 +373,77 @@ impl EnvScrub {
         for name in &self.removed {
             command.env_remove(name);
         }
+        for (name, value) in &self.rewritten {
+            command.env(name, value);
+        }
     }
+}
+
+/// `prctl(PR_SET_DUMPABLE, 0)`; the reason when it fails.
+#[cfg(target_os = "linux")]
+fn non_dumpable() -> Result<(), String> {
+    nix::sys::prctl::set_dumpable(false)
+        .map_err(|error| format!("prctl(PR_SET_DUMPABLE,0) returned nonzero: {error}"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn non_dumpable() -> Result<(), String> {
+    Ok(())
+}
+
+/// Whether `name` holds the URL of a package registry: one of [`REGISTRIES`],
+/// `CARGO_REGISTRIES_<NAME>_INDEX`, `POETRY_REPOSITORIES_<NAME>_URL` or
+/// `NPM_CONFIG_@<scope>:REGISTRY`.
+fn registry(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    let upper = name.to_ascii_uppercase().replace('-', "_");
+    let bare = upper.strip_prefix("INPUT_").unwrap_or(&upper);
+    let between = |prefix: &str, suffix: &str| {
+        bare.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(|middle| !middle.is_empty())
+    };
+    REGISTRIES.contains(&bare)
+        || between("CARGO_REGISTRIES_", "_INDEX")
+        || between("POETRY_REPOSITORIES_", "_URL")
+        || between("NPM_CONFIG_@", ":REGISTRY")
+}
+
+/// `value` with the user and password of each URL left out, where there is a password or the
+/// scheme is HTTP: `https://token@host/simple` becomes `https://host/simple`. A list of URLs
+/// (`GOPROXY`, `PIP_EXTRA_INDEX_URL`) keeps its separators.
+fn without_users(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find("://") {
+        let scheme_start = rest[..at]
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
+            .map_or(0, |i| i + 1);
+        let scheme = rest[scheme_start..at].to_ascii_lowercase();
+        out.push_str(&rest[..at + 3]);
+        let after = &rest[at + 3..];
+        let end = after
+            .find(['/', '?', '#', ' ', '\t', '\n', ',', '|'])
+            .unwrap_or(after.len());
+        let authority = &after[..end];
+        match authority.rsplit_once('@') {
+            Some((userinfo, host))
+                if userinfo.contains(':')
+                    || scheme == "http"
+                    || scheme == "https"
+                    || scheme.ends_with("+http")
+                    || scheme.ends_with("+https") =>
+            {
+                out.push_str(host)
+            }
+            _ => out.push_str(authority),
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Whether a scrub withholds the variable `name` set to `value`.

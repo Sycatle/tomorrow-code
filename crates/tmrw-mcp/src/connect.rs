@@ -130,6 +130,9 @@ pub(crate) async fn stdio(
     handler: Handler,
 ) -> Result<Client, String> {
     let mut process = tokio::process::Command::new(command);
+    // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` withholds tmrw's credentials; the server's own `env`
+    // still reaches it.
+    tmrw_tools::EnvScrub::process().apply(&mut process);
     process.args(args).envs(env);
     // Under the memory cap of the commands when `CLAUDE_CODE_TOOL_MEMORY_CGROUP_EXCLUDE` says so.
     let mut process = tmrw_tools::MemoryCap::confined(tmrw_tools::ProcessClass::Mcp, process);

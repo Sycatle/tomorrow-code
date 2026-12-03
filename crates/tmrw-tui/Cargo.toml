@@ -23,6 +23,7 @@ tempfile.workspace = true
 tmrw-config.workspace = true
 tmrw-core.workspace = true
 tmrw-provider.workspace = true
+tmrw-sandbox.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
 unicode-width.workspace = true
 

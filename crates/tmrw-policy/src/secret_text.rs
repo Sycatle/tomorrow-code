@@ -390,7 +390,67 @@ const FORMATS: &[Format] = &[
         })?;
         c.literal("@")
     }),
+    // A value given to a name that says it is a secret (`password=…`, `"api_key": "…"`), not a
+    // variable, a placeholder or a mask. Last: a value that starts like a token of a format
+    // above is left to it, which keeps its readable mark.
+    // (?:password|…)["']?\s*[:=]\s*["']?([^\s;&,"'$*%{<\u{2026}][^\s;&,"']*)
+    Format::context(ASSIGNED, |c| {
+        c.one_of(ASSIGNED)?;
+        c.assignment()?;
+        c.secret(|c| {
+            c.chars(assigned_start, 1, 1)?;
+            c.chars(assigned, 0, MANY)
+        })
+    }),
 ];
+
+/// The names, or ends of names, whose value is a secret: Claude Code's `password`, `passwd`,
+/// `secret`, `token`, `api_key`, `access_key`, `private_key` and `credential`, in their usual
+/// spellings.
+const ASSIGNED: &[&str] = &[
+    "password",
+    "Password",
+    "PASSWORD",
+    "passwd",
+    "PASSWD",
+    "secret",
+    "Secret",
+    "SECRET",
+    "token",
+    "Token",
+    "TOKEN",
+    "credential",
+    "Credential",
+    "CREDENTIAL",
+    "api_key",
+    "api-key",
+    "apikey",
+    "apiKey",
+    "ApiKey",
+    "API_KEY",
+    "APIKEY",
+    "access_key",
+    "accessKey",
+    "AccessKey",
+    "ACCESS_KEY",
+    "private_key",
+    "privateKey",
+    "PrivateKey",
+    "PRIVATE_KEY",
+];
+
+/// The index of the assigned value in [`FORMATS`]: the last.
+const ASSIGNED_FORMAT: usize = FORMATS.len() - 1;
+
+/// `[^\s;&,"']`: a character of an assigned value.
+fn assigned(character: char) -> bool {
+    !character.is_whitespace() && !matches!(character, ';' | '&' | ',' | '"' | '\'')
+}
+
+/// `[^\s;&,"'$*%{<\u{2026}]`: the first one, not that of a variable, a placeholder or a mask.
+fn assigned_start(character: char) -> bool {
+    assigned(character) && !matches!(character, '$' | '*' | '%' | '{' | '<' | '\u{2026}')
+}
 
 /// The prefixes of GitLab's tokens: `gl(?:pat|dt|rt|oas|ptt|agent|imt|soat|cbt|ft|ffct)-`.
 const GITLAB: &[&str] = &[
@@ -704,6 +764,13 @@ impl SecretScanner {
                 }
                 let (end, secret) = cursor.token();
                 let secret = start + secret.start..start + secret.end;
+                if index == ASSIGNED_FORMAT
+                    && self
+                        .anchor(bytes, secret.start)
+                        .is_some_and(|(at, _)| at == secret.start)
+                {
+                    continue;
+                }
                 let mark = match secret.start == anchor {
                     true => literal.len(),
                     false => 0,
@@ -962,7 +1029,7 @@ mod tests {
 
     /// The regex of each format, in the order of [`FORMATS`], as #290 compiled them: each shape
     /// must find what its regex finds, and the same secret in it.
-    const REGEXES: [&str; 40] = [
+    const REGEXES: [&str; 41] = [
         r"sk-ant-[A-Za-z0-9_-]{20,}",
         r"sk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}|[A-Za-z0-9]{48}(?-u:\b))",
         r"AIza[0-9A-Za-z_-]{35}",
@@ -1003,6 +1070,7 @@ mod tests {
         r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*",
         r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----((?s:.*?)-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----|(?s:.*))",
         r#"://[^\s/?#@:"'<>]{0,256}:([^\s/?#@"'<>$*%{\u{2026}][^\s/?#@"'<>]{0,255})@"#,
+        r#"(?:password|Password|PASSWORD|passwd|PASSWD|secret|Secret|SECRET|token|Token|TOKEN|credential|Credential|CREDENTIAL|api_key|api-key|apikey|apiKey|ApiKey|API_KEY|APIKEY|access_key|accessKey|AccessKey|ACCESS_KEY|private_key|privateKey|PrivateKey|PRIVATE_KEY)["']?\s*[:=]\s*["']?([^\s;&,"'$*%{<\u{2026}][^\s;&,"']*)"#,
     ];
 
     /// A pseudo-random generator, fixed by its seed: the same samples on every run.

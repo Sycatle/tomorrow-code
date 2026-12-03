@@ -29,7 +29,7 @@ use tokio::task::JoinHandle;
 
 pub use config::Config;
 pub use memory_cap::{MemoryCap, ProcessClass};
-pub use env_scrub::EnvScrub;
+pub use env_scrub::{BWRAP_REQUIRED, EnvScrub};
 pub use protected::ProtectedPaths;
 pub use scope::{NotAbsolute, Worktree};
 

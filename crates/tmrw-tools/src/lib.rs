@@ -77,7 +77,7 @@ pub use glob::{Glob, ReadDenials};
 pub use grep::Grep;
 pub use isolation::{Isolation, KeptWorktree, Report};
 pub use lsp::{Lsp, LspDiagnostics, LspServerConfig, LspShown};
-pub use tmrw_sandbox::{MemoryCap, ProcessClass};
+pub use tmrw_sandbox::{EnvScrub, MemoryCap, ProcessClass};
 pub use monitor::Monitor;
 pub use notebook::NotebookEdit;
 pub use outputs::{OutputArchive, OutputShelf, SHELF};

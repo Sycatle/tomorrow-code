@@ -17,6 +17,7 @@ tokio = { workspace = true, features = ["io-util", "net", "process", "rt", "sync
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
+nix = { workspace = true, features = ["process"] }
 seccompiler.workspace = true
 
 [dev-dependencies]

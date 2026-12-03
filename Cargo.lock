@@ -3569,6 +3569,7 @@ name = "tmrw-sandbox"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "nix 0.31.4",
  "seccompiler",
  "tempfile",
  "tokio",
@@ -3629,6 +3630,7 @@ dependencies = [
  "tmrw-config",
  "tmrw-core",
  "tmrw-provider",
+ "tmrw-sandbox",
  "tokio",
  "unicode-width",
 ]
