@@ -170,6 +170,8 @@ pub struct Harness {
     hook_log: Option<Arc<HookLog>>,
     /// The files `FileChanged` hooks watch, until the session ends.
     _watch: Option<file_watch::FileWatch>,
+    /// The language servers of the plugins, stopped with the session.
+    language_servers: Option<tmrw_tools::LspDiagnostics>,
 }
 
 impl Harness {
@@ -442,6 +444,7 @@ impl Harness {
         let lsp_servers = plugins.lsp_servers(&env.vars, &project_root, warnings);
         let lsp = tmrw_tools::Lsp::new(env.cwd.clone(), env.vars.clone(), lsp_servers, warnings);
         let lsp_diagnostics = lsp.as_ref().map(tmrw_tools::Lsp::diagnostics);
+        let language_servers = lsp_diagnostics.clone();
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = options.mcp_config().to_vec();
         settings.strict = options.strict_mcp_config();
@@ -635,7 +638,11 @@ impl Harness {
                     past,
                 )),
             ];
-            if let Some(diagnostics) = &lsp_diagnostics {
+            // As in Claude Code, only a conversation that can run commands is told.
+            if let Some(diagnostics) = lsp_diagnostics
+                .as_ref()
+                .filter(|_| offered.keeps("Bash") || offered.keeps("PowerShell"))
+            {
                 chain.push(Box::new(reminders::LspReminders::new(diagnostics.clone())));
             }
             // Last: what it told is read back from the end of the message on a resume.
@@ -763,6 +770,7 @@ impl Harness {
                 commands: slash_commands,
                 hook_log,
                 _watch: watch,
+                language_servers,
             },
             connection: Connection { commands, events },
             info,
@@ -827,6 +835,9 @@ impl Harness {
             Ending::Other => "other",
         };
         hooks::session_end(self.switcher.hooks(), &session, reason).await;
+        if let Some(servers) = &self.language_servers {
+            servers.shutdown().await;
+        }
         self.services.shutdown().await;
     }
 }

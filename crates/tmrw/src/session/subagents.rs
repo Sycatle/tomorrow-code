@@ -18,7 +18,7 @@ use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
     DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation,
-    KeptWorktree, Lsp, Monitor, NotebookEdit, Preloaded, Read, Shells, Skill, Skills, SubagentRun,
+    KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit, Preloaded, Read, Shells, Skill, Skills, SubagentRun,
     Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite,
     Tool, ToolRegistry, WebFetch, WebSearch, agents_of_json, load_agents,
 };
@@ -251,6 +251,7 @@ pub fn registry(
         config_dir: target.config_dir,
         servers: AgentServers::default(),
         worktrees: AgentWorktrees::default(),
+        lsp: target.lsp.as_ref().map(Lsp::diagnostics),
     });
     // Deferred as in Claude Code: a monitor runs its script as Bash runs a command, in the same
     // sandbox and shells, and changes files as Bash may.
@@ -415,6 +416,8 @@ struct Host {
     servers: AgentServers,
     /// The worktrees of the running subagents that work in one.
     worktrees: AgentWorktrees,
+    /// The language servers the edits are shown to.
+    lsp: Option<LspDiagnostics>,
 }
 
 impl Host {
@@ -428,6 +431,12 @@ impl Host {
             }
             None => Guarded::new(tool, &self.guard),
         }
+    }
+
+    /// `tool` edits files: a [`Self::changing`] tool whose edits are shown to the language
+    /// servers.
+    fn editing(&self, tool: impl Tool + 'static) -> Guarded {
+        self.changing(LspShown::new(tool, self.lsp.clone()))
     }
 
     /// The tools of the model `active` names: the edit format and the tool set of its profile.
@@ -455,8 +464,8 @@ impl Host {
         tools.register(self.changing(self.bash.clone()));
         match profile.edit_format() {
             EditFormat::EditWrite => {
-                tools.register(self.changing(Edit::new(files.clone())));
-                tools.register(self.changing(tmrw_tools::Write::new(files.clone())));
+                tools.register(self.editing(Edit::new(files.clone())));
+                tools.register(self.editing(tmrw_tools::Write::new(files.clone())));
             }
             EditFormat::ApplyPatch => {
                 let patch = ApplyPatch::new(files.clone(), self.cwd.clone()).with_dirs(dirs);
@@ -504,7 +513,7 @@ impl Host {
                 self.guard.permissions().blocked_search_domains(),
             ));
         }
-        tools.register(self.changing(NotebookEdit::new(files)));
+        tools.register(self.editing(NotebookEdit::new(files)));
         tools.register(Guarded::new(
             TaskStop::new(self.shells.clone()).with_agents(self.background.clone()),
             &self.guard,

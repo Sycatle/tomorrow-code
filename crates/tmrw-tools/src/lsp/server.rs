@@ -70,6 +70,14 @@ impl LspServer {
         &self.config
     }
 
+    /// Stops the server if it runs; the next call starts it again.
+    pub(super) async fn stop(&self) {
+        let live = self.state.lock().await.live.take();
+        if let Some(live) = live {
+            live.connection.stop(self.config.shutdown_timeout()).await;
+        }
+    }
+
     /// The running server, started now if it is not: a crash is followed by a start unless the
     /// configuration forbids it or the crashes since the last good start passed its limit.
     pub(super) async fn live(&self) -> Result<Arc<Live>, String> {

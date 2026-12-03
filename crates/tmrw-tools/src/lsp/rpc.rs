@@ -239,6 +239,18 @@ impl Connection {
         }
     }
 
+    /// Asks the server to stop, as Claude Code does: `shutdown`, then `exit`, all within
+    /// `timeout`, the process killed after that if it is still there.
+    pub(super) async fn stop(&self, timeout: Duration) {
+        let mut ended = self.ended.clone();
+        let _ = tokio::time::timeout(timeout, async {
+            let _ = self.request("shutdown", Value::Null, None).await;
+            self.notify("exit", Value::Null);
+            let _ = ended.wait_for(Option::is_some).await;
+        })
+        .await;
+    }
+
     pub(super) fn notify(&self, method: &str, params: Value) {
         self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }

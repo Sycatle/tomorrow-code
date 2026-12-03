@@ -12,12 +12,10 @@ use tmrw_tools::{DeferredAnnouncer, LspDiagnostics, Skills};
 
 use super::permissions::Permissions;
 
-/// The files the calls of the model touch: those it reads or writes, or only those it writes,
+/// The files the calls of the model touch, those it reads or writes,
 /// once their call succeeded.
 #[derive(Default)]
 struct Touched {
-    /// Reads are not counted.
-    writes_only: bool,
     /// The files the calls of the last message touch, by call.
     calls: Vec<(String, PathBuf)>,
     /// The files the calls that succeeded touched, not taken yet.
@@ -25,17 +23,8 @@ struct Touched {
 }
 
 impl Touched {
-    /// The files the calls write, not those they only read.
-    fn writes() -> Self {
-        Self {
-            writes_only: true,
-            ..Self::default()
-        }
-    }
-
     fn called(&mut self, id: &str, tool: &str, input: &Value) {
         let key = match tool {
-            "Read" if self.writes_only => return,
             "Read" | "Edit" | "Write" | "MultiEdit" => "file_path",
             "NotebookEdit" => "notebook_path",
             _ => return,
@@ -191,35 +180,20 @@ impl Reminders for DeferredReminders {
 }
 
 /// The diagnostics the language servers publish, told after each step as Claude Code tells them;
-/// a file the model writes is shown to its server once the call succeeded.
+/// the edit tools show the files they write to the servers.
 pub struct LspReminders {
     diagnostics: LspDiagnostics,
-    written: Touched,
 }
 
 impl LspReminders {
     pub fn new(diagnostics: LspDiagnostics) -> Self {
-        Self {
-            diagnostics,
-            written: Touched::writes(),
-        }
+        Self { diagnostics }
     }
 }
 
 impl Reminders for LspReminders {
     fn after(&mut self, _step: Step<'_>) -> Option<String> {
         self.diagnostics.take()
-    }
-
-    fn called(&mut self, id: &str, tool: &str, input: &Value) {
-        self.written.called(id, tool, input);
-    }
-
-    fn answered(&mut self, results: &[ContentBlock]) {
-        self.written.answered(results);
-        for file in self.written.take() {
-            self.diagnostics.edited(&file);
-        }
     }
 }
 

@@ -24,7 +24,7 @@ use tmrw_provider::ToolSpec;
 
 pub use config::LspServerConfig;
 
-use crate::{Tool, parse_input};
+use crate::{Failure, ReportedCall, Tool, ToolContent, parse_input};
 use diagnostics::Diagnostics;
 use operation::{NO_CALL_ITEM, Operation, location_uri};
 use server::LspServer;
@@ -128,6 +128,75 @@ impl LspDiagnostics {
     /// What the model was not told yet, `None` when nothing is new.
     pub fn take(&self) -> Option<String> {
         self.servers.diagnostics.take()
+    }
+
+    /// Stops the servers that run, as Claude Code does when the session ends: `shutdown`, then
+    /// `exit`, within the `shutdownTimeout` of each, after which the process is killed.
+    pub async fn shutdown(&self) {
+        futures::future::join_all(self.servers.servers.iter().map(LspServer::stop)).await;
+    }
+}
+
+/// An edit tool (Edit, Write, NotebookEdit) whose successful calls show the file to its language
+/// server: those of the subagents too, as in Claude Code, which tells only the main conversation.
+pub struct LspShown<T> {
+    inner: T,
+    diagnostics: Option<LspDiagnostics>,
+}
+
+impl<T: Tool> LspShown<T> {
+    pub fn new(inner: T, diagnostics: Option<LspDiagnostics>) -> Self {
+        Self { inner, diagnostics }
+    }
+
+    fn shown(&self, input: &Value, succeeded: bool) {
+        let Some(diagnostics) = self.diagnostics.as_ref().filter(|_| succeeded) else {
+            return;
+        };
+        let path = ["file_path", "notebook_path"]
+            .iter()
+            .find_map(|key| input.get(*key).and_then(Value::as_str));
+        if let Some(path) = path {
+            diagnostics.edited(&diagnostics.servers.cwd.join(path));
+        }
+    }
+}
+
+impl<T: Tool> Tool for LspShown<T> {
+    fn spec(&self) -> ToolSpec {
+        self.inner.spec()
+    }
+
+    fn concurrent(&self) -> bool {
+        self.inner.concurrent()
+    }
+
+    fn output_limit(&self, input: &Value) -> crate::OutputLimit {
+        self.inner.output_limit(input)
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let result = self.inner.call(input.clone()).await;
+            self.shown(&input, result.is_ok());
+            result
+        })
+    }
+
+    fn call_content(&self, input: Value) -> BoxFuture<'_, Result<ToolContent, Failure>> {
+        Box::pin(async move {
+            let result = self.inner.call_content(input.clone()).await;
+            self.shown(&input, result.is_ok());
+            result
+        })
+    }
+
+    fn call_reported(&self, input: Value) -> ReportedCall<'_> {
+        ReportedCall::reported(Box::pin(async move {
+            let reported = self.inner.call_reported(input.clone()).await;
+            self.shown(&input, reported.result().is_ok());
+            reported
+        }))
     }
 }
 

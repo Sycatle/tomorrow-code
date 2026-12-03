@@ -38,12 +38,17 @@ impl Severity {
         }
     }
 
-    fn symbol(self) -> char {
-        match self {
-            Self::Error => '\u{2718}',
-            Self::Warning => '\u{26A0}',
-            Self::Info => '\u{2139}',
-            Self::Hint => '\u{2605}',
+    /// Claude Code's figure: its plainer one under `TERM=linux`, the console's font.
+    fn symbol(self, plain: bool) -> char {
+        match (self, plain) {
+            (Self::Error, false) => '\u{2718}',
+            (Self::Error, true) => '\u{D7}',
+            (Self::Warning, false) => '\u{26A0}',
+            (Self::Warning, true) => '\u{203C}',
+            (Self::Info, false) => '\u{2139}',
+            (Self::Info, true) => 'i',
+            (Self::Hint, false) => '\u{2605}',
+            (Self::Hint, true) => '\u{2736}',
         }
     }
 }
@@ -85,7 +90,8 @@ impl Diagnostic {
     fn line(&self) -> String {
         let mut line = format!(
             "  {} [Line {}:{}] {}",
-            self.severity.symbol(),
+            self.severity
+                .symbol(std::env::var_os("TERM").is_some_and(|term| term == "linux")),
             self.start.0 + 1,
             self.start.1 + 1,
             self.message

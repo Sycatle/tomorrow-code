@@ -24,6 +24,7 @@ pub struct LspServerConfig {
     settings: Option<Value>,
     workspace_folder: Option<String>,
     startup_timeout: Option<Duration>,
+    shutdown_timeout: Option<Duration>,
     request_timeout: Duration,
     restart_on_crash: bool,
     max_restarts: u32,
@@ -31,7 +32,7 @@ pub struct LspServerConfig {
 }
 
 /// The fields as written. Those that are only checked: `transport`, as Claude Code speaks stdio
-/// whatever it says, and `shutdownTimeout`, as a server is stopped with its session.
+/// whatever it says.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Written {
@@ -53,7 +54,6 @@ struct Written {
     #[serde(default)]
     startup_timeout: Option<u64>,
     #[serde(default)]
-    #[allow(dead_code)]
     shutdown_timeout: Option<u64>,
     #[serde(default)]
     request_timeout: Option<u64>,
@@ -106,6 +106,7 @@ impl LspServerConfig {
             settings: written.settings.filter(|settings| !settings.is_null()),
             workspace_folder: written.workspace_folder,
             startup_timeout: positive(written.startup_timeout, "startupTimeout")?,
+            shutdown_timeout: positive(written.shutdown_timeout, "shutdownTimeout")?,
             request_timeout: positive(written.request_timeout, "requestTimeout")?
                 .unwrap_or(REQUEST_TIMEOUT),
             restart_on_crash: written.restart_on_crash.unwrap_or(true),
@@ -152,6 +153,12 @@ impl LspServerConfig {
 
     pub(super) fn startup_timeout(&self) -> Option<Duration> {
         self.startup_timeout
+    }
+
+    /// How long a server has to stop on its own: without it, the wait for `shutdown` is bounded
+    /// by the request timeout.
+    pub(super) fn shutdown_timeout(&self) -> Duration {
+        self.shutdown_timeout.unwrap_or(self.request_timeout)
     }
 
     pub(super) fn request_timeout(&self) -> Duration {

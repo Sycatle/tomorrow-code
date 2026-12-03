@@ -76,7 +76,7 @@ pub use files::FileState;
 pub use glob::Glob;
 pub use grep::Grep;
 pub use isolation::{Isolation, KeptWorktree, Report};
-pub use lsp::{Lsp, LspDiagnostics, LspServerConfig};
+pub use lsp::{Lsp, LspDiagnostics, LspServerConfig, LspShown};
 pub use memory_cap::MemoryCap;
 pub use monitor::Monitor;
 pub use notebook::NotebookEdit;
