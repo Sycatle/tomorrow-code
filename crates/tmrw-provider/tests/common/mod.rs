@@ -197,6 +197,8 @@ pub fn config(server: &TestServer, dir: &TempDir) -> AnthropicConfig {
         claude_credentials_path: dir.join("claude/.credentials.json"),
         accounts: None,
         api_key_helper: None,
+        auth_token: None,
+        custom_headers: Vec::new(),
     }
 }
 

@@ -134,8 +134,7 @@ impl GeminiProvider {
     }
 
     pub fn with_config(config: GeminiConfig) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(30))
+        let http = crate::network::client()
             .build()
             .expect("the TLS backend initializes");
         Self {

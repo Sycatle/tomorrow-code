@@ -18,6 +18,7 @@ mod context_management;
 mod fallback;
 mod gemini;
 mod key_helper;
+mod network;
 mod openai;
 #[cfg(test)]
 mod prepare_cost;

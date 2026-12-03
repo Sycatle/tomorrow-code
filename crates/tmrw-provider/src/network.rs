@@ -1,0 +1,79 @@
+//! What a gateway or a corporate network needs of the HTTP client of every adapter, read from
+//! the environment as Claude Code 2.1.330 reads it (llm-gateway, network-config):
+//! `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (reqwest honours them itself),
+//! `NODE_EXTRA_CA_CERTS` (a PEM file of authorities added to the store), and
+//! `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (mutual TLS).
+
+use std::time::Duration;
+
+/// A client builder for an adapter, with the authorities and the client certificate of the
+/// environment. A file that cannot be read or parsed is left out with a warning: the requests
+/// then fail as they would have.
+pub(crate) fn client() -> reqwest::ClientBuilder {
+    let mut builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(30));
+    if let Some(path) = var("NODE_EXTRA_CA_CERTS") {
+        match std::fs::read(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|pem| {
+                reqwest::Certificate::from_pem_bundle(&pem).map_err(|error| error.to_string())
+            }) {
+            Ok(certificates) => {
+                for certificate in certificates {
+                    builder = builder.add_root_certificate(certificate);
+                }
+            }
+            Err(error) => tracing::warn!(path, %error, "NODE_EXTRA_CA_CERTS left out"),
+        }
+    }
+    if let (Some(cert), Some(key)) = (var("CLAUDE_CODE_CLIENT_CERT"), var("CLAUDE_CODE_CLIENT_KEY"))
+    {
+        if var("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE").is_some() {
+            tracing::warn!("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE: an encrypted key is not read, decrypt it first");
+        }
+        match [cert, key]
+            .iter()
+            .map(std::fs::read)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+            .and_then(|pems| {
+                reqwest::Identity::from_pem(&pems.concat()).map_err(|error| error.to_string())
+            }) {
+            Ok(identity) => builder = builder.identity(identity),
+            Err(error) => tracing::warn!(%error, "CLAUDE_CODE_CLIENT_CERT left out"),
+        }
+    }
+    builder
+}
+
+/// `ANTHROPIC_CUSTOM_HEADERS`: `Name: Value` lines, sent with every request to Anthropic.
+pub(crate) fn custom_headers() -> Vec<(String, String)> {
+    var("ANTHROPIC_CUSTOM_HEADERS")
+        .map(|text| parse_headers(&text))
+        .unwrap_or_default()
+}
+
+fn parse_headers(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+        .filter(|(name, _)| !name.is_empty())
+        .collect()
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn custom_headers_are_name_value_lines() {
+        assert_eq!(
+            super::parse_headers("X-Team: core\nbroken\n Y-Key :  v:1 \n"),
+            vec![
+                ("X-Team".to_owned(), "core".to_owned()),
+                ("Y-Key".to_owned(), "v:1".to_owned())
+            ]
+        );
+    }
+}

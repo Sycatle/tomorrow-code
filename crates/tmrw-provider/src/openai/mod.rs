@@ -42,7 +42,6 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
 
 /// The Codex CLI's public OAuth client, which the ChatGPT subscription login belongs to.
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -208,8 +207,7 @@ impl OpenAiProvider {
     }
 
     pub fn with_config(config: OpenAiConfig) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(30))
+        let http = crate::network::client()
             .build()
             .expect("the TLS backend initializes");
         Self {

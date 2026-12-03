@@ -67,6 +67,11 @@ pub struct AnthropicConfig {
     /// The `apiKeyHelper` of the settings: without named accounts, its key comes before any
     /// login.
     pub api_key_helper: Option<ApiKeyHelper>,
+    /// `ANTHROPIC_AUTH_TOKEN`: the token of a gateway, sent as `Authorization: Bearer`, before
+    /// any login or helper.
+    pub auth_token: Option<Secret>,
+    /// `ANTHROPIC_CUSTOM_HEADERS`, sent with every request.
+    pub custom_headers: Vec<(String, String)>,
 }
 
 impl Default for AnthropicConfig {
@@ -86,6 +91,11 @@ impl Default for AnthropicConfig {
             claude_credentials_path: auth::claude_credentials_path(),
             accounts: None,
             api_key_helper: None,
+            auth_token: std::env::var("ANTHROPIC_AUTH_TOKEN")
+                .ok()
+                .filter(|token| !token.is_empty())
+                .map(Secret::new),
+            custom_headers: crate::network::custom_headers(),
         }
     }
 }
@@ -113,6 +123,8 @@ enum Credential {
     ApiKey(Secret),
     /// The key `apiKeyHelper` printed: sent as an API key, forgotten when the API refuses it.
     HelperKey(Secret),
+    /// `ANTHROPIC_AUTH_TOKEN`: a gateway's token, sent as a bearer without the betas of a login.
+    Gateway(Secret),
 }
 
 impl AnthropicProvider {
@@ -121,8 +133,7 @@ impl AnthropicProvider {
     }
 
     pub fn with_config(config: AnthropicConfig) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(30))
+        let http = crate::network::client()
             .build()
             .expect("the TLS backend initializes");
         Self {
@@ -326,6 +337,9 @@ impl Inner {
     /// The login found first, else the key of `apiKeyHelper` (a login comes first,
     /// docs/decisions.md).
     async fn credential(&self) -> Result<Credential, ProviderError> {
+        if let Some(token) = &self.config.auth_token {
+            return Ok(Credential::Gateway(token.clone()));
+        }
         if let Some(credential) = self.login().await? {
             return Ok(credential);
         }
@@ -450,6 +464,20 @@ impl Inner {
         }
     }
 
+    /// `ANTHROPIC_CUSTOM_HEADERS`; a name or a value that is no header is left out.
+    fn custom_headers(&self) -> HeaderMap {
+        self.config
+            .custom_headers
+            .iter()
+            .filter_map(|(name, value)| {
+                Some((
+                    HeaderName::from_bytes(name.as_bytes()).ok()?,
+                    HeaderValue::from_str(value).ok()?,
+                ))
+            })
+            .collect()
+    }
+
     /// One attempt, without the betas of `refused`.
     async fn send_once(
         &self,
@@ -480,7 +508,8 @@ impl Inner {
             .attach(
                 self.http
                     .post(format!("{}/v1/messages", self.config.base_url))
-                    .headers(headers(credential, &betas)),
+                    .headers(headers(credential, &betas))
+                    .headers(self.custom_headers()),
             )
             .send()
             .await
@@ -645,6 +674,14 @@ fn headers(credential: &Credential, extra: &[&str]) -> HeaderMap {
                 false,
             );
         }
+        Credential::Gateway(token) => {
+            set("authorization", &format!("Bearer {}", token.expose()), true);
+            set(
+                "user-agent",
+                concat!("tmrw/", env!("CARGO_PKG_VERSION")),
+                false,
+            );
+        }
         Credential::OAuth(token) => {
             set("authorization", &format!("Bearer {}", token.expose()), true);
             set("anthropic-dangerous-direct-browser-access", "true", false);
@@ -654,7 +691,7 @@ fn headers(credential: &Credential, extra: &[&str]) -> HeaderMap {
     }
     let mut betas = match credential {
         Credential::OAuth(_) => vec![OAUTH_BETAS],
-        Credential::ApiKey(_) | Credential::HelperKey(_) => Vec::new(),
+        Credential::ApiKey(_) | Credential::HelperKey(_) | Credential::Gateway(_) => Vec::new(),
     };
     betas.extend_from_slice(extra);
     if !betas.is_empty() {
