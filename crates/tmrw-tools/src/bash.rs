@@ -233,7 +233,7 @@ impl Bash {
         let sandbox = self.sandbox.as_ref().filter(|_| sandboxed);
         let (mut command, run) = match sandbox {
             Some(sandbox) => {
-                let worktree = self.dirs.worktree(session);
+                let worktree = self.dirs.sandbox_place(session);
                 let (command, run) = sandbox
                     .wrap_in(script, worktree.as_ref())
                     .await

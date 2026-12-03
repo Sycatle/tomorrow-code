@@ -30,6 +30,28 @@ impl SessionDir {
         self.permissions.current_dir(session).display().to_string()
     }
 
+    /// Tells the model, with its next call, the instruction files of `dir`, the new working
+    /// directory, as a change of the session: those of the launch directory are in the context
+    /// already.
+    fn tell_instructions(&self, dir: &std::path::Path, session: &str) {
+        let launch = self.permissions.launch_dir();
+        if dir == launch {
+            return;
+        }
+        let sources = tmrw_context::Sources {
+            managed: None,
+            user_dirs: &[],
+            home: self.home.as_deref(),
+            cwd: launch,
+            additional: &[],
+            excludes: &[],
+            memory: None,
+        };
+        if let Some(text) = tmrw_context::Instructions::of_added(&sources, dir).render_files() {
+            self.hooks.hold(session, text);
+        }
+    }
+
     /// `/cd typed` for the session `session`: what the person is told.
     pub fn cd(&self, typed: &str, session: &str) -> String {
         let typed = typed.trim();
@@ -57,6 +79,7 @@ impl SessionDir {
                         before.display()
                     ),
                 );
+                self.tell_instructions(&now, session);
                 format!("Moved this session to {}", now.display())
             }
             Err(error) => error,

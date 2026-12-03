@@ -132,6 +132,27 @@ impl WorkingDirs {
             .map(|entered| entered.worktree.clone())
     }
 
+    /// Where the sandbox puts the commands of `session`: the worktree it entered, else the
+    /// directory `/cd` moved it to, which its commands start in and write to in place of the
+    /// launch directory, with the git directory of a repository there.
+    pub fn sandbox_place(&self, session: &str) -> Option<Worktree> {
+        if let Some(worktree) = self.worktree(session) {
+            return Some(worktree);
+        }
+        let (_, canonical) = self
+            .moved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .cloned()?;
+        let git = canonical.join(".git");
+        let git_dir = match git.is_dir() {
+            true => git,
+            false => canonical.clone(),
+        };
+        Worktree::new(&canonical, &git_dir).ok()
+    }
+
     /// The root of `session`: its worktree, else the project; as given and canonical.
     fn root_of(&self, session: &str) -> (PathBuf, PathBuf) {
         match self.entered().get(session) {
