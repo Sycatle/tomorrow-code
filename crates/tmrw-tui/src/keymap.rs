@@ -32,6 +32,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("chat:increaseEffort", Action::Effort(true)),
     ("chat:decreaseEffort", Action::Effort(false)),
     ("chat:modelPicker", Action::ModelPicker),
+    ("app:palette", Action::Palette),
     ("app:toggleTodos", Action::Details),
     ("app:toggleTranscript", Action::Transcript),
     ("chat:newline", Action::Newline),
@@ -69,6 +70,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+l", "chat:clearInput"),
     ("ctrl+s", "chat:stash"),
     ("meta+p", "chat:modelPicker"),
+    ("ctrl+k", "app:palette"),
     ("shift+up", "chat:increaseEffort"),
     ("shift+down", "chat:decreaseEffort"),
     ("ctrl+x =", "chat:increaseEffort"),
@@ -250,6 +252,7 @@ const HELP: &[Action] = &[
     Action::Details,
     Action::KillAgents,
     Action::PasteImage,
+    Action::Palette,
 ];
 
 /// The keys of the screen and what they do.

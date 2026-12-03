@@ -98,8 +98,8 @@ impl Suggestions {
             .into_iter()
             .map(|path| Suggestion {
                 insert: format!("{} ", mentions::token(&path)),
+                detail: files.size(&path).unwrap_or_default(),
                 label: path,
-                detail: String::new(),
                 origin: None,
             })
             .collect();

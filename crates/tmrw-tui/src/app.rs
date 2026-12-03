@@ -84,6 +84,8 @@ pub enum Action {
     Effort(bool),
     /// Meta+P: the list of the models.
     ModelPicker,
+    /// Ctrl+K: the palette on an empty input; else cuts the rest of the line.
+    Palette,
     /// Ctrl+T: the whole team and the detailed plan over the conversation, or back.
     Details,
     /// Ctrl+O: the whole story with a cursor, or back.
@@ -1639,6 +1641,8 @@ impl App {
             Action::Stash => self.stash(),
             Action::Effort(up) => return self.step_effort(up),
             Action::ModelPicker => return slash::run(self, "model"),
+            Action::Palette if self.composer.is_empty() => self.open_palette(),
+            Action::Palette => self.composer.kill_to_end(),
             Action::Details => self.details = !self.details,
             Action::Transcript => self.transcript = Transcript::open(&mut self.conversation),
             Action::Backspace => self.composer.backspace(),
@@ -1672,6 +1676,46 @@ impl App {
             Action::PageDown => self.viewport.page_down(),
         }
         None
+    }
+
+    /// Ctrl+K: one list over everything the user may reach: what waits first, then the commands
+    /// and skills, the other sessions and the models.
+    fn open_palette(&mut self) {
+        let hosted = self
+            .commands
+            .as_ref()
+            .map(|commands| commands.menu())
+            .unwrap_or_default();
+        let host = self.host();
+        let sessions = host
+            .as_ref()
+            .and_then(|host| host.sessions().ok())
+            .unwrap_or_default();
+        let models = host.as_ref().map(|host| host.models()).unwrap_or_default();
+        let items = crate::palette::items(
+            self.lang,
+            &self.header,
+            &self.waiting,
+            slash::catalog(hosted),
+            sessions,
+            models,
+        );
+        self.pick(Picker::new(crate::words::keys::palette_title(self.lang), items));
+    }
+
+    /// A command chosen in the palette: one of the screen runs; a skill or a command of the
+    /// session goes into the input for its arguments.
+    fn run_from_palette(&mut self, name: &str) -> bool {
+        if slash::is_own(name) {
+            let command = slash::run(self, name);
+            if command.is_some() {
+                self.asked = command;
+            }
+        } else {
+            self.composer.take();
+            self.composer.paste(&format!("/{name} "));
+        }
+        true
     }
 
     /// Ctrl+S: the input goes aside; on an empty input, the draft aside comes back.
@@ -1982,6 +2026,7 @@ impl App {
                     Some(Picked::Model(name)) => self.request(Switch::Model(name)),
                     Some(Picked::Session(id)) => self.request(Switch::Resume(id)),
                     Some(Picked::Effort(effort)) => self.set_effort(effort),
+                    Some(Picked::Command(name)) => return self.run_from_palette(&name),
                     None => {}
                 }
             }

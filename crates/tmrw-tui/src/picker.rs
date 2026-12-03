@@ -11,6 +11,8 @@ pub(crate) enum Choice {
     Model(String),
     Session(String),
     Effort(Effort),
+    /// A command or a skill of the palette, by its name.
+    Command(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,7 +194,9 @@ mod tests {
 
     fn chosen(picker: &Picker) -> Option<String> {
         match picker.chosen()? {
-            Choice::Model(name) | Choice::Session(name) => Some(name.clone()),
+            Choice::Model(name) | Choice::Session(name) | Choice::Command(name) => {
+                Some(name.clone())
+            }
             Choice::Effort(effort) => Some(effort.as_str().to_owned()),
         }
     }

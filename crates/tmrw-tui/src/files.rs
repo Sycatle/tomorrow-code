@@ -133,6 +133,13 @@ impl FileIndex {
 
     /// The `limit` paths that match `query` best: by score, then the shorter, then by name. With
     /// an empty query, the shortest paths.
+    /// How big the file at `path`, relative to the root, is: `12 KB`; `None` for a folder or a
+    /// file that cannot be read.
+    pub(crate) fn size(&self, path: &str) -> Option<String> {
+        let meta = std::fs::metadata(self.root.join(path)).ok()?;
+        meta.is_file().then(|| human_size(meta.len()))
+    }
+
     pub(crate) fn matching(&self, query: &Query, limit: usize) -> Vec<String> {
         let entries = self.shared.entries();
         let mut hits: Vec<(i32, usize)> = (0..entries.len())
@@ -225,6 +232,17 @@ fn walk(root: &Path, shared: &Shared, replace: bool) {
         *entries = aside;
     }
     entries.walking = false;
+}
+
+/// `512 B`, `12 KB`, `3.4 MB`.
+fn human_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    match bytes {
+        0..KB => format!("{bytes} B"),
+        KB..MB => format!("{} KB", bytes.div_ceil(KB)),
+        _ => format!("{:.1} MB", bytes as f64 / MB as f64),
+    }
 }
 
 #[cfg(test)]

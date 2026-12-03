@@ -26,6 +26,7 @@ mod mentions;
 mod mode;
 mod narration;
 mod pager;
+mod palette;
 mod permission;
 mod picker;
 mod resume_point;

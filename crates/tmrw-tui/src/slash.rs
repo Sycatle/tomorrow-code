@@ -113,6 +113,11 @@ pub(crate) fn dispatch(app: &mut App, line: &str) -> Dispatch {
     }
 }
 
+/// Whether `name` is a command of the screen itself.
+pub(crate) fn is_own(name: &str) -> bool {
+    COMMANDS.iter().any(|command| command.name() == name)
+}
+
 /// Runs the command `name` without arguments, as a key asks for it; returns what it asks of the
 /// core.
 pub(crate) fn run(app: &mut App, name: &str) -> Option<Command> {

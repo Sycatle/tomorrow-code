@@ -189,6 +189,12 @@ impl Composer {
         self.col = self.col - count + text.chars().count();
     }
 
+    /// Ctrl+K: cuts what follows the cursor on its line.
+    pub fn kill_to_end(&mut self) {
+        let from = self.byte_at(self.col);
+        self.lines[self.row].truncate(from);
+    }
+
     pub fn line_start(&mut self) {
         self.col = 0;
     }
