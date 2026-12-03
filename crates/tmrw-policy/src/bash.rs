@@ -173,6 +173,16 @@ impl Command {
         Some((program.clone(), operands))
     }
 
+    /// The absolute paths among the arguments of the command, which a program that is not known
+    /// to only read may read: `/dev` and the program itself apart.
+    pub(crate) fn absolute_operands(&self) -> Vec<String> {
+        self.words()
+            .into_iter()
+            .skip(1)
+            .filter(|word| word.starts_with('/') && !word.starts_with("/dev/"))
+            .collect()
+    }
+
     /// The words of the command as it runs, wrappers and assignments put aside, quotes taken off.
     pub(crate) fn words(&self) -> Vec<String> {
         let Some(form) = self.deny_forms.last() else {

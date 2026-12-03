@@ -812,6 +812,28 @@ impl Policy {
             .all(|behavior| self.rules.hit(behavior, &read, input, workspace).is_none())
     }
 
+    /// Whether `raw`, an operand of a command, lies in the directories a command may read or a
+    /// `Read` allow rule names it, with no deny or ask rule on it.
+    fn read_allowed(&self, raw: &str, input: &Value, workspace: &Workspace) -> bool {
+        let requested = workspace.absolute(raw);
+        if self.readable(requested.clone(), input, workspace) {
+            return true;
+        }
+        let resolved = path::resolve(&requested);
+        let read = units::Unit {
+            tool: "Read".to_owned(),
+            subject: Subject::Path {
+                access: Access::Read,
+                requested,
+                resolved,
+            },
+        };
+        self.rules.allowed_by_rule(&read, input, workspace)
+            && [Behavior::Deny, Behavior::Ask]
+                .into_iter()
+                .all(|behavior| self.rules.hit(behavior, &read, input, workspace).is_none())
+    }
+
     /// What the working directories as a wall say about the call: a file tool outside them is
     /// refused, a shell command that reads outside is asked about in every mode, unless a
     /// `Read` allow rule covers what it reads. The session's plan file and the memory folder
@@ -857,9 +879,18 @@ impl Policy {
                 None => {
                     shell
                         && self.boundary.blocks_reads()
-                        && matches!(&unit.subject,
-                            Subject::Command(command) if command.read_only().is_some())
-                        && !self.reads_only(unit, call, input, workspace)
+                        && match &unit.subject {
+                            Subject::Command(command) if command.read_only().is_some() => {
+                                !self.reads_only(unit, call, input, workspace)
+                            }
+                            // Any other command may read what it is given: an absolute operand
+                            // outside the directories asks, unless a `Read` allow rule covers it.
+                            Subject::Command(command) => command
+                                .absolute_operands()
+                                .into_iter()
+                                .any(|raw| !self.read_allowed(&raw, input, workspace)),
+                            _ => false,
+                        }
                 }
             };
             if asked {
