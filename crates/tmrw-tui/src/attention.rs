@@ -109,7 +109,8 @@ pub(crate) struct Attention {
 
 impl Default for Attention {
     fn default() -> Self {
-        Self::new(NotifChannel::Auto, |name| std::env::var(name).ok())
+        let env = tmrw_config::Env::from_process();
+        Self::new(NotifChannel::Auto, |name| env.get(name).map(str::to_owned))
     }
 }
 

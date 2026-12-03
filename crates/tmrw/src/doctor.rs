@@ -13,7 +13,7 @@ use crate::{accounts, settings};
 
 /// Reads the machine, the logins and the settings, and tells them; returns the exit code.
 pub fn run(cwd: &Path, dirs: &Dirs, out: &mut impl Write, err: &mut impl Write) -> i32 {
-    let vars = std::env::vars().collect();
+    let vars = tmrw_config::Env::from_process().into_vars();
     let (text, problems) = Checkup::new(cwd, dirs.clone(), &vars).report();
     if let Err(error) = write!(out, "{text}") {
         let _ = writeln!(err, "Error: cannot write: {error}");
@@ -34,6 +34,8 @@ pub struct Checkup {
     claude_json: Option<PathBuf>,
     api_key: bool,
     lang: Lang,
+    /// The variables set that change what tmrw does, as `NAME=value`.
+    variables: Vec<String>,
 }
 
 impl Checkup {
@@ -55,6 +57,11 @@ impl Checkup {
             dirs,
             api_key: var("ANTHROPIC_API_KEY").is_some(),
             lang,
+            variables: tmrw_config::Env::new(vars.clone())
+                .active()
+                .into_iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect(),
         }
     }
 
@@ -79,6 +86,13 @@ impl Checkup {
         problems.extend(auth_problems);
         let (files, file_problems) = self.files();
         push(&mut text, "Configuration", &files);
+        if !self.variables.is_empty() {
+            push(
+                &mut text,
+                lang.pick("Variables d'environnement", "Environment variables"),
+                &self.variables,
+            );
+        }
         problems.extend(file_problems);
         if !problems.is_empty() {
             push(&mut text, lang.pick("Problèmes", "Problems"), &problems);

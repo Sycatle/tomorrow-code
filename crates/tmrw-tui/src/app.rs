@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use tmrw_config::{Lang, Report, SettingsStore};
 use tmrw_core::{
     Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge, PlanStep,
-    Proposal, QueuedPrompt, RuleScope, SnapshotError, Topic, TreeCost, TurnReview,
-    WaitingSession, WindowPace,
+    Proposal, QueuedPrompt, RuleScope, SnapshotError, Topic, TreeCost, TurnReview, WaitingSession,
+    WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -482,7 +482,8 @@ impl App {
     /// How a notification reaches the person: Claude Code's `preferredNotifChannel`.
     #[must_use]
     pub fn with_notif_channel(mut self, channel: NotifChannel) -> Self {
-        self.attention = Attention::new(channel, |name| std::env::var(name).ok());
+        let env = tmrw_config::Env::from_process();
+        self.attention = Attention::new(channel, |name| env.get(name).map(str::to_owned));
         self
     }
 

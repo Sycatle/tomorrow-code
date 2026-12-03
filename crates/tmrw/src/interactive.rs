@@ -224,7 +224,7 @@ pub async fn run(
             let due = first.is_due();
             app = welcome(app, &Report::new(machine, &tuning, lang), &first);
             // The first launch also offers the setups of the other agents and the login.
-            let vars = std::env::vars().collect();
+            let vars = tmrw_config::Env::from_process().into_vars();
             if due && let Some(importer) = crate::import::Importer::new(&cwd, &vars) {
                 let login =
                     !crate::accounts::anthropic_found(&crate::accounts::Paths::from_env(dirs))

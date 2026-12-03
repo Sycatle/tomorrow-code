@@ -692,7 +692,7 @@ impl SubagentHost for Host {
             let Some(config) = agent.own_servers() else {
                 return Vec::new();
             };
-            let mut settings = Settings::new(self.cwd.clone(), std::env::vars().collect());
+            let mut settings = Settings::new(self.cwd.clone(), tmrw_config::Env::from_process().into_vars());
             settings.config = vec![config.to_string()];
             settings.strict = true;
             let manager = match Manager::start(settings).await {

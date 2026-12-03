@@ -137,11 +137,12 @@ impl HookEvent {
     }
 }
 
-/// `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`, read once, else 1.5 s.
+/// `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (`TMRW_` first, as everywhere), read once, else 1.5 s.
 fn session_end_timeout() -> Duration {
     static TIMEOUT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *TIMEOUT.get_or_init(|| {
-        std::env::var("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS")
+        std::env::var("TMRW_SESSIONEND_HOOKS_TIMEOUT_MS")
+            .or_else(|_| std::env::var("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS"))
             .ok()
             .and_then(|ms| ms.trim().parse::<u64>().ok())
             .filter(|ms| *ms > 0)

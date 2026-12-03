@@ -2,6 +2,7 @@
 
 mod config;
 mod dirs;
+mod env;
 mod jsonc;
 mod jsonc_edit;
 mod machine;
@@ -15,6 +16,7 @@ pub use config::{
     RelaySettings, StagnationSettings, ToolOutputSettings, WebSettings, project_root,
 };
 pub use dirs::{Dirs, NoHome};
+pub use env::Env;
 pub use jsonc::to_json as jsonc_to_json;
 pub use jsonc_edit::{Document, EditError};
 pub use machine::{Disk, FirstRun, Gpu, Machine, Memory, Report, Role, Section, Tool};

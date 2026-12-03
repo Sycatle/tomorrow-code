@@ -113,7 +113,7 @@ async fn run() -> ExitCode {
         Some(Command::Mcp(command)) => {
             let settings = tmrw_mcp::Settings::new(
                 std::env::current_dir().unwrap_or_default(),
-                std::env::vars().collect(),
+                tmrw_config::Env::from_process().into_vars(),
             );
             let code = tmrw_mcp::run(
                 command.into_command(),
@@ -127,7 +127,7 @@ async fn run() -> ExitCode {
         }
         Some(Command::Plugin(command)) => {
             let cwd = std::env::current_dir().unwrap_or_default();
-            let vars = std::env::vars().collect();
+            let vars = tmrw_config::Env::from_process().into_vars();
             let Some(home) = tmrw::session::PluginHome::from_env(&cwd, &vars) else {
                 eprintln!("✘ Neither HOME nor CLAUDE_CONFIG_DIR is set");
                 return ExitCode::FAILURE;
@@ -157,7 +157,7 @@ async fn run() -> ExitCode {
         }
         Some(Command::Import { sources, dry_run }) => {
             let cwd = std::env::current_dir().unwrap_or_default();
-            let vars = std::env::vars().collect();
+            let vars = tmrw_config::Env::from_process().into_vars();
             let Some(importer) = tmrw::import::Importer::new(&cwd, &vars) else {
                 eprintln!("Error: HOME is not set");
                 return ExitCode::FAILURE;
@@ -381,7 +381,7 @@ fn wire(
     }
     let model = options.model().to_owned();
     let fallbacks = options.fallback_models().to_vec();
-    let vars: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let vars = tmrw_config::Env::from_process().into_vars();
     // The model decides the provider, unless `--provider` says otherwise.
     let provider = options
         .provider()
@@ -431,15 +431,7 @@ fn wire(
         true => provider,
         false => Arc::new(FallbackProvider::new(provider, fallbacks)),
     };
-    let retry = RetryPolicy::from_vars(|name| {
-        let alias = name
-            .strip_prefix("CLAUDE_CODE_")
-            .map(|rest| format!("TMRW_{rest}"));
-        alias
-            .and_then(|alias| vars.get(&alias))
-            .or_else(|| vars.get(name))
-            .cloned()
-    });
+    let retry = RetryPolicy::from_vars(|name| vars.get(name).cloned());
     let provider: Arc<dyn Provider> = match retry.is_off() {
         true => provider,
         false => Arc::new(RetryProvider::new(provider, retry)),
@@ -534,7 +526,7 @@ fn compat(
         .is_some_and(|endpoint| endpoint.local);
     let provider = CompatProvider::with_config(CompatConfig {
         endpoints,
-        env: std::env::vars().collect(),
+        env: tmrw_config::Env::from_process().into_vars(),
     });
     Ok((provider, local))
 }
@@ -562,7 +554,8 @@ async fn ollama_warnings(provider: Arc<CompatProvider>, model: String) -> Vec<St
 
 /// Whether `forceLoginMethod` forbids this login; says why on stderr.
 fn login_refused(api_key: bool) -> bool {
-    let refusal = LoginSettings::load(&std::env::vars().collect()).refusal(api_key);
+    let refusal =
+        LoginSettings::load(&tmrw_config::Env::from_process().into_vars()).refusal(api_key);
     if let Some(reason) = refusal {
         eprintln!("Login failed: {reason}.");
     }
