@@ -358,6 +358,10 @@ impl SlashCommand for Keybindings {
         "Open your keyboard shortcuts file"
     }
 
+    fn aliases(&self) -> &'static [&'static str] {
+        &["keymap"]
+    }
+
     fn run(&self, app: &mut App, _args: &str) {
         let Some(path) = app.keymap().file().map(std::path::Path::to_path_buf) else {
             app.notice(

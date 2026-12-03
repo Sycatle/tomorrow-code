@@ -4,7 +4,7 @@
 //! `alt+enter`) and an action by its name (`chat:submit`); `null` frees the key.
 //!
 //! The defaults are those of Claude Code 2.1.330 where the screen has the action. Only the
-//! `Chat`, `Global` and `Scroll` contexts of `keybindings.json` apply. A sequence of keys
+//! `Chat`, `Global`, `Scroll`, `Transcript`, `Select`, `Footer`, `Attachments` and `HistorySearch` contexts of `keybindings.json` apply, each with the actions the screen has. A sequence of keys
 //! (`ctrl+x ctrl+k`) waits for its next key after the first one; a key that ends no sequence is
 //! dropped, as in Claude Code.
 
@@ -30,6 +30,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("chat:externalEditor", Action::ExternalEditor),
     ("chat:clearInput", Action::ClearInput),
     ("chat:stash", Action::Stash),
+    ("chat:undo", Action::Undo),
     ("chat:increaseEffort", Action::Effort(true)),
     ("chat:decreaseEffort", Action::Effort(false)),
     ("chat:modelPicker", Action::ModelPicker),
@@ -75,6 +76,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+g", "chat:externalEditor"),
     ("ctrl+l", "chat:clearInput"),
     ("ctrl+s", "chat:stash"),
+    ("ctrl+_", "chat:undo"),
+    ("ctrl+shift+-", "chat:undo"),
     ("meta+p", "chat:modelPicker"),
     ("ctrl+k", "app:palette"),
     // Ctrl+\ reaches the program as Ctrl+4 on a terminal without the keyboard protocol.
@@ -439,7 +442,16 @@ impl Keymap {
         };
         for block in blocks {
             let context = block.get("context").and_then(Value::as_str);
-            if !matches!(context, Some("Chat" | "Global" | "Scroll")) {
+            if !matches!(context, Some(
+                    "Chat"
+                        | "Global"
+                        | "Scroll"
+                        | "Transcript"
+                        | "Select"
+                        | "Footer"
+                        | "Attachments"
+                        | "HistorySearch"
+                )) {
                 continue;
             }
             if let Some(table) = block.get("bindings").and_then(Value::as_object) {

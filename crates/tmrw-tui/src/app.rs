@@ -106,6 +106,8 @@ pub enum Action {
     ClearInput,
     /// Ctrl+S: puts the input aside, or brings it back.
     Stash,
+    /// `chat:undo`: takes back the last edit of the input.
+    Undo,
     /// Shift+Up (`true`), Shift+Down: the next effort of the model, up or down.
     Effort(bool),
     /// Meta+P: the list of the models.
@@ -263,6 +265,8 @@ pub struct App {
     prompt_file: Option<PathBuf>,
     /// The input put aside by Ctrl+S.
     stash: Option<String>,
+    /// The input as it was before each edit, for `chat:undo`.
+    undo: Vec<Composer>,
     /// The help bar shows the keys under the input (`?` on an empty input).
     help: bool,
     /// The work of the session in the background (`/tasks`).
@@ -475,6 +479,7 @@ impl App {
             rewriting: None,
             prompt_file: None,
             stash: None,
+            undo: Vec::new(),
             help: false,
             tasks: Tasks::default(),
             effort_after_switch: None,
@@ -2905,6 +2910,39 @@ impl App {
         self.pick(Picker::new("Search prompts", items));
     }
 
+    /// Keeps the input as it is before an action that may change it.
+    fn remember_for_undo(&mut self, action: &Action) {
+        if matches!(
+            action,
+            Action::Undo
+                | Action::Up
+                | Action::Down
+                | Action::Left
+                | Action::Right
+                | Action::LineStart
+                | Action::LineEnd
+                | Action::PageUp
+                | Action::PageDown
+        ) || self.undo.last() == Some(&self.composer)
+        {
+            return;
+        }
+        if self.undo.len() == 100 {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.composer.clone());
+    }
+
+    /// `chat:undo`: the input as it was before its last edit.
+    fn undo_edit(&mut self) {
+        while let Some(before) = self.undo.pop() {
+            if before != self.composer {
+                self.composer = before;
+                return;
+            }
+        }
+    }
+
     /// The keys of the input.
     fn act(&mut self, action: Action, hint: Option<Hint>) -> Option<Command> {
         if let Some(vim) = &mut self.vim
@@ -2915,7 +2953,9 @@ impl App {
         if !matches!(action, Action::Up | Action::Down) {
             self.browsing = None;
         }
+        self.remember_for_undo(&action);
         match action {
+            Action::Undo => self.undo_edit(),
             Action::Insert(ch) => self.composer.insert(ch),
             Action::Paste(text) => self.paste(&text),
             Action::PasteImage => self.paste_clipboard_image(),
