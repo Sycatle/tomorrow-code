@@ -499,6 +499,21 @@ impl SessionProjection {
             ),
             Event::HookWarning { message, .. } => self.notice("warn", message.clone(), out),
             Event::PromptStopped { message, .. } => self.notice("warn", message.clone(), out),
+            Event::WorktreeConflict {
+                file,
+                first,
+                second,
+                ..
+            } => self.notice(
+                "warn",
+                format!(
+                    "Conflit de worktrees probable sur {file} : {first} et {second} l'ont modifié"
+                ),
+                out,
+            ),
+            Event::WorktreesCleaned { count, .. } => {
+                self.notice("info", format!("{count} worktrees du pool purgés"), out)
+            }
             Event::Error { message, .. } => {
                 self.notice("error", message.clone(), out);
                 self.state = SessionState::Failed;
