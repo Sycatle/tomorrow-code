@@ -2617,7 +2617,7 @@ mod tests {
         assert!(spec.description.contains(
             "send a single message with both tool calls.\n- With `isolation: \"worktree\"`, the \
              worktree is automatically cleaned up if the agent makes no changes; otherwise the \
-             path and branch are returned in the result.\n\n## Writing the prompt"
+             path and branch are returned in the result.\n\n"
         ));
     }
 

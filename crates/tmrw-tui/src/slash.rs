@@ -2489,7 +2489,9 @@ mod tests {
         assert!(
             notice.contains("Unknown command /nope")
                 && notice.contains("/help")
-                && notice.contains("/context, /autocompact, /pin, /undo, /diff"),
+                && notice.contains("/context")
+                && notice.contains("/autocompact, /pin")
+                && notice.contains("/diff"),
             "{notice}"
         );
         assert_eq!(app.composer().text(), "/nope now");
@@ -2665,8 +2667,13 @@ mod tests {
         app.apply(Action::Interrupt);
         assert!(app.config_panel().is_none());
 
+        // A word after `/config` is a key, and this one is not a setting.
         submit(&mut app, "/config now");
-        assert!(last_notice(&app).contains("Usage: /config"));
+        assert!(
+            last_notice(&app).contains("/config: `now` is not a setting"),
+            "{}",
+            last_notice(&app)
+        );
         assert!(app.config_panel().is_none());
     }
 

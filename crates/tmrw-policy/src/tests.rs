@@ -1641,7 +1641,7 @@ fn reasons_name_the_rule_and_where_it_comes_from() {
     };
     assert!(ask.reason().contains("Bash(git push:*)"), "{ask}");
     assert_eq!(ask.kind(), AskKind::Rule);
-    let Decision::Ask(ask) = bash(&policy, "npm install") else {
+    let Decision::Ask(ask) = bash(&policy, "make build") else {
         panic!()
     };
     assert!(ask.reason().contains("Bash"), "{ask}");

@@ -121,8 +121,12 @@ impl Plan {
     }
 
     fn protect_writes(&mut self, scope: &FilesystemScope, roots: &[PathBuf]) {
-        let denied = scope.deny_write.iter().chain(scope.protected.iter());
-        for path in denied {
+        let denied: Vec<&PathBuf> = scope
+            .deny_write
+            .iter()
+            .chain(scope.protected.iter())
+            .collect();
+        for &path in &denied {
             if !roots.iter().any(|root| path.starts_with(root)) {
                 continue;
             }
@@ -130,6 +134,9 @@ impl Plan {
                 Ok(real) => self.bind("--ro-bind", &real),
                 // Mounting `/dev/null` there keeps a command from creating the path. The
                 // directory it lives in must exist, or `bwrap` would create that one too.
+                // Under a read-only directory, a missing path is protected already, and `bwrap`
+                // could not create its mount point there.
+                Err(_) if Self::under_read_only(path, &denied, roots) => {}
                 Err(_) if path.parent().is_some_and(Path::is_dir) => {
                     self.args
                         .extend(["--ro-bind".into(), "/dev/null".into(), path.into()]);
@@ -138,6 +145,18 @@ impl Plan {
                 Err(_) => {}
             }
         }
+    }
+
+    /// Whether a directory of `denied` holds `path` with no writable root between them.
+    fn under_read_only(path: &Path, denied: &[&PathBuf], roots: &[PathBuf]) -> bool {
+        denied.iter().any(|dir| {
+            path != dir.as_path()
+                && path.starts_with(dir)
+                && dir.is_dir()
+                && !roots
+                    .iter()
+                    .any(|root| root.starts_with(dir) && path.starts_with(root))
+        })
     }
 
     fn mount_runtime(&mut self, scope: &FilesystemScope, layout: &Layout) {

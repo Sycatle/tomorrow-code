@@ -373,10 +373,7 @@ async fn a_chatgpt_request_is_stateless_and_carries_the_codex_headers() {
     assert_eq!(sent["stream"], true);
     assert_eq!(sent["include"], json!(["reasoning.encrypted_content"]));
     assert_eq!(sent["prompt_cache_key"], "session-42");
-    assert_eq!(
-        sent["reasoning"],
-        json!({"effort": "xhigh", "summary": "auto"})
-    );
+    assert_eq!(sent["reasoning"], json!({"effort": "xhigh"}));
     assert!(
         sent.get("max_output_tokens").is_none(),
         "the Codex backend takes none"

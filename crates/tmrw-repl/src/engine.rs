@@ -168,10 +168,14 @@ impl Repl {
 
     async fn run(&self, script: &Script, host: &dyn ToolHost, stop: &StopSignal) -> EvalOutput {
         let code = script.code();
-        if let Err(error) = self.turn(|ctx| Self::start(ctx, code)) {
-            return self.finish(code).failed(error);
-        }
         let mut calls = CallLog::default();
+        if let Err(error) = self.turn(|ctx| Self::start(ctx, code)) {
+            // A script stopped while it starts throws QuickJS's `interrupted`: the halt says why.
+            return match self.watch.halt() {
+                Some(halt) => self.halted(code, halt, &calls),
+                None => self.finish(code).failed(error),
+            };
+        }
         let mut running: FuturesUnordered<BoxFuture<'_, (usize, f64, CallOutcome)>> =
             FuturesUnordered::new();
         loop {

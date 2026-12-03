@@ -323,18 +323,27 @@ mod tests {
         let provider = OpenAiProvider::new();
         each_request("s", |request| {
             let text = provider.api_body(request).text();
-            let old: Vec<Value> = sent(request)
-                .into_iter()
-                .map(|tool| {
-                    let mut parameters = tool.input_schema.clone();
-                    parameters.as_object_mut().unwrap().remove("$schema");
-                    json!({
-                        "type": "function",
-                        "name": tool.name,
-                        "description": tool.description,
-                        "parameters": parameters,
-                        "strict": false,
-                    })
+            let sent = sent(request);
+            let old: Vec<Value> = request
+                .tools
+                .iter()
+                .filter_map(|tool| match tool.is_server() {
+                    // The search tool of the fixture, in the Responses form.
+                    true => Some(json!({
+                        "type": "web_search",
+                        "filters": { "allowed_domains": ["example.com"] },
+                    })),
+                    false => sent.iter().any(|kept| kept.name == tool.name).then(|| {
+                        let mut parameters = tool.input_schema.clone();
+                        parameters.as_object_mut().unwrap().remove("$schema");
+                        json!({
+                            "type": "function",
+                            "name": tool.name,
+                            "description": tool.description,
+                            "parameters": parameters,
+                            "strict": false,
+                        })
+                    }),
                 })
                 .collect();
             let old = (!old.is_empty()).then_some(Value::Array(old));

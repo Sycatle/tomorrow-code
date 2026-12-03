@@ -620,7 +620,11 @@ mod tests {
         assert_eq!(form.key('2'), None, "one answer of three");
         assert_eq!(form.tabs().filter(|tab| tab.answered).count(), 1);
 
-        assert_eq!(form.choices(), 4, "three options and the one that moves on");
+        assert_eq!(
+            form.choices(),
+            5,
+            "three options, the one that moves on and \"Chat about this\""
+        );
         form.key('1');
         form.key('3');
         form.key('3');

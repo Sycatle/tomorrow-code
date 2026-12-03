@@ -655,13 +655,14 @@ mod tests {
             Some(Action::EndOfInput)
         );
         assert_eq!(
+            press(&mut map, KeyCode::Enter, KeyModifiers::NONE),
+            Some(Action::Submit)
+        );
+        // `ctrl+x` of another context leaves it to the default sequences it starts.
+        assert_eq!(
             press(&mut map, KeyCode::Char('x'), ctrl),
             None,
             "another context"
-        );
-        assert_eq!(
-            press(&mut map, KeyCode::Enter, KeyModifiers::NONE),
-            Some(Action::Submit)
         );
     }
 
@@ -739,7 +740,7 @@ mod sequences {
         let map = Keymap::default().with_table(table.as_object().unwrap(), "t", &mut Vec::new());
         let help = map.help(Lang::En);
         assert!(help.contains("ctrl+b stash"), "{help}");
-        assert!(help.contains("ctrl+g edit in $EDITOR"), "{help}");
+        assert!(help.contains("ctrl+x ctrl+e edit in $EDITOR"), "{help}");
         assert!(Keymap::template().contains("\"ctrl+x ctrl+k\": \"chat:killAgents\""));
     }
 }

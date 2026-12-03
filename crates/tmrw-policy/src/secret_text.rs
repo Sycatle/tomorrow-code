@@ -662,6 +662,8 @@ struct Found {
     mark: usize,
     /// The end of the whole match, where the scan goes on.
     end: usize,
+    /// Found by a name it is assigned to (`token=…`), not by the shape of a token.
+    assigned: bool,
 }
 
 /// A literal of a format, by the two bytes it starts with.
@@ -717,6 +719,19 @@ impl SecretScanner {
     /// Whether `text` holds a secret.
     pub fn holds_secret(&self, text: &str) -> bool {
         self.next(text, 0).is_some()
+    }
+
+    /// Whether `text` holds a token known by its shape; a value known only by the name it is
+    /// assigned to (`max_token=5`) does not count.
+    pub fn holds_token(&self, text: &str) -> bool {
+        let mut from = 0;
+        while let Some(found) = self.next(text, from) {
+            if !found.assigned {
+                return true;
+            }
+            from = found.end;
+        }
+        false
     }
 
     /// Masks the secrets of `text` in place, each after its readable start, and returns how
@@ -779,6 +794,7 @@ impl SecretScanner {
                     secret,
                     mark,
                     end: start + end,
+                    assigned: index == ASSIGNED_FORMAT,
                 });
             }
             at = anchor + 1;

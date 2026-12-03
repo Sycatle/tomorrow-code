@@ -455,13 +455,9 @@ fn a_chatgpt_login_is_an_openai_account_listed_beside_the_anthropic_ones() {
 }
 
 #[test]
-fn the_chatgpt_sign_in_is_refused_with_the_way_around_it() {
+fn the_chatgpt_sign_in_without_a_pasted_code_fails() {
     let home = Home::new();
     let done = home.tmrw(&["login", "--provider", "openai"]);
     assert_eq!(done.code, Some(1));
-    assert!(
-        done.err.contains("auth import --source codex"),
-        "{}",
-        done.err
-    );
+    assert!(done.err.contains("no code was pasted"), "{}", done.err);
 }

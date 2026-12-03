@@ -49,14 +49,14 @@ async fn last_lines(path: &std::path::Path) -> Option<Vec<String>> {
         .ok()?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).await.ok()?;
-    let text = String::from_utf8_lossy(&strip_ansi_escapes::strip(&bytes)).into_owned();
+    let text = String::from_utf8_lossy(&bytes);
     let lines: Vec<String> = text
         .lines()
-        // A progress bar rewrites its line with `\r`: its last state counts.
+        // A progress bar rewrites its line with `\r`: its last state counts. The `\r` goes before
+        // the escapes, which the stripping would take with them.
         .map(|line| {
-            line.rsplit('\r')
-                .next()
-                .unwrap_or(line)
+            let last = line.rsplit('\r').next().unwrap_or(line);
+            String::from_utf8_lossy(&strip_ansi_escapes::strip(last.as_bytes()))
                 .trim_end()
                 .to_owned()
         })

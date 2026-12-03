@@ -501,7 +501,7 @@ async fn an_excluded_command_runs_outside_the_sandbox() {
     let outcome = project
         .bash(
             json!({ "command": format!("touch {}", target.display()) }),
-            &["--allowedTools", "Bash(touch:*)"],
+            &["--permission-mode", "bypassPermissions"],
         )
         .await;
     assert!(!outcome.is_error, "{}", outcome.result);

@@ -787,7 +787,7 @@ fn says(text: &str) -> Script {
 #[tokio::test]
 async fn a_prompt_hook_is_judged_by_the_session_provider_and_its_no_blocks_the_call() {
     let settings = json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-        {"type": "prompt", "prompt": "Refuse any rm. $ARGUMENTS"}
+        {"type": "prompt", "prompt": "Refuse any rm. $ARGUMENTS", "continueOnBlock": true}
     ]}]}});
     let project = Project::with_settings(settings);
     let marker = project.work().join("created");

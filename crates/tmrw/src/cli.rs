@@ -544,8 +544,8 @@ pub enum Command {
         /// The format of the file
         #[arg(long, value_enum, default_value = "jsonl")]
         format: ExportFormat,
-        /// Where to write; the standard output when not given
-        #[arg(long, short, value_name = "FILE")]
+        /// Where to write; the standard output when not given (`-o` is `exec`'s, global)
+        #[arg(long, value_name = "FILE")]
         output: Option<std::path::PathBuf>,
     },
     /// List the security decisions of the sessions: rules, sandbox, judge, accords, masked
@@ -1243,7 +1243,9 @@ pub enum McpCommand {
     /// Add a server from its JSON configuration
     AddJson {
         name: String,
-        json: String,
+        /// The configuration of the server, as JSON
+        #[arg(value_name = "JSON")]
+        config: String,
         #[arg(short, long, value_enum, default_value_t)]
         scope: McpScope,
     },
@@ -1327,9 +1329,13 @@ impl McpCommand {
                 env,
                 headers: header,
             },
-            Self::AddJson { name, json, scope } => tmrw_mcp::Command::AddJson {
+            Self::AddJson {
                 name,
-                json,
+                config,
+                scope,
+            } => tmrw_mcp::Command::AddJson {
+                name,
+                json: config,
                 scope: scope.into(),
             },
             Self::List => tmrw_mcp::Command::List,

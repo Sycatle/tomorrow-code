@@ -211,6 +211,9 @@ impl Env {
             .env("HOME", self.dir.path().join("home"))
             .env("ANTHROPIC_BASE_URL", &self.server.url)
             .env_remove("CLAUDE_CONFIG_DIR")
+            // A level chosen: the table of the kinds of step would tell its effort to a resumed
+            // run in a system message of its own.
+            .env("CLAUDE_CODE_EFFORT_LEVEL", "medium")
             .stdin(Stdio::null());
         command
     }

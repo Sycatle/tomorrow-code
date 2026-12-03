@@ -446,25 +446,39 @@ mod tests {
             "› Default account  account = (not set)  [default]"
         );
         assert_eq!(lines[2], "");
-        assert_eq!(lines[3], "Models and endpoints");
-        assert_eq!(lines[7], "Context");
-        assert_eq!(lines[10], "Agents and parallelism");
-        assert_eq!(lines[15], "Advanced");
+        let setting = |line: &str| line.starts_with("  ") || line.starts_with('›');
+        // The list ends at its last setting; the description of the selected one follows.
+        let end = lines.iter().rposition(|line| setting(line)).unwrap();
+        let groups: Vec<&str> = lines[..end]
+            .iter()
+            .filter(|line| !line.is_empty() && !line.starts_with(' ') && !line.starts_with('›'))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                "Accounts",
+                "Models and endpoints",
+                "Context",
+                "Agents and parallelism",
+                "Advanced",
+                "Interface"
+            ]
+        );
         assert_eq!(panel.screen().focus, 1);
 
-        for focus in [4, 5, 8, 11, 12, 13, 16] {
+        // Down goes from setting to setting over the group titles and stops at the last one.
+        let settings: Vec<usize> = (0..=end).filter(|&at| setting(&lines[at])).collect();
+        for &focus in &settings[1..] {
             panel.handle(&Action::Down);
             assert_eq!(panel.screen().focus, focus);
         }
         panel.handle(&Action::Down);
-        assert_eq!(panel.screen().focus, 19);
-        assert_eq!(lines[18], "Interface");
-        for focus in [20, 21, 22, 23] {
-            panel.handle(&Action::Down);
-            assert_eq!(panel.screen().focus, focus);
-        }
-        panel.handle(&Action::Down);
-        assert_eq!(panel.screen().focus, 23, "it stops at the last setting");
+        assert_eq!(
+            panel.screen().focus,
+            *settings.last().unwrap(),
+            "it stops at the last setting"
+        );
     }
 
     #[test]

@@ -198,7 +198,7 @@ impl TaskGraph {
         let mut statement = self.conn.prepare(
             "SELECT node_id, kind, title, ticket, state, attempt, worktree, branch, session_id
              FROM task_node_events WHERE node_id IN
-                 (SELECT node_id FROM task_node_events GROUP BY node_id
+                 (SELECT node_id FROM task_node_events WHERE node_id > 0 GROUP BY node_id
                   ORDER BY node_id DESC LIMIT ?1)
              ORDER BY seq",
         )?;

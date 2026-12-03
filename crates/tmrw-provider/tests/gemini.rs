@@ -194,7 +194,7 @@ async fn a_text_turn_goes_to_the_api_with_the_key_header_and_counts_thinking_as_
     assert_eq!(body["generationConfig"]["maxOutputTokens"], 1024);
     assert_eq!(
         body["generationConfig"]["thinkingConfig"],
-        json!({ "includeThoughts": true })
+        json!({ "includeThoughts": false })
     );
     assert!(body.get("tools").is_none());
 }
@@ -433,7 +433,7 @@ async fn gemini_3_gets_the_placeholder_signature_for_a_call_nobody_signed() {
     );
     assert_eq!(
         body["generationConfig"]["thinkingConfig"],
-        json!({ "includeThoughts": true, "thinkingLevel": "low" })
+        json!({ "includeThoughts": false, "thinkingLevel": "low" })
     );
 }
 

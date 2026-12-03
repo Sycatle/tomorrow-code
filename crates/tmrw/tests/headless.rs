@@ -160,11 +160,16 @@ impl Outcome {
             .collect()
     }
 
-    /// The lines Claude Code prints too: without the `cache_turn` lines of tmrw, which a reader
-    /// ignores as an unknown `system` subtype (ADR 0018).
+    /// The lines Claude Code prints too: without the `cache_turn`, `security` and `judge` lines of
+    /// tmrw, which a reader ignores as unknown `system` subtypes (ADR 0018).
     fn claude_lines(&self) -> Vec<Value> {
         let mut lines = self.lines();
-        lines.retain(|line| line["subtype"] != "cache_turn");
+        lines.retain(|line| {
+            !matches!(
+                line["subtype"].as_str(),
+                Some("cache_turn" | "security" | "judge")
+            )
+        });
         lines
     }
 }
@@ -577,10 +582,19 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "WebFetch",
             "NotebookEdit",
             "TaskStop",
+            "CronCreate",
+            "CronDelete",
+            "CronList",
+            "SendMessage",
+            "ListAgents",
             "Skill",
             "Task",
             "ToolSearch",
+            "EnterWorktree",
+            "ExitWorktree",
             "Monitor",
+            "PushNotification",
+            "ReportFindings",
             "TaskCreate",
             "TaskGet",
             "TaskList",
@@ -1693,7 +1707,7 @@ async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not
             + "\n"
     };
     let stdin =
-        control("r1", "initialize") + &control("r2", "mcp_status") + &user_line(json!("hi"));
+        control("r1", "initialize") + &control("r2", "rewind_files") + &user_line(json!("hi"));
     let provider = Scripted::new(vec![text_reply("hello")]);
 
     let outcome = sandbox
@@ -1706,10 +1720,14 @@ async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not
     assert_eq!(lines[0]["response"]["subtype"], "success");
     assert_eq!(lines[0]["response"]["request_id"], "r1");
     assert_eq!(lines[0]["response"]["response"]["commands"], json!([]));
-    assert_eq!(lines[1]["response"]["subtype"], "error");
+    let refused = lines
+        .iter()
+        .find(|line| line["response"]["request_id"] == "r2")
+        .unwrap();
+    assert_eq!(refused["response"]["subtype"], "error");
     assert_eq!(
-        lines[1]["response"]["error"],
-        "Unsupported control request subtype: mcp_status"
+        refused["response"]["error"],
+        "Unsupported control request subtype: rewind_files"
     );
     assert_eq!(outcome.result()["result"], "hello");
 }
@@ -2549,43 +2567,37 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
 
-    // The request lists the 12 tools that are not deferred, ToolSearch the last of them, then the
-    // deferred ones by name, all marked `defer_loading`: the two resource tools of a server that
-    // has resources, Monitor, the four task tools and the 50 MCP tools.
-    let tools = &requests[0].tools;
-    let (open, deferred) = tools.split_at(12);
-    assert_eq!(
-        open.last().map(|tool| tool.name.as_str()),
-        Some("ToolSearch")
-    );
-    assert!(open.iter().all(|tool| !tool.defer_loading));
-    assert_eq!(deferred.len(), 57);
-    assert!(
-        deferred.iter().all(|tool| tool.defer_loading),
-        "{:?}",
-        tool_names(&requests[0])
-    );
+    // The request lists the tools that are not deferred, ToolSearch among them, and the deferred
+    // ones by name, all marked `defer_loading`: the built-in deferred tools, among them the two
+    // resource tools of a server that has resources, then the 50 MCP tools.
+    let (open, deferred): (Vec<_>, Vec<_>) = requests[0]
+        .tools
+        .iter()
+        .partition(|tool| !tool.defer_loading);
+    assert!(open.iter().any(|tool| tool.name == "ToolSearch"));
     let names = deferred
         .iter()
         .map(|tool| tool.name.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(
-        names[..7],
-        [
-            "ListMcpResourcesTool",
-            "Monitor",
-            "ReadMcpResourceTool",
-            "TaskCreate",
-            "TaskGet",
-            "TaskList",
-            "TaskUpdate"
-        ]
-    );
-    assert!(
-        names[7..]
-            .iter()
-            .all(|name| name.starts_with("mcp__fake__"))
-    );
+    let built_in = names
+        .iter()
+        .take_while(|name| !name.starts_with("mcp__"))
+        .copied()
+        .collect::<Vec<_>>();
+    for name in [
+        "ListMcpResourcesTool",
+        "Monitor",
+        "ReadMcpResourceTool",
+        "TaskCreate",
+        "TaskGet",
+        "TaskList",
+        "TaskUpdate",
+    ] {
+        assert!(built_in.contains(&name), "{built_in:?}");
+    }
+    let mcp = &names[built_in.len()..];
+    assert_eq!(mcp.len(), 50);
+    assert!(mcp.iter().all(|name| name.starts_with("mcp__fake__")));
 
     // Loading a tool changes neither the tools, nor the system prompt, nor the earlier messages:
     // what the provider caches is byte for byte the same on every turn.
@@ -2723,7 +2735,7 @@ async fn subagents_inherit_the_deferred_mcp_tools_unless_their_tools_leave_them_
 
 #[tokio::test]
 async fn the_deferred_tools_are_named_once_after_the_prompt_as_in_claude_code() {
-    let server = support::HttpServer::start(50).await;
+    let server = support::HttpServer::start(20).await;
     let sandbox = Sandbox::new();
     declare_http_server(&sandbox, &server.url);
     let provider = Scripted::new(vec![
@@ -2760,12 +2772,12 @@ async fn the_deferred_tools_are_named_once_after_the_prompt_as_in_claude_code() 
          with query \"select:<name>[,<name>...]\" to load tool schemas before calling them:"
     );
     let names = names.lines().collect::<Vec<_>>();
-    assert!(names.contains(&"mcp__fake__filler_49"), "{names:?}");
+    assert!(names.contains(&"mcp__fake__filler_19"), "{names:?}");
     assert!(
         !names.contains(&"mcp__fake__echo"),
         "a withheld tool is not named"
     );
-    // None of the 50 tools is in the prefix: they go marked `defer_loading`.
+    // None of the 20 tools; past 30 a server is told as one row is in the prefix: they go marked `defer_loading`.
     assert!(
         requests[0]
             .tools
@@ -2859,7 +2871,18 @@ async fn without_mcp_servers_only_the_built_in_deferred_tools_are_deferred() {
         .collect::<Vec<_>>();
     assert_eq!(
         deferred,
-        ["Monitor", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]
+        [
+            "ListAgents",
+            "EnterWorktree",
+            "ExitWorktree",
+            "Monitor",
+            "PushNotification",
+            "ReportFindings",
+            "TaskCreate",
+            "TaskGet",
+            "TaskList",
+            "TaskUpdate"
+        ]
     );
     assert!(tool_names(&strict.requests()[0]).contains(&"ToolSearch"));
     assert!(!strict.requests()[0].system.contains("MCP"));
@@ -3691,26 +3714,24 @@ const STREAM_IO: [&str; 5] = [
 ];
 
 /// A client that gives its second message only once the model has been called: a read before
-/// that finds stdin closed, and the client remembers it.
+/// that waits, as on a pipe the client has not written to yet.
 struct TurnByTurn {
     provider: Arc<Scripted>,
     lines: VecDeque<String>,
     pending: VecDeque<u8>,
-    read_early: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl tokio::io::AsyncRead for TurnByTurn {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
+        context: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
         if self.pending.is_empty() {
             let second = self.lines.len() == 1;
             if second && self.provider.requests().is_empty() {
-                self.read_early
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                self.lines.clear();
+                context.waker().wake_by_ref();
+                return std::task::Poll::Pending;
             }
             if let Some(line) = self.lines.pop_front() {
                 self.pending.extend(line.into_bytes());
@@ -3724,25 +3745,19 @@ impl tokio::io::AsyncRead for TurnByTurn {
 }
 
 #[tokio::test]
-async fn a_stream_json_message_is_read_once_the_previous_turn_has_ended() {
+async fn a_stream_json_message_written_during_a_turn_is_the_next_turn() {
     let sandbox = Sandbox::new();
     let provider = Scripted::new(vec![text_reply("first"), text_reply("second")]);
-    let read_early = Arc::default();
     let stdin = TurnByTurn {
         provider: provider.clone(),
         lines: VecDeque::from([user_line(json!("one")), user_line(json!("two"))]),
         pending: VecDeque::new(),
-        read_early: Arc::clone(&read_early),
     };
 
     let outcome = sandbox
         .run_piped(&STREAM_IO, Some(Stdin::new(stdin)), &provider)
         .await;
 
-    assert!(
-        !read_early.load(std::sync::atomic::Ordering::SeqCst),
-        "stdin was read past the first message before the first turn"
-    );
     assert_eq!(outcome.code, 0, "{}", outcome.err);
     assert_eq!(provider.requests().len(), 2);
     let results = outcome
@@ -3807,15 +3822,18 @@ async fn replay_prints_each_user_message_back_before_its_turn() {
         kinds,
         [
             "system",
+            "command_lifecycle",
             "user",
+            "command_lifecycle",
             "assistant",
+            "command_lifecycle",
             "result",
             "user",
             "assistant",
             "result"
         ]
     );
-    let replay = &lines[1];
+    let replay = &lines[2];
     assert_eq!(replay["isReplay"], true);
     assert_eq!(
         replay["message"],
@@ -3824,9 +3842,9 @@ async fn replay_prints_each_user_message_back_before_its_turn() {
     assert_eq!(replay["uuid"], "11111111-2222-3333-4444-555555555555");
     assert_eq!(replay["session_id"], lines[0]["session_id"]);
     assert_eq!(replay["parent_tool_use_id"], Value::Null);
-    assert_eq!(lines[4]["message"]["content"], "two");
+    assert_eq!(lines[7]["message"]["content"], "two");
     assert!(
-        lines[4]["uuid"]
+        lines[7]["uuid"]
             .as_str()
             .is_some_and(|uuid| uuid.len() == 36)
     );

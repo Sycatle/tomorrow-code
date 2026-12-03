@@ -35,7 +35,8 @@ impl RuleSecret {
         };
         let mut found = Self::None;
         for candidate in [text.as_str(), unquoted.as_ref()] {
-            if SecretScanner::shared().holds_secret(candidate) {
+            // Assignments are left to the patterns below, which know `max_token=` is no secret.
+            if SecretScanner::shared().holds_token(candidate) {
                 return Self::Held;
             }
             for pattern in PATTERNS.iter() {

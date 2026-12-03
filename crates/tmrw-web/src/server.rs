@@ -789,9 +789,17 @@ mod tests {
         );
         let done = exchange(served.address, &revoke, "\r\n\r\n").await;
         assert!(done.starts_with("HTTP/1.1 204"), "{done}");
-        // The stream ends: the body is chunked, so it closes with the last chunk, then EOF.
+        // The stream ends: the body is chunked, so it closes with the last chunk (the connection
+        // itself may be kept alive for another request).
         let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while stream.read(&mut chunk).await.unwrap() > 0 {}
+            let mut seen = Vec::new();
+            loop {
+                let read = stream.read(&mut chunk).await.unwrap();
+                seen.extend_from_slice(&chunk[..read]);
+                if read == 0 || seen.windows(5).any(|window| window == b"0\r\n\r\n") {
+                    break;
+                }
+            }
         })
         .await;
         assert!(ended.is_ok(), "the stream is still open");

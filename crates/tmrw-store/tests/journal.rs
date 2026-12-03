@@ -566,7 +566,10 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let version: i64 = rusqlite_connection(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert!(
+        version >= 11,
+        "migrated past the version of the context edits: {version}"
+    );
     assert_eq!(
         Journal::open(&path).unwrap().output("old", 1).unwrap(),
         None,

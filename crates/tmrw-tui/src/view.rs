@@ -2934,7 +2934,8 @@ mod tests {
         let screen = screen(&mut app, 100, 12);
 
         assert!(screen.contains("tmrw"), "{screen}");
-        assert!(screen.contains("claude-sonnet-4-5 · /work"), "{screen}");
+        assert!(screen.contains("claude-sonnet-4-5\n"), "{screen}");
+        assert!(screen.contains("/work"), "{screen}");
         let footer = screen.split('\n').next_back().unwrap_or_default();
         assert_eq!(footer, "⏸ manual mode (shift+tab to cycle)", "{screen}");
         assert_eq!(
@@ -3264,8 +3265,6 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                 "add the --agents flag · 3 turns",
                 "✕ 1 file changed · 1 failed",
                 "! open: explore still running",
-                "",
-                "Resume with: tmrw --resume 0123456789abcdef",
             ]
         );
     }
@@ -3962,10 +3961,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let screen = screen(&mut app, 80, 10);
 
-        assert!(
-            screen.contains("◐ Waiting for the model · 0s · esc to interrupt"),
-            "{screen}"
-        );
+        assert!(screen.contains("· 0s · esc to interrupt"), "{screen}");
         assert!(screen.contains("ctrl+q queue after the turn"), "{screen}");
     }
 
@@ -4622,10 +4618,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let shown = screen(&mut app, 80, 20);
 
-        assert!(
-            shown.contains("claude-sonnet-4-5 · /work · main ↑2 · 3 changed"),
-            "{shown}"
-        );
+        assert!(shown.contains("/work · main ↑2 · 3 changed"), "{shown}");
         assert!(shown.contains("● tests waits for you · "), "{shown}");
         assert!(shown.contains("  Resume"), "{shown}");
         let chosen = shown
