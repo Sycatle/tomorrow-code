@@ -669,6 +669,7 @@ enum Queued {
     Context,
     Autocompact(Autocompact),
     Pin(String),
+    CompactPreview,
     Effort(Effort),
     /// No level is chosen any more: the table decides.
     AutoEffort,
@@ -712,6 +713,7 @@ impl Queued {
             Command::Context => Some(Queued::Context),
             Command::Autocompact { setting } => Some(Queued::Autocompact(setting)),
             Command::Pin { text } => Some(Queued::Pin(text)),
+            Command::CompactPreview => Some(Queued::CompactPreview),
             Command::Effort { effort } => Some(Queued::Effort(effort)),
             Command::AutoEffort => Some(Queued::AutoEffort),
             Command::Fast { on } => Some(Queued::Fast(on)),
@@ -1305,6 +1307,7 @@ async fn run_session(
                     },
                 }))
             }
+            Queued::CompactPreview => Some(Ok(session.compact_preview())),
             Queued::Pin(text) => {
                 session.relay_invalidated();
                 session.pin(text.clone()).await;

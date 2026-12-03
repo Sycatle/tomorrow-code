@@ -820,6 +820,10 @@ impl SessionHost for Switcher {
         })
     }
 
+    fn journal_path(&self) -> Option<String> {
+        Some(self.inner.journal.display().to_string())
+    }
+
     fn prompt_times(&self, id: &str) -> Vec<i64> {
         Journal::open(&self.inner.journal)
             .and_then(|journal| journal.prompt_times(id))

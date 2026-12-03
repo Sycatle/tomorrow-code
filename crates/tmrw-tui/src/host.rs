@@ -230,6 +230,11 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         None
     }
 
+    /// The file of the journal that holds the sessions (`/rollout`).
+    fn journal_path(&self) -> Option<String> {
+        None
+    }
+
     /// The first prompt of the session `id` went: the host may title the session from it.
     fn first_prompt(&self, _id: &str, _text: &str) {}
 

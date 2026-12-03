@@ -1112,6 +1112,17 @@ impl Conversation {
                         }
                     },
                 ),
+                ContextChange::CompactPreview {
+                    total,
+                    kept,
+                    tokens,
+                } => self.notice(
+                    Level::Info,
+                    format!(
+                        "A compaction would keep the last {kept} of {total} messages as they \
+                         are and summarize the rest ({tokens} tokens now)."
+                    ),
+                ),
                 ContextChange::Pinned { text } => self.notice(
                     Level::Info,
                     format!(

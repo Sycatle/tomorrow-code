@@ -31,7 +31,7 @@ use crate::history::{Abandoned, History, MaskPlan};
 use crate::hooked::SessionStart;
 use crate::outputs::OutputRoom;
 use crate::router::RouterMode;
-use crate::{CompactTrigger, ContextEdit, Event};
+use crate::{CompactTrigger, ContextChange, ContextEdit, Event};
 
 /// Message of the error of a compaction asked of a conversation with nothing to summarize.
 pub const NOT_ENOUGH_MESSAGES: &str = "Not enough messages to compact";
@@ -852,6 +852,18 @@ impl Session {
                 .await;
         }
         Ok(compacted)
+    }
+
+    /// What `/compact` would keep right now, as an answer to `Command::CompactPreview`.
+    pub(crate) fn compact_preview(&mut self) -> Event {
+        Event::ContextChanged {
+            session_id: self.id.clone(),
+            change: ContextChange::CompactPreview {
+                total: self.history.len(),
+                kept: self.budget.kept_tail(&self.history),
+                tokens: self.tokens(),
+            },
+        }
     }
 
     /// The compaction itself, and the text of its summary: empty when the provider wrote it as

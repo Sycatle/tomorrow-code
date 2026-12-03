@@ -3,11 +3,12 @@
 //! new command is a type that implements [`SlashCommand`], listed in [`COMMANDS`]; the list
 //! under the input and `/help` read it from there.
 
+use tmrw_core::Refusal;
 use tmrw_core::{Autocompact as Setting, Command, DiffScope, SnapshotError, Undo as Undone};
 use tmrw_provider::Effort as Reasoning;
 
 use crate::app::App;
-use crate::conversation::{Entry, Level};
+use crate::conversation::{Entry, Level, ToolState};
 use crate::host::Switch;
 use crate::pager::Pager;
 use crate::picker::{Choice, Item, Picker};
@@ -55,6 +56,8 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Compact,
     &Autocompact,
     &Pin,
+    &Rollout,
+    &AutoReview,
     &Rewind,
     &Diff,
     &Export,
@@ -1844,6 +1847,10 @@ impl SlashCommand for Compact {
             );
             return;
         }
+        if args == "preview" {
+            app.ask(Command::CompactPreview);
+            return;
+        }
         app.compact((!args.is_empty()).then(|| args.to_owned()));
     }
 }
@@ -1934,6 +1941,65 @@ impl SlashCommand for Pin {
             false => app.ask(Command::Pin {
                 text: args.to_owned(),
             }),
+        }
+    }
+}
+
+/// `/rollout` shows where the journal of the session is.
+struct Rollout;
+
+impl SlashCommand for Rollout {
+    fn name(&self) -> &'static str {
+        "rollout"
+    }
+
+    fn summary(&self) -> &'static str {
+        "show the path of the journal that holds this session"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let path = app.host().and_then(|host| host.journal_path());
+        let text = match path {
+            Some(path) => format!("Session {} is in the journal {path}", app.session_id()),
+            None => "This session has no journal file.".to_owned(),
+        };
+        app.notice(Level::Info, text);
+    }
+}
+
+/// `/auto-review` puts the last call the judge refused back before the person, with its reason.
+struct AutoReview;
+
+impl SlashCommand for AutoReview {
+    fn name(&self) -> &'static str {
+        "auto-review"
+    }
+
+    fn summary(&self) -> &'static str {
+        "show the last call the judge refused, to decide it yourself"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let refused = app.conversation().entries().iter().rev().find_map(|entry| {
+            let Entry::Tool(call) = entry else {
+                return None;
+            };
+            match call.state() {
+                ToolState::Denied(denial) => match denial.by() {
+                    Refusal::Judge { reason } => {
+                        Some(format!("{}({}): {reason}", call.name(), call.summary()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        });
+        match refused {
+            Some(text) => app.notice(
+                Level::Warning,
+                format!("The judge refused {text}. Allow it with a rule, or ask the model again."),
+            ),
+            None => app.notice(Level::Info, "The judge refused no call in this session."),
         }
     }
 }

@@ -240,6 +240,9 @@ pub enum Command {
     Pin {
         text: String,
     },
+    /// `/compact preview`: what a compaction would keep, without compacting. Queued like a
+    /// prompt, answered with [`Event::ContextChanged`] and a [`ContextChange::CompactPreview`].
+    CompactPreview,
     /// Changes the reasoning effort of the session from its next call on. Where the model has an
     /// item for it ([`tmrw_provider::Provider::effort_update`], OpenAI from gpt-6), the change is
     /// written into the conversation and the effort of the requests stays what it was, so the
@@ -457,6 +460,13 @@ pub enum ContextChange {
     Autocompact { setting: Autocompact, quality: u64 },
     /// The fact is pinned.
     Pinned { text: String },
+    /// What a manual compaction would do now: `kept` of the `total` messages stay word for word,
+    /// the rest becomes the summary; `tokens` is the size of the context.
+    CompactPreview {
+        total: usize,
+        kept: usize,
+        tokens: u64,
+    },
 }
 
 /// A turn runs tools until the model stops asking for them; `TurnEnd` closes it with the usage

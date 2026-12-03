@@ -3415,6 +3415,16 @@ impl App {
             }
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
             Action::Insert('e') => self.editing = conversation.place(transcript.cursor()),
+            Action::Insert('p') => {
+                let text = self.lines.text(transcript.cursor());
+                if !text.is_empty() {
+                    return Read::Taken(Some(Command::Pin { text }));
+                }
+            }
+            Action::Insert('p') => {
+                let text = self.lines.text(transcript.cursor());
+                return Read::Taken(Some(Command::Pin { text }));
+            }
             Action::Insert('o') => {
                 let Some((call, title)) = conversation.call_at(transcript.cursor()) else {
                     return Read::Taken(None);
