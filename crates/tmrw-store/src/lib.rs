@@ -411,6 +411,73 @@ impl Journal {
             .flatten())
     }
 
+    /// Every skill invoked in the journal, the oldest first. Those since `tokens_since` (ms
+    /// since the epoch) carry the tokens of the rest of their turn: the messages after the
+    /// invocation until the next prompt of the person.
+    pub fn skill_invocations(&self, tokens_since: i64) -> Result<Vec<SkillInvocation>, Error> {
+        let mut statement = self.conn.prepare(
+            "SELECT m.seq, m.session_id, s.cwd, m.role, m.content, m.created_at
+             FROM messages m JOIN sessions s ON s.id = m.session_id
+             WHERE (m.role = 'assistant' AND m.content LIKE '%\"name\":\"Skill\"%')
+                OR (m.role = 'user' AND m.content LIKE '%<command-name>/%')
+             ORDER BY m.seq",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let seq: i64 = row.get(0)?;
+            let role: String = row.get(3)?;
+            let content: String = row.get(4)?;
+            for skill in invoked_skills(&role, &content) {
+                found.push((
+                    seq,
+                    SkillInvocation {
+                        session_id: row.get(1)?,
+                        cwd: row.get(2)?,
+                        skill,
+                        at_ms: row.get(5)?,
+                        tokens: 0,
+                    },
+                ));
+            }
+        }
+        let mut turn = self.conn.prepare(
+            "SELECT COALESCE(SUM(LENGTH(content)), 0) FROM messages
+             WHERE session_id = ?1 AND seq > ?2 AND seq < COALESCE((
+                 SELECT MIN(seq) FROM messages
+                 WHERE session_id = ?1 AND seq > ?2 AND role = 'user'
+                   AND content NOT LIKE '%tool_result%'
+                   AND content NOT LIKE '%Base directory for this skill%'
+             ), 9223372036854775807)",
+        )?;
+        found
+            .into_iter()
+            .map(|(seq, mut invocation)| {
+                if invocation.at_ms >= tokens_since {
+                    let chars: i64 =
+                        turn.query_row(params![invocation.session_id, seq], |row| row.get(0))?;
+                    invocation.tokens = u64::try_from(chars).unwrap_or(0).div_ceil(4);
+                }
+                Ok(invocation)
+            })
+            .collect()
+    }
+
+    /// How many answers since `since` (ms since the epoch) call a tool whose name starts with
+    /// `prefix`.
+    pub fn tool_calls_since(&self, prefix: &str, since: i64) -> Result<u64, Error> {
+        // `_` matches any character in LIKE: close enough for the names of tools.
+        let pattern = format!("%\"name\":\"{prefix}%");
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM messages
+             WHERE role = 'assistant' AND created_at >= ?2
+               AND content LIKE ?1",
+            params![pattern, since],
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     /// Records a change of the projection of the conversation, after the messages written so far.
     pub fn record_edit(&self, session_id: &str, edit: &ContextEdit) -> Result<(), Error> {
         self.conn.execute(
@@ -623,6 +690,43 @@ impl Journal {
             )
             .optional()?)
     }
+}
+
+/// A skill invoked in a session, by the `Skill` tool or by `/name`, as `/skill-doctor` counts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillInvocation {
+    pub session_id: String,
+    /// The working directory of the session.
+    pub cwd: String,
+    pub skill: String,
+    /// When, in milliseconds since the epoch.
+    pub at_ms: i64,
+    /// About the tokens of the messages from the invocation to the end of its turn, at four
+    /// characters a token; counted only for the invocations since the `tokens_since` of the
+    /// query, else 0.
+    pub tokens: u64,
+}
+
+/// The skills a journaled message invokes: the `Skill` calls of an answer, the `/name` frame of
+/// a prompt.
+fn invoked_skills(role: &str, content: &str) -> Vec<String> {
+    let Ok(serde_json::Value::Array(blocks)) = serde_json::from_str(content) else {
+        return Vec::new();
+    };
+    blocks
+        .iter()
+        .filter_map(|block| match role {
+            "assistant" => (block.get("type")?.as_str()? == "tool_use"
+                && block.get("name")?.as_str()? == "Skill")
+                .then(|| block.pointer("/input/skill")?.as_str().map(str::to_owned))
+                .flatten(),
+            _ => {
+                let text = block.get("text")?.as_str()?;
+                let name = text.split_once("<command-name>/")?.1.split_once("</command-name>")?.0;
+                Some(name.to_owned())
+            }
+        })
+        .collect()
 }
 
 /// What a session picker shows of a session of a directory.

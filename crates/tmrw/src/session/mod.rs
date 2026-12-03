@@ -35,6 +35,7 @@ mod rules;
 mod selection;
 mod services;
 mod shell;
+mod skill_doctor;
 mod subagent_modes;
 mod subagents;
 mod switcher;
@@ -259,6 +260,13 @@ impl Harness {
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".claude")));
+        let claude_json = skill_doctor::claude_json(
+            home.as_deref(),
+            env.vars
+                .get("CLAUDE_CONFIG_DIR")
+                .filter(|dir| !dir.is_empty())
+                .map(std::path::Path::new),
+        );
         // The user's directories, the most specific first: tmrw's own, the shared `~/.agents`, and
         // the one of Claude Code (ADR 0019).
         let tmrw_dir = tmrw_config::Dirs::from_vars(&env.vars)
@@ -591,7 +599,12 @@ impl Harness {
             )),
             Audience::Headless => slash_commands,
         }
-        .with_style(style.clone());
+        .with_style(style.clone())
+        .with_doctor(skill_doctor::SkillDoctor::new(
+            env.journal.clone(),
+            claude_json,
+            env.cwd.display().to_string(),
+        ));
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
         let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));

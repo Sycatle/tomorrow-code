@@ -15,6 +15,7 @@ use super::hooks::PromptExpansion;
 use super::output_style::StyleChoice;
 use super::permissions::Permissions;
 use super::shell::SkillShell;
+use super::skill_doctor::{Loaded, SkillDoctor};
 
 /// The commands of tmrw itself that answer `/name`, as in Claude Code: they win over a skill of
 /// their name.
@@ -26,16 +27,19 @@ enum Own {
     Reload,
     /// `/init` asks the model for a `CLAUDE.md`, in the words of Claude Code 2.1.330.
     Init,
+    /// `/skill-doctor` reports the use and cost of the skills.
+    Doctor,
 }
 
 impl Own {
-    const ALL: [Self; 3] = [Self::List, Self::Reload, Self::Init];
+    const ALL: [Self; 4] = [Self::List, Self::Reload, Self::Init, Self::Doctor];
 
     fn name(self) -> &'static str {
         match self {
             Self::List => "skills",
             Self::Reload => "reload-skills",
             Self::Init => "init",
+            Self::Doctor => "skill-doctor",
         }
     }
 
@@ -45,6 +49,7 @@ impl Own {
             Self::List => "List available skills",
             Self::Reload => "Reload skills from disk",
             Self::Init => "Initialize a new CLAUDE.md file with codebase documentation",
+            Self::Doctor => "Report on skill usage and token cost",
         }
     }
 
@@ -215,6 +220,8 @@ pub struct SessionCommands {
     style: Option<StyleChoice>,
     /// What `/add-dir` adds to.
     adder: Option<DirectoryAdder>,
+    /// Where `/skill-doctor` reads the uses.
+    doctor: Option<SkillDoctor>,
 }
 
 impl SessionCommands {
@@ -238,6 +245,7 @@ impl SessionCommands {
             memory: None,
             style: None,
             adder: None,
+            doctor: None,
         }
     }
 
@@ -250,6 +258,32 @@ impl SessionCommands {
     }
 
     /// The same commands, with `/output-style` acting on `style`.
+    pub fn with_doctor(self, doctor: SkillDoctor) -> Self {
+        Self {
+            doctor: Some(doctor),
+            ..self
+        }
+    }
+
+    /// The report of `/skill-doctor` for the session `session`.
+    fn doctor(&self, session: &str) -> String {
+        let Some(doctor) = &self.doctor else {
+            return "/skill-doctor needs the session journal.".to_owned();
+        };
+        let mut rows = costs(&self.skills, &self.root);
+        rows.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.name().cmp(b.0.name())));
+        let loaded = rows
+            .iter()
+            .map(|(def, visibility, tokens, source)| Loaded {
+                def,
+                visibility: *visibility,
+                tokens: *tokens,
+                source,
+            })
+            .collect::<Vec<_>>();
+        doctor.report(session, &loaded, &self.skills, &self.mcp)
+    }
+
     pub fn with_style(self, style: StyleChoice) -> Self {
         Self {
             style: Some(style),
@@ -288,6 +322,7 @@ impl SessionCommands {
                 Own::List => Expansion::Local(listing(&self.skills, &self.root)),
                 Own::Reload => Expansion::Local(self.source.reload(&self.skills)),
                 Own::Init => Expansion::framed(own.name(), args, INIT_PROMPT),
+                Own::Doctor => Expansion::Local(self.doctor(session)),
             };
         }
         if self.skills.invoked(prompt).is_none()
