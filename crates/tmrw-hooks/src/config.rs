@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 use tmrw_policy::Source;
 
+use crate::callback::{CallbackHook, HostCaller};
 use crate::command::CommandHook;
 use crate::event::HookEvent;
 use crate::handler::Handler;
@@ -223,6 +224,51 @@ impl HookSet {
             .into_iter()
             .map(|warning| format!("{name}: {warning}"))
             .collect()
+    }
+
+
+    /// Adds the `hooks` an SDK host declared in `initialize`: for each event, matchers with the
+    /// `hookCallbackIds` the host answers to, called through `caller`.
+    pub fn add_host(&mut self, hooks: &Value, caller: &Arc<dyn HostCaller>) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let Some(events) = hooks.as_object() else {
+            return vec!["`hooks` of initialize must be an object".into()];
+        };
+        for (name, matchers) in events {
+            let Some(event) = HookEvent::parse(name) else {
+                warnings.push(format!("unknown hook event `{name}`"));
+                continue;
+            };
+            for entry in matchers.as_array().into_iter().flatten() {
+                let timeout = entry
+                    .get("timeout")
+                    .and_then(Value::as_f64)
+                    .filter(|seconds| *seconds > 0.0 && seconds.is_finite())
+                    .map(Duration::from_secs_f64);
+                let hooks = strings(entry.as_object().unwrap_or(&Map::new()), "hookCallbackIds")
+                    .into_iter()
+                    .map(|id| Hook {
+                        handler: Arc::new(CallbackHook::new(id, caller.clone())),
+                        condition: None,
+                        timeout,
+                        block_on_failure: false,
+                        mode: Mode::Blocking,
+                        origin: Origin::Settings(Source::Cli),
+                        once: false,
+                        status: None,
+                    })
+                    .collect::<Vec<_>>();
+                if !hooks.is_empty() {
+                    let matcher = entry.get("matcher").and_then(Value::as_str);
+                    self.groups.push(Group {
+                        event,
+                        matcher: Matcher::new(matcher, event.matcher_kind()),
+                        hooks,
+                    });
+                }
+            }
+        }
+        warnings
     }
 
     /// Says that skills or agents of the session declare hooks: the session then keeps a place

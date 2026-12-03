@@ -201,6 +201,7 @@ impl Prompts {
         options: &RunOptions,
         stdin: Option<Stdin>,
         asking: Option<Asking>,
+        hooks: &mut Option<Value>,
         out: &mut impl Write,
     ) -> Result<(Request, Self), String> {
         if options.input_format() == InputFormat::StreamJson {
@@ -219,6 +220,10 @@ impl Prompts {
                 match prompts.next().await?.ok_or(NO_INPUT)? {
                     Incoming::Prompt(first) => break first,
                     Incoming::Control(request) if request["request"]["subtype"] == "initialize" => {
+                        let declared = &request["request"]["hooks"];
+                        if declared.as_object().is_some_and(|events| !events.is_empty()) {
+                            *hooks = Some(declared.clone());
+                        }
                         initialize(&request, out)
                             .map_err(|error| format!("cannot write stdout: {error}"))?;
                     }
@@ -343,6 +348,7 @@ pub fn initialize(request: &Value, out: &mut impl Write) -> io::Result<()> {
         "output_style": "default",
         "available_output_styles": ["default"],
         "models": [],
+        "pid": std::process::id(),
     });
     respond(out, &request["request_id"], Ok(Some(response)))
 }

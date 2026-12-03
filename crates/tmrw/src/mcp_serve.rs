@@ -37,6 +37,7 @@ impl Serve {
             account: None,
             local: false,
             trust: Default::default(),
+            host: None,
         };
         let permissions = Permissions::new(
             None,

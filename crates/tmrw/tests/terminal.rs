@@ -175,6 +175,7 @@ impl Sandbox {
             account: None,
             local: false,
             trust: Default::default(),
+            host: None,
         };
         let options = RunOptions::from_cli(cli)?;
         let plan = SessionPlan::resolve(&options, &env)?;
@@ -434,6 +435,7 @@ async fn the_plan_gives_the_id_and_the_past_before_anything_starts() {
         account: None,
         local: false,
         trust: Default::default(),
+        host: None,
     };
     let plan = SessionPlan::resolve(&RunOptions::from_cli(cli).unwrap(), &env).unwrap();
 

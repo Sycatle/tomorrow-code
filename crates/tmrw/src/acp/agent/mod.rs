@@ -65,6 +65,7 @@ impl Launch for Local {
                 account: self.account.clone(),
                 local: self.local,
                 trust: Default::default(),
+                host: None,
             };
             let plan = SessionPlan::resolve(&self.options, &env)?;
             Harness::start(

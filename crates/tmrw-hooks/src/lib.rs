@@ -5,6 +5,7 @@
 //! A hook runs with the user's own rights, out of the sandbox, as in Claude Code: whoever
 //! assembles the hooks decides which settings files are trusted to define them.
 
+mod callback;
 mod command;
 mod config;
 mod event;
@@ -29,6 +30,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use serde_json::{Map, Value};
 use tmrw_policy::Policy;
 
+pub use callback::HostCaller;
 pub use config::{HookSet, Origin, Plugin};
 pub use event::HookEvent;
 pub use judge::{Judge, Judgement};

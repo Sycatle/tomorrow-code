@@ -2973,6 +2973,7 @@ mod tests {
             account: None,
             local: false,
             trust: Default::default(),
+            host: None,
         };
         let p = Permissions::new(
             None,
@@ -3015,6 +3016,7 @@ mod tests {
             account: None,
             local: false,
             trust: Default::default(),
+            host: None,
         };
         let allowed = ["Bash(docker -H * ps)".to_owned()];
         let p = Permissions::new(

@@ -120,6 +120,8 @@ pub struct Env {
     /// What of the folder's hooks, MCP servers, helpers, allow rules and added directories the
     /// session lets run (#71).
     pub trust: crate::trust::FolderTrust,
+    /// The hooks an SDK host declared in `initialize`, called back through it.
+    pub host: Option<crate::headless::HostHooks>,
 }
 
 /// What the provider tells about the model once it is asked, as warnings. A client awaits it
@@ -606,6 +608,7 @@ impl Harness {
                     false => Vec::new(),
                 },
                 mcp: Some(hook_mcp.clone()),
+                host: env.host.as_ref(),
                 layers: options.layers(),
                 env_file: env_file.as_deref(),
             },

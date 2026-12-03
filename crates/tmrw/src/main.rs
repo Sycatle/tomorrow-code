@@ -901,6 +901,7 @@ fn wire(
         account,
         local,
         trust: Default::default(),
+        host: None,
     };
     Ok((env, provider, preflight))
 }

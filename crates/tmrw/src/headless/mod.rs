@@ -69,8 +69,10 @@
 //!   `cancel_async_message` (a message read during a turn waits for the next one),
 //!   `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `get_settings` and `get_context_usage` (the
 //!   core's measure by category). `mcp_set_servers`, `reload_plugins`, `apply_flag_settings`,
-//!   `rewind_files`, `seed_read_state`, `hook_callback` and `mcp_message` are refused with Claude
-//!   Code's error, as is any other subtype.
+//!   `rewind_files`, `seed_read_state` and `mcp_message` are refused with Claude Code's error,
+//!   as is any other subtype. The `hooks` of `initialize` (events, matchers, `hookCallbackIds`)
+//!   run as hooks of the session: each firing is a `hook_callback` request to the host, whose
+//!   answer is read as the output of a command hook.
 //! - `stream-json` says the run is alive: a `tool_progress` line (`heartbeat: true`) every 30 s for
 //!   each call that runs without output, a `keep_alive` line when nothing was printed for as long.
 //!   A run left open after its last turn says on a terminal's stderr that it waits for stdin.
@@ -158,7 +160,7 @@ use pulse::Pulse;
 use turn::Turn;
 
 pub use crate::session::Env;
-pub use control::Asking;
+pub use control::{Asking, HostHooks};
 pub use input::Stdin;
 
 /// [`run`] with the options of a parsed command line; options that do not hold are an error.
@@ -187,11 +189,18 @@ pub async fn run(
     // `--permission-prompt-tool stdio`: the SDK client answers the questions on stdin.
     let mut control = (options.permission_prompt_tool() == Some(STDIO)).then(Control::new);
     let asking = control.as_ref().map(Control::asking);
+    let mut declared = None;
     let (mut first, prompts) =
-        match Prompts::open(options, env.stdin.take(), asking.clone(), out).await {
+        match Prompts::open(options, env.stdin.take(), asking.clone(), &mut declared, out).await {
             Ok(opened) => opened,
             Err(message) => return fail(err, &message).unwrap_or(1),
         };
+    if let (Some(hooks), Some(asking)) = (declared, &asking) {
+        env.host = Some(HostHooks {
+            hooks,
+            caller: Arc::new(asking.clone()),
+        });
+    }
     if let Err(message) = attach_images(options, &mut first.input) {
         return fail(err, &message).unwrap_or(1);
     }

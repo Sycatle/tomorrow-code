@@ -137,6 +137,7 @@ impl Project {
                 account: None,
                 local: false,
                 trust: Default::default(),
+                host: None,
             },
             provider,
             &mut out,

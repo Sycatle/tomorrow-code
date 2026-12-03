@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
@@ -69,6 +70,22 @@ impl Asking {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+impl tmrw_hooks::HostCaller for Asking {
+    /// A `hook_callback` request: the host's answer is the JSON the hook prints.
+    fn call(&self, id: &str, input: Value) -> BoxFuture<'static, Result<String, String>> {
+        let asking = self.clone();
+        let request = json!({ "subtype": "hook_callback", "callback_id": id, "input": input });
+        Box::pin(async move { asking.ask(request).await.map(|answer| answer.to_string()) })
+    }
+}
+
+/// The hooks the SDK host declared in `initialize`, with what calls them back.
+#[derive(Clone)]
+pub struct HostHooks {
+    pub hooks: Value,
+    pub caller: Arc<dyn tmrw_hooks::HostCaller>,
 }
 
 /// The run's end of the channel: the `control_request` lines to write on stdout.

@@ -364,6 +364,7 @@ async fn the_account_is_in_init_and_the_journal_and_a_switch_is_warned_and_recor
             account: Some("ultra".into()),
             local: false,
             trust: Default::default(),
+            host: None,
         },
         Arc::new(Switching),
         &mut out,

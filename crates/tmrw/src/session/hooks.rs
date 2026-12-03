@@ -45,6 +45,8 @@ pub struct HookSources<'a> {
     pub plugins: &'a [(tmrw_hooks::Plugin, Vec<Value>)],
     /// What calls the MCP tools of `mcp_tool` hooks.
     pub mcp: Option<Arc<dyn tmrw_hooks::McpCaller>>,
+    /// The hooks an SDK host declared.
+    pub host: Option<&'a crate::headless::HostHooks>,
     /// The levels `--setting-sources` reads, and `--settings`.
     pub layers: &'a tmrw_policy::SettingLayers,
     /// `CLAUDE_ENV_FILE`, which the Bash commands source.
@@ -159,6 +161,9 @@ impl ToolHooks {
             for hooks in files {
                 warnings.extend(set.add_plugin(plugin, hooks));
             }
+        }
+        if let Some(host) = sources.host {
+            warnings.extend(set.add_host(&host.hooks, &host.caller));
         }
         // The hooks of skills and agents join the conversation that uses them; the harness has
         // already held back those of the project's files.
@@ -1013,6 +1018,7 @@ mod tests {
             held_back: &held_back,
             plugins: &[],
             mcp: None,
+            host: None,
             layers: &Default::default(),
             env_file: None,
         };

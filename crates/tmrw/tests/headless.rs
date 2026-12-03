@@ -241,6 +241,7 @@ impl Sandbox {
                 account: None,
                 local: false,
                 trust: Default::default(),
+                host: None,
             },
             provider.clone(),
             &mut out,
