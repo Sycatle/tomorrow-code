@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
@@ -1623,7 +1623,9 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
                     ));
                     spans.push(Span::raw(chars[to..range.end].iter().collect::<String>()));
                 }
-                None => spans.push(Span::raw(chars[range.clone()].iter().collect::<String>())),
+                None => spans.extend(colored_ultrathink(
+                    &chars[range.clone()].iter().collect::<String>(),
+                )),
             }
             rows.push(Line::from(spans));
         }
@@ -1635,6 +1637,32 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
         ));
     }
     (rows, cursor)
+}
+
+/// `text` in spans, the word `ultrathink` colored as Claude Code colors it in the input.
+fn colored_ultrathink(text: &str) -> Vec<Span<'static>> {
+    const WORD: &str = "ultrathink";
+    let lower = text.to_ascii_lowercase();
+    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for (at, _) in lower.match_indices(WORD) {
+        let end = at + WORD.len();
+        if at < from
+            || is_word(text[..at].chars().next_back())
+            || is_word(text[end..].chars().next())
+        {
+            continue;
+        }
+        spans.push(Span::raw(text[from..at].to_owned()));
+        spans.push(Span::styled(
+            text[at..end].to_owned(),
+            Style::new().fg(Color::Magenta),
+        ));
+        from = end;
+    }
+    spans.push(Span::raw(text[from..].to_owned()));
+    spans
 }
 
 /// The rows of the permission question in front, at most `height`, and where the cursor is when

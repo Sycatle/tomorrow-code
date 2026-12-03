@@ -2185,7 +2185,8 @@ impl Session {
         self.delegation.prompted(&text);
         // `ultrathink` typed in the prompt raises this turn to xhigh; the table, when no level
         // is chosen, gives the effort of its first call.
-        self.effort.deeper(asks_deeper(&text));
+        let deeper = asks_deeper(&text);
+        self.effort.deeper(deeper);
         let paced = self.pacer.prompted(&text);
         self.effort.paced(paced);
         // A resumed conversation comes back with the effort its journal ended on, and the
@@ -2230,6 +2231,16 @@ impl Session {
         .await;
         if let Some(text) = reminder {
             self.notice(SystemNotice::text(text, ClearAt::Never)).await;
+        }
+        // Claude Code's `ultrathink_effort` message: the word raised this turn only.
+        if deeper {
+            self.notice(SystemNotice::text(
+                String::from(
+                    "The user has requested reasoning effort level: high. Apply this to the current turn.",
+                ),
+                ClearAt::Never,
+            ))
+            .await;
         }
         // What hooks say goes after the prompt: a system message where the provider takes one,
         // a system reminder where it does not.
