@@ -112,6 +112,16 @@ impl Repl {
         prelude.call::<_, ()>((host,))
     }
 
+    /// Runs `code` once in the context, outside any script's clock: globals that a host builds on
+    /// its tools (a shell helper, a `tools` object).
+    pub fn define(&mut self, code: &str) -> Result<(), String> {
+        self.context.with(|ctx| match ctx.eval::<(), _>(code) {
+            Ok(()) => Ok(()),
+            Err(rquickjs::Error::Exception) => Err(Self::describe(&ctx, ctx.catch(), code)),
+            Err(error) => Err(error.to_string()),
+        })
+    }
+
     /// Runs one script to its end, its stop or its time limit. Declarations, globals and values
     /// stay in the context for the next script.
     pub async fn eval(&mut self, script: &Script, host: &dyn ToolHost, stop: &StopSignal) -> EvalOutput {

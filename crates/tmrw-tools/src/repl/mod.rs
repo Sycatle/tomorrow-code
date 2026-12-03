@@ -1,0 +1,242 @@
+//! `REPL`, the code mode tool (#85): a script calls the session's tools as async functions, each
+//! call going through the tool as registered (its hooks, the permissions, a question when one is
+//! asked), one by one.
+
+mod shape;
+
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+
+use futures::future::BoxFuture;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tmrw_provider::ToolSpec;
+use tmrw_repl::{CallOutcome, EvalOutput, Script, StopSignal, ToolHost};
+
+use crate::{Refusal, Tool, parse_input};
+
+pub const NAME: &str = "REPL";
+
+const SHELL: &str = include_str!("shell.js");
+/// About how many characters of each part of the output (what was logged, the result, the error)
+/// the model reads: the head and the tail, the middle elided.
+const PART_CHARS: usize = 10_000;
+
+const DESCRIPTION: &str = "Execute JavaScript code with access to Claude Code tools
+
+## Declarations
+REPL is your programming interface to Claude Code's tools. Use it to loop, branch, and compose tool calls with code.
+
+## How to Use
+Write JavaScript that calls tools as async functions:
+```javascript
+const { filenames } = await Glob({ pattern: 'src/**/*.ts' })
+for (const f of filenames) {
+  const { file } = await Read({ file_path: f })
+  if (file.content.includes('oldName')) {
+    await Edit({ file_path: f, old_string: 'oldName', new_string: 'newName', replace_all: true })
+  }
+}
+```
+
+**IMPORTANT: Batch ALL operations into ONE REPL call.** Don't make multiple separate REPL calls - write a complete script that does everything.
+
+## Available Tools
+All tools work as async functions: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, etc. MCP tools are callable by their full name (e.g. `await mcp__slack__slack_send_message({...})`).
+```javascript
+const { filenames } = await Glob({ pattern: '*.ts' })
+const { file } = await Read({ file_path: 'config.json' })
+await Edit({ file_path: 'foo.ts', old_string: 'old', new_string: 'new' })
+const { stdout } = await $`git status --short`
+```
+- Use `Promise.all()` for parallel operations
+- Variables persist across REPL calls
+- Last expression is returned as the result
+
+A script's output is its last expression's value plus anything it `self.log(...)`s along the way. What it returns is added to your context and stays there; the value itself stays in the REPL whether you return it or not. So return what you want to read now, and keep the rest in variables to slice or search later.
+To keep a long output out of your context, return `preview(out)` or `preview(out, 2000)` instead of the output itself: it gives the first characters.
+`$` runs a shell command through the Bash tool ($ throws on a non-zero exit, as Bun.$ does; use (await $`cmd`.nothrow()).exitCode to inspect it instead). Skills load with `await tools.Skill({skill: \"name\"})`.
+A call's result is a `<repl-output>` element: `<log>` lines, then the `<result>` (or `<error>`).
+`&`, `<` and `>` are shown to you as `&amp;`, `&lt;` and `&gt;`. That's only how output is shown: your files and values aren't changed, so write the plain characters in your code.";
+
+/// The tools a script may call: the session's, as registered, set once the registry is built.
+#[derive(Clone, Default)]
+pub struct ReplTools(Arc<RwLock<Vec<Arc<dyn Tool>>>>);
+
+impl ReplTools {
+    /// `REPL` itself is left out: a script does not start another.
+    pub fn set(&self, tools: impl IntoIterator<Item = Arc<dyn Tool>>) {
+        let tools = tools.into_iter().filter(|tool| tool.spec().name != NAME).collect();
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = tools;
+    }
+
+    fn snapshot(&self) -> Vec<Arc<dyn Tool>> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+pub struct Repl {
+    engine: tokio::sync::Mutex<Option<tmrw_repl::Repl>>,
+    tools: ReplTools,
+    stop: Mutex<StopSignal>,
+}
+
+#[derive(Deserialize)]
+struct Input {
+    code: String,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+impl Repl {
+    pub fn new(tools: ReplTools) -> Self {
+        Self { engine: tokio::sync::Mutex::new(None), tools, stop: Mutex::new(StopSignal::new()) }
+    }
+
+    /// Esc: stops the running script, which answers with `stoppedBy: "user"`.
+    pub fn stop(&self) {
+        self.stop.lock().unwrap_or_else(PoisonError::into_inner).stop();
+    }
+
+    async fn run(&self, input: Input) -> Result<String, String> {
+        let mut engine = self.engine.lock().await;
+        if engine.is_none() {
+            let mut repl = tmrw_repl::Repl::new().map_err(|e| format!("REPL: the engine did not start: {e}"))?;
+            repl.define(SHELL)?;
+            *engine = Some(repl);
+        }
+        let Some(repl) = engine.as_mut() else { return Err("REPL: the engine did not start".into()) };
+        let stop = StopSignal::new();
+        *self.stop.lock().unwrap_or_else(PoisonError::into_inner) = stop.clone();
+        let host = Host { tools: self.tools.snapshot(), refused: Mutex::default() };
+        let output = repl.eval(&Script::new(input.code, input.timeout_ms), &host, &stop).await;
+        let refused = host.refused.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let text = render(&output, &refused);
+        match output.error() {
+            Some(_) => Err(text),
+            None => Ok(text),
+        }
+    }
+}
+
+impl Tool for Repl {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: NAME.into(),
+            description: DESCRIPTION.into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "description": "JavaScript code to execute. Supports top-level await. State persists across calls."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Clear, concise description of what this script does in active voice (5-10 words). E.g. \"Trace upgrade message to its feature flag\""
+                    },
+                    "timeout_ms": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 600000,
+                        "description": "Optional limit on the script's own running time in milliseconds; time spent inside the tool calls it awaits is not counted (default 30000, max 600000)"
+                    }
+                },
+                "required": ["code", "description"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let input = parse_input::<Input>(NAME, input)?;
+            self.run(input).await
+        })
+    }
+}
+
+/// The session's tools as a script's globals.
+struct Host {
+    tools: Vec<Arc<dyn Tool>>,
+    /// The calls refused by a rule, a hook or the mode while the script ran, with their text.
+    refused: Mutex<Vec<(String, String)>>,
+}
+
+impl ToolHost for Host {
+    fn globals(&self) -> Vec<String> {
+        self.tools.iter().map(|tool| tool.spec().name).collect()
+    }
+
+    fn call(&self, name: String, input: Value) -> BoxFuture<'_, CallOutcome> {
+        Box::pin(async move {
+            let Some(tool) = self.tools.iter().find(|tool| tool.spec().name == name) else {
+                return CallOutcome::Failed(format!("No such tool available: {name}"));
+            };
+            match tool.call_reported(input.clone()).await.into_result() {
+                Ok(content) => CallOutcome::Returned(shape::shape(&name, &input, content.text())),
+                Err(failure) if failure.refusal() == Some(&Refusal::Person) => CallOutcome::Declined,
+                Err(failure) => {
+                    let text = failure.content().text();
+                    if failure.is_denied() {
+                        self.refused.lock().unwrap_or_else(PoisonError::into_inner).push((name, text.clone()));
+                    }
+                    CallOutcome::Failed(text)
+                }
+            }
+        })
+    }
+}
+
+/// The `<repl-output>` element the model reads.
+fn render(output: &EvalOutput, refused: &[(String, String)]) -> String {
+    let mut out = String::from("<repl-output>\n");
+    for line in output.stdout().lines() {
+        out.push_str(&format!("<log>{}</log>\n", escape(&cut(line))));
+    }
+    for line in output.stderr().lines() {
+        out.push_str(&format!("<log level=\"error\">{}</log>\n", escape(&cut(line))));
+    }
+    match (output.error(), output.result()) {
+        (Some(error), _) => out.push_str(&format!("<error>{}</error>\n", escape(&cut(error)))),
+        (None, Some(result)) => out.push_str(&format!("<result>{}</result>\n", escape(&cut(result)))),
+        (None, None) => out.push_str("<result>undefined</result>\n"),
+    }
+    if output.error().is_none() && !refused.is_empty() {
+        let lines: Vec<String> =
+            refused.iter().enumerate().map(|(i, (tool, text))| format!("{}. {tool}: {text}", i + 1)).collect();
+        let note = format!("Calls refused while the script ran:\n{}", lines.join("\n"));
+        out.push_str(&format!("<note>{}</note>\n", escape(&cut(&note))));
+    }
+    out.push_str("</repl-output>");
+    out
+}
+
+/// The head and the tail of `text`, about [`PART_CHARS`] in all.
+fn cut(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= PART_CHARS {
+        return text.to_owned();
+    }
+    let half = PART_CHARS / 2;
+    let head: String = text.chars().take(half).collect();
+    let tail: String = text.chars().skip(count - half).collect();
+    format!("{head} ... [{} chars elided] ... {tail}", count - 2 * half)
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cuts_the_middle_of_a_long_part() {
+        let long = "a".repeat(PART_CHARS + 10);
+        let cut = cut(&long);
+        assert!(cut.contains(" ... [10 chars elided] ... "));
+        assert_eq!(escape("a<b>&"), "a&lt;b&gt;&amp;");
+    }
+}

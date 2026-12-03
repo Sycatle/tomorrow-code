@@ -3823,6 +3823,7 @@ dependencies = [
  "strip-ansi-escapes",
  "tempfile",
  "tmrw-provider",
+ "tmrw-repl",
  "tmrw-sandbox",
  "tokio",
  "tracing",
