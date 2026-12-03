@@ -566,6 +566,8 @@ pub enum Command {
     Pr(crate::github::PrArgs),
     /// Add, list, remove and run the routines of the project
     Schedule(crate::schedule_cli::ScheduleArgs),
+    /// Fire a webhook trigger of the project (`.tmrw/triggers.json`) with its token
+    Trigger(crate::trigger_cli::TriggerArgs),
     /// Queue a message for a live session, delivered at its next safe point
     Queue(crate::queue::QueueArgs),
     /// Run and control the supervisor of background sessions

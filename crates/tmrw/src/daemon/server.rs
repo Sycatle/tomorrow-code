@@ -246,7 +246,10 @@ impl Supervisor {
         let executor = self.executor();
         let channels = self.channels();
         let log = self.state.clone();
-        let web = super::web::start(self.state.jobs.clone(), move |line| log.log.line(line)).await;
+        let web = super::web::start(
+            self.state.jobs.clone(),
+            self.state.routines.clone(),
+            move |line| log.log.line(line)).await;
         let mut stopped = self.state.stop.subscribe();
         let mut terminate = signal(SignalKind::terminate()).ok();
         let reason = loop {

@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 
 use super::jobs::{Card, JobState, Jobs, Launch};
 use super::protocol::RpcError;
+use super::routines::Routines;
 use super::terminals::TerminalHost;
 
 /// Deltas of the Vue kept for a client that comes back with its `seq`.
@@ -32,6 +33,7 @@ const LIVE: usize = 256;
 /// taken or the user file is invalid, which the log says.
 pub async fn start(
     jobs: Arc<Jobs>,
+    routines: Arc<Routines>,
     log: impl Fn(&str) + Send + Sync + 'static,
 ) -> Option<Vec<JoinHandle<()>>> {
     let dirs = tmrw_config::Dirs::from_env().ok()?;
@@ -43,7 +45,7 @@ pub async fn start(
             return None;
         }
     };
-    let backend = Arc::new(DaemonBackend::new(jobs, dirs.data()));
+    let backend = Arc::new(DaemonBackend::new(jobs, routines, dirs.data()));
     let server = match WebServer::bind(&settings, backend.clone(), Devices::new(dirs.data())).await
     {
         Ok(server) => server,
@@ -67,6 +69,7 @@ pub async fn start(
 /// The backend of the server on the daemon's sessions.
 struct DaemonBackend {
     jobs: Arc<Jobs>,
+    routines: Arc<Routines>,
     terminals: Arc<TerminalHost>,
     data: PathBuf,
     vue: Mutex<Vue>,
@@ -76,9 +79,10 @@ struct DaemonBackend {
 }
 
 impl DaemonBackend {
-    fn new(jobs: Arc<Jobs>, data: &Path) -> Self {
+    fn new(jobs: Arc<Jobs>, routines: Arc<Routines>, data: &Path) -> Self {
         Self {
             jobs,
+            routines,
             terminals: Arc::new(TerminalHost::new()),
             data: data.to_owned(),
             vue: Mutex::new(Vue::default()),
@@ -170,6 +174,18 @@ impl Backend for DaemonBackend {
             },
             Some(_) => Follow::Lost,
         })
+    }
+
+    fn fire_trigger(
+        &self,
+        root: &str,
+        id: &str,
+        token: &str,
+        payload: Option<&str>,
+    ) -> Result<(), Rejected> {
+        self.routines
+            .webhook(Path::new(root), id, token, payload, false)
+            .map_err(Rejected::new)
     }
 
     async fn execute(&self, command: Command) -> Result<Option<Reply>, Rejected> {

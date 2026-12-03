@@ -413,6 +413,13 @@ async fn run() -> ExitCode {
             };
             ExitCode::from(code as u8)
         }
+        Some(Command::Trigger(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let cwd = std::env::current_dir().unwrap_or_default();
+            ExitCode::from(args.run(&dirs, &cwd, &mut io::stderr()).await as u8)
+        }
         Some(Command::Schedule(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

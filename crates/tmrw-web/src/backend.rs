@@ -80,6 +80,18 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// Fires the webhook trigger `id` of the project at `root` with its own `token`; refused when
+    /// the backend hosts no triggers, the token is wrong or the trigger unknown.
+    fn fire_trigger(
+        &self,
+        _root: &str,
+        _id: &str,
+        _token: &str,
+        _payload: Option<&str>,
+    ) -> Result<(), Rejected> {
+        Err(Rejected::new("this backend hosts no triggers"))
+    }
+
     /// What the API reads of the workspace; `None` when the daemon gives none.
     fn workspace(&self) -> Option<Arc<Workspace>> {
         None

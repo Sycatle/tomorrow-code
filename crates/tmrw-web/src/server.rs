@@ -122,6 +122,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/share/{token}", get(share))
         .route("/api/artifacts", get(artifacts))
         .route("/a/{id}", get(artifact))
+        .route("/hooks/{id}", post(hook))
         .nest("/api/v1", api::routes())
         .fallback(front)
         .layer(middleware::from_fn_with_state(Arc::clone(&app), guard))
@@ -130,8 +131,9 @@ fn router(app: Arc<App>) -> Router {
 
 async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) -> Response {
     // A script holds a bearer token and sends no Origin: nothing a page could forge.
-    let scripted =
-        request.uri().path().starts_with("/api/v1/") && bearer(request.headers()).is_some();
+    // A webhook carries the token of its trigger and sends no Origin either.
+    let scripted = request.uri().path().starts_with("/hooks/")
+        || request.uri().path().starts_with("/api/v1/") && bearer(request.headers()).is_some();
     let method = if scripted {
         &Method::GET
     } else {
@@ -154,6 +156,30 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
             next.run(request).await
         }
         None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct HookQuery {
+    root: String,
+}
+
+/// A POST for a webhook trigger of the project `root`; the token of the trigger is the bearer, the
+/// body (if any) is the payload the routine receives.
+async fn hook(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Query(query): Query<HookQuery>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let Some(token) = bearer(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let payload = Some(body.as_str()).filter(|body| !body.trim().is_empty());
+    match app.backend.fire_trigger(&query.root, &id, &token, payload) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(rejected) => (StatusCode::FORBIDDEN, rejected.to_string()).into_response(),
     }
 }
 
