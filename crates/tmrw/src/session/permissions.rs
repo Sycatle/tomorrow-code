@@ -1162,6 +1162,9 @@ impl Permissions {
             .unwrap_or_default();
         let current = self.dirs.current(&session);
         let mut note = None;
+        if matches!(tool, "AskUserQuestion" | "request_user_input") && self.can_ask() {
+            hooks.needs_input();
+        }
         // The decision is taken before the wait: the lock is never held across it.
         let turn = self.skill_turns.current(&session);
         let (decision, mode, exposed) = {

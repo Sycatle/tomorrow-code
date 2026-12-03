@@ -371,6 +371,18 @@ impl CallHooks<'_> {
         );
     }
 
+    /// `Notification` of type `agent_needs_input`, as the model asks the person a question
+    /// (`AskUserQuestion`, `request_user_input`). Nothing waits for the hooks.
+    pub fn needs_input(&self) {
+        notify(
+            &self.hooks.hooks,
+            &self.caller.session,
+            "agent_needs_input",
+            "Claude has a question for you",
+            Some("Input needed"),
+        );
+    }
+
     /// `PermissionDenied`, after a refusal that no person or rule gave: the judge's in mode `on`.
     /// What the model reads after the refusal: a hook's `retry: true` and its context.
     pub async fn permission_denied(&self, tool: &str, input: &Value, reason: &str) -> Vec<String> {
