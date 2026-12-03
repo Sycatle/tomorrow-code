@@ -844,6 +844,12 @@ fn in_tmux(
     let mut tmux = std::process::Command::new("tmux");
     match std::env::var_os("TMUX").is_some() {
         true => tmux.args(["new-window", "-n", &session]),
+        // In iTerm2 `--tmux` opens native panes (tmux control mode); `--tmux=classic` keeps plain tmux.
+        false if mode != Some("classic")
+            && std::env::var("TERM_PROGRAM").is_ok_and(|term| term == "iTerm.app") =>
+        {
+            tmux.args(["-CC", "new-session", "-s", &session])
+        }
         false => tmux.args(["new-session", "-s", &session]),
     };
     tmux.arg("-c").arg(worktree.path()).arg(exe).args(args);
