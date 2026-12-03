@@ -10,7 +10,7 @@ use tmrw_provider::{
     ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolSpecs, Usage,
 };
 use tmrw_tools::{
-    APPROVER, Approver, Background, CALLER, Caller, Checkpoints, Failure, Finished, ForkedSkill,
+    APPROVER, Approver, Background, CALLER, PROGRESS, Caller, Checkpoints, Failure, Finished, ForkedSkill,
     Forker, OutputLimit, SHELF, SkillTurns, ToolRegistry, Working,
 };
 use tokio::sync::mpsc;
@@ -1882,7 +1882,21 @@ impl Session {
             agent_type: self.hooks.agent_type().map(Arc::from),
         };
         let fork = ForkBase::asked(name, &input).then(|| ForkBase::of(self));
-        let call = CALLER.scope(caller, tool.call_reported(input));
+        let progress: tmrw_tools::ProgressSink = {
+            let (events, session_id, id) = (self.events.clone(), self.id.clone(), id.to_string());
+            Arc::new(move |mut lines: Vec<String>| {
+                for line in &mut lines {
+                    masking::mask(line);
+                }
+                // A screen that lags loses a tail, never the turn.
+                let _ = events.try_send(Event::ToolProgress {
+                    session_id: session_id.clone(),
+                    id: id.clone(),
+                    lines,
+                });
+            })
+        };
+        let call = PROGRESS.scope(progress, CALLER.scope(caller, tool.call_reported(input)));
         let call = async {
             match fork {
                 Some(base) => base.around(call).await,

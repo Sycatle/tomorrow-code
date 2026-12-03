@@ -77,6 +77,8 @@ pub struct ToolCall {
     started: Started,
     /// The colour of the agent it launches, when its definition names one.
     color: Option<ratatui::style::Color>,
+    /// The last lines a running command printed.
+    tail: Vec<String>,
 }
 
 /// An instant that two calls never differ by: equal calls are equal whenever they began.
@@ -105,6 +107,15 @@ impl ToolCall {
             judged: None,
             started: Started(Instant::now()),
             color: None,
+            tail: Vec::new(),
+        }
+    }
+
+    /// The last lines the command printed, while it runs.
+    pub fn tail(&self) -> &[String] {
+        match self.state {
+            ToolState::Running => &self.tail,
+            _ => &[],
         }
     }
 
@@ -878,6 +889,7 @@ impl Conversation {
                 refusal,
                 ..
             } => self.finish_tool(id, content, *is_error, refusal.as_ref()),
+            Event::ToolProgress { id, lines, .. } => self.progress(id, lines),
             Event::Delivered { text, delivery, .. } => match delivery {
                 Delivery::Steered => self.push(Entry::User(text.clone())),
                 Delivery::Turn => self.say(text.clone()),
@@ -1181,6 +1193,23 @@ impl Conversation {
             });
         if let Some((at, call)) = found {
             call.judged = Some(reason.into());
+            self.touch(at);
+        }
+    }
+
+    /// The live tail of the running call `id`.
+    fn progress(&mut self, id: &str, lines: &[String]) {
+        let found = self
+            .entries
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find_map(|(at, entry)| match entry {
+                Entry::Tool(call) if call.id == id => Some((at, call)),
+                _ => None,
+            });
+        if let Some((at, call)) = found {
+            call.tail = lines.to_vec();
             self.touch(at);
         }
     }

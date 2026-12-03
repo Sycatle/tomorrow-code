@@ -434,6 +434,7 @@ impl Tool for Bash {
                 tokio::select! {
                     status = child.wait() => Some(status),
                     () = self.cap.exceeded(&path) => None,
+                    () = crate::progress::tail(&path) => None,
                 }
             })
             .await;

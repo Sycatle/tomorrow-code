@@ -1090,6 +1090,12 @@ fn tool_lines(
     }
     first.extend(counts.into_iter().flatten());
     let mut lines = vec![Line::from(first)];
+    // A long command shows the last lines it printed, in grey, until it ends.
+    for (at, printed) in call.tail().iter().enumerate() {
+        let lead = if at == 0 { "    ⎿ " } else { "      " };
+        let text = wrap::truncate(&clean(printed), width.saturating_sub(lead.width()).max(1));
+        lines.push(Line::styled(format!("{lead}{text}"), Style::new().fg(theme.dim)));
+    }
     if let ToolState::Denied(denial) = call.state() {
         match narration::blocked(lang, denial.by()) {
             Some((blocked, by)) => {

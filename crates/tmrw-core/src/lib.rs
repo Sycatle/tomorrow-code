@@ -415,6 +415,13 @@ pub enum Event {
         name: String,
         input: Value,
     },
+    /// The last lines a running call printed (a Bash command), masked as its result will be: the
+    /// live tail a screen shows under the call. Sent when they change, at most every second.
+    ToolProgress {
+        session_id: SessionId,
+        id: String,
+        lines: Vec<String>,
+    },
     ToolResult {
         session_id: SessionId,
         id: String,

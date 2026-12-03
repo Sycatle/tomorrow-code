@@ -582,6 +582,8 @@ impl Turns {
                 Event::DecisionParked { .. } | Event::DecisionSettled { .. } => {}
                 // The diff is the screen's; `claude -p` prints none, and the hooks have it.
                 Event::BashEditDiff { .. } => {}
+                // The live tail of a command is for the screens.
+                Event::ToolProgress { .. } => {}
                 // `claude -p` has no such event; it queues no prompt either.
                 Event::TurnStarted { .. }
                 | Event::Queue { .. }
