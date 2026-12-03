@@ -60,7 +60,10 @@ impl DesktopArgs {
 fn open(data: &Path, session: Option<&str>, out: &mut dyn Write) -> std::io::Result<()> {
     let base = format!("http://127.0.0.1:{DEFAULT_PORT}/pair");
     let pairing = Devices::new(data).mint(&base)?;
-    let next = session.map_or_else(String::new, |id| format!("&next=/session%3Fs%3D{id}"));
+    let next = session.map_or_else(
+        || "&next=/sessions%3Ff%3Dplanned".to_owned(),
+        |id| format!("&next=/session%3Fs%3D{id}"),
+    );
     let link = format!("{base}?shell=1{next}#{}", pairing.code);
     let spawn = |mut command: Command| {
         command

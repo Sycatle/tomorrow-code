@@ -2,6 +2,7 @@ import { createEffect, createMemo, createRoot, createSignal } from "solid-js";
 import { loadState, send, state } from "./data";
 import type { Decision } from "./gen/Decision";
 import { t } from "./i18n";
+import { navigate } from "./router";
 import { inScope } from "./shell/scope";
 import { toast } from "./ui";
 
@@ -12,8 +13,42 @@ function notifyShell(count: number): void {
   if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden) return;
   if (!("Notification" in window)) return;
   if (Notification.permission === "default") void Notification.requestPermission();
-  if (Notification.permission === "granted") new Notification("tmrw", { body: t("ctx.waiting_n", { n: count }) });
+  if (Notification.permission === "granted")
+    new Notification("tmrw", { body: t("ctx.waiting_n", { n: count }) });
 }
+
+/** A scheduled run that ends out of sight is a system notification; a click opens its session. */
+function notifyRun(prompt: string, session: string, outcome: "done" | "failed"): void {
+  if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden) return;
+  if (!("Notification" in window)) return;
+  if (Notification.permission === "default") void Notification.requestPermission();
+  if (Notification.permission !== "granted") return;
+  const n = new Notification(t(outcome === "failed" ? "plan.notify_failed" : "plan.notify_done"), {
+    body: prompt.split("\n")[0],
+  });
+  n.onclick = () => {
+    window.focus();
+    navigate(`/session?s=${session}`);
+  };
+}
+
+createRoot(() => {
+  const running = new Map<string, string>();
+  let primed = false;
+  createEffect(() => {
+    if (loadState() !== "ready") return;
+    const now = new Map<string, string>();
+    for (const r of state.routines) {
+      for (const run of r.runs) {
+        if (run.outcome === "running") now.set(run.session, r.prompt);
+        else if (primed && running.has(run.session)) notifyRun(r.prompt, run.session, run.outcome);
+      }
+    }
+    running.clear();
+    for (const [k, v] of now) running.set(k, v);
+    primed = true;
+  });
+});
 
 const [gone, setGone] = createSignal<ReadonlySet<string>>(new Set());
 const [leaving, setLeaving] = createSignal<ReadonlySet<string>>(new Set());

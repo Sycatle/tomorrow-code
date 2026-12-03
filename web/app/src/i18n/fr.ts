@@ -269,6 +269,8 @@ export const fr = {
   "accounts.switch_off": "Bascule auto coupée · chaque session garde son compte",
   "plan.title": "Planifié",
   "plan.all": "Tout voir",
+  "plan.notify_done": "Tâche planifiée terminée",
+  "plan.notify_failed": "Tâche planifiée en échec",
   "plan.failed": "en échec",
   "plan.none": "Aucune tâche planifiée",
   "plan.run": "Lancer",

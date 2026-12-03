@@ -270,6 +270,8 @@ export const en: Record<CoreKey, string> = {
   "accounts.switch_off": "Auto switch off · each session keeps its account",
   "plan.title": "Scheduled",
   "plan.all": "See all",
+  "plan.notify_done": "Scheduled task finished",
+  "plan.notify_failed": "Scheduled task failed",
   "plan.failed": "failed",
   "plan.none": "No scheduled task",
   "plan.run": "Run",
