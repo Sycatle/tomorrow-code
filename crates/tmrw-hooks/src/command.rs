@@ -2,6 +2,7 @@
 //! stdin and answers with its exit code, stdout and stderr.
 
 use std::process::Stdio;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -135,6 +136,7 @@ impl Handler for CommandHook {
 
     fn run<'a>(&'a self, call: Call<'a>, launch: &'a Launch) -> BoxFuture<'a, Response> {
         let input = call.input;
+        let call = call;
         Box::pin(async move {
             let mut child = match self.command(launch).spawn() {
                 Ok(child) => child,
@@ -143,7 +145,7 @@ impl Handler for CommandHook {
             let mut group = Group(child.id().unwrap_or_default());
             let (stdin, stdout, stderr) =
                 (child.stdin.take(), child.stdout.take(), child.stderr.take());
-            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let (out, err) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
             let status = {
                 let io = futures::future::join3(
                     async {
@@ -152,15 +154,31 @@ impl Handler for CommandHook {
                             let _ = stdin.write_all(input.as_bytes()).await;
                         }
                     },
-                    read_bounded(stdout, &mut out),
-                    read_bounded(stderr, &mut err),
+                    read_bounded(stdout, &out),
+                    read_bounded(stderr, &err),
                 );
                 tokio::pin!(io);
                 let mut io_done = false;
+                let mut tick = tokio::time::interval(PROGRESS_EVERY);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                tick.tick().await;
+                let mut told = 0;
                 let status = loop {
                     tokio::select! {
                         status = child.wait() => break status,
                         _ = &mut io, if !io_done => io_done = true,
+                        _ = tick.tick(), if call.progress.is_some() => {
+                            let (out, err) = (lock(&out), lock(&err));
+                            if out.len() + err.len() != told {
+                                told = out.len() + err.len();
+                                if let Some(progress) = call.progress {
+                                    (progress.0)(
+                                        &String::from_utf8_lossy(&out),
+                                        &String::from_utf8_lossy(&err),
+                                    );
+                                }
+                            }
+                        }
                     }
                 };
                 if !io_done {
@@ -173,8 +191,8 @@ impl Handler for CommandHook {
             match status {
                 Ok(status) => Response::Exited {
                     code: status.code(),
-                    stdout: String::from_utf8_lossy(&out).into_owned(),
-                    stderr: String::from_utf8_lossy(&err).into_owned(),
+                    stdout: String::from_utf8_lossy(&lock(&out)).into_owned(),
+                    stderr: String::from_utf8_lossy(&lock(&err)).into_owned(),
                 },
                 Err(error) => Response::Failed(format!("{}: {error}", self.command)),
             }
@@ -182,14 +200,22 @@ impl Handler for CommandHook {
     }
 }
 
+/// How often a running hook's output so far is reported.
+const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+
+fn lock(kept: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
+    kept.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Reads `reader` to its end, keeping its first [`KEPT_BYTES`] in `kept`.
-async fn read_bounded(reader: Option<impl AsyncRead + Unpin>, kept: &mut Vec<u8>) {
+async fn read_bounded(reader: Option<impl AsyncRead + Unpin>, kept: &Mutex<Vec<u8>>) {
     let Some(mut reader) = reader else { return };
     let mut chunk = [0; 8192];
     while let Ok(read) = reader.read(&mut chunk).await {
         if read == 0 {
             break;
         }
+        let mut kept = lock(kept);
         let room = KEPT_BYTES.saturating_sub(kept.len());
         kept.extend_from_slice(&chunk[..read.min(room)]);
     }
@@ -232,6 +258,7 @@ mod tests {
             input,
             transcript: None,
             subagent: false,
+            progress: None,
         };
         hook.run(call, &launch(dir)).await
     }

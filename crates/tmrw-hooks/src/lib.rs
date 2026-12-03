@@ -574,24 +574,38 @@ impl Hooks {
                 });
             }
         }
-        let runs = blocking.iter().map(|hook| {
+        let lives = ids
+            .iter()
+            .map(|id| {
+                let (observer, id) = engine.observer.clone().zip(id.clone())?;
+                Some(observe::Live::new(observer, id, name.clone(), event))
+            })
+            .collect::<Vec<_>>();
+        let runs = blocking.iter().zip(&lives).map(|(hook, live)| {
             let timeout = hook.timeout.unwrap_or(hook.handler.default_timeout(event));
-            let call = Call {
-                input: &input,
-                transcript: transcript.as_deref(),
-                subagent,
-            };
-            let run = hook.handler.run(call, &engine.launch);
+            let (input, transcript, launch) = (&input, transcript.as_deref(), &engine.launch);
             async move {
-                tokio::time::timeout(timeout, run)
+                let report = |out: &str, err: &str| {
+                    if let Some(live) = live {
+                        live.report(out, err);
+                    }
+                };
+                let call = Call {
+                    input,
+                    transcript,
+                    subagent,
+                    progress: live.as_ref().map(|_| handler::Progress(&report)),
+                };
+                tokio::time::timeout(timeout, hook.handler.run(call, launch))
                     .await
                     .unwrap_or(Response::TimedOut)
             }
         });
         let responses = futures::future::join_all(runs).await;
-        for ((hook, response), id) in blocking.iter().zip(responses).zip(ids) {
+        for (((hook, response), id), live) in blocking.iter().zip(responses).zip(ids).zip(&lives) {
             if let (Some(observer), Some(id)) = (&engine.observer, id) {
-                observe::finish(observer.as_ref(), id, name.clone(), event, &response);
+                let told = live.as_ref().is_some_and(observe::Live::was_told);
+                observe::finish(observer.as_ref(), id, name.clone(), event, &response, told);
             }
             if hook.once
                 && let Some(scope) = &scope
@@ -726,18 +740,30 @@ impl Engine {
             });
             id
         });
+        let live = self
+            .observer
+            .clone()
+            .zip(id.clone())
+            .map(|(observer, id)| observe::Live::new(observer, id, name.clone(), event));
         tokio::spawn(async move {
+            let report = |out: &str, err: &str| {
+                if let Some(live) = &live {
+                    live.report(out, err);
+                }
+            };
             let call = Call {
                 input: &input,
                 transcript: None,
                 subagent,
+                progress: live.as_ref().map(|_| handler::Progress(&report)),
             };
             let run = hook.handler.run(call, &engine.launch);
             let response = tokio::time::timeout(timeout, run)
                 .await
                 .unwrap_or(Response::TimedOut);
             if let (Some(observer), Some(id)) = (&engine.observer, id) {
-                observe::finish(observer.as_ref(), id, name.clone(), event, &response);
+                let told = live.as_ref().is_some_and(observe::Live::was_told);
+                observe::finish(observer.as_ref(), id, name.clone(), event, &response, told);
             }
             if !matches!(response, Response::TimedOut) {
                 if let Some(scope) = &scope

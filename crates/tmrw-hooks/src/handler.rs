@@ -53,6 +53,18 @@ pub(crate) struct Call<'a> {
     pub(crate) transcript: Option<&'a str>,
     /// The event happens in a subagent, not in the main conversation.
     pub(crate) subagent: bool,
+    /// Told what the hook has printed so far (stdout, stderr) while it runs.
+    pub(crate) progress: Option<Progress<'a>>,
+}
+
+/// Where a running hook reports its output so far.
+#[derive(Clone, Copy)]
+pub(crate) struct Progress<'a>(pub(crate) &'a (dyn Fn(&str, &str) + Send + Sync));
+
+impl Debug for Progress<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Progress")
+    }
 }
 
 /// One hook entry, ready to run. Each `type` of Claude Code (and of the fork) implements it.

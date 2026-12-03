@@ -73,16 +73,59 @@ pub(crate) fn run_id() -> String {
     )
 }
 
-/// Tells `observer` how run `id` ended: its output so far, then its end.
+/// A run that reports its output while it goes on.
+pub(crate) struct Live {
+    observer: std::sync::Arc<dyn HookObserver>,
+    id: String,
+    name: String,
+    event: HookEvent,
+    told: std::sync::atomic::AtomicBool,
+}
+
+impl Live {
+    pub(crate) fn new(
+        observer: std::sync::Arc<dyn HookObserver>,
+        id: String,
+        name: String,
+        event: HookEvent,
+    ) -> Self {
+        Self {
+            observer,
+            id,
+            name,
+            event,
+            told: false.into(),
+        }
+    }
+
+    pub(crate) fn report(&self, stdout: &str, stderr: &str) {
+        self.told.store(true, Ordering::Relaxed);
+        self.observer.observe(HookLine::Progress {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            event: self.event,
+            stdout: stdout.to_owned(),
+            stderr: stderr.to_owned(),
+        });
+    }
+
+    pub(crate) fn was_told(&self) -> bool {
+        self.told.load(Ordering::Relaxed)
+    }
+}
+
+/// Tells `observer` how run `id` ended: its output so far unless `told` already, then its end.
 pub(crate) fn finish(
     observer: &dyn HookObserver,
     id: String,
     name: String,
     event: HookEvent,
     response: &Response,
+    told: bool,
 ) {
     let ended = self::response(id.clone(), name.clone(), event, response);
     if let HookLine::Response { stdout, stderr, .. } = &ended
+        && !told
         && !(stdout.is_empty() && stderr.is_empty())
     {
         observer.observe(HookLine::Progress {
