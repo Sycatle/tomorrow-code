@@ -1,9 +1,9 @@
 import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { isEmpty, send, state } from "../../data";
 import { ago, clock, nowSecs } from "../../format";
+import type { Access } from "../../gen/Access";
 import type { AuditKind } from "../../gen/AuditKind";
 import type { HostReport } from "../../gen/HostReport";
-import type { Access } from "../../gen/Access";
 import type { Pairing } from "../../gen/Pairing";
 import type { SystemReport } from "../../gen/SystemReport";
 import type { Key } from "../../i18n";
@@ -288,7 +288,9 @@ export default function Systeme() {
                     {(d) => (
                       <div class="item dev">
                         <span class="ico">
-                          <Icon name={d.kind === "phone" ? "phone" : d.kind === "script" ? "code" : "laptop"} />
+                          <Icon
+                            name={d.kind === "phone" ? "phone" : d.kind === "script" ? "code" : "laptop"}
+                          />
                         </span>
                         <span class="t">
                           <b>{d.name}</b>

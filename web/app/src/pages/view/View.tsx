@@ -4,7 +4,6 @@ import { loadStrings, t } from "../../i18n";
 import { Lazy } from "../../lazy";
 import { navigate, project } from "../../router";
 import { Icon } from "../../shell/Icon";
-import { Planned } from "../shared/Routines";
 import { Composer } from "./Composer";
 
 import { Kpis } from "./Kpis";
@@ -13,11 +12,13 @@ import { PeriodMenu } from "./PeriodMenu";
 import { PilotSwitch } from "./PilotSwitch";
 import { labels, summary } from "./period";
 import { Bulk, Queue } from "./Queue";
-import { Accounts, Feed } from "./Side";
-import { Work } from "./Work";
 import "./view.css";
 
 const Drawer = lazy(() => import("./Drawer"));
+const Planned = lazy(() => import("../shared/Routines").then((m) => ({ default: m.Planned })));
+const Work = lazy(() => import("./Work").then((m) => ({ default: m.Work })));
+const Accounts = lazy(() => import("./Side").then((m) => ({ default: m.Accounts })));
+const Feed = lazy(() => import("./Side").then((m) => ({ default: m.Feed })));
 const Welcome = lazy(() => Promise.all([loadStrings("onboarding"), import("./Welcome")]).then(([, m]) => m));
 
 export default function View() {

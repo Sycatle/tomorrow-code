@@ -30,7 +30,8 @@ export const fr = {
   "sys.not_served": "Tailscale est là, le port n'est pas servi. Lance :",
   "sys.absent": "Pas de Tailscale. Depuis le téléphone, ouvre un tunnel SSH :",
   "sys.install": "Installer Tailscale",
-  "sys.funnel": "Le port est exposé sur Internet par Funnel : tmrw le refuse. Coupe-le avec tailscale funnel reset.",
+  "sys.funnel":
+    "Le port est exposé sur Internet par Funnel : tmrw le refuse. Coupe-le avec tailscale funnel reset.",
   "sys.pair": "Appairer un appareil",
   "sys.seen": "vu {when}",
   "sys.now": "maintenant",
@@ -95,7 +96,8 @@ export const en: Record<keyof typeof fr, string> = {
   "sys.not_served": "Tailscale is here, the port is not served. Run:",
   "sys.absent": "No Tailscale. From the phone side, open an SSH tunnel:",
   "sys.install": "Install Tailscale",
-  "sys.funnel": "The port is exposed to the Internet by Funnel: tmrw refuses it. Turn it off with tailscale funnel reset.",
+  "sys.funnel":
+    "The port is exposed to the Internet by Funnel: tmrw refuses it. Turn it off with tailscale funnel reset.",
   "sys.pair": "Pair a device",
   "sys.seen": "seen {when}",
   "sys.now": "now",

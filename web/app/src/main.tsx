@@ -20,7 +20,11 @@ async function pairHere(): Promise<boolean> {
   const res = await fetch("/api/pair", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code, name: shell ? "Desktop" : phone ? "Phone" : "Browser", kind: phone ? "phone" : "laptop" }),
+    body: JSON.stringify({
+      code,
+      name: shell ? "Desktop" : phone ? "Phone" : "Browser",
+      kind: phone ? "phone" : "laptop",
+    }),
   });
   if (res.ok) {
     const next = new URLSearchParams(location.search).get("next") ?? "";
