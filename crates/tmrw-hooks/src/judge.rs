@@ -14,6 +14,9 @@ pub struct Judgement {
     pub model: Option<String>,
     /// An `agent` hook: the model may read and search the project before it answers.
     pub investigate: bool,
+    /// A `jev` hook: Jev, the fork's structured classifier, answers when it can; the host's
+    /// model otherwise.
+    pub jev: bool,
     /// The session the event belongs to: an `agent` hook runs as its subagent.
     pub session: String,
     /// The conversation so far, which a `Stop` or `SubagentStop` hook judges.

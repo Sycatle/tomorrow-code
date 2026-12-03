@@ -131,6 +131,7 @@ impl Postmortem {
             prompt,
             model: Some("haiku".into()),
             investigate: false,
+            jev: false,
             session: session.0.clone(),
             transcript: None,
             transcript_path: String::new(),

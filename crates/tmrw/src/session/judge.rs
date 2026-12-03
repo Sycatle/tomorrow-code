@@ -2,6 +2,9 @@
 //! subagent that may read the project (`Read`, `Grep`, `Glob`) before it answers.
 
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use serde_json::json;
 
 use tokio::sync::Semaphore;
 
@@ -12,9 +15,13 @@ use tmrw_provider::{ClaudeModel, ContentBlock, Message, Provider, Request, Role,
 use tmrw_tools::{AgentDef, Caller, SubagentRun, SubagentRunner};
 
 use super::switcher::ActiveModel;
+use crate::jev::Jev;
 
 /// The longest answer a hook's model writes: a verdict and its reason.
 const MAX_TOKENS: u32 = 1024;
+
+/// How long Jev has to answer a `jev` hook before the host's model takes over.
+const JEV_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How many model hooks run at once, as in Claude Code; the others wait for a place.
 const AT_ONCE: usize = 12;
@@ -121,6 +128,31 @@ impl HookJudge {
         }
     }
 
+    /// What Jev says of a `jev` hook, as the verdict a model would write; `None` when Jev is
+    /// absent or fails, and the host's model judges instead.
+    async fn ask_jev(judgement: &Judgement) -> Option<String> {
+        let vars = std::env::vars().collect();
+        let jev = Jev::shared(&vars)?;
+        let state = match &judgement.transcript {
+            Some(transcript) => format!("<transcript>\n{transcript}\n</transcript>\n\n{}", judgement.prompt),
+            None => judgement.prompt.clone(),
+        };
+        let questions = json!({ "verdict": {
+            "type": "choice",
+            "instructions": judgement.system,
+            "criteria": {
+                "ok": "the condition holds, or the action may go ahead",
+                "block": "the condition does not hold, or the action must be blocked",
+            },
+        }});
+        let answers = jev.ask(&state, questions, JEV_TIMEOUT).await.ok()?;
+        match answers["verdict"]["choice"].as_str()? {
+            "ok" => Some(json!({"ok": true}).to_string()),
+            "block" => Some(json!({"ok": false, "reason": "Jev: block"}).to_string()),
+            _ => None,
+        }
+    }
+
     /// The model a hook names, its alias (`haiku`, `sonnet`...) resolved.
     fn named(model: &str) -> String {
         ClaudeModel::alias(model).unwrap_or(model).to_owned()
@@ -136,6 +168,11 @@ impl Judge for HookJudge {
             let small = self.small_model();
             return Box::pin(async move {
                 let _place = places.acquire_owned().await;
+                if judgement.jev {
+                    if let Some(answer) = Self::ask_jev(&judgement).await {
+                        return Ok(answer);
+                    }
+                }
                 let named = judgement.model.as_deref().map_or(small, Self::named);
                 match Self::ask(provider.clone(), Self::request(&judgement, named.clone())).await {
                     Ok(answer) => Ok(answer),

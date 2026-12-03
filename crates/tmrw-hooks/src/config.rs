@@ -384,7 +384,7 @@ fn parse_hook(
         .get("type")
         .and_then(Value::as_str)
         .unwrap_or("command");
-    if matches!(kind, "prompt" | "agent") && !crate::model::supports(event, kind == "agent") {
+    if matches!(kind, "prompt" | "agent" | "jev") && !crate::model::supports(event, kind == "agent") {
         return Err(format!(
             "{kind} hooks do not run on {}. Use a command-type hook instead",
             event.name()
@@ -501,7 +501,7 @@ fn handler(
                 strings(hook, "allowedEnvVars"),
             )))
         }
-        "prompt" | "agent" => {
+        "prompt" | "agent" | "jev" => {
             let prompt = hook
                 .get("prompt")
                 .and_then(Value::as_str)
@@ -513,6 +513,7 @@ fn handler(
                 .any(|key| hook.get(*key).and_then(Value::as_bool) == Some(true));
             Ok(Arc::new(
                 ModelHook::new(prompt.to_owned(), model, kind == "agent")
+                    .through_jev(kind == "jev")
                     .continuing_on_block(continue_on_block),
             ))
         }

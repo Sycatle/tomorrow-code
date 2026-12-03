@@ -791,6 +791,7 @@ impl SlashCommands for SessionCommands {
                 .into(),
             model: Some("haiku".into()),
             investigate: false,
+            jev: false,
             session: String::new(),
             transcript: Some(transcript),
             transcript_path: String::new(),

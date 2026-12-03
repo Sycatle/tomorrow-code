@@ -59,6 +59,8 @@ pub(crate) struct ModelHook {
     model: Option<String>,
     /// An `agent` hook, which may read the project.
     investigate: bool,
+    /// A `jev` hook, answered by Jev when it is there.
+    jev: bool,
     /// `continueOnBlock`: a verdict that blocks a tool event lets the turn go on.
     continue_on_block: bool,
 }
@@ -69,8 +71,14 @@ impl ModelHook {
             prompt,
             model,
             investigate,
+            jev: false,
             continue_on_block: false,
         }
+    }
+
+    #[must_use]
+    pub(crate) fn through_jev(self, jev: bool) -> Self {
+        Self { jev, ..self }
     }
 
     #[must_use]
@@ -131,7 +139,11 @@ impl Handler for ModelHook {
     }
 
     fn key(&self) -> String {
-        let kind = if self.investigate { "agent" } else { "prompt" };
+        let kind = match (self.investigate, self.jev) {
+            (true, _) => "agent",
+            (_, true) => "jev",
+            _ => "prompt",
+        };
         format!(
             "{kind}\0{}\0{:?}\0{}",
             self.prompt, self.model, self.continue_on_block
@@ -183,6 +195,7 @@ impl Handler for ModelHook {
                 prompt,
                 model: self.model.clone(),
                 investigate: self.investigate,
+                jev: self.jev,
                 session: event["session_id"].as_str().unwrap_or_default().to_owned(),
                 transcript: stopping
                     .then(|| call.transcript.map(str::to_owned))
