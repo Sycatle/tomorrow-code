@@ -15,6 +15,9 @@ use super::{CallError, DaemonPaths};
 /// Ctrl+Z, the key that detaches.
 const DETACH: u8 = 0x1a;
 
+/// Opens the frame that tells the daemon the new size of the terminal: `ESC ] 7502 ; cols x rows BEL`.
+pub(super) const RESIZE_PREFIX: &[u8] = b"\x1b]7502;";
+
 /// Attaches to a session; returns the exit code.
 pub async fn run(
     paths: &DaemonPaths,
@@ -74,6 +77,8 @@ pub async fn run(
     let raw = RawMode::enter();
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
+    let mut winch =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change()).ok();
     let (mut typed, mut shown) = (vec![0u8; 1024], vec![0u8; 8192]);
     let detached = loop {
         tokio::select! {
@@ -83,6 +88,18 @@ pub async fn run(
                     if stdout.write_all(&shown[..count]).await.is_err() || stdout.flush().await.is_err() {
                         break false;
                     }
+                }
+            },
+            Some(()) = async {
+                match winch.as_mut() {
+                    Some(signal) => signal.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let (cols, rows) = terminal_size().unwrap_or((120, 40));
+                let frame = format!("\x1b]7502;{cols}x{rows}\x07");
+                if write.write_all(frame.as_bytes()).await.is_err() {
+                    break false;
                 }
             },
             input = stdin.read(&mut typed) => match input {

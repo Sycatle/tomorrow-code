@@ -429,6 +429,10 @@ impl Connection {
                 typed = read.read(&mut buf) => match typed {
                     Ok(0) | Err(_) => return,
                     Ok(read) => {
+                        if let Some((cols, rows)) = Self::resize_frame(&buf[..read]) {
+                            let _ = attachment.pty.resize(cols, rows);
+                            continue;
+                        }
                         if attachment.pty.write_all(&buf[..read]).await.is_err() {
                             return;
                         }
@@ -436,6 +440,18 @@ impl Connection {
                 },
             }
         }
+    }
+
+    /// The size a resize frame of the attached terminal carries, if the bytes are one.
+    fn resize_frame(bytes: &[u8]) -> Option<(u16, u16)> {
+        let body = bytes
+            .strip_prefix(super::attach::RESIZE_PREFIX)?
+            .strip_suffix(b"\x07")?;
+        let (cols, rows) = std::str::from_utf8(body).ok()?.split_once('x')?;
+        Some((
+            cols.parse::<u16>().ok()?.clamp(1, 1000),
+            rows.parse::<u16>().ok()?.clamp(1, 1000),
+        ))
     }
 
     /// SO_PEERCRED: only the daemon's own uid may drive it.
