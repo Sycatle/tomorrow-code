@@ -111,6 +111,16 @@
     "error": null
   },
   {
+    "type": "title",
+    "session_id": "s1",
+    "title": null
+  },
+  {
+    "type": "history",
+    "session_id": "s1",
+    "prompts": []
+  },
+  {
     "type": "insights",
     "session_id": "s1",
     "path": null,

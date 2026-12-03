@@ -383,12 +383,13 @@ fn capture(program: &str, args: &[&str]) -> Result<Vec<u8>, Capture> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, command)
-        .spawn()
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => Capture::Missing,
-            _ => Capture::Failed,
-        })?;
+    let mut child =
+        tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, command)
+            .spawn()
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => Capture::Missing,
+                _ => Capture::Failed,
+            })?;
     let mut stdout = child.stdout.take().ok_or(Capture::Failed)?;
     // The pipe is read on its own thread, or a program that fills it would wait for us forever.
     let reader = std::thread::spawn(move || {

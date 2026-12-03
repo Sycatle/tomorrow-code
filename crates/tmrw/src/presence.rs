@@ -30,10 +30,11 @@ impl Presence {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let mut child = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, adapter)
-            .spawn()
-            .map_err(|error| tracing::debug!("the presence adapter does not start: {error}"))
-            .ok()?;
+        let mut child =
+            tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, adapter)
+                .spawn()
+                .map_err(|error| tracing::debug!("the presence adapter does not start: {error}"))
+                .ok()?;
         let mut stdin = child.stdin.take()?;
         let (lines, received) = std_mpsc::channel::<String>();
         std::thread::spawn(move || {

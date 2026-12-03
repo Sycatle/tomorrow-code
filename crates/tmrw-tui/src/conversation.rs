@@ -693,7 +693,12 @@ impl Conversation {
             Place::Folds(turn) if self.turns[*turn].evicted => *turn,
             _ => return None,
         };
-        Some(self.turns[..turn].iter().filter(|t| t.head.is_some()).count())
+        Some(
+            self.turns[..turn]
+                .iter()
+                .filter(|t| t.head.is_some())
+                .count(),
+        )
     }
 
     /// Puts back the entries of the evicted turn headed by `at` from its `messages` (the prompt

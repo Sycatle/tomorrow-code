@@ -535,16 +535,17 @@ impl Host {
         callable.serve(tools);
         // The async lane is open in the modes that do not ask, as in Claude Code.
         let permissions = self.guard.permissions().clone();
-        let repl = Repl::new(callable).with_async_lane(
-            self.shells.clone(),
-            Arc::new(move || {
-                matches!(
-                    permissions.mode(),
-                    PermissionMode::Auto | PermissionMode::BypassPermissions
-                )
-            }),
-        )
-        .with_late_output(Arc::new(self.guard.clone()));
+        let repl = Repl::new(callable)
+            .with_async_lane(
+                self.shells.clone(),
+                Arc::new(move || {
+                    matches!(
+                        permissions.mode(),
+                        PermissionMode::Auto | PermissionMode::BypassPermissions
+                    )
+                }),
+            )
+            .with_late_output(Arc::new(self.guard.clone()));
         let mut only = ToolRegistry::new();
         only.register(repl.poll());
         only.register(Guarded::new(repl, &self.guard));

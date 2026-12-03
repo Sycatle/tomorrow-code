@@ -64,8 +64,7 @@ impl SessionDir {
     /// environment and the instruction files of the new directory.
     pub(super) fn arrived(&self, before: &std::path::Path, now: &std::path::Path, session: &str) {
         let shell = self.vars.get("SHELL").map(String::as_str);
-        let block =
-            tmrw_context::Environment::new(&tmrw_context::Surroundings::probe(now, shell));
+        let block = tmrw_context::Environment::new(&tmrw_context::Surroundings::probe(now, shell));
         self.hooks.hold(
             session,
             format!(

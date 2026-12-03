@@ -44,8 +44,8 @@ pub(crate) use plugins::method_of;
 mod injection;
 mod insights;
 mod prompt_history;
-mod recall;
 mod prompt_tool;
+mod recall;
 mod reminders;
 mod router_signals;
 mod rule_secret;
@@ -829,15 +829,14 @@ impl Harness {
         let checkpoints = (audience == Audience::Terminal
             || (audience == Audience::Headless
                 && std::env::var_os("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING").is_some()))
-            .then(|| env.journal.parent())
-            .flatten()
-            .map(|data| {
-                Arc::new(Checkpoints::new(
-                    ShadowRepo::for_project(&data.join("shadow"), &env.cwd)
-                        .with_user_global_ignore(),
-                    session_id.clone(),
-                ))
-            });
+        .then(|| env.journal.parent())
+        .flatten()
+        .map(|data| {
+            Arc::new(Checkpoints::new(
+                ShadowRepo::for_project(&data.join("shadow"), &env.cwd).with_user_global_ignore(),
+                session_id.clone(),
+            ))
+        });
         let bash_chars = crate::settings::bash_output_chars(
             &env.cwd,
             config_dir.as_deref(),

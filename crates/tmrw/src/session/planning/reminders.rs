@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use tmrw_core::{Recalled, Reminders, Step};
 
-use super::Plans;
 use super::super::permissions::Permissions;
+use super::Plans;
 
 /// The prompts of the person between two reminders, as Claude Code
 /// (`TURNS_BETWEEN_ATTACHMENTS`).

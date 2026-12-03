@@ -134,7 +134,10 @@ impl HookJudge {
         let vars = std::env::vars().collect();
         let jev = Jev::shared(&vars)?;
         let state = match &judgement.transcript {
-            Some(transcript) => format!("<transcript>\n{transcript}\n</transcript>\n\n{}", judgement.prompt),
+            Some(transcript) => format!(
+                "<transcript>\n{transcript}\n</transcript>\n\n{}",
+                judgement.prompt
+            ),
             None => judgement.prompt.clone(),
         };
         let questions = json!({ "verdict": {
@@ -168,10 +171,10 @@ impl Judge for HookJudge {
             let small = self.small_model();
             return Box::pin(async move {
                 let _place = places.acquire_owned().await;
-                if judgement.jev {
-                    if let Some(answer) = Self::ask_jev(&judgement).await {
-                        return Ok(answer);
-                    }
+                if judgement.jev
+                    && let Some(answer) = Self::ask_jev(&judgement).await
+                {
+                    return Ok(answer);
                 }
                 let named = judgement.model.as_deref().map_or(small, Self::named);
                 match Self::ask(provider.clone(), Self::request(&judgement, named.clone())).await {

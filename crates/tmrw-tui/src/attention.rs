@@ -95,8 +95,8 @@ fn raise_on_click(window: &str, message: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let _ = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, command)
-        .spawn();
+    let _ =
+        tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Helper, command).spawn();
 }
 
 /// What the screen wants the terminal to show.

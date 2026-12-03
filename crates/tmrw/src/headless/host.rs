@@ -194,7 +194,10 @@ impl<'a> Host<'a> {
             conversation: false,
             code_since: Some(*since),
         };
-        commands.send(rewind).await.map_err(|_| "the session has ended".to_owned())?;
+        commands
+            .send(rewind)
+            .await
+            .map_err(|_| "the session has ended".to_owned())?;
         self.rewinds.push_back(line["request_id"].clone());
         Ok(None)
     }
@@ -212,8 +215,12 @@ impl<'a> Host<'a> {
             Some(Ok(tmrw_core::Undo::Restored { paths })) => {
                 json!({ "canRewind": true, "filesChanged": paths })
             }
-            Some(Ok(tmrw_core::Undo::Nothing)) | None => json!({ "canRewind": true, "filesChanged": [] }),
-            Some(Err(_)) => json!({ "canRewind": false, "error": "The files could not be put back" }),
+            Some(Ok(tmrw_core::Undo::Nothing)) | None => {
+                json!({ "canRewind": true, "filesChanged": [] })
+            }
+            Some(Err(_)) => {
+                json!({ "canRewind": false, "error": "The files could not be put back" })
+            }
         };
         input::respond(out, &request_id, Ok(Some(answer)))
     }

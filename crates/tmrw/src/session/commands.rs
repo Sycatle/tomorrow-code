@@ -645,7 +645,9 @@ impl SessionCommands {
                     format!("{action} chrome-devtools")
                 }
                 _ => {
-                    return Expansion::Local("Usage: /chrome [enable|disable|reconnect]".to_owned());
+                    return Expansion::Local(
+                        "Usage: /chrome [enable|disable|reconnect]".to_owned(),
+                    );
                 }
             };
             return Expansion::Local(control.command(&args, &mut |_| {}).await);

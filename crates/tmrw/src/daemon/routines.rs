@@ -107,7 +107,7 @@ impl Routines {
         let mut routines = Vec::new();
         for root in roots {
             let paused = self.paused(&root);
-            let mut scheduler = Scheduler::new("remote", &root, zone.clone(), jitter.clone());
+            let scheduler = Scheduler::new("remote", &root, zone.clone(), jitter);
             let Ok(jobs) = scheduler.list() else { continue };
             routines.extend(jobs.iter().map(|job| {
                 let paused = paused.iter().any(|id| id == job.id());

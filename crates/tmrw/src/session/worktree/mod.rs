@@ -412,7 +412,9 @@ impl SessionWorktrees {
                 };
                 self.enter_for(session.into(), input).await
             }
-            _ => Err("Usage: /worktree [name] | /worktree exit | /worktree remove [discard]".into()),
+            _ => {
+                Err("Usage: /worktree [name] | /worktree exit | /worktree remove [discard]".into())
+            }
         };
         result.unwrap_or_else(|error| error)
     }

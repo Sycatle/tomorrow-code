@@ -178,10 +178,10 @@ impl Handler for HttpHook {
     fn run<'a>(&'a self, call: Call<'a>, launch: &'a Launch) -> BoxFuture<'a, Response> {
         let input = call.input;
         Box::pin(async move {
-            if let Some(gate) = &launch.network {
-                if let Err(reason) = Self::allowed(gate.as_ref(), &self.url).await {
-                    return Response::Failed(reason);
-                }
+            if let Some(gate) = &launch.network
+                && let Err(reason) = Self::allowed(gate.as_ref(), &self.url).await
+            {
+                return Response::Failed(reason);
             }
             let mut request = client()
                 .post(&self.url)

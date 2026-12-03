@@ -8,6 +8,7 @@ mod ansi;
 mod aside;
 mod autonomy;
 pub mod best_of_n;
+mod catalog;
 mod chapter;
 mod checkout;
 mod clock;
@@ -27,6 +28,7 @@ mod history;
 mod hooked;
 mod inbound;
 mod inbox;
+mod insights;
 mod interruption;
 mod masking;
 pub mod merge_queue;
@@ -40,6 +42,7 @@ mod planb;
 mod postmortem;
 mod proposal;
 mod queue;
+mod recall;
 mod relay;
 mod reminders;
 mod route;
@@ -48,18 +51,15 @@ pub mod rpc;
 mod signals;
 mod snapshots;
 mod stagger;
-mod switchover;
 mod stagnation;
 mod steering;
 mod subagent;
 mod subtask;
+mod switchover;
 mod telemetry;
 mod waiting;
 mod work;
 mod workflow_run;
-mod catalog;
-mod insights;
-mod recall;
 mod worktree_pool;
 
 use futures::future::BoxFuture;
@@ -83,6 +83,7 @@ pub use autonomy::{
     PlannedQuestion, PluginMethod, Role, RoleModels, SupervisorBrief, SupervisorDecision,
     SupervisorDecisionError, SupervisorEvent, Wait,
 };
+pub use catalog::{CommandCatalog, CommandEntry, CommandKind, SkillShown};
 pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TicketBudget, TreeCost};
@@ -101,6 +102,7 @@ pub use inbox::{
     DEFAULT_DELAY, INBOX_PAGE, Inbox, InboxEntry, InboxKind, InboxPage, InboxState, InboxStore,
     Parked, SettledBy,
 };
+pub use insights::InsightsReport;
 pub use interruption::Interruption;
 pub use merge_queue::{Landing, MergeHost, MergeQueue, QueuedUnit, Rebase};
 pub use mission_board::{Gesture, MissionBoard, MissionNode};
@@ -111,10 +113,10 @@ pub use narrative::{
 pub use outputs::BoundedOutputs;
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use planb::{Choices, PlanB, ProviderChoice};
-pub use switchover::{ParityMatrix, Switchover};
 pub use postmortem::{Failure, Motif, Postmortem};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
+pub use recall::Recall;
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step, SubagentReminders};
 pub use route::{CellTally, RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
 pub use router::{Beta, Occupation, Router, RouterMode, Situation};
@@ -124,6 +126,7 @@ pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
 pub use subagent::{
     Child, Inherited, SubagentHost, Subagents, bill_side_call, report_worktree_conflict,
 };
+pub use switchover::{ParityMatrix, Switchover};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, PluginTokens, RelaysLost};
 pub use tmrw_context::{
     Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, RelayPolicy,
@@ -134,9 +137,6 @@ pub use work::WorkEvent;
 pub use workflow_run::{
     AgentLauncher, CallLog, CallStatus, LaunchFailure, RecordedCall, WorkflowRunner,
 };
-pub use catalog::{CommandCatalog, CommandEntry, CommandKind, SkillShown};
-pub use insights::InsightsReport;
-pub use recall::Recall;
 pub use worktree_pool::WorktreePool;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

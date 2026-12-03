@@ -121,7 +121,9 @@ impl DaemonBackend {
 
     /// Puts the Vue in line with the cards and the routines, and sends the deltas it took.
     fn sync(&self) {
-        let deltas = self.vue().refresh(&self.jobs.list(), self.routines.listing());
+        let deltas = self
+            .vue()
+            .refresh(&self.jobs.list(), self.routines.listing());
         for delta in deltas {
             let _ = self.live.send(delta);
         }

@@ -576,11 +576,9 @@ impl Subagents {
             fast: false,
             spending: spending.clone(),
             reminders: {
-                let critical = run
-                    .agent
-                    .critical_reminder
-                    .clone()
-                    .map(|text| Box::new(crate::reminders::Critical(text)) as Box<dyn crate::Reminders>);
+                let critical = run.agent.critical_reminder.clone().map(|text| {
+                    Box::new(crate::reminders::Critical(text)) as Box<dyn crate::Reminders>
+                });
                 match (critical, self.reminders.as_ref().and_then(|make| make())) {
                     (Some(first), Some(second)) => {
                         Some(Box::new(crate::reminders::Joined(first, second)) as _)

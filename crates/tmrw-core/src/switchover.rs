@@ -88,7 +88,8 @@ impl Switchover {
 mod tests {
     use super::*;
 
-    const HEAD: &str = "| Fonction | Source | Équivalent | Tranche | Statut |\n|---|---|---|---|---|\n";
+    const HEAD: &str =
+        "| Fonction | Source | Équivalent | Tranche | Statut |\n|---|---|---|---|---|\n";
 
     #[test]
     fn open_rows_block_the_switchover() {

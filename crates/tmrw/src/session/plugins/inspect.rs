@@ -21,7 +21,10 @@ impl Component {
     /// when it fires.
     fn read(name: String, file: &Path) -> Self {
         let text = std::fs::read_to_string(file).unwrap_or_default();
-        let (front, body) = match text.strip_prefix("---\n").and_then(|t| t.split_once("\n---")) {
+        let (front, body) = match text
+            .strip_prefix("---\n")
+            .and_then(|t| t.split_once("\n---"))
+        {
             Some((front, body)) => (front, body),
             None => ("", text.as_str()),
         };
@@ -59,7 +62,11 @@ impl Inventory {
         };
         let files = |sub: &str| -> Vec<Component> {
             let mut found = Vec::new();
-            for entry in std::fs::read_dir(dir.join(sub)).into_iter().flatten().flatten() {
+            for entry in std::fs::read_dir(dir.join(sub))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
                 let path = entry.path();
                 if path.extension().is_some_and(|ext| ext == "md") {
                     let name = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -69,7 +76,11 @@ impl Inventory {
             sorted(found)
         };
         let mut skills = Vec::new();
-        for entry in std::fs::read_dir(dir.join("skills")).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(dir.join("skills"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             let file = entry.path().join("SKILL.md");
             if file.is_file() {
                 let name = entry.file_name().to_string_lossy().into_owned();
@@ -77,7 +88,10 @@ impl Inventory {
             }
         }
         let keys = |file: &str, key: Option<&str>| -> Vec<String> {
-            let value = read_json(&dir.join(file)).ok().flatten().unwrap_or_default();
+            let value = read_json(&dir.join(file))
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             let value = match key {
                 Some(key) => value.get(key).cloned().unwrap_or(value),
                 None => value,
@@ -140,7 +154,12 @@ impl PluginHome {
     }
 
     /// `details <name>`: the inventory of an installed plugin and its projected token cost.
-    pub(super) fn details(&self, arg: &str, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    pub(super) fn details(
+        &self,
+        arg: &str,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Result<i32, String> {
         let Some((id, record)) = self.installed_plugin(arg) else {
             let _ = writeln!(
                 err,
@@ -149,13 +168,21 @@ impl PluginHome {
             );
             return Ok(1);
         };
-        let dir = PathBuf::from(record.get("installPath").and_then(Node::as_str).unwrap_or_default());
+        let dir = PathBuf::from(
+            record
+                .get("installPath")
+                .and_then(Node::as_str)
+                .unwrap_or_default(),
+        );
         let manifest = read_json(&dir.join(".claude-plugin/plugin.json"))
             .ok()
             .flatten()
             .unwrap_or_default();
         let inventory = Inventory::of(&dir, &manifest);
-        let version = record.get("version").and_then(Node::as_str).unwrap_or("unknown");
+        let version = record
+            .get("version")
+            .and_then(Node::as_str)
+            .unwrap_or("unknown");
         let mut text = format!("{} {version}\n", name_of(&id));
         if let Some(description) = manifest["description"].as_str() {
             text.push_str(&format!("  Description: {description}\n"));
@@ -173,14 +200,21 @@ impl PluginHome {
             false => format!("  {label} ({})  {}\n", names.len(), names.join(", ")),
         };
         text.push_str(&line("Skills", &listed));
-        let agents = inventory.agents.iter().map(|c| c.name.as_str()).collect::<Vec<_>>();
+        let agents = inventory
+            .agents
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>();
         text.push_str(&line("Agents", &agents));
         for (label, names) in [
             ("Hooks", &inventory.hooks),
             ("MCP servers", &inventory.mcp),
             ("LSP servers", &inventory.lsp),
         ] {
-            text.push_str(&line(label, &names.iter().map(String::as_str).collect::<Vec<_>>()));
+            text.push_str(&line(
+                label,
+                &names.iter().map(String::as_str).collect::<Vec<_>>(),
+            ));
         }
         let always: u64 = inventory.components().map(|c| c.always).sum();
         text.push_str(&format!(
@@ -236,21 +270,36 @@ impl PluginHome {
             }
         };
         let (id, record) = installed;
-        let dir = record.get("installPath").and_then(Node::as_str).unwrap_or_default();
+        let dir = record
+            .get("installPath")
+            .and_then(Node::as_str)
+            .unwrap_or_default();
         let manifest = read_json(&Path::new(dir).join(".claude-plugin/plugin.json"))
             .ok()
             .flatten()
             .unwrap_or_default();
-        let schema = manifest["userConfig"].as_object().cloned().unwrap_or_default();
+        let schema = manifest["userConfig"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         let schema_node = ordered::read(&Path::new(dir).join(".claude-plugin/plugin.json"))
             .ok()
             .and_then(|node| node.get("userConfig").cloned())
             .unwrap_or_else(Node::object);
-        let order = schema_node.keys().into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let order = schema_node
+            .keys()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         let scalar = |value: &str| Node::Scalar(value.into());
         let list = |keys: &[&str]| Node::Array(keys.iter().map(|key| scalar(key)).collect());
         let pretty = |entries: Vec<(&str, Node)>| {
-            let node = Node::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+            let node = Node::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k.to_owned(), v))
+                    .collect(),
+            );
             serde_json::to_string_pretty(&node).unwrap_or_default()
         };
         let name = name_of(&id);
@@ -282,7 +331,9 @@ impl PluginHome {
         let value_of = |key: &str| -> Option<String> {
             let sensitive = schema[key]["sensitive"].as_bool() == Some(true);
             match sensitive {
-                true => secrets["pluginSecrets"][id.as_str()][key].as_str().map(str::to_owned),
+                true => secrets["pluginSecrets"][id.as_str()][key]
+                    .as_str()
+                    .map(str::to_owned),
                 false => settings
                     .files
                     .iter()
@@ -413,7 +464,7 @@ impl PluginHome {
             let typed = match option["type"].as_str() {
                 Some("number") => text
                     .parse::<i64>()
-                    .map(|n| Value::from(n))
+                    .map(Value::from)
                     .or_else(|_| text.parse::<f64>().map(Value::from))
                     .map_err(|_| format!("{title}: It takes a number."))?,
                 Some("boolean") => match text {

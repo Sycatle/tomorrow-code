@@ -51,6 +51,25 @@
     "type": "clean_worktrees"
   },
   {
+    "type": "insights",
+    "days": 30
+  },
+  {
+    "type": "title"
+  },
+  {
+    "type": "history",
+    "everywhere": false
+  },
+  {
+    "type": "commands"
+  },
+  {
+    "type": "skill_shown",
+    "name": "review",
+    "shown": "name_only"
+  },
+  {
     "type": "aside",
     "question": "why?"
   },

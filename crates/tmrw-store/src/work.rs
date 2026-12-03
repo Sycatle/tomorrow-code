@@ -172,7 +172,10 @@ impl Journal {
              WHERE session_id IN ({marks}) GROUP BY plugin ORDER BY total DESC"
         ))?;
         let rows = statement.query_map(params_from_iter(sessions), |row| {
-            Ok((row.get(0)?, u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0)))
+            Ok((
+                row.get(0)?,
+                u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+            ))
         })?;
         rows.collect::<Result<_, _>>().map_err(Error::from)
     }

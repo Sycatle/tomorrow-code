@@ -388,7 +388,7 @@ async fn drive(
         events,
         control,
         prompts,
-        host: Host::new(harness, &info),
+        host: Host::new(harness, info),
         ended: false,
         broken: None,
     };
@@ -831,7 +831,7 @@ impl Turns {
                 | Event::AgentTranscript { .. }
                 | Event::AgentWritten { .. }
                 | Event::WorktreesCleaned { .. }
-            | Event::Insights { .. }
+                | Event::Insights { .. }
                 | Event::Title { .. }
                 | Event::History { .. }
                 | Event::Commands { .. }

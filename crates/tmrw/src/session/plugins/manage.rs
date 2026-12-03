@@ -124,10 +124,7 @@ impl PluginHome {
                 marketplace,
                 json,
             } => {
-                let added = match marketplace {
-                    Some(source) => Some(self.add_market(&source, scope, &[])),
-                    None => None,
-                };
+                let added = marketplace.map(|source| self.add_market(&source, scope, &[]));
                 match added {
                     Some(Ok(added)) if !added.succeeded() => Ok(added.print(json, out, err)),
                     Some(Err(error)) => Err(error),
@@ -136,7 +133,11 @@ impl PluginHome {
                         .map(|report| report.print(json, out, err)),
                 }
             }
-            PluginCommand::Update { plugin, scope, json } => self
+            PluginCommand::Update {
+                plugin,
+                scope,
+                json,
+            } => self
                 .update(&plugin, scope.as_deref())
                 .map(|outcome| outcome.print(json, out, err)),
             PluginCommand::Details { name } => self.details(&name, out, err),
@@ -1219,10 +1220,10 @@ fn market_json(name: &str, entry: Option<&Node>) -> Node {
     Node::Object(entries)
 }
 
-#[path = "install.rs"]
-mod install;
 #[path = "inspect.rs"]
 mod inspect;
+#[path = "install.rs"]
+mod install;
 #[path = "update.rs"]
 mod update;
 

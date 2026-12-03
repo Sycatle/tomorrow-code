@@ -2,9 +2,9 @@
 //! version its marketplace now holds, copied beside the previous one and recorded in
 //! `installed_plugins.json`.
 
-use super::install::{Market, Staged, head_of, now, one_component, plugin_version};
 use super::super::range::engine_failure;
 use super::super::read_json;
+use super::install::{Market, Staged, head_of, now, one_component, plugin_version};
 use super::{Ending, Node, PluginHome, Report, name_of, ordered};
 
 /// The scopes `--scope` names, the first being the one an update without it prefers.
@@ -22,7 +22,9 @@ impl PluginHome {
             ));
         }
         let place = scope.map_or(String::new(), |scope| format!(" at {scope} scope"));
-        report.progress_lines(format!("Checking for updates for plugin \"{arg}\"{place}…\n"));
+        report.progress_lines(format!(
+            "Checking for updates for plugin \"{arg}\"{place}…\n"
+        ));
         report.field("plugin", arg);
         let name = name_of(arg);
         let path = self.installed_file();
@@ -44,7 +46,10 @@ impl PluginHome {
             if let Some(id) = id.filter(|_| arg.contains('@')) {
                 report.field("pluginId", id);
             }
-            return Ok(report.failed(format!("Plugin \"{name}\" is not installed"), "not_installed"));
+            return Ok(report.failed(
+                format!("Plugin \"{name}\" is not installed"),
+                "not_installed",
+            ));
         };
         let id = id.unwrap_or_default();
         report.field("pluginId", id.as_str());
@@ -79,7 +84,10 @@ impl PluginHome {
         };
         let record = records[at].clone();
         let scope = record.get("scope").and_then(Node::as_str).unwrap_or("user");
-        let old = record.get("version").and_then(Node::as_str).unwrap_or("unknown");
+        let old = record
+            .get("version")
+            .and_then(Node::as_str)
+            .unwrap_or("unknown");
         report.field("scope", scope);
         let market_name = id.split_once('@').map_or("", |(_, market)| market);
         let known = read_json(&self.known_file())?.unwrap_or_default();
@@ -118,7 +126,9 @@ impl PluginHome {
             report.extra("updateOutcome", text("up_to_date"));
             report.extra("oldVersion", text(old));
             report.extra("newVersion", text(&version));
-            return Ok(report.ok(format!("{name} is already at the latest version ({version}).")));
+            return Ok(report.ok(format!(
+                "{name} is already at the latest version ({version})."
+            )));
         }
         if let Some(part) = [market_name, name, version.as_str()]
             .into_iter()
@@ -163,4 +173,3 @@ impl PluginHome {
         )))
     }
 }
-

@@ -565,7 +565,9 @@ impl Market {
                     base.join(path.trim_start_matches("./")),
                 ))
             }
-            Value::Object(source) if source.get("source").and_then(Value::as_str) == Some("npm") => {
+            Value::Object(source)
+                if source.get("source").and_then(Value::as_str) == Some("npm") =>
+            {
                 let package = source
                     .get("package")
                     .and_then(Value::as_str)
@@ -618,7 +620,11 @@ impl PluginSource {
     }
 
     /// The tarball of an npm package, unpacked in a folder made for the install.
-    fn packed(package: &str, version: Option<&str>, registry: Option<&str>) -> Result<Self, String> {
+    fn packed(
+        package: &str,
+        version: Option<&str>,
+        registry: Option<&str>,
+    ) -> Result<Self, String> {
         let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
         let spec = match version {
             Some(version) => format!("{package}@{version}"),
@@ -632,9 +638,10 @@ impl PluginSource {
         if let Some(registry) = registry {
             pack.args(["--registry", registry]);
         }
-        let output = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Plugin, pack)
-            .output()
-            .map_err(|error| format!("npm cannot run: {error}"))?;
+        let output =
+            tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Plugin, pack)
+                .output()
+                .map_err(|error| format!("npm cannot run: {error}"))?;
         if !output.status.success() {
             return Err(format!("Failed to download npm package {spec}"));
         }
@@ -652,9 +659,10 @@ impl PluginSource {
             .arg(temp.path().join(&tarball))
             .args(["--strip-components=1", "-C"])
             .arg(&dir);
-        let status = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Plugin, untar)
-            .status()
-            .map_err(|error| format!("tar cannot run: {error}"))?;
+        let status =
+            tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Plugin, untar)
+                .status()
+                .map_err(|error| format!("tar cannot run: {error}"))?;
         if !status.success() {
             return Err(format!("Failed to unpack npm package {spec}"));
         }
@@ -700,7 +708,9 @@ fn confirm(command: &str) -> Result<(), String> {
     eprint!("This plugin is installed by running `{command}`. Run it? [y/N] ");
     let _ = std::io::stderr().flush();
     let mut answer = String::new();
-    stdin.read_line(&mut answer).map_err(|error| error.to_string())?;
+    stdin
+        .read_line(&mut answer)
+        .map_err(|error| error.to_string())?;
     match answer.trim().to_lowercase().as_str() {
         "y" | "yes" => Ok(()),
         _ => Err("Installation cancelled: the install command was not confirmed".into()),

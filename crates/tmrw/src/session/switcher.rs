@@ -696,8 +696,11 @@ impl Inner {
         };
         let to = self.target(name)?;
         let from = self.current().model.clone();
-        Ok(ModelSwitch::new(&from, &to, name.trim())
-            .map(|changed| changed.with_call(self.last_call()).from_picker(matches!(switch, Switch::Picked(_)))))
+        Ok(ModelSwitch::new(&from, &to, name.trim()).map(|changed| {
+            changed
+                .with_call(self.last_call())
+                .from_picker(matches!(switch, Switch::Picked(_)))
+        }))
     }
 
     /// Opens a branch of the session `from` at its last message, and returns its id.
@@ -1034,7 +1037,10 @@ impl SessionHost for Switcher {
                         .content
                         .iter()
                         .filter(|block| {
-                            matches!(block, ContentBlock::Text { .. } | ContentBlock::Image { .. })
+                            matches!(
+                                block,
+                                ContentBlock::Text { .. } | ContentBlock::Image { .. }
+                            )
                         })
                         .count(),
                     _ => 0,

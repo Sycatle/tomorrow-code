@@ -1570,7 +1570,9 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     }
     if version < 23 {
         let has = conn
-            .prepare("SELECT 1 FROM pragma_table_info('turn_usage') WHERE name = 'reasoning_tokens'")?
+            .prepare(
+                "SELECT 1 FROM pragma_table_info('turn_usage') WHERE name = 'reasoning_tokens'",
+            )?
             .exists([])?;
         if !has {
             conn.execute(

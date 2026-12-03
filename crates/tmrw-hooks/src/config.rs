@@ -388,7 +388,8 @@ fn parse_hook(
         .get("type")
         .and_then(Value::as_str)
         .unwrap_or("command");
-    if matches!(kind, "prompt" | "agent" | "jev") && !crate::model::supports(event, kind == "agent") {
+    if matches!(kind, "prompt" | "agent" | "jev") && !crate::model::supports(event, kind == "agent")
+    {
         return Err(format!(
             "{kind} hooks do not run on {}. Use a command-type hook instead",
             event.name()

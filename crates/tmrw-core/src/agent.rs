@@ -17,7 +17,6 @@ use tmrw_tools::{
 };
 use tokio::sync::mpsc;
 
-use crate::{AgentLine, FastLoss};
 use crate::allowed::AllowedTools;
 use crate::aside::Asides;
 use crate::checkout::{CheckoutWatch, Repository};
@@ -50,10 +49,11 @@ use crate::stagnation::{Stagnation, StagnationThresholds, Stuck};
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
+use crate::{AgentLine, FastLoss};
 use crate::{
-    Autocompact, Command, CompactTrigger, ContextChange, Event, Gesture, Inbox, Interruption,
-    Journal, MissionBoard, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
-    WorktreePool, CommandCatalog, InsightsReport, Recall, ansi, interruption, masking,
+    Autocompact, Command, CommandCatalog, CompactTrigger, ContextChange, Event, Gesture, Inbox,
+    InsightsReport, Interruption, Journal, MissionBoard, Recall, ResumedHistory, SessionId,
+    SettledBy, ToolOutputBudget, WindowPace, WorktreePool, ansi, interruption, masking,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 

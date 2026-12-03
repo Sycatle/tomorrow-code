@@ -1552,7 +1552,9 @@ impl Background {
                 gate.completed(&session, team, name, &agent, &description)
                     .await;
                 if let Some(feedback) = gate.idle(&session, team, name).await
-                    && background.keep_working(&agent, relaunch.clone(), feedback).await
+                    && background
+                        .keep_working(&agent, relaunch.clone(), feedback)
+                        .await
                 {
                     return;
                 }
