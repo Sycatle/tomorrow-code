@@ -559,3 +559,19 @@
 .pg-session a.path:hover code {
   text-decoration: underline;
 }
+.pg-session .interrupt-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: var(--fs-sm);
+}
+.pg-session .interrupt-card .acts {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}

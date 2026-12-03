@@ -1,4 +1,5 @@
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { send } from "../../data";
 import { clock, exact, nowSecs } from "../../format";
 import type { Block } from "../../gen/Block";
 import type { Recap } from "../../gen/Recap";
@@ -10,7 +11,33 @@ import { Icon } from "../../shell/Icon";
 import { Rich } from "./Rich";
 import { StepView } from "./Step";
 
-function BlockView(props: { b: Block }) {
+/** What an interrupted turn kept and cut; the buttons are the letters `r`, `u` and `s` of the input. */
+function InterruptCard(props: { session: string; b: Extract<Block, { block: "interrupted" }> }) {
+  const run = (type: "resume" | "undo" | "stop_background") =>
+    void send({ cmd: "session", session: props.session, command: { type } });
+  return (
+    <div class="interrupt-card">
+      <b>{t("session.int.title")}</b>
+      <span>{t("session.int.kept", { n: props.b.kept_results, files: props.b.edited.length })}</span>
+      <span class="muted">{t("session.int.cut", { n: props.b.cut_calls, bg: props.b.background })}</span>
+      <span class="acts">
+        <button class="btn" type="button" onClick={() => run("resume")}>
+          {t("session.int.resume")} <kbd>r</kbd>
+        </button>
+        <button class="btn" type="button" onClick={() => run("undo")}>
+          {t("session.int.undo")} <kbd>u</kbd>
+        </button>
+        <Show when={props.b.background > 0}>
+          <button class="btn" type="button" onClick={() => run("stop_background")}>
+            {t("session.int.stop")} <kbd>s</kbd>
+          </button>
+        </Show>
+      </span>
+    </div>
+  );
+}
+
+function BlockView(props: { b: Block; session: string }) {
   return (
     <Switch>
       <Match when={props.b.block === "intent" ? (props.b as Extract<Block, { block: "intent" }>) : null}>
@@ -52,6 +79,11 @@ function BlockView(props: { b: Block }) {
           </ol>
         )}
       </Match>
+      <Match
+        when={props.b.block === "interrupted" ? (props.b as Extract<Block, { block: "interrupted" }>) : null}
+      >
+        {(x) => <InterruptCard session={props.session} b={x()} />}
+      </Match>
     </Switch>
   );
 }
@@ -86,7 +118,7 @@ function WaitingView(props: { w: Waiting }) {
   );
 }
 
-export function TurnView(props: { turn: Turn; last: boolean; waiting: Waiting | null }) {
+export function TurnView(props: { turn: Turn; session: string; last: boolean; waiting: Waiting | null }) {
   return (
     <div class="turn">
       <div class="you">
@@ -112,7 +144,7 @@ export function TurnView(props: { turn: Turn; last: boolean; waiting: Waiting | 
         {t("session.you")} · {clock(props.turn.user.at)}
       </div>
       <div class="agent">
-        <For each={props.turn.blocks}>{(b) => <BlockView b={b} />}</For>
+        <For each={props.turn.blocks}>{(b) => <BlockView b={b} session={props.session} />}</For>
         <Show when={props.turn.recap}>{(r) => <RecapView r={r()} />}</Show>
       </div>
       <Show when={props.last && props.waiting}>{(w) => <WaitingView w={w()} />}</Show>

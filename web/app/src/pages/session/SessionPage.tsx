@@ -240,6 +240,7 @@ export default function SessionPage() {
                       const view = (
                         <TurnView
                           turn={turn}
+                          session={detail().head.id}
                           last={i() === detail().turns.length - 1}
                           waiting={detail().waiting}
                         />

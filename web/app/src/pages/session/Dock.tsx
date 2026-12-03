@@ -187,6 +187,14 @@ export function SessionComposer(props: { d: SessionDetail }) {
       if (field) field.style.height = "";
       return;
     }
+    const cut = [...props.d.turns].pop()?.blocks.some((b) => b.block === "interrupted");
+    const letter = { r: "resume", u: "undo", s: "stop_background" } as const;
+    if (cut && value in letter) {
+      void send({ cmd: "session", session: id(), command: { type: letter[value as keyof typeof letter] } });
+      setText("");
+      if (field) field.style.height = "";
+      return;
+    }
     if (value === "/usage") {
       setUsage(!usage());
       setText("");
