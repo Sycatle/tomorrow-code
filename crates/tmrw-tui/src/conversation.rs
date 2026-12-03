@@ -461,6 +461,8 @@ pub struct Conversation {
     detailed: bool,
     /// `/focus`: the prompts, the answers and the recaps of the turns, nothing of the work.
     focus: bool,
+    /// `/raw`: the answers drawn as written, without gutter or wrapping.
+    raw: bool,
     /// The colours the agents' definitions name, by agent.
     colors: std::collections::HashMap<String, ratatui::style::Color>,
     /// `/compact` was asked and its answer has not come yet.
@@ -486,6 +488,7 @@ impl Conversation {
             streamed: false,
             detailed: false,
             focus: false,
+            raw: false,
             colors: std::collections::HashMap::new(),
             compacting: false,
         }
@@ -703,6 +706,21 @@ impl Conversation {
 
     pub(crate) fn focused(&self) -> bool {
         self.focus
+    }
+
+    /// `/raw`: draws the answers as written, or as usual again.
+    pub(crate) fn set_raw(&mut self, raw: bool) {
+        if self.raw == raw {
+            return;
+        }
+        self.raw = raw;
+        for at in 0..self.entries.len() {
+            self.touch(at);
+        }
+    }
+
+    pub(crate) fn raw(&self) -> bool {
+        self.raw
     }
 
     /// The call entry `at` shows: its id and the line that names it.

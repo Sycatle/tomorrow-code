@@ -330,6 +330,10 @@ pub struct App {
     switch: Option<Switch>,
     /// The session whose first prompt of this run went to the host, which titles it.
     titled: Option<String>,
+    /// The name or title of the session, as the journal has it; read again at each turn's end.
+    session_name: Option<String>,
+    /// What the person added to `/rewind` (`add context`), told to the model once it ran.
+    rewind_context: Option<String>,
     /// The name `/clear <name>` gives the session it opens.
     next_name: Option<String>,
     /// When Esc was last pressed on an empty input.
@@ -502,6 +506,8 @@ impl App {
             dismissed: None,
             switch: None,
             titled: None,
+            session_name: None,
+            rewind_context: None,
             next_name: None,
             last_escape: None,
             browsing: None,
@@ -563,10 +569,12 @@ impl App {
     /// The title of the tab (`● waits · tmrw`, `◒ tmrw`) and what waits for the person: a
     /// question of this session, another session, or the end of a turn.
     fn attention_signal(&self) -> Signal {
-        let folder = Path::new(&self.header.cwd).file_name().map_or_else(
-            || self.header.cwd.clone(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+        let folder = self.session_name.clone().unwrap_or_else(|| {
+            Path::new(&self.header.cwd).file_name().map_or_else(
+                || self.header.cwd.clone(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        });
         let asked = self
             .dialog
             .question()
@@ -1016,6 +1024,34 @@ impl App {
     /// `/focus`: only the prompts, the answers and the recaps show, or everything again.
     pub(crate) fn set_focus(&mut self, on: bool) {
         self.conversation.set_focus(on);
+        self.lines = LineCache::default();
+    }
+
+    /// Keeps what the person added to `/rewind`, for the model to read after it.
+    pub(crate) fn add_rewind_context(&mut self, context: &str) {
+        self.rewind_context = Some(context.trim().to_owned()).filter(|text| !text.is_empty());
+    }
+
+    /// What the person added to the `/rewind` that just ran, once.
+    pub(crate) fn take_rewind_context(&mut self) -> Option<String> {
+        self.rewind_context.take()
+    }
+
+    /// The name or title of the session, when it has one.
+    pub(crate) fn session_name(&self) -> Option<&str> {
+        self.session_name.as_deref()
+    }
+
+    /// Reads the title of the session from the host again: a rename, or the small model's title.
+    pub(crate) fn refresh_session_name(&mut self) {
+        self.session_name = self
+            .host
+            .as_ref()
+            .and_then(|host| host.title(&self.header.session_id));
+    }
+
+    pub(crate) fn set_raw(&mut self, on: bool) {
+        self.conversation.set_raw(on);
         self.lines = LineCache::default();
     }
 
@@ -1682,6 +1718,7 @@ impl App {
                     _ => format!("Resumed session {}.", header.session_id),
                 };
                 self.header = header;
+                self.refresh_session_name();
                 self.context.set_window(self.window());
                 self.conversation.replay(past);
                 self.notice(Level::Info, note);
@@ -2427,6 +2464,7 @@ impl App {
                 self.status_line.invalidate();
             }
             Event::TurnEnd { usage, .. } => {
+                self.refresh_session_name();
                 self.status_line.invalidate();
                 self.totals = self.totals + *usage;
                 self.cost = self

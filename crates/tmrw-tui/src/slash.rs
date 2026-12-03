@@ -68,6 +68,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Diff,
     &Export,
     &Copy,
+    &Raw,
     &Btw,
     &Subtask,
     &Focus,
@@ -738,6 +739,36 @@ impl SlashCommand for Recap {
     }
 }
 
+/// `/raw [on|off]`: the answers drawn as the model wrote them, for selecting and copying.
+struct Raw;
+
+impl SlashCommand for Raw {
+    fn name(&self) -> &'static str {
+        "raw"
+    }
+
+    fn summary(&self) -> &'static str {
+        "toggle raw mode: answers as written, no gutter, no wrapping"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let on = match args {
+            "" => !app.conversation().raw(),
+            "on" => true,
+            "off" => false,
+            _ => {
+                app.notice(Level::Error, "Usage: /raw [on|off]");
+                return;
+            }
+        };
+        app.set_raw(on);
+        app.notice(
+            Level::Info,
+            if on { "Raw mode on." } else { "Raw mode off." },
+        );
+    }
+}
+
 struct Copy;
 
 impl SlashCommand for Copy {
@@ -787,14 +818,15 @@ impl SlashCommand for Rewind {
     }
 
     fn summary(&self) -> &'static str {
-        "restore the code and/or the conversation to a previous point"
+        "restore the code and/or the conversation to a previous point (/rewind [context])"
     }
 
     fn aliases(&self) -> &'static [&'static str] {
         &["checkpoint", "undo"]
     }
 
-    fn run(&self, app: &mut App, _args: &str) {
+    fn run(&self, app: &mut App, args: &str) {
+        app.add_rewind_context(args);
         open_rewind(app);
     }
 }
@@ -908,6 +940,9 @@ pub(crate) fn finish_rewind(
             false
         }
     };
+    if let Some(context) = app.take_rewind_context() {
+        app.tell_model(format!("The user ran /rewind and added: {context}"));
+    }
     match code {
         None => {}
         Some(Ok(Undone::Nothing)) => app.notice(
@@ -1538,7 +1573,10 @@ impl SlashCommand for Rename {
             name => name.to_owned(),
         };
         match host.rename(&id, &name) {
-            Ok(()) => app.notice(Level::Info, format!("Session renamed to: {name}")),
+            Ok(()) => {
+                app.refresh_session_name();
+                app.notice(Level::Info, format!("Session renamed to: {name}"));
+            }
             Err(message) => app.notice(Level::Error, format!("/rename failed: {message}")),
         }
     }

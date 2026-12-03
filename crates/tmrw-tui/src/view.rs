@@ -127,7 +127,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         }
     }
     frame.render_widget(Paragraph::new(stack), wait);
-    draw_input(frame, input, input_lines, cursor, app.theme());
+    draw_input(frame, input, input_lines, cursor, app.session_name(), app.theme());
     frame.render_widget(
         Paragraph::new(status_line(app, status.width as usize)),
         status,
@@ -150,12 +150,13 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     let lang = app.lang();
     let cursor = app.transcript_cursor();
     let (conversation, cache, viewport, links) = app.render_parts();
+    let raw = conversation.raw();
     let mut starts = Vec::with_capacity(conversation.entries().len());
     let mut total = 0;
     for at in 0..conversation.entries().len() {
         starts.push(total);
         total += cache.fit(at, width, conversation.revision(at), |links| {
-            shown_lines(conversation.shown(at), width, theme, lang, links)
+            shown_lines(conversation.shown(at), width, theme, lang, raw, links)
         });
     }
     if let Some((at, true)) = cursor {
@@ -817,11 +818,12 @@ fn shown_lines(
     width: usize,
     theme: Theme,
     lang: Lang,
+    raw: bool,
     links: &mut Vec<Link>,
 ) -> Vec<Line<'static>> {
     match shown {
         Shown::Hidden => Vec::new(),
-        Shown::Entry(entry) => entry_lines(entry, width, theme, lang, links),
+        Shown::Entry(entry) => entry_lines(entry, width, theme, lang, raw, links),
         Shown::Prompt(text, turn) => {
             let mut lines = block(text, width, "› ", Style::new().bold());
             if let (Some(at), Some(first)) = (turn.at(), lines.first_mut()) {
@@ -838,7 +840,7 @@ fn shown_lines(
         }
         Shown::Explored(entries) => explored_lines(entries, width, theme, lang),
         Shown::Judged(entry, reason) => {
-            let mut lines = entry_lines(entry, width, theme, lang, links);
+            let mut lines = entry_lines(entry, width, theme, lang, raw, links);
             lines.push(judged_line(reason, width, theme, lang));
             lines
         }
@@ -1000,11 +1002,14 @@ fn entry_lines(
     width: usize,
     theme: Theme,
     lang: Lang,
+    raw: bool,
     links: &mut Vec<Link>,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     match entry {
         Entry::User(text) => lines.extend(block(text, width, "› ", Style::new().bold())),
+        // Raw: the text as the model wrote it, no gutter and no wrapping, so a selection copies it whole.
+        Entry::Assistant(text) if raw => lines.extend(text.lines().map(|line| Line::from(clean(line)))),
         Entry::Assistant(text) => lines.extend(block(text, width, "  ", Style::new())),
         Entry::Thinking { text, .. } if !text.trim().is_empty() => {
             lines.extend(block(
@@ -2236,6 +2241,7 @@ fn draw_input(
     area: Rect,
     rows: Vec<Line<'static>>,
     cursor: Option<(usize, usize)>,
+    name: Option<&str>,
     theme: Theme,
 ) {
     let visible = area.height.saturating_sub(2) as usize;
@@ -2244,9 +2250,15 @@ fn draw_input(
     let anchor = cursor.map_or(rows.len().saturating_sub(1), |(row, _)| row);
     let first = (anchor + 1).saturating_sub(visible.max(1));
     let shown: Vec<Line> = rows.into_iter().skip(first).collect();
-    let block = Block::new()
+    let mut block = Block::new()
         .borders(Borders::TOP | Borders::BOTTOM)
         .border_style(Style::new().fg(theme.dim));
+    // The name of the session, at the bottom right of the box, as Claude Code shows it.
+    if let Some(name) = name {
+        let room = (area.width as usize).saturating_sub(4).max(1);
+        let name = wrap::truncate(&clean(name), room);
+        block = block.title_bottom(Line::from(format!(" {name} ")).right_aligned());
+    }
     let inner = block.inner(area);
     frame.render_widget(Paragraph::new(shown).block(block), area);
     if let Some((row, col)) = cursor {
