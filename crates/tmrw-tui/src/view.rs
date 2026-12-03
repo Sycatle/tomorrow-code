@@ -114,6 +114,8 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         draw_skills(app, frame, conversation);
     } else if app.agents_panel().is_some() {
         draw_agents(app, frame, conversation);
+    } else if app.memory_panel().is_some() {
+        draw_memory(app, frame, conversation);
     } else if app.picker().is_some() {
         draw_picker(app, frame, conversation);
     } else if app.shows_details() {
@@ -479,6 +481,34 @@ fn draw_agents(app: &App, frame: &mut Frame, area: Rect) {
             Drawn::Note(text) => dim(&wrap::truncate(&format!("  {text}"), width), theme),
         })
         .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(rows), area);
+}
+
+fn draw_memory(app: &App, frame: &mut Frame, area: Rect) {
+    let Some(panel) = app.memory_panel() else {
+        return;
+    };
+    let width = area.width as usize;
+    let mut rows = vec![
+        Line::from(Span::styled(
+            wrap::truncate("Memory · Enter opens · Esc closes", width),
+            Style::new().add_modifier(Modifier::BOLD),
+        )),
+        Line::default(),
+    ];
+    for (text, selected) in panel.lines() {
+        let text = wrap::truncate(
+            &format!("{} {}", if selected { "❯" } else { " " }, clean(&text)),
+            width,
+        );
+        rows.push(match selected {
+            true => Line::from(Span::styled(
+                text,
+                Style::new().add_modifier(Modifier::BOLD),
+            )),
+            false => Line::from(text),
+        });
+    }
     frame.render_widget(Paragraph::new(rows), area);
 }
 

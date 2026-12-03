@@ -45,6 +45,7 @@ use crate::review::{Asked, Review};
 use crate::rewrite::Rewrite;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
+use crate::memory_panel::{MemoryOutcome, MemoryPanel};
 use crate::skills_panel::SkillsPanel;
 use crate::slash::{self, Dispatch};
 use crate::snapshots::FilesRequest;
@@ -293,6 +294,8 @@ pub struct App {
     /// The dialog of `/skills`, over the conversation, that the keys go to.
     skills_panel: Option<SkillsPanel>,
     agents_panel: Option<AgentsPanel>,
+    /// The dialog of `/memory`.
+    memory_panel: Option<MemoryPanel>,
     /// The list under the input: the commands or the files that fit the word being typed.
     suggestions: Option<Suggestions>,
     /// The text the user sent the suggestions away for: they stay away until it changes.
@@ -455,6 +458,7 @@ impl App {
             picker: None,
             skills_panel: None,
             agents_panel: None,
+            memory_panel: None,
             suggestions: None,
             dismissed: None,
             switch: None,
@@ -1147,6 +1151,100 @@ impl App {
 
     pub(crate) fn agents_panel(&self) -> Option<&AgentsPanel> {
         self.agents_panel.as_ref()
+    }
+
+    pub(crate) fn memory_panel(&self) -> Option<&MemoryPanel> {
+        self.memory_panel.as_ref()
+    }
+
+    /// `/memory` with a host that has the dialog: it opens. `false` leaves `/memory` to the
+    /// host's text.
+    fn open_memory(&mut self) -> bool {
+        let Some(dialog) = self
+            .commands
+            .as_ref()
+            .and_then(|commands| commands.memory_dialog())
+        else {
+            return false;
+        };
+        self.composer.take();
+        self.memory_panel = Some(MemoryPanel::new(dialog));
+        self.suggestions = None;
+        true
+    }
+
+    /// The keys of the `/memory` dialog: Enter turns the auto memory on or off, opens a file in
+    /// the editor or a folder with the opener of the system; Esc closes.
+    fn read_memory(&mut self, action: &Action) -> bool {
+        let Some(panel) = self.memory_panel.as_mut() else {
+            return false;
+        };
+        let outcome = match action {
+            Action::Quit | Action::EndOfInput => return false,
+            Action::Up | Action::ScrollUp(_) | Action::PageUp => {
+                panel.up();
+                MemoryOutcome::Stay
+            }
+            Action::Down | Action::ScrollDown(_) | Action::PageDown => {
+                panel.down();
+                MemoryOutcome::Stay
+            }
+            Action::Submit | Action::Insert(' ') => panel.enter(),
+            Action::Interrupt => MemoryOutcome::Close,
+            _ => MemoryOutcome::Stay,
+        };
+        match outcome {
+            MemoryOutcome::Stay => {}
+            MemoryOutcome::Close => {
+                self.memory_panel = None;
+                self.notice(Level::Info, "Memory dialog dismissed");
+            }
+            MemoryOutcome::Toggle(on) => {
+                let saved = self
+                    .commands
+                    .as_ref()
+                    .map(|commands| commands.set_auto_memory(on));
+                match saved {
+                    Some(Ok(())) => {
+                        if let Some(panel) = self.memory_panel.as_mut() {
+                            panel.toggled(on);
+                        }
+                    }
+                    Some(Err(error)) => {
+                        self.notice(Level::Error, format!("Auto-memory not saved: {error}"));
+                    }
+                    None => {}
+                }
+            }
+            MemoryOutcome::Edit(file) => {
+                self.memory_panel = None;
+                if !file.exists() {
+                    let created = file
+                        .parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| std::fs::write(&file, ""));
+                    if let Err(error) = created {
+                        self.notice(
+                            Level::Error,
+                            format!("Cannot create {}: {error}", file.display()),
+                        );
+                        return true;
+                    }
+                }
+                self.notice(Level::Info, format!("Opened memory file at {}", file.display()));
+                self.open_in_editor(&file);
+            }
+            MemoryOutcome::Open(dir) => {
+                let _ = std::fs::create_dir_all(&dir);
+                if let Err(error) = open_with_system(&dir) {
+                    self.notice(
+                        Level::Error,
+                        format!("Cannot open {}: {error}", dir.display()),
+                    );
+                }
+            }
+        }
+        true
     }
 
     /// `/agents` with a host that has the dialog: it opens. `false` leaves `/agents` to the
@@ -2259,7 +2357,7 @@ impl App {
         if let Read::Taken(command) = self.read_transcript(&action) {
             return command;
         }
-        if self.read_skills(&action) {
+        if self.read_skills(&action) || self.read_memory(&action) {
             return None;
         }
         if let Read::Taken(command) = self.read_agents(&action) {
@@ -3273,6 +3371,9 @@ impl App {
             return None;
         }
         if line.trim() == "/skills" && self.open_skills() {
+            return None;
+        }
+        if line.trim() == "/memory" && self.open_memory() {
             return None;
         }
         if self.ask_add_dir(&line) {
@@ -4477,4 +4578,20 @@ mod tests {
 fn asks_deeper(text: &str) -> bool {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .any(|word| word.eq_ignore_ascii_case("ultrathink"))
+}
+
+/// Opens `path` with the opener of the system (`open` on macOS, `xdg-open` elsewhere), without
+/// waiting for it.
+fn open_with_system(path: &Path) -> std::io::Result<()> {
+    let opener = match cfg!(target_os = "macos") {
+        true => "open",
+        false => "xdg-open",
+    };
+    std::process::Command::new(opener)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
 }

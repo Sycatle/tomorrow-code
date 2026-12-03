@@ -1,7 +1,7 @@
 //! The skills and commands the terminal client invokes with `/name`, loaded as `-p` loads them,
 //! and the prompts of the MCP servers, `/mcp__<server>__<prompt>`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
@@ -9,7 +9,8 @@ use tmrw_hooks::{HookEvent, Hooks};
 use tmrw_mcp::Roster;
 use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
 use tmrw_tui::{
-    AgentDraft, AgentRow, Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands,
+    AgentDraft, AgentRow, AutoMemoryToggle, Expanded, MemoryDialog, MemoryRow, MenuCommand,
+    Origin, Shown, SkillRow, SlashCommands,
 };
 
 use super::add_dir::DirectoryAdder;
@@ -630,6 +631,17 @@ impl SlashCommands for SessionCommands {
             || self.mcp.knows_prompt(name)
     }
 
+    fn memory_dialog(&self) -> Option<MemoryDialog> {
+        self.memory.as_ref().map(MemoryFiles::dialog)
+    }
+
+    fn set_auto_memory(&self, on: bool) -> Result<(), String> {
+        match &self.memory {
+            Some(files) => files.set_auto_memory(on),
+            None => Err("the session has no memory dialog".to_owned()),
+        }
+    }
+
     fn skill_rows(&self) -> Option<Vec<SkillRow>> {
         Some(
             costs(&self.skills, &self.root)
@@ -784,37 +796,78 @@ impl SlashCommands for SessionCommands {
 /// before they exist, every other instruction file the session read, and the auto memory.
 #[derive(Debug, Clone)]
 pub struct MemoryFiles {
-    /// Each file and the scope Claude Code names it by, in the order of the context message.
-    files: Vec<(&'static str, PathBuf)>,
+    /// Each file, the scope Claude Code names it by and the file that imports it, in the order
+    /// of the context message.
+    files: Vec<(&'static str, PathBuf, Option<PathBuf>)>,
     /// The auto memory folder, unless the auto memory is off.
     auto: Option<PathBuf>,
+    /// The working directory, that the dialog shows the paths from, and the home.
+    cwd: PathBuf,
+    home: Option<PathBuf>,
+    /// The memory folders of the agents: name, scope and folder.
+    agents: Vec<(String, &'static str, PathBuf)>,
+    /// The user's `settings.json`, where the dialog turns the auto memory on or off.
+    settings: Option<PathBuf>,
+    /// Why the auto memory cannot change here (safe mode).
+    held: Option<String>,
+    /// The state the dialog last gave the auto memory.
+    toggled: Arc<Mutex<Option<bool>>>,
 }
 
 impl MemoryFiles {
     /// `user` and `project` are where the user and project `CLAUDE.md` are or would be;
-    /// `loaded`, the files the session read, with their scope.
+    /// `loaded`, the files the session read, with their scope and their importer.
     pub fn new(
         user: Option<PathBuf>,
         project: PathBuf,
-        loaded: impl IntoIterator<Item = (&'static str, PathBuf)>,
+        loaded: impl IntoIterator<Item = (&'static str, PathBuf, Option<PathBuf>)>,
         auto: Option<PathBuf>,
     ) -> Self {
+        let cwd = project.parent().map(PathBuf::from).unwrap_or_default();
         let mut files = user
-            .map(|path| ("User", path))
+            .map(|path| ("User", path, None))
             .into_iter()
-            .chain([("Project", project)])
+            .chain([("Project", project, None)])
             .collect::<Vec<_>>();
-        for (scope, path) in loaded {
-            if !files.iter().any(|(_, known)| *known == path) {
-                files.push((scope, path));
+        for (scope, path, parent) in loaded {
+            if !files.iter().any(|(_, known, _)| *known == path) {
+                files.push((scope, path, parent));
             }
         }
-        Self { files, auto }
+        Self {
+            files,
+            auto,
+            cwd,
+            home: None,
+            agents: Vec::new(),
+            settings: None,
+            held: None,
+            toggled: Arc::default(),
+        }
+    }
+
+    /// The same files, for the dialog: `home` shortens the paths, `agents` gives the memory
+    /// folders of the agents, `settings` is the user's `settings.json` and `held` why the auto
+    /// memory cannot change.
+    pub fn for_dialog(
+        self,
+        home: Option<PathBuf>,
+        agents: Vec<(String, &'static str, PathBuf)>,
+        settings: Option<PathBuf>,
+        held: Option<String>,
+    ) -> Self {
+        Self {
+            home,
+            agents,
+            settings,
+            held,
+            ..self
+        }
     }
 
     fn render(&self) -> String {
         let mut out = vec!["Memory files".to_owned()];
-        out.extend(self.files.iter().map(|(scope, path)| {
+        out.extend(self.files.iter().map(|(scope, path, _)| {
             let missing = match path.exists() {
                 true => "",
                 false => " (not created yet)",
@@ -826,6 +879,111 @@ impl MemoryFiles {
             None => "Auto memory: off".to_owned(),
         });
         out.join("\n")
+    }
+
+    /// `path` as the dialog shows it: from the working directory, from the home, or whole.
+    fn shown(&self, path: &Path) -> String {
+        if let Ok(rest) = path.strip_prefix(&self.cwd) {
+            return format!("./{}", rest.display());
+        }
+        if let Some(home) = &self.home
+            && let Ok(rest) = path.strip_prefix(home)
+        {
+            return format!("~/{}", rest.display());
+        }
+        path.display().to_string()
+    }
+
+    /// The dialog of Claude Code 2.1.330.
+    fn dialog(&self) -> MemoryDialog {
+        let in_git = self.cwd.ancestors().any(|dir| dir.join(".git").exists());
+        let mut depths = std::collections::HashMap::<&Path, usize>::new();
+        let files = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(at, (scope, path, parent))| {
+                let depth = parent
+                    .as_deref()
+                    .map_or(0, |parent| depths.get(parent).copied().unwrap_or(0) + 1);
+                depths.insert(path, depth);
+                let project = *scope == "Project" && *path == self.cwd.join("CLAUDE.md");
+                let label = match (at, *scope) {
+                    (0, "User") => "User instructions".to_owned(),
+                    _ if project => "Project instructions".to_owned(),
+                    _ if depth > 0 => {
+                        format!("{}L {}", "· ".repeat(depth - 1), self.shown(path))
+                    }
+                    _ => self.shown(path),
+                };
+                let description = if *scope == "User" {
+                    "Saved in ~/.claude/CLAUDE.md".to_owned()
+                } else if project {
+                    match in_git {
+                        true => "Checked in at ./CLAUDE.md".to_owned(),
+                        false => "Saved in ./CLAUDE.md".to_owned(),
+                    }
+                } else if parent.is_some() {
+                    "@-imported".to_owned()
+                } else {
+                    String::new()
+                };
+                MemoryRow {
+                    label,
+                    description,
+                    path: path.clone(),
+                }
+            })
+            .collect();
+        let folders = self
+            .auto
+            .iter()
+            .map(|dir| MemoryRow {
+                label: "Open auto-memory folder".to_owned(),
+                description: String::new(),
+                path: dir.clone(),
+            })
+            .chain(self.agents.iter().map(|(name, scope, dir)| MemoryRow {
+                label: format!("Open {name} agent memory"),
+                description: format!("{scope} scope"),
+                path: dir.clone(),
+            }))
+            .collect();
+        let toggled = *self.toggled.lock().unwrap_or_else(PoisonError::into_inner);
+        MemoryDialog {
+            auto_memory: AutoMemoryToggle {
+                on: toggled.unwrap_or(self.auto.is_some()),
+                held: self.held.clone(),
+            },
+            files,
+            folders,
+        }
+    }
+
+    /// Writes `autoMemoryEnabled` in the user's `settings.json`.
+    fn set_auto_memory(&self, on: bool) -> Result<(), String> {
+        if let Some(held) = &self.held {
+            return Err(held.clone());
+        }
+        let Some(file) = &self.settings else {
+            return Err("no user settings file".to_owned());
+        };
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) if !text.trim().is_empty() => text,
+            Ok(_) => "{}".to_owned(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".to_owned(),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut document = tmrw_config::Document::new(text);
+        document
+            .set(&["autoMemoryEnabled"], &serde_json::Value::Bool(on))
+            .map_err(|error| error.to_string())?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(file, document.text()).map_err(|error| error.to_string())?;
+        *self.toggled.lock().unwrap_or_else(PoisonError::into_inner) = Some(on);
+        Ok(())
     }
 }
 
@@ -845,7 +1003,10 @@ mod tests {
         let files = MemoryFiles::new(
             Some(user.clone()),
             project.clone(),
-            [("Project", project.clone()), ("Project", rule.clone())],
+            [
+                ("Project", project.clone(), None),
+                ("Project", rule.clone(), None),
+            ],
             Some(dir.path().join("memory")),
         );
         assert_eq!(

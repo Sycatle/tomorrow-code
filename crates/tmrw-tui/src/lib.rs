@@ -42,6 +42,7 @@ mod run;
 mod shell;
 mod side_panel;
 mod skills;
+mod memory_panel;
 mod skills_panel;
 mod slash;
 mod snapshots;
@@ -77,6 +78,7 @@ pub use permission::{
 };
 pub use run::run;
 pub use shell::{Shell, ShellOutput};
+pub use memory_panel::{AutoMemoryToggle, MemoryDialog, MemoryRow};
 pub use skills::{Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands};
 pub use spinner::Spinner;
 pub use statusline::StatusCommand;

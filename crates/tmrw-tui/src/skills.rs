@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 use tmrw_core::ForkedSkill;
 
 use crate::agents_panel::{AgentDraft, AgentRow};
+use crate::memory_panel::MemoryDialog;
 
 /// What the host made of a `/name args` prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +171,21 @@ pub trait SlashCommands: Send + Sync + fmt::Debug {
     fn agents_dir(&self, personal: bool) -> Option<PathBuf> {
         let _ = personal;
         None
+    }
+
+    /// What the `/memory` dialog shows; `None` when the host has no dialog and `/memory`
+    /// answers in text.
+    fn memory_dialog(&self) -> Option<MemoryDialog> {
+        None
+    }
+
+    /// Turns the auto memory on or off in the user's settings, as the `/memory` dialog does.
+    ///
+    /// # Errors
+    /// Why the settings could not be written.
+    fn set_auto_memory(&self, on: bool) -> Result<(), String> {
+        let _ = on;
+        Err("the host keeps no settings".to_owned())
     }
 
     /// `text`, a prompt that names one, as the model gets it in the session `session`.

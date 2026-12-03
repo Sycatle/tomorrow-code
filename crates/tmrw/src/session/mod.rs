@@ -859,12 +859,37 @@ impl Harness {
             .with_memory(commands::MemoryFiles::new(
                 config_dir.as_ref().map(|dir| dir.join("CLAUDE.md")),
                 env.cwd.join("CLAUDE.md"),
-                instructions
-                    .loaded()
-                    .map(|file| (file.memory_type, file.path.to_path_buf())),
+                instructions.loaded().map(|file| {
+                    (
+                        file.memory_type,
+                        file.path.to_path_buf(),
+                        file.parent.map(Path::to_path_buf),
+                    )
+                }),
                 auto_memory
                     .as_ref()
                     .map(|memory| memory.dir().to_path_buf()),
+            )
+            .for_dialog(
+                home.clone(),
+                extensions
+                    .agents
+                    .iter()
+                    .filter_map(|agent| {
+                        let scope = agent.memory?;
+                        let name = match scope {
+                            tmrw_tools::MemoryScope::User => "user",
+                            tmrw_tools::MemoryScope::Project => "project",
+                            tmrw_tools::MemoryScope::Local => "local",
+                        };
+                        let dir = scope.dir(&agent.name, config_dir.as_deref(), &project_root)?;
+                        Some((agent.name.clone(), name, dir))
+                    })
+                    .collect(),
+                config_dir.as_ref().map(|dir| dir.join("settings.json")),
+                (discovery == Discovery::Safe).then(|| {
+                    "off in safe mode · restart without --safe-mode to re-enable".to_owned()
+                }),
             )),
             Audience::Headless => slash_commands,
         }
