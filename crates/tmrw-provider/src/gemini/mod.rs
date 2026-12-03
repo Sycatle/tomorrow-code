@@ -190,6 +190,7 @@ impl Provider for GeminiProvider {
             },
             deferred_tools: false,
             server_tools: false,
+            advisor: false,
             effort: thinks,
             thinking: thinks,
             // Every Gemini model is multimodal; the open Gemma models the API also serves are not.

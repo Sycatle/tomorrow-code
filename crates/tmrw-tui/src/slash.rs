@@ -40,6 +40,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Model,
     &Effort,
     &Fast,
+    &Advisor,
     &Resume,
     &Rename,
     &Branch,
@@ -1298,6 +1299,43 @@ impl SlashCommand for Fast {
                 format!("{words} · Fast mode lasts this session only"),
             ),
             Err(error) => app.notice(Level::Warning, format!("{words} · not saved: {error}")),
+        }
+    }
+}
+
+/// `/advisor [<model>|off]`: the model of the advisor tool, written into `advisorModel`.
+struct Advisor;
+
+impl SlashCommand for Advisor {
+    fn name(&self) -> &'static str {
+        "advisor"
+    }
+
+    fn summary(&self) -> &'static str {
+        "set or unset the advisor model, a second model the main one may ask for advice"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            app.notice(Level::Warning, "/advisor is not available in this session.");
+            return;
+        };
+        match args.trim() {
+            "" => match host.advisor_model() {
+                Some(model) => app.notice(Level::Info, format!("Advisor: {model}")),
+                None => app.notice(Level::Info, "Advisor: not set. Usage: /advisor <model>|off"),
+            },
+            "off" | "unset" => match host.remember_advisor(None) {
+                Ok(()) => app.notice(Level::Info, "Advisor disabled from the next session"),
+                Err(error) => app.notice(Level::Error, format!("not saved: {error}")),
+            },
+            model => match host.remember_advisor(Some(model)) {
+                Ok(()) => app.notice(
+                    Level::Info,
+                    format!("Advisor set to {model} from the next session"),
+                ),
+                Err(error) => app.notice(Level::Error, format!("not saved: {error}")),
+            },
         }
     }
 }

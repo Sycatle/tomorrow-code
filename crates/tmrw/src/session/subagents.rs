@@ -16,7 +16,7 @@ use tmrw_core::{
 use tmrw_mcp::{Manager, Settings, Status, WaitForMcpServers};
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
-    AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
+    AgentDef, Advisor, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
     CronCreate, CronDelete, CronList, DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob,
     Grep, Injector, Isolation, KeptWorktree, ListAgents, Lsp, LspDiagnostics, LspShown, Monitor,
     NotebookEdit, Preloaded, Read, Repl, ReplTools, ReportFindings, SendMessage, Shells, Skill,
@@ -61,6 +61,8 @@ pub struct Target {
     pub main_agent: Option<MainAgent>,
     /// `--max-turns`: the model calls of the main conversation, and of each subagent.
     pub max_turns: Option<u32>,
+    /// The model of the `advisor` tool, offered where the provider runs it.
+    pub advisor: Option<String>,
     /// `router.mode`: subagents are routed when it is `on`.
     pub router: tmrw_core::RouterMode,
     /// What judges the `agent` hooks: it runs them as subagents of the session.
@@ -253,6 +255,7 @@ pub fn registry(
         framing: Some(target.framing),
         context: target.context,
         environment: target.environment,
+        advisor: target.advisor,
         guard: guard.clone(),
         bash: bash.with_shells(shells.clone()),
         shells: shells.clone(),
@@ -421,6 +424,7 @@ struct Host {
     framing: Option<Arc<Framing>>,
     context: Option<String>,
     environment: Environment,
+    advisor: Option<String>,
     /// The permissions and the hooks every call goes through.
     guard: Guard,
     /// Built once from the permissions, so that subagents run in the parent's sandbox.
@@ -569,6 +573,11 @@ impl Host {
             tools.register(WebSearch::new(
                 self.guard.permissions().blocked_search_domains(),
             ));
+        }
+        if capabilities.advisor
+            && let Some(model) = &self.advisor
+        {
+            tools.register(Advisor::new(model));
         }
         tools.register(self.editing(NotebookEdit::new(files)));
         tools.register(Guarded::new(

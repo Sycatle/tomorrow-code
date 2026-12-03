@@ -12,6 +12,8 @@ pub struct Config {
     pub tmrw_bin_b: String,
     /// Appended to the prompt of the B version (`--append-system-prompt-file`).
     pub prompt_b_file: Option<PathBuf>,
+    /// The advisor model of the B version (`--advisor`).
+    pub advisor_b: Option<String>,
     pub claude_bin: String,
     pub codex_bin: String,
     pub model: Option<String>,
@@ -73,6 +75,9 @@ fn execute(
     };
     if let (Harness::TmrwB, Some(file)) = (harness, &config.prompt_b_file) {
         command.arg("--append-system-prompt-file").arg(file);
+    }
+    if let (Harness::TmrwB, Some(model)) = (harness, &config.advisor_b) {
+        command.arg("--advisor").arg(model);
     }
     let agent = exec::run(
         command,

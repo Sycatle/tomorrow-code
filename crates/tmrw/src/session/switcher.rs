@@ -717,6 +717,18 @@ impl SessionHost for Switcher {
         self.inner.template.provider.fast_mode(model)
     }
 
+    fn advisor_model(&self) -> Option<String> {
+        let dirs = tmrw_config::Dirs::from_env().ok()?;
+        crate::model_settings::ModelSettings::read(Path::new(&self.inner.cwd), dirs.config())
+            .advisor_model()
+            .map(str::to_owned)
+    }
+
+    fn remember_advisor(&self, model: Option<&str>) -> Result<(), String> {
+        let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+        crate::model_settings::ModelSettings::remember_advisor(dirs.config(), model)
+    }
+
     fn fast_at_start(&self) -> bool {
         self.inner.template.framing.reasoning.fast()
     }

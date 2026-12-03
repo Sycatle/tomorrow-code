@@ -292,6 +292,7 @@ impl Provider for OpenAiProvider {
             cache: CacheMode::Keyed,
             deferred_tools: false,
             server_tools: searches_web(&model),
+            advisor: false,
             effort: reasoning,
             thinking: reasoning,
             images: reads_images(&model),
@@ -1436,6 +1437,7 @@ fn items(message: &Message, updates: bool) -> Vec<Value> {
             // Tools the API ran itself and its summary belong to Anthropic's conversation.
             ContentBlock::ServerToolUse { .. }
             | ContentBlock::WebSearchToolResult { .. }
+            | ContentBlock::AdvisorToolResult { .. }
             | ContentBlock::Compaction { .. }
             | ContentBlock::MessageOptions { .. }
             | ContentBlock::ToolAddition { .. }

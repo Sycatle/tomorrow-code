@@ -1009,7 +1009,7 @@ impl Session {
             // The provider drops the messages it cannot send: the requests carry the effort
             // that was asked for themselves.
             Feature::EffortMessages => self.effort.declined(),
-            Feature::ClearAt | Feature::InlineTools => {}
+            Feature::ClearAt | Feature::InlineTools | Feature::Advisor => {}
         }
     }
 

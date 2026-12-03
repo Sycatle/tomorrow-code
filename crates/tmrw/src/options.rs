@@ -80,6 +80,7 @@ pub struct RunOptions {
     model: String,
     model_chosen: bool,
     fallback_models: Vec<String>,
+    advisor: Option<String>,
     provider: Option<LoginProvider>,
     effort: Option<Effort>,
     account: Option<String>,
@@ -133,6 +134,15 @@ impl RunOptions {
             |dirs| ModelSettings::read(&std::env::current_dir().unwrap_or_default(), dirs.config()),
         );
         let model = cli.model_name_or(models.default_model());
+        let advisor = cli
+            .advisor
+            .clone()
+            .filter(|model| !model.trim().is_empty())
+            .or_else(|| models.advisor_model().map(str::to_owned))
+            .filter(|_| {
+                !std::env::var("CLAUDE_CODE_DISABLE_ADVISOR_TOOL")
+                    .is_ok_and(|value| crate::session::truthy(&value))
+            });
         if let Some(asked) = cli.model.as_deref() {
             models.check(asked)?;
         }
@@ -160,6 +170,7 @@ impl RunOptions {
             model,
             model_chosen: cli.model.is_some(),
             fallback_models,
+            advisor,
             session,
             bare: cli.bare,
             safe_mode: cli.safe_mode,
@@ -412,6 +423,11 @@ impl RunOptions {
     /// Whether `--model` named the model, which then wins over an agent's.
     pub fn model_chosen(&self) -> bool {
         self.model_chosen
+    }
+
+    /// The model of the advisor tool, when it is on.
+    pub fn advisor(&self) -> Option<&str> {
+        self.advisor.as_deref()
     }
 
     pub fn fallback_models(&self) -> &[String] {

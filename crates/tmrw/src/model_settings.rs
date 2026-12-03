@@ -22,6 +22,7 @@ pub struct ModelSettings {
     available: Option<Vec<String>>,
     overrides: HashMap<String, String>,
     default: Option<String>,
+    advisor: Option<String>,
 }
 
 impl ModelSettings {
@@ -54,8 +55,40 @@ impl ModelSettings {
             {
                 settings.default = Some(model.to_owned());
             }
+            if let Some(model) = json
+                .get("advisorModel")
+                .and_then(Value::as_str)
+                .filter(|model| !model.trim().is_empty())
+            {
+                settings.advisor = Some(model.to_owned());
+            }
         }
         settings
+    }
+
+    /// `/advisor <model>|off`: `advisorModel` written into the user's settings.
+    ///
+    /// # Errors
+    /// A message for the user.
+    pub fn remember_advisor(config_dir: &Path, model: Option<&str>) -> Result<(), String> {
+        let user = config_dir.join("settings.json");
+        let text = match std::fs::read_to_string(&user) {
+            Ok(text) if !text.trim().is_empty() => text,
+            Ok(_) => "{}".to_owned(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".to_owned(),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut document = tmrw_config::Document::new(text);
+        document
+            .set(&["advisorModel"], &model.map_or(Value::Null, Value::from))
+            .map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(config_dir).map_err(|error| error.to_string())?;
+        std::fs::write(user, document.text()).map_err(|error| error.to_string())
+    }
+
+    /// The `advisorModel` setting.
+    pub fn advisor_model(&self) -> Option<&str> {
+        self.advisor.as_deref()
     }
 
     /// The `model` setting.

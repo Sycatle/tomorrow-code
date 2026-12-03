@@ -152,6 +152,11 @@ enum WireBlock {
         tool_use_id: String,
         content: Value,
     },
+    /// Arrives whole in its `content_block_start`.
+    AdvisorToolResult {
+        tool_use_id: String,
+        content: Value,
+    },
     /// The summary of the compaction at a threshold: empty here, in one `compaction_delta`
     /// after, `null` when the compaction wrote none.
     Compaction {
@@ -302,6 +307,13 @@ impl Decoder {
                         tool_use_id,
                         content,
                     } => Partial::Done(ContentBlock::WebSearchToolResult {
+                        tool_use_id,
+                        content,
+                    }),
+                    WireBlock::AdvisorToolResult {
+                        tool_use_id,
+                        content,
+                    } => Partial::Done(ContentBlock::AdvisorToolResult {
                         tool_use_id,
                         content,
                     }),

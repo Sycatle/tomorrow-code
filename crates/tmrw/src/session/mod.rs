@@ -1087,6 +1087,7 @@ impl Harness {
                 selection,
                 main_agent,
                 max_turns: options.max_turns(),
+                advisor: options.advisor().map(str::to_owned),
                 router,
                 judge,
                 output,

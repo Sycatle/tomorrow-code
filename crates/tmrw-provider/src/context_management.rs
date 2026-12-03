@@ -29,6 +29,10 @@ pub const CLEAR_AT_BETA: &str = "mid-conversation-system-clear-at-2026-08-21";
 pub const INLINE_TOOLS_BETA: &str = "inline-tools-2026-09-15";
 /// `output_config` on a system message of the conversation, which changes the effort from there
 /// on (`https://platform.claude.com/docs/en/build-with-claude/effort-per-message`).
+/// The `advisor` server tool.
+pub const ADVISOR_BETA: &str = "advisor-tool-2026-03-01";
+/// The type of the advisor tool in the request.
+pub const ADVISOR_TOOL: &str = "advisor_20260301";
 pub const EFFORT_MESSAGES_BETA: &str = "mid-conversation-output-config-2026-07-01";
 
 const CLEAR_TOOL_USES: &str = "clear_tool_uses_20250919";
@@ -57,15 +61,18 @@ pub enum Feature {
     EffortMessages,
     /// `tool_addition` and `tool_removal` in a system message of the conversation.
     InlineTools,
+    /// The `advisor` server tool, a second model that reviews the work.
+    Advisor,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 5] = [
+    pub(crate) const ALL: [Feature; 6] = [
         Feature::Clearing,
         Feature::Compaction,
         Feature::ClearAt,
         Feature::EffortMessages,
         Feature::InlineTools,
+        Feature::Advisor,
     ];
 
     /// The value of the `anthropic-beta` header the feature needs.
@@ -76,6 +83,7 @@ impl Feature {
             Self::ClearAt => CLEAR_AT_BETA,
             Self::EffortMessages => EFFORT_MESSAGES_BETA,
             Self::InlineTools => INLINE_TOOLS_BETA,
+            Self::Advisor => ADVISOR_BETA,
         }
     }
 
@@ -87,6 +95,7 @@ impl Feature {
             Self::ClearAt => &[CLEAR_AT_BETA],
             Self::EffortMessages => &[EFFORT_MESSAGES_BETA, "per-turn effort"],
             Self::InlineTools => &[INLINE_TOOLS_BETA, "tool_addition", "tool_removal"],
+            Self::Advisor => &[ADVISOR_BETA, ADVISOR_TOOL, "advisor"],
         }
     }
 
@@ -97,6 +106,7 @@ impl Feature {
             Self::ClearAt => "clear_at",
             Self::EffortMessages => "effort_messages",
             Self::InlineTools => "inline_tools",
+            Self::Advisor => "advisor",
         }
     }
 }
@@ -453,7 +463,7 @@ impl SystemPolicy {
                 Feature::ClearAt => self.kept.clear_at,
                 Feature::EffortMessages => self.kept.effort,
                 Feature::InlineTools => self.kept.tools,
-                Feature::Clearing | Feature::Compaction => true,
+                Feature::Clearing | Feature::Compaction | Feature::Advisor => true,
             }
     }
 

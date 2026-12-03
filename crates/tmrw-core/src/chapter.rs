@@ -92,6 +92,9 @@ fn render(block: &ContentBlock) -> Option<String> {
         ContentBlock::WebSearchToolResult { tool_use_id, .. } => {
             Some(format!("[web search result of {tool_use_id}]"))
         }
+        ContentBlock::AdvisorToolResult { tool_use_id, .. } => {
+            Some(format!("[advice of {tool_use_id}]"))
+        }
         ContentBlock::Image { .. } => Some("[image]".into()),
         // What a system message sets is the business of the request, not of what was said.
         ContentBlock::MessageOptions { .. }

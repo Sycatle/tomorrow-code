@@ -168,6 +168,8 @@ impl Provider for AnthropicProvider {
             threshold_compaction: !self.inner.refused_everywhere(Feature::Compaction),
             server_clearing: !self.inner.refused_everywhere(Feature::Clearing),
             system_messages: SystemNotice::supported(model),
+            advisor: ClaudeModel::parse(model).is_some()
+                && !self.inner.refused_everywhere(Feature::Advisor),
             ..Capabilities::default()
         }
     }
@@ -572,8 +574,16 @@ fn wanted(request: &Request) -> Vec<Feature> {
     if matches!(request.compaction, Compaction::Threshold(_)) {
         wanted.push(Feature::Compaction);
     }
+    if request.tools.iter().any(is_advisor) {
+        wanted.push(Feature::Advisor);
+    }
     wanted.extend(request.messages.notices().features());
     wanted
+}
+
+/// Whether the tool is the `advisor` server tool.
+fn is_advisor(tool: &ToolSpec) -> bool {
+    tool.is_server() && tool.input_schema["type"] == crate::context_management::ADVISOR_TOOL
 }
 
 /// The levels of effort the model named accepts, lowest first: none for a name that says nothing
@@ -837,7 +847,11 @@ pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Pr
         .is_some_and(|system| !system.is_empty());
     let tools = request.tools.written(&Tools {
         marked: !has_system,
+        advisor: !refused.contains(&Feature::Advisor),
     });
+    if request.tools.iter().any(is_advisor) && !refused.contains(&Feature::Advisor) {
+        features.push(Feature::Advisor);
+    }
     mark_system_breakpoint(&mut body, moved_at.is_some());
     let frozen_at = freeze_head(request, first_user, moved_at.is_some(), &mut rebuilt);
     // The first message is rebuilt when it carries the moved system prompt or the frozen context.
@@ -1009,6 +1023,8 @@ fn write_system(
 #[derive(Clone, PartialEq)]
 struct Tools {
     marked: bool,
+    /// The `advisor` tool goes out: the account was not refused its beta.
+    advisor: bool,
 }
 
 /// What a request reads of its tools, written once for the specs.
@@ -1025,7 +1041,11 @@ impl ToolFormat for Tools {
     type Wire = WrittenTools;
 
     fn write(&self, specs: &[ToolSpec]) -> WrittenTools {
-        let mut tools: Vec<Value> = specs.iter().map(ToolSpec::wire).collect();
+        let mut tools: Vec<Value> = specs
+            .iter()
+            .filter(|tool| self.advisor || !is_advisor(tool))
+            .map(ToolSpec::wire)
+            .collect();
         // A deferred tool cannot carry `cache_control`: the breakpoint sits on the last tool that
         // is not.
         if self.marked
@@ -1636,7 +1656,7 @@ mod tests {
         let written = |deferred: &[&str], marked: bool| {
             let mut specs = vec![spec("Read", false)];
             specs.extend(deferred.iter().map(|name| spec(name, true)));
-            Tools { marked }.write(&specs)
+            Tools { marked, advisor: true }.write(&specs)
         };
         for marked in [false, true] {
             let none = written(&[], marked);
@@ -1651,8 +1671,8 @@ mod tests {
         let rebuilt = Rebuilt::default();
         let specs = [spec("Read", false)];
         let (long, short) = (
-            Tools { marked: true }.write(&specs),
-            Tools { marked: false }.write(&specs),
+            Tools { marked: true, advisor: true }.write(&specs),
+            Tools { marked: false, advisor: true }.write(&specs),
         );
         let system = json!({ "system": [{ "type": "text" }] });
 

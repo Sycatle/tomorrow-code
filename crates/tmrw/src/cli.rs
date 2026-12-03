@@ -177,6 +177,11 @@ pub struct Cli {
     #[arg(long)]
     pub model: Option<String>,
 
+    /// The model of the advisor tool, a second model the main one may ask for advice (Anthropic
+    /// API only). Overrides `advisorModel`; `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` turns it off
+    #[arg(long, value_name = "MODEL")]
+    pub advisor: Option<String>,
+
     /// Models to fall back to when the main model is busy or unavailable (comma-separated, in
     /// order), on the same provider. The main model is tried again on each request
     #[arg(long, value_name = "MODELS")]

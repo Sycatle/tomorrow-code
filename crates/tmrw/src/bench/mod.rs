@@ -73,6 +73,10 @@ pub struct Args {
     #[arg(long, value_name = "FILE")]
     pub prompt_b_file: Option<PathBuf>,
 
+    /// Runs the `tmrw-b` harness with `--advisor <MODEL>`: the advisor tool against the Router alone
+    #[arg(long, value_name = "MODEL")]
+    pub advisor_b: Option<String>,
+
     /// The tmrw to measure; this binary by default
     #[arg(long)]
     pub tmrw_bin: Option<String>,
@@ -175,6 +179,7 @@ fn collect(args: &Args) -> Result<Report, String> {
     let config = runner::Config {
         tmrw_bin_b: args.tmrw_bin_b.clone().unwrap_or_else(|| tmrw_bin.clone()),
         prompt_b_file: args.prompt_b_file.clone(),
+        advisor_b: args.advisor_b.clone(),
         tmrw_bin,
         claude_bin: args.claude_bin.clone(),
         codex_bin: args.codex_bin.clone(),

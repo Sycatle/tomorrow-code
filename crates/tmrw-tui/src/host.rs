@@ -157,6 +157,20 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Ok(false)
     }
 
+    /// The model `/advisor` shows: the `advisorModel` of the settings.
+    fn advisor_model(&self) -> Option<String> {
+        None
+    }
+
+    /// `/advisor <model>|off` remembered in the user's settings; the tool follows from the next
+    /// session.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn remember_advisor(&self, _model: Option<&str>) -> Result<(), String> {
+        Err("not available in this session".to_owned())
+    }
+
     /// The tokens `model` can hold in a request, when the host knows it: the status line shows
     /// how much of it the conversation uses.
     fn context_window(&self, _model: &str) -> Option<u64> {

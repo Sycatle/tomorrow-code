@@ -61,7 +61,7 @@ pub use cache::{CacheMiss, CacheTurn, MissCause};
 pub use claude::ClaudeModel;
 pub use compat::{CompatConfig, CompatProvider, Endpoint, Probed, endpoints, is_local_endpoint};
 pub use context_management::{
-    CLEAR_AT_BETA, ClearAt, EFFORT_MESSAGES_BETA, Feature, INLINE_TOOLS_BETA, KEPT_TOOL_USES,
+    ADVISOR_BETA, ADVISOR_TOOL, CLEAR_AT_BETA, ClearAt, EFFORT_MESSAGES_BETA, Feature, INLINE_TOOLS_BETA, KEPT_TOOL_USES,
     ServerClearing, SystemNotice, ThinkingKeep, ToolChange, ToolUseClearing,
 };
 pub use fallback::FallbackProvider;
@@ -146,6 +146,8 @@ pub struct Capabilities {
     pub deferred_tools: bool,
     /// Tools the API runs itself, such as `web_search`.
     pub server_tools: bool,
+    /// Runs the `advisor` tool on its side: a stronger model that reviews the work (Anthropic).
+    pub advisor: bool,
     /// Honors [`Request::effort`].
     pub effort: bool,
     /// Streams the model's reasoning as [`StreamEvent::ThinkingDelta`].
@@ -194,6 +196,7 @@ impl Default for Capabilities {
             cache: CacheMode::None,
             deferred_tools: false,
             server_tools: false,
+            advisor: false,
             effort: false,
             thinking: false,
             images: false,
@@ -495,6 +498,12 @@ pub enum ContentBlock {
     /// The results of a `web_search`, or its error object. `encrypted_content` of each result
     /// must travel back unchanged, so the content stays opaque.
     WebSearchToolResult {
+        tool_use_id: String,
+        content: Value,
+    },
+    /// The answer of the `advisor` tool, or its error object (`advisor_tool_unavailable`), kept
+    /// as the API sent it: the next request must carry it back unchanged.
+    AdvisorToolResult {
         tool_use_id: String,
         content: Value,
     },

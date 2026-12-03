@@ -49,6 +49,7 @@ mod tool_search;
 mod walk;
 mod webfetch;
 mod websearch;
+mod advisor;
 mod workdir;
 mod write;
 mod yaml;
@@ -121,6 +122,7 @@ pub use tasks::{
 pub use tmrw_sandbox::{EnvScrub, MemoryCap, ProcessClass};
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;
+pub use advisor::Advisor;
 pub use webfetch::WebFetch;
 pub use websearch::{SearchBudget, WebSearch};
 pub use workdir::WorkingDirs;
