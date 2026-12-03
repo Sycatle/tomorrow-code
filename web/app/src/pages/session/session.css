@@ -137,6 +137,16 @@
   font-size: var(--fs-sm);
   background: var(--surface);
 }
+.pg-session .exit-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: var(--fs-sm);
+}
 .pg-session .recap b {
   color: var(--strong);
   font-weight: 600;

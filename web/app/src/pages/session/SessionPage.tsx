@@ -18,7 +18,7 @@ import { href, param } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { Queued, SessionComposer, Team } from "./Dock";
-import { TurnView } from "./Feed";
+import { ExitCard, TurnView } from "./Feed";
 import { type Overlay, Overlays } from "./Inspect";
 import { Panel } from "./Panel";
 import { previewPath, setPreviewPath } from "./previewState";
@@ -224,6 +224,9 @@ export default function SessionPage() {
                 </header>
 
                 <div class="feed" ref={feed} onScroll={onScroll}>
+                  <Show when={detail().head.state === "done" || detail().head.state === "failed"}>
+                    <ExitCard d={detail()} />
+                  </Show>
                   <For each={detail().turns}>
                     {(turn, i) => {
                       const view = (

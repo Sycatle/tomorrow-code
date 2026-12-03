@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { send, state } from "../../data";
-import type { Mate } from "../../gen/Mate";
 import type { Effort } from "../../gen/Effort";
+import type { Mate } from "../../gen/Mate";
 import type { PermissionMode } from "../../gen/PermissionMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";

@@ -2,6 +2,7 @@ import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "soli
 import { clock, exact, nowSecs } from "../../format";
 import type { Block } from "../../gen/Block";
 import type { Recap } from "../../gen/Recap";
+import type { SessionDetail } from "../../gen/SessionDetail";
 import type { Turn } from "../../gen/Turn";
 import type { Waiting } from "../../gen/Waiting";
 import { t } from "../../i18n";
@@ -115,6 +116,31 @@ export function TurnView(props: { turn: Turn; last: boolean; waiting: Waiting | 
         <Show when={props.turn.recap}>{(r) => <RecapView r={r()} />}</Show>
       </div>
       <Show when={props.last && props.waiting}>{(w) => <WaitingView w={w()} />}</Show>
+    </div>
+  );
+}
+
+/** The exit card of a finished session: what it did, what stays open, how to resume it. */
+export function ExitCard(props: { d: SessionDetail }) {
+  const h = () => props.d.head;
+  const secs = () => props.d.turns.reduce((sum, turn) => sum + (turn.recap?.secs ?? 0), 0);
+  const tests = () => [...props.d.turns].reverse().find((turn) => turn.recap?.tests)?.recap?.tests ?? null;
+  const open = () => props.d.todos.filter((todo) => todo.state !== "done");
+  const working = () => props.d.team.filter((mate) => mate.state === "working");
+  return (
+    <div class="exit-card">
+      <b>{h().title}</b>
+      <span class="num">{t("session.exit_turns", { n: props.d.turns.length })}</span>
+      <span class="num">{exact(secs())}</span>
+      <span class="num muted">{h().cost}</span>
+      <span>{t("session.recap_files", { n: props.d.files.length })}</span>
+      <Show when={tests()}>
+        <span class="ok">{tests()}</span>
+      </Show>
+      <Show when={open().length > 0 || working().length > 0}>
+        <span class="open">{t("session.exit_open", { todos: open().length, agents: working().length })}</span>
+      </Show>
+      <code>tmrw --resume {h().id}</code>
     </div>
   );
 }
