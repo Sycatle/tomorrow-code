@@ -623,6 +623,14 @@ impl App {
                 state: if self.is_running() { "working" } else { "idle" },
             };
         }
+        let ended = self.tasks.all().len() - self.tasks.running().count();
+        if ended > 0 {
+            return Signal {
+                title: format!("● done · {folder}"),
+                waits: Some(format!("{ended} background task(s) finished")),
+                state: if self.is_running() { "working" } else { "idle" },
+            };
+        }
         if self.is_running() {
             return Signal {
                 title: format!("◒ {folder}"),

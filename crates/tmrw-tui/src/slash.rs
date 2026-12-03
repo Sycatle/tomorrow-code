@@ -3,7 +3,7 @@
 //! new command is a type that implements [`SlashCommand`], listed in [`COMMANDS`]; the list
 //! under the input and `/help` read it from there.
 
-use tmrw_core::Refusal;
+use tmrw_core::{Refusal, Severity};
 use tmrw_core::{Autocompact as Setting, Command, DiffScope, SnapshotError, Undo as Undone};
 use tmrw_provider::Effort as Reasoning;
 
@@ -2107,7 +2107,13 @@ impl SlashCommand for Usage {
 
     fn run(&self, app: &mut App, _args: &str) {
         let lang = app.lang();
-        if app.quota().is_empty() {
+        let budget = app.tree_cost().and_then(|cost| {
+            let limit = cost.limit_usd()?;
+            let spent = cost.spent_usd();
+            let percent = cost.percent().map_or_else(String::new, |p| format!(" ({p}%)"));
+            Some((format!("budget ${spent:.2}/${limit:.2}{percent}"), cost.severity()))
+        });
+        if app.quota().is_empty() && budget.is_none() {
             app.notice(Level::Info, crate::narration::no_quota(lang));
             return;
         }
@@ -2115,14 +2121,19 @@ impl SlashCommand for Usage {
             .quota()
             .iter()
             .any(|pace| pace.limit_before_reset().is_some());
-        let text = app
+        let mut lines = app
             .quota()
             .iter()
             .map(|pace| crate::narration::window(lang, pace))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let level = if late { Level::Warning } else { Level::Info };
-        app.notice(level, text);
+            .collect::<Vec<_>>();
+        let mut level = if late { Level::Warning } else { Level::Info };
+        if let Some((line, severity)) = budget {
+            lines.push(line);
+            if matches!(severity, Severity::Warning | Severity::Critical) {
+                level = Level::Warning;
+            }
+        }
+        app.notice(level, lines.join("\n"));
     }
 }
 
