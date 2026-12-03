@@ -106,7 +106,10 @@ pub async fn run(
     let own = dirs
         .as_ref()
         .map(|dirs| SettingsStore::open(Schema::builtin(), &cwd, dirs.config()));
-    let interface = Interface::load(&env.vars, &cwd, own.as_ref(), &env.trust);
+    let interface = match options.discovery(&env.vars).customizes() {
+        true => Interface::load(&env.vars, &cwd, own.as_ref(), &env.trust),
+        false => Interface::plain(&env.vars),
+    };
     let login_settings = LoginSettings::load(&env.vars);
     let started = Harness::start(
         options,

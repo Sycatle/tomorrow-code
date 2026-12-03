@@ -66,7 +66,7 @@ use tmrw_tui::{Level, McpServers, SessionHost, Shell, SlashCommands, Update};
 use tokio::sync::{mpsc, watch};
 
 use crate::cli::{LoginProvider, PermissionMode, PermissionPrompts};
-use crate::options::RunOptions;
+use crate::options::{Discovery, RunOptions};
 use commands::SessionCommands;
 use hooks::{HookLog, HookSources, ToolHooks};
 pub use interface::Interface;
@@ -204,7 +204,7 @@ impl Harness {
 
     async fn assemble(
         options: &RunOptions,
-        env: Env,
+        mut env: Env,
         plan: SessionPlan,
         provider: Arc<dyn Provider>,
         audience: Audience,
@@ -250,6 +250,12 @@ impl Harness {
         let mode = permissions.mode();
         warnings.extend(permissions.warnings().iter().cloned());
         let bash = permissions.bash(env.cwd.clone(), warnings)?;
+        let discovery = options.discovery(&env.vars);
+        // `--bare` reaches what the session runs, as Claude Code's `CLAUDE_CODE_SIMPLE`.
+        if discovery == Discovery::Bare {
+            env.vars
+                .insert("CLAUDE_CODE_SIMPLE".to_owned(), "1".to_owned());
+        }
         // Read from the run's variables, not the process's, so that a test has its own skills.
         let home = env
             .vars
@@ -279,15 +285,26 @@ impl Harness {
             .into_iter()
             .chain(home.as_ref().map(|home| home.join(".agents")))
             .chain(config_dir.clone())
+            .filter(|_| discovery.discovers())
             .collect::<Vec<_>>();
+        // What `--bare` and `--safe-mode` leave the extensions: the folders found, the plugins of
+        // `--plugin-dir`.
+        let (found_config, found_tmrw) = match discovery.discovers() {
+            true => (config_dir.as_deref(), tmrw_dir.as_deref()),
+            false => (None, None),
+        };
+        let plugin_dirs = match discovery.customizes() {
+            true => options.plugin_dir(),
+            false => &[],
+        };
         let project_root = permissions.project_root();
         let plugins = plugins::Plugins::load(
             &plugins::PluginSources {
-                config_dir: config_dir.as_deref(),
-                tmrw_dir: tmrw_dir.as_deref(),
+                config_dir: found_config,
+                tmrw_dir: found_tmrw,
                 root: &project_root,
                 cwd: &env.cwd,
-                dirs: &options.plugin_dir(),
+                dirs: plugin_dirs,
                 layers: options.layers(),
             },
             &env.trust,
@@ -301,7 +318,7 @@ impl Harness {
                 plugins.output_styles(),
             )),
             &project_root,
-            config_dir.as_deref(),
+            config_dir.as_deref().filter(|_| discovery.customizes()),
             options.layers(),
         );
         // The folders of `--add-dir` that exist: their skills load, and their instruction files
@@ -312,11 +329,15 @@ impl Harness {
             .map(|dir| env.cwd.join(dir))
             .filter(|dir| dir.is_dir())
             .collect::<Vec<_>>();
-        let roots = ExtensionRoots::new(&env.cwd, &user_dirs)
-            .with_added(&added)
+        let roots = match discovery.discovers() {
+            true => ExtensionRoots::new(&env.cwd, &user_dirs),
+            false => ExtensionRoots::none(),
+        };
+        let roots = roots
+            .with_added(if discovery.customizes() { &added } else { &[] })
             .with_plugins(plugins.parts(warnings));
         let mut extensions = subagents::Extensions::load(&roots);
-        if let Some(agents) = options.agents() {
+        if let Some(agents) = options.agents().filter(|_| discovery.customizes()) {
             warnings.extend(extensions.add_cli_agents(agents, &env.cwd, options.print()));
         }
         let main_agent = options
@@ -329,7 +350,7 @@ impl Harness {
             _ => model,
         };
         // `--disable-slash-commands` turns every skill and command off, as in Claude Code.
-        if options.disable_slash_commands() {
+        if options.disable_slash_commands() || !discovery.customizes() {
             extensions.skills = Skills::default();
         }
         extensions.skills = std::mem::take(&mut extensions.skills)
@@ -341,6 +362,7 @@ impl Harness {
             let (home, cwd, root) = (home.clone(), env.cwd.clone(), project_root.clone());
             let (config_dir, vars) = (config_dir.clone(), env.vars.clone());
             let layers = options.layers().clone();
+            let discovers = discovery.discovers();
             let added = match vars
                 .get("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")
                 .is_some_and(|value| truthy(value))
@@ -352,8 +374,9 @@ impl Harness {
                 let user_dirs = user_dirs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
                 let additional = added.iter().map(PathBuf::as_path).collect::<Vec<_>>();
                 let settings = memory::MemorySettings::read(&root, config_dir.as_deref(), &layers);
-                let auto_memory =
-                    settings.auto_memory(&vars, config_dir.as_deref(), home.as_deref(), &cwd);
+                let auto_memory = settings
+                    .auto_memory(&vars, config_dir.as_deref(), home.as_deref(), &cwd)
+                    .filter(|_| discovers);
                 let sources = Sources {
                     managed: Some(managed_dir()),
                     user_dirs: &user_dirs,
@@ -363,7 +386,11 @@ impl Harness {
                     excludes: settings.excludes(),
                     memory: auto_memory.as_ref(),
                 };
-                let instructions = Instructions::load(&sources);
+                // `--bare` and `--safe-mode` find no instruction file.
+                let instructions = match discovers {
+                    true => Instructions::load(&sources),
+                    false => Instructions::default(),
+                };
                 let followed = Followed {
                     nested: Nested::new(&sources, &instructions),
                     changes: Changes::new(&sources, &instructions),
@@ -395,8 +422,8 @@ impl Harness {
                 cwd: &env.cwd,
                 root: &project_root,
                 home: home.as_deref(),
-                config_dir: config_dir.as_deref(),
-                tmrw_dir: tmrw_dir.as_deref(),
+                config_dir: found_config,
+                tmrw_dir: found_tmrw,
                 stop_continuations: env
                     .vars
                     .get("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP")
@@ -406,7 +433,10 @@ impl Harness {
                     .clone()
                     .map(|log| log as Arc<dyn tmrw_hooks::HookObserver>),
                 held_back: &held_back,
-                plugins: &plugins.hooks(warnings),
+                plugins: &match discovery.discovers() {
+                    true => plugins.hooks(warnings),
+                    false => Vec::new(),
+                },
                 mcp: Some(hook_mcp.clone()),
                 layers: options.layers(),
             },
@@ -472,13 +502,19 @@ impl Harness {
         // The judge reads its mode and its key once `env.vars` has gone to the MCP settings.
         let judge_vars = env.vars.clone();
         // The language servers of the plugins, each started at the first call on a file of its.
-        let lsp_servers = plugins.lsp_servers(&env.vars, &project_root, warnings);
+        let lsp_servers = match discovery.discovers() {
+            true => plugins.lsp_servers(&env.vars, &project_root, warnings),
+            false => Vec::new(),
+        };
         let lsp = tmrw_tools::Lsp::new(env.cwd.clone(), env.vars.clone(), lsp_servers, warnings);
         let lsp_diagnostics = lsp.as_ref().map(tmrw_tools::Lsp::diagnostics);
         let language_servers = lsp_diagnostics.clone();
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
-        settings.config = options.mcp_config().to_vec();
-        settings.strict = options.strict_mcp_config();
+        settings.config = match discovery.customizes() {
+            true => options.mcp_config().to_vec(),
+            false => Vec::new(),
+        };
+        settings.strict = options.strict_mcp_config() || !discovery.discovers();
         settings.roots = permissions.mcp_roots();
         settings.connect_on_use = true;
         settings.plugins = plugins.mcp_servers(warnings);
@@ -652,6 +688,7 @@ impl Harness {
         let selection = ToolSelection::new(options.tools(), options.disallowed_tools());
         let deferred = services.deferred();
         let offered = selection.clone();
+        let instruction_files = discovery.discovers();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
             let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![
                 Box::new(planning::PlanReminders::new(
@@ -659,25 +696,28 @@ impl Harness {
                     id.0.clone(),
                     past,
                 )),
-                Box::new(reminders::InstructionReminders::new(
+            ];
+            // `--bare` and `--safe-mode` follow no instruction file either.
+            if instruction_files {
+                chain.push(Box::new(reminders::InstructionReminders::new(
                     followed.nested.clone(),
                     followed.changes.clone(),
                     past,
-                )),
-                Box::new(reminders::SkillReminders::new(
-                    reminded_skills.clone(),
-                    reminded_cwd.clone(),
-                    reminded_permissions.clone(),
-                    past,
-                )),
-                Box::new(reminders::DeferredReminders::new(
-                    {
-                        let offered = offered.clone();
-                        DeferredAnnouncer::new(deferred.clone(), move |name| offered.keeps(name))
-                    },
-                    past,
-                )),
-            ];
+                )));
+            }
+            chain.push(Box::new(reminders::SkillReminders::new(
+                reminded_skills.clone(),
+                reminded_cwd.clone(),
+                reminded_permissions.clone(),
+                past,
+            )));
+            chain.push(Box::new(reminders::DeferredReminders::new(
+                {
+                    let offered = offered.clone();
+                    DeferredAnnouncer::new(deferred.clone(), move |name| offered.keeps(name))
+                },
+                past,
+            )));
             // As in Claude Code, only a conversation that can run commands is told.
             if let Some(diagnostics) = lsp_diagnostics
                 .as_ref()

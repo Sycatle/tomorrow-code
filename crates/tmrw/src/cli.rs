@@ -245,6 +245,17 @@ pub struct Cli {
     #[arg(long)]
     pub strict_mcp_config: bool,
 
+    /// Minimal mode: no hooks, LSP, plugin sync, auto-memory or CLAUDE.md auto-discovery; give
+    /// the context explicitly with --system-prompt[-file], --add-dir, --mcp-config, --settings,
+    /// --agents and --plugin-dir. Also set by CLAUDE_CODE_SIMPLE=1
+    #[arg(long)]
+    pub bare: bool,
+
+    /// Start with every customization off: CLAUDE.md, skills, plugins, hooks, MCP servers,
+    /// commands and agents, output styles, themes and keybindings
+    #[arg(long)]
+    pub safe_mode: bool,
+
     /// Disable all skills and custom commands
     #[arg(long)]
     pub disable_slash_commands: bool,

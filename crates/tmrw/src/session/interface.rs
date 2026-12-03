@@ -113,6 +113,18 @@ impl Interface {
         }
     }
 
+    /// No customization (`--safe-mode`): the language of the run, the dark theme, the default
+    /// keys, no status line.
+    pub fn plain(vars: &HashMap<String, String>) -> Self {
+        Self {
+            lang: Lang::chosen(None, |var| vars.get(var).cloned()),
+            theme: Theme::default(),
+            keymap: Keymap::default(),
+            status_command: None,
+            warnings: Vec::new(),
+        }
+    }
+
     /// The `theme` of tmrw, else the one of `~/.claude.json`, else the dark one. `auto` is Claude
     /// Code's own follow-the-terminal choice, which tmrw cannot tell: dark.
     fn theme(own: Option<Value>, claude: &ClaudeFiles, warnings: &mut Vec<String>) -> Theme {

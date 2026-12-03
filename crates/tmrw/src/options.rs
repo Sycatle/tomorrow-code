@@ -10,6 +10,30 @@ use tmrw_provider::Effort;
 use crate::cli::{Cli, InputFormat, LoginProvider, OutputFormat, PermissionMode, PermissionPrompts};
 use crate::session::is_uuid;
 
+/// What a session finds by itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Discovery {
+    /// The settings, instructions, skills, plugins, hooks and servers it finds.
+    #[default]
+    Full,
+    /// `--bare`: only what the command line names.
+    Bare,
+    /// `--safe-mode`: no customization at all.
+    Safe,
+}
+
+impl Discovery {
+    /// Whether the session looks for what it was not told of.
+    pub fn discovers(self) -> bool {
+        self == Self::Full
+    }
+
+    /// Whether any customization applies, even one the command line names.
+    pub fn customizes(self) -> bool {
+        self != Self::Safe
+    }
+}
+
 /// Which session the run opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionChoice {
@@ -34,6 +58,8 @@ pub struct RunOptions {
     json_schema: Option<String>,
     session: SessionChoice,
     name: Option<String>,
+    bare: bool,
+    safe_mode: bool,
     layers: SettingLayers,
     persist: bool,
     /// `--fork-session` with `-r` or `-c`: the resumed session goes on in a branch, under the id
@@ -108,6 +134,8 @@ impl RunOptions {
             model_chosen: cli.model.is_some(),
             fallback_models,
             session,
+            bare: cli.bare,
+            safe_mode: cli.safe_mode,
             layers,
             name: cli.name.filter(|name| !name.trim().is_empty()),
             persist: !cli.no_session_persistence,
@@ -223,6 +251,19 @@ impl RunOptions {
     /// The settings levels `--setting-sources` reads, and `--settings` over them.
     pub fn layers(&self) -> &SettingLayers {
         &self.layers
+    }
+
+    /// What the session finds by itself: `--safe-mode`, else `--bare` or `CLAUDE_CODE_SIMPLE`
+    /// among `vars`.
+    pub fn discovery(&self, vars: &std::collections::HashMap<String, String>) -> Discovery {
+        let simple = vars.get("CLAUDE_CODE_SIMPLE").is_some_and(|value| {
+            matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+        });
+        match (self.safe_mode, self.bare || simple) {
+            (true, _) => Discovery::Safe,
+            (false, true) => Discovery::Bare,
+            (false, false) => Discovery::Full,
+        }
     }
 
     /// The name `--name` gives the session.

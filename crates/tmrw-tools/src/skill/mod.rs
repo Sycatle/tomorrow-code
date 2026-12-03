@@ -345,6 +345,16 @@ impl ExtensionRoots {
         }
     }
 
+    /// No directory at all: the built-in agents, and what [`Self::with_added`] and
+    /// [`Self::with_plugins`] name (`--bare`).
+    pub fn none() -> Self {
+        Self {
+            roots: Vec::new(),
+            plugins: Vec::new(),
+            added: Vec::new(),
+        }
+    }
+
     /// The same roots, with the skills of `dirs`, the directories of `--add-dir`: Claude Code
     /// reads their `.claude/skills` only, and keeps the first skill of a name, so that one of them
     /// never replaces a skill or a command of the user, the project or another earlier directory.
