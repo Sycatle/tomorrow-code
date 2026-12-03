@@ -4,6 +4,7 @@
 //! [`Action`]s on it, [`view`] draws it, and [`run`] joins them to the terminal and the core.
 //! Only `terminal` and `run` touch the terminal; the rest is tested without one.
 
+mod agents_panel;
 mod app;
 mod cache;
 mod composer;
@@ -53,6 +54,7 @@ mod welcome_panel;
 mod words;
 mod wrap;
 
+pub use agents_panel::{AgentDraft, AgentRow, AgentSource};
 pub use app::{Action, App, Header, Hint, Update};
 pub use conversation::Level;
 pub use files::FileIndex;

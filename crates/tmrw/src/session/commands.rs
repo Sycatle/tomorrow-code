@@ -8,9 +8,12 @@ use futures::future::BoxFuture;
 use tmrw_hooks::{HookEvent, Hooks};
 use tmrw_mcp::Roster;
 use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
-use tmrw_tui::{Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands};
+use tmrw_tui::{
+    AgentDraft, AgentRow, Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands,
+};
 
 use super::add_dir::DirectoryAdder;
+use super::agent_files::AgentFiles;
 use super::cd::SessionDir;
 use super::hooks::PromptExpansion;
 use super::output_style::StyleChoice;
@@ -278,6 +281,7 @@ pub struct SessionCommands {
     rules: Option<PermissionRules>,
     /// Where `/skill-doctor` reads the uses.
     doctor: Option<SkillDoctor>,
+    agents: Option<AgentFiles>,
 }
 
 impl SessionCommands {
@@ -304,6 +308,7 @@ impl SessionCommands {
             dir: None,
             rules: None,
             doctor: None,
+            agents: None,
         }
     }
 
@@ -331,7 +336,15 @@ impl SessionCommands {
         }
     }
 
-    /// The same commands, with `/output-style` acting on `style`.
+    /// The same commands, with the `/agents` dialog on `agents`.
+    pub(crate) fn with_agents(self, agents: AgentFiles) -> Self {
+        Self {
+            agents: Some(agents),
+            ..self
+        }
+    }
+
+    /// The same commands, with `/skill-doctor` reporting through `doctor`.
     pub fn with_doctor(self, doctor: SkillDoctor) -> Self {
         Self {
             doctor: Some(doctor),
@@ -537,6 +550,28 @@ impl SlashCommands for SessionCommands {
                 })
                 .collect(),
         )
+    }
+
+    fn agent_rows(&self) -> Option<Vec<AgentRow>> {
+        self.agents.as_ref().map(AgentFiles::rows)
+    }
+
+    fn create_agent(&self, draft: &AgentDraft) -> Result<PathBuf, String> {
+        self.agents
+            .as_ref()
+            .ok_or("no agents in this session")?
+            .create(draft)
+    }
+
+    fn delete_agent(&self, name: &str) -> Result<(), String> {
+        self.agents
+            .as_ref()
+            .ok_or("no agents in this session")?
+            .delete(name)
+    }
+
+    fn agents_dir(&self, personal: bool) -> Option<PathBuf> {
+        self.agents.as_ref()?.dir(personal)
     }
 
     fn save_visibility(&self, changes: &[(String, Shown)]) -> Result<(), String> {

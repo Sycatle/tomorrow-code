@@ -43,6 +43,7 @@ use crate::rewrite::Rewrite;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
 use crate::skills_panel::SkillsPanel;
+use crate::agents_panel::{AgentsKey, AgentsOutcome, AgentsPanel};
 use crate::slash::{self, Dispatch};
 use crate::snapshots::FilesRequest;
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
@@ -280,6 +281,7 @@ pub struct App {
     picker: Option<Picker>,
     /// The dialog of `/skills`, over the conversation, that the keys go to.
     skills_panel: Option<SkillsPanel>,
+    agents_panel: Option<AgentsPanel>,
     /// The list under the input: the commands or the files that fit the word being typed.
     suggestions: Option<Suggestions>,
     /// The text the user sent the suggestions away for: they stay away until it changes.
@@ -422,6 +424,7 @@ impl App {
             files: None,
             picker: None,
             skills_panel: None,
+            agents_panel: None,
             suggestions: None,
             dismissed: None,
             switch: None,
@@ -824,6 +827,117 @@ impl App {
 
     pub(crate) fn skills_panel_mut(&mut self) -> Option<&mut SkillsPanel> {
         self.skills_panel.as_mut()
+    }
+
+    pub(crate) fn agents_panel(&self) -> Option<&AgentsPanel> {
+        self.agents_panel.as_ref()
+    }
+
+    /// `/agents` with a host that has the dialog: it opens. `false` leaves `/agents` to the
+    /// host's text.
+    pub(crate) fn open_agents(&mut self) -> bool {
+        let Some(rows) = self
+            .commands
+            .as_ref()
+            .and_then(|commands| commands.agent_rows())
+        else {
+            return false;
+        };
+        self.composer.take();
+        self.agents_panel = Some(AgentsPanel::new(rows));
+        self.suggestions = None;
+        true
+    }
+
+    /// The keys of the `/agents` dialog. A generated agent is a prompt to the model.
+    fn read_agents(&mut self, action: &Action) -> Read {
+        let Some(panel) = self.agents_panel.as_mut() else {
+            return Read::Passed;
+        };
+        let key = match action {
+            Action::Quit | Action::EndOfInput => return Read::Passed,
+            Action::Insert(ch) => AgentsKey::Char(*ch),
+            Action::Paste(text) => {
+                text.chars().for_each(|ch| {
+                    panel.handle(AgentsKey::Char(ch));
+                });
+                return Read::Taken(None);
+            }
+            Action::Backspace => AgentsKey::Backspace,
+            Action::Up | Action::ScrollUp(_) | Action::PageUp => AgentsKey::Up,
+            Action::Down | Action::ScrollDown(_) | Action::PageDown => AgentsKey::Down,
+            Action::Submit => AgentsKey::Enter,
+            Action::Interrupt => AgentsKey::Back,
+            _ => return Read::Taken(None),
+        };
+        match panel.handle(key) {
+            AgentsOutcome::Stay => {}
+            AgentsOutcome::Close => {
+                self.agents_panel = None;
+                self.notice(Level::Info, "Agents dialog dismissed");
+            }
+            AgentsOutcome::View(row) => self.show(Pager::new(row.name.clone(), &row.page())),
+            AgentsOutcome::Edit(file) => self.open_in_editor(&file),
+            AgentsOutcome::Delete(name) => {
+                let deleted = self.commands.as_ref().map(|commands| {
+                    commands
+                        .delete_agent(&name)
+                        .map(|()| commands.agent_rows().unwrap_or_default())
+                });
+                match deleted {
+                    Some(Ok(rows)) => {
+                        if let Some(panel) = self.agents_panel.as_mut() {
+                            panel.refresh(rows);
+                        }
+                        self.notice(Level::Info, format!("Deleted agent: {name}"));
+                    }
+                    Some(Err(error)) => {
+                        if let Some(panel) = self.agents_panel.as_mut() {
+                            panel.fail(format!("Failed to delete agent: {error}"));
+                        }
+                    }
+                    None => {}
+                }
+            }
+            AgentsOutcome::Create(draft) => {
+                let created = self.commands.as_ref().map(|commands| {
+                    commands
+                        .create_agent(&draft)
+                        .map(|file| (file, commands.agent_rows().unwrap_or_default()))
+                });
+                match created {
+                    Some(Ok((file, rows))) => {
+                        if let Some(panel) = self.agents_panel.as_mut() {
+                            panel.refresh(rows);
+                        }
+                        self.notice(Level::Info, format!("Created agent: {}", draft.name));
+                        self.open_in_editor(&file);
+                    }
+                    Some(Err(error)) => {
+                        if let Some(panel) = self.agents_panel.as_mut() {
+                            panel.fail(format!("Failed to save agent: {error}"));
+                        }
+                    }
+                    None => {}
+                }
+            }
+            AgentsOutcome::Generate {
+                personal,
+                description,
+            } => {
+                let dir = self
+                    .commands
+                    .as_ref()
+                    .and_then(|commands| commands.agents_dir(personal));
+                self.agents_panel = None;
+                let Some(dir) = dir else {
+                    self.notice(Level::Error, "No folder to write the agent in");
+                    return Read::Taken(None);
+                };
+                return Read::Taken(self.send(generation_prompt(&dir, &description)));
+            }
+        }
+        Read::Taken(None)
     }
 
     /// `/skills` with a host that has the dialog: it opens, or says how to make a skill when
@@ -1721,6 +1835,9 @@ impl App {
         }
         if self.read_skills(&action) {
             return None;
+        }
+        if let Read::Taken(command) = self.read_agents(&action) {
+            return command;
         }
         // Choosing in a list can ask something of the core.
         if self.choose(&action) {
@@ -2729,6 +2846,22 @@ impl App {
         self.viewport.follow();
         self.shell_run.begin(command);
     }
+}
+
+/// What the model is asked for an agent that "Generate with Claude" describes: the file of the
+/// agent, in Claude Code's format, in `dir`.
+fn generation_prompt(dir: &Path, description: &str) -> String {
+    format!(
+        "Create a Claude Code subagent from this description of what it should do and when it \
+         should be used:\n\n{description}\n\nChoose a short identifier (3-50 characters: \
+         lowercase letters, numbers and hyphens) that no other agent uses, and write the agent to \
+         {dir}/<identifier>.md: a YAML frontmatter with `name` (the identifier), `description` \
+         (when to use the agent, starting with \"Use this agent when\", with examples), and \
+         `tools` only if the agent needs fewer than all of them, then the agent's system prompt in \
+         the second person: an expert persona, its responsibilities, its method, how it checks \
+         its work and what it returns. Then say in one line what you created.",
+        dir = dir.display()
+    )
 }
 
 #[cfg(test)]

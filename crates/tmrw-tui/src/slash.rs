@@ -33,6 +33,7 @@ pub(crate) trait SlashCommand: Sync {
 
 const COMMANDS: &[&dyn SlashCommand] = &[
     &Help,
+    &Agents,
     &Clear,
     &Model,
     &Effort,
@@ -124,6 +125,26 @@ pub(crate) fn run(app: &mut App, name: &str) -> Option<Command> {
     let command = COMMANDS.iter().find(|command| command.name() == name)?;
     command.run(app, "");
     app.take_asked()
+}
+
+/// `/agents` opens the dialog of the agents, as Claude Code 2.1.330: by source, to view, edit,
+/// delete or create one.
+struct Agents;
+
+impl SlashCommand for Agents {
+    fn name(&self) -> &'static str {
+        "agents"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Manage agent configurations"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        if !app.open_agents() {
+            app.notice(Level::Info, "Agents are not available in this session.");
+        }
+    }
 }
 
 /// `/tasks` (alias `/bashes`) lists the work of the session in the background, as Claude Code

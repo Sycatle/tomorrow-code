@@ -11,6 +11,7 @@ use tmrw_config::Lang;
 use tmrw_core::{Activity, Change, Question, Refusal, RuleScope, Severity, StepState, Topic};
 use unicode_width::UnicodeWidthStr;
 
+use crate::agents_panel::Drawn;
 use crate::app::{App, Hint};
 use crate::config_panel::{Emphasis, Screen};
 use crate::conversation::{Denial, Entry, Level, Outcome, Shown, ToolCall, ToolState, Turn};
@@ -109,6 +110,8 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         draw_pager(app, frame, conversation);
     } else if app.skills_panel().is_some() {
         draw_skills(app, frame, conversation);
+    } else if app.agents_panel().is_some() {
+        draw_agents(app, frame, conversation);
     } else if app.picker().is_some() {
         draw_picker(app, frame, conversation);
     } else if app.shows_details() {
@@ -434,6 +437,43 @@ fn draw_skills(app: &mut App, frame: &mut Frame, area: Rect) {
     if let Some(message) = message {
         rows.push(dim(message, theme));
     }
+    frame.render_widget(Paragraph::new(rows), area);
+}
+
+/// The dialog of `/agents` over the conversation: its title, then its headings, choices and
+/// fields.
+fn draw_agents(app: &App, frame: &mut Frame, area: Rect) {
+    let theme = app.theme();
+    let Some(panel) = app.agents_panel() else {
+        return;
+    };
+    let width = area.width as usize;
+    let rows = panel
+        .drawn(area.height as usize)
+        .into_iter()
+        .map(|row| match row {
+            Drawn::Title(text) => Line::from(Span::styled(
+                wrap::truncate(&text, width),
+                Style::new().add_modifier(Modifier::BOLD),
+            )),
+            Drawn::Heading(text) => Line::from(Span::styled(
+                wrap::truncate(&format!(" {text}"), width),
+                Style::new().fg(theme.dim),
+            )),
+            Drawn::Item { text, selected } => {
+                let text = wrap::truncate(
+                    &format!("{} {}", if selected { "❯" } else { " " }, clean(&text)),
+                    width,
+                );
+                match selected {
+                    true => Line::from(Span::styled(text, Style::new().add_modifier(Modifier::BOLD))),
+                    false => Line::from(text),
+                }
+            }
+            Drawn::Field(text) => Line::from(vec![Span::raw(PROMPT), Span::raw(clean(&text))]),
+            Drawn::Note(text) => dim(&wrap::truncate(&format!("  {text}"), width), theme),
+        })
+        .collect::<Vec<_>>();
     frame.render_widget(Paragraph::new(rows), area);
 }
 

@@ -8,6 +8,7 @@
 //! [`Harness`] assembles the core from them.
 
 mod add_dir;
+mod agent_files;
 mod agent_worktree;
 mod cache_ttl;
 mod cd;
@@ -753,7 +754,13 @@ impl Harness {
         ))
         .with_rules(permission_rules::PermissionRules::new(permissions.clone()));
         let slash_commands = match audience {
-            Audience::Terminal => slash_commands.with_memory(commands::MemoryFiles::new(
+            Audience::Terminal => slash_commands
+                .with_agents(agent_files::AgentFiles::new(
+                    extensions.agents.clone(),
+                    &project_root,
+                    config_dir.as_deref(),
+                ))
+                .with_memory(commands::MemoryFiles::new(
                 config_dir.as_ref().map(|dir| dir.join("CLAUDE.md")),
                 env.cwd.join("CLAUDE.md"),
                 instructions

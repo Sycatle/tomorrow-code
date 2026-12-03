@@ -2,9 +2,12 @@
 //! knows them and loads them (their body may run shell commands); the screen sends what it gets.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use futures::future::BoxFuture;
 use tmrw_core::ForkedSkill;
+
+use crate::agents_panel::{AgentDraft, AgentRow};
 
 /// What the host made of a `/name args` prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +140,36 @@ pub trait SlashCommands: Send + Sync + fmt::Debug {
     fn save_visibility(&self, changes: &[(String, Shown)]) -> Result<(), String> {
         let _ = changes;
         Err("the host keeps no settings".to_owned())
+    }
+
+    /// The agents of the `/agents` dialog; `None` when the host has no dialog.
+    fn agent_rows(&self) -> Option<Vec<AgentRow>> {
+        None
+    }
+
+    /// Writes the file of a new agent, `name` and `description` in its frontmatter, and returns
+    /// its path.
+    ///
+    /// # Errors
+    /// Why the file could not be written.
+    fn create_agent(&self, draft: &AgentDraft) -> Result<PathBuf, String> {
+        let _ = draft;
+        Err("the host keeps no agents".to_owned())
+    }
+
+    /// Deletes the file of the agent `name`.
+    ///
+    /// # Errors
+    /// Why the file could not be deleted.
+    fn delete_agent(&self, name: &str) -> Result<(), String> {
+        let _ = name;
+        Err("the host keeps no agents".to_owned())
+    }
+
+    /// The `agents` folder of the project, or the user's when `personal`.
+    fn agents_dir(&self, personal: bool) -> Option<PathBuf> {
+        let _ = personal;
+        None
     }
 
     /// `text`, a prompt that names one, as the model gets it in the session `session`.
