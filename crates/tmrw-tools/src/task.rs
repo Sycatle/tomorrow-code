@@ -1136,14 +1136,34 @@ fn neutralize(text: &str) -> String {
 }
 
 impl Finished {
+    /// The report of subagent `id` saved under the scratch directory, for the notification's
+    /// `output-file`; none when it cannot be written.
+    fn agent_output(id: &str, report: &str) -> Option<PathBuf> {
+        let name: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect();
+        let dir = crate::scratch_dir().join("agents");
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir).ok()?;
+        let path = dir.join(format!("{name}.output"));
+        std::fs::write(&path, report).ok()?;
+        Some(path)
+    }
+
     /// A subagent that ended with its report, or with the error that stopped it.
     pub fn agent(id: String, description: String, outcome: Result<String, String>) -> Self {
         let (status, summary, body) = match &outcome {
             Ok(report) => ("completed", "completed", report),
             Err(error) => ("failed", "failed", error),
         };
+        let output = Self::agent_output(&id, body)
+            .map(|path| format!("<output-file>{}</output-file>\n", path.display()))
+            .unwrap_or_default();
         let notification = format!(
-            "<task-notification>\n<task-id>{id}</task-id>\n<status>{status}</status>\n\
+            "<task-notification>\n<task-id>{id}</task-id>\n{output}<status>{status}</status>\n\
              <summary>Agent \"{description}\" {summary}</summary>\n<result>{body}</result>\n\
              </task-notification>"
         );
