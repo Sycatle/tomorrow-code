@@ -26,7 +26,6 @@ use crate::task::{Field, parse_header, split_top_level};
 pub use arrivals::{Arrived, Reloaded};
 pub use body::{InjectionFailure, Injector, Invoker, Origin};
 pub use overrides::{SkillOverrides, Visibility};
-pub(crate) use plugin::skill_names as plugin_skill_names;
 pub use preload::{Preloaded, Preloads};
 pub use slash::{Expansion, ForkedSkill};
 pub use tool::{LoadedSkill, Skill};

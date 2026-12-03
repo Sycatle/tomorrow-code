@@ -21,19 +21,6 @@ pub(super) fn read(parts: &PluginParts) -> Vec<SkillDef> {
     defs
 }
 
-/// The names of the plugin's skills, and their aliases.
-pub(crate) fn skill_names(parts: &PluginParts) -> Vec<String> {
-    let mut defs = Vec::new();
-    for path in &parts.folders().skills {
-        skills(parts, path, &mut defs);
-    }
-    defs.iter()
-        .flat_map(|def| [Some(def.name()), def.alias()])
-        .flatten()
-        .map(str::to_owned)
-        .collect()
-}
-
 /// A folder of skill folders, or a skill folder itself.
 fn skills(parts: &PluginParts, path: &Path, defs: &mut Vec<SkillDef>) {
     if path.join("SKILL.md").is_file() {

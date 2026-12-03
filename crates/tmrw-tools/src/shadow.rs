@@ -230,6 +230,11 @@ impl ShadowRepo {
         &self.work_tree
     }
 
+    /// The repository that holds the snapshots.
+    pub fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
     /// Records `tree` as a commit under `reference`.
     fn commit(&self, tree: &str, reference: &str, message: &str) -> Result<(), ShadowError> {
         let commit = self.run(&["commit-tree", tree, "-m", message], None)?;

@@ -7,9 +7,9 @@ mod jsonc;
 mod jsonc_edit;
 mod machine;
 mod probe;
+mod retention;
 mod schema;
 mod store;
-mod tomorrow;
 mod tuning;
 
 pub use config::{
@@ -22,11 +22,11 @@ pub use jsonc::to_json as jsonc_to_json;
 pub use jsonc_edit::{Document, EditError};
 pub use machine::{Disk, FirstRun, Gpu, Machine, Memory, Report, Role, Section, Tool};
 pub use probe::Probe;
+pub use retention::RetentionPeriod;
 pub use schema::{
     AUTO, Group, Kind, Lang, Localized, Schema, Scope, ScopeKind, Setting, ValueError,
 };
 pub use store::{Effective, Origin, SettingsError, SettingsStore};
-pub use tomorrow::{AgentRole, Boundary, Method, Phase, PluginFields, PluginMethods, Size};
 pub use tuning::Tuning;
 
 /// The model of Claude Code's `sonnet` alias, its default outside the Max and Team premium plans.

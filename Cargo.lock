@@ -3972,7 +3972,6 @@ dependencies = [
  "similar",
  "strip-ansi-escapes",
  "tempfile",
- "tmrw-config",
  "tmrw-provider",
  "tmrw-repl",
  "tmrw-sandbox",

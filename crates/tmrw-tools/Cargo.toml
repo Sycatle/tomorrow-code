@@ -31,7 +31,6 @@ serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
 strip-ansi-escapes.workspace = true
-tmrw-config.workspace = true
 tmrw-provider.workspace = true
 tmrw-repl.workspace = true
 tmrw-sandbox.workspace = true

@@ -99,9 +99,6 @@ fn senior_mode() -> Vec<(&'static str, Value)> {
             "skills/verify/SKILL.md",
             "---\nname: verify\ndescription: Prove it works\n---\nRun `senior-mode check` from ${CLAUDE_PLUGIN_ROOT}.\n".into(),
         ),
-        ("skills/frame/SKILL.md", "---\nname: frame\ndescription: Frame it\n---\nFrame.\n".into()),
-        ("skills/tdd/SKILL.md", "---\nname: tdd\ndescription: Test first\n---\nTDD.\n".into()),
-        ("skills/review/SKILL.md", "---\nname: review\ndescription: Review it\n---\nReview.\n".into()),
         (
             "agents/reviewer.md",
             "---\nname: reviewer\ndescription: Reviews a diff\ntools: Read, Grep\ntomorrow:\n  role: reviewer\n---\nReview with ${CLAUDE_PLUGIN_ROOT}/bin/senior-mode.\n".into(),
@@ -117,7 +114,7 @@ fn senior_mode() -> Vec<(&'static str, Value)> {
 }
 
 #[test]
-fn an_installed_plugin_brings_its_skills_agents_hooks_bin_and_tomorrow_fields_quietly() {
+fn an_installed_plugin_brings_its_skills_agents_hooks_and_bin_without_a_word_on_tomorrow() {
     let dir = tempfile::tempdir().unwrap();
     let claude = claude_with(dir.path(), &[("senior-mode", &senior_mode())]);
     let (plugins, mut warnings) = load(&claude, dir.path(), &[], &FolderTrust::default());
@@ -142,14 +139,6 @@ fn an_installed_plugin_brings_its_skills_agents_hooks_bin_and_tomorrow_fields_qu
         reviewer.tools.as_deref(),
         Some(&["Read".into(), "Grep".into()][..])
     );
-    assert_eq!(reviewer.role, Some(tmrw_config::AgentRole::Reviewer));
-    let (owner, method) = plugins.tomorrow().method().expect("senior-mode's method");
-    assert_eq!(owner, "senior-mode");
-    assert_eq!(
-        method.skill(tmrw_config::Phase::Deliver),
-        Some("senior-mode:tdd")
-    );
-    assert_eq!(plugins.tomorrow().proofs(), Some(vec!["senior-mode check"]));
 
     let hooks = plugins.hooks(&mut warnings);
     assert_eq!(hooks.len(), 1);

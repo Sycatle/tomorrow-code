@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::inbox::insert_inbox;
 use crate::route::{insert_route_decision, insert_step_outcome};
 use crate::stagnation::insert_stagnation;
+use crate::retention::{Prune, Pruned};
 use crate::{
     Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_permission_mode,
     insert_prompt_version, insert_security, insert_subagent_end, now_ms, role_name,
@@ -110,6 +111,12 @@ enum Op {
         /// Sent the number of the row once it is committed; dropped if it never is.
         reply: Cell<Option<oneshot::Sender<u64>>>,
     },
+    /// Deletes whole sessions (`retention.rs`), in a transaction of its own after the rows
+    /// queued before it.
+    Prune {
+        request: Prune,
+        reply: Cell<Option<oneshot::Sender<Result<Pruned, String>>>>,
+    },
     /// Writes nothing: resolves once what is queued before it is committed.
     Barrier,
 }
@@ -138,6 +145,19 @@ impl Writer {
                         *failed.lock().unwrap_or_else(PoisonError::into_inner) =
                             Some(err.to_string());
                     }
+                    // A pass that fails leaves the journal as it was: the sessions write on.
+                    for pending in &batch {
+                        if let Op::Prune { request, reply } = &pending.op
+                            && let Some(reply) = reply.take()
+                        {
+                            let done = match stopped {
+                                true => Err("the journal stopped writing".to_owned()),
+                                false => crate::retention::prune(&mut conn, request)
+                                    .map_err(|err| err.to_string()),
+                            };
+                            let _ = reply.send(done);
+                        }
+                    }
                     for pending in batch {
                         let _ = pending.done.send(());
                     }
@@ -148,6 +168,31 @@ impl Writer {
             error,
             path: path.as_ref().into(),
         })
+    }
+
+    /// Deletes the sessions `request` selects, on the thread that writes, a bounded number per
+    /// pass so that the sessions' rows go in between. A dry run lists them and deletes nothing.
+    ///
+    /// # Errors
+    /// What SQLite said, or that the journal stopped writing.
+    pub async fn prune(&self, request: Prune) -> Result<Pruned, String> {
+        let mut total = Pruned::default();
+        loop {
+            let (reply, answer) = oneshot::channel();
+            self.send(Op::Prune {
+                request: request.clone(),
+                reply: Cell::new(Some(reply)),
+            })
+            .await;
+            let pass = answer
+                .await
+                .map_err(|_| "the journal did not answer".to_owned())??;
+            let more = pass.more && !request.dry_run;
+            total.absorb(pass);
+            if !more {
+                return Ok(total);
+            }
+        }
     }
 
     /// Why the journal stopped recording, once. Nothing is written after the first failure.
@@ -284,7 +329,7 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                     numbered.push((reply, u64::try_from(tx.last_insert_rowid()).unwrap_or(0)));
                 }
             }
-            Op::Barrier => {}
+            Op::Barrier | Op::Prune { .. } => {}
         }
     }
     tx.commit()?;

@@ -1,10 +1,13 @@
 //! Append-only SQLite journal, projections, work items and metrics (ADR 0003, 0009).
 //!
 //! The sessions and their messages, enough to resume one. Reads go through [`Journal`]; the
-//! sessions write through one [`Writer`] thread that commits by group. Secret masking and
-//! retention come later.
+//! sessions write through one [`Writer`] thread that commits by group, and the only one that
+//! deletes: whole sessions, past their retention or purged (`retention.rs`). Secret masking comes
+//! later.
 
 mod inbox;
+mod inspect;
+mod retention;
 mod route;
 mod stagnation;
 mod work;
@@ -20,6 +23,8 @@ pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
 };
+pub use inspect::Health;
+pub use retention::{Prune, Pruned, PrunedSession};
 pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
 pub use writer::Writer;
 
@@ -67,6 +72,9 @@ pub enum Error {
 /// the Router (`route.rs`): `step_outcomes`, how each step ended, `route_decisions`, the decisions
 /// of the Router with their calculation, and `route_cells`, the count of each cell, kept for good.
 /// Version 18 adds `stagnations` (`stagnation.rs`), the thresholds of stagnation a session reached.
+/// Version 19 adds retention (`retention.rs`): `retained_metrics`, what the deleted sessions cost
+/// by day, project, model and account, kept for good, and `retention_runs`, each pass. The rows
+/// of the other tables are deleted there only, a whole session at a time, triggers lifted.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -1005,7 +1013,7 @@ impl Journal {
 /// How long a connection waits for another one to release the journal. Writes are short, but
 /// on a machine that runs many processes at once a lock can wait its turn for seconds: 5 s let
 /// opens fail with « database is locked » under heavy load (#161), so a run waits rather than dies.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A connection with the schema migrated. WAL with `synchronous = NORMAL`: a commit survives
 /// the process being killed; only a power loss may take the last ones.
@@ -1016,6 +1024,9 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     let mut conn = Connection::open(path)?;
     restrict_file(path)?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
+    // A new journal gives the pages that retention frees back to the file; an older one keeps
+    // them for its next rows.
+    conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
     enable_wal(&conn)?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(SCHEMA)?;
@@ -1023,6 +1034,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(inbox::SCHEMA)?;
     conn.execute_batch(route::SCHEMA)?;
     conn.execute_batch(stagnation::SCHEMA)?;
+    conn.execute_batch(retention::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }
@@ -1136,6 +1148,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     if version < 18 {
         // `stagnations` is created with the schema.
         conn.pragma_update(None, "user_version", 18)?;
+    }
+    if version < 19 {
+        // The tables of retention are created with the schema.
+        conn.pragma_update(None, "user_version", 19)?;
     }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(

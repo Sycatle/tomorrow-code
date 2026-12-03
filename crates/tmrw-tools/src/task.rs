@@ -167,8 +167,6 @@ pub struct AgentDef {
     pub color: Option<String>,
     /// `criticalSystemReminder_EXPERIMENTAL`: told to the agent after each of its steps.
     pub critical_reminder: Option<String>,
-    /// `tomorrow.role` (spec 3): what `tmrw` launches the agent for before "Delivered".
-    pub role: Option<tmrw_config::AgentRole>,
 }
 
 impl AgentDef {
@@ -642,9 +640,6 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
         color: text("color").map(|color| color.trim().to_owned()),
         critical_reminder: text("criticalSystemReminder_EXPERIMENTAL")
             .filter(|text| !text.trim().is_empty()),
-        role: def
-            .get("tomorrow")
-            .and_then(tmrw_config::AgentRole::of_block),
         ..AgentDef::default()
     }
     .remembering(text("memory").as_deref().and_then(MemoryScope::parse)))
@@ -744,9 +739,6 @@ impl<'a> AgentFile<'a> {
                 .filter(|tokens| *tokens > 0),
             color: self.text_of("color"),
             critical_reminder: self.text_of("criticalSystemReminder_EXPERIMENTAL"),
-            role: crate::yaml::nested(&self.header, "tomorrow")
-                .as_ref()
-                .and_then(tmrw_config::AgentRole::of_block),
             prompt: self.prompt,
             isolation,
             ..AgentDef::default()
