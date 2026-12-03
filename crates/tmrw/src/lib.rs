@@ -16,6 +16,7 @@ pub mod interactive;
 pub mod jev;
 pub mod login;
 pub mod mcp_serve;
+pub mod model_settings;
 pub mod options;
 pub mod otel;
 pub mod peers;

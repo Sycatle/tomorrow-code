@@ -373,6 +373,8 @@ pub enum Command {
     Config(ConfigCommand),
     /// Serve the Agent Client Protocol on stdio, for Zed and the other ACP clients
     Acp,
+    /// List the models of each provider that the settings allow
+    Models,
     /// Check the machine, the logins and the settings files, and tell what is wrong
     Doctor,
     /// Download a signed release (`stable`, `latest` or a version) and put it in `~/.local/bin`
@@ -538,13 +540,25 @@ impl Cli {
     /// Claude Code alias stands for its model. With `--local-provider` (or `--oss`, which means
     /// Ollama), a name that no endpoint prefixes is served by the local server.
     pub fn model_name(&self) -> String {
+        self.model_name_or(None)
+    }
+
+    /// [`Self::model_name`], where `setting` (the `model` of the settings) is the default model
+    /// unless `TMRW_MODEL` names one.
+    pub fn model_name_or(&self, setting: Option<&str>) -> String {
         let local = self
             .local_provider
             .or(self.oss.then_some(LocalProvider::Ollama));
         let model = match (&self.model, self.oss) {
             (Some(model), _) => Self::expand(model),
             (None, true) => "gpt-oss:20b".to_owned(),
-            (None, false) => return Self::expand(&tmrw_config::default_model()),
+            (None, false) => {
+                let from_env = std::env::var("TMRW_MODEL").is_ok_and(|model| !model.is_empty());
+                return match setting {
+                    Some(setting) if !from_env => Self::expand(setting),
+                    _ => Self::expand(&tmrw_config::default_model()),
+                };
+            }
         };
         match local {
             Some(local) if tmrw_provider::split_endpoint(&model).is_none() => {

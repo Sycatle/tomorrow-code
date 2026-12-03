@@ -12,7 +12,7 @@ use tmrw::interactive;
 use tmrw::login::LoginSettings;
 use tmrw::options::RunOptions;
 use tmrw::session::Preflight;
-use tmrw::{doctor, settings};
+use tmrw::{doctor, model_settings, settings};
 use tmrw_config::{Probe, Schema, SettingsStore};
 use tmrw_provider::{
     ANTHROPIC, AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig,
@@ -203,6 +203,18 @@ async fn run() -> ExitCode {
             ) as u8)
         }
         Some(Command::Acp) => acp(cli).await,
+        Some(Command::Models) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let settings = model_settings::ModelSettings::read(&cwd, dirs.config());
+            let default = Cli::parse_from(["tmrw"]).model_name_or(settings.default_model());
+            match settings.list(&default, &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            }
+        }
         Some(Command::Doctor) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
@@ -577,6 +589,7 @@ fn wire(
         true => provider,
         false => Arc::new(RetryProvider::new(provider, retry)),
     };
+    let provider = model_settings::ModelSettings::read(&cwd, dirs.config()).wrap(provider);
     let env = Env {
         cwd,
         journal: dirs.journal(),

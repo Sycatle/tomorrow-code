@@ -7,6 +7,7 @@ use tmrw_context::Autocompact;
 use tmrw_policy::SettingLayers;
 use tmrw_provider::Effort;
 
+use crate::model_settings::ModelSettings;
 use crate::cli::{
     Cli, InputFormat, LoginProvider, OutputFormat, PermissionMode, PermissionPrompts,
 };
@@ -123,6 +124,16 @@ impl RunOptions {
             layers = layers.restricted();
         }
         let fallback_models = cli.fallback_models()?;
+        let models = tmrw_config::Dirs::from_env().map_or_else(
+            |_| ModelSettings::default(),
+            |dirs| {
+                ModelSettings::read(&std::env::current_dir().unwrap_or_default(), dirs.config())
+            },
+        );
+        let model = cli.model_name_or(models.default_model());
+        if let Some(asked) = cli.model.as_deref() {
+            models.check(asked)?;
+        }
         let system_prompt = Self::text_or_file(
             cli.system_prompt.clone(),
             cli.system_prompt_file.as_deref(),
@@ -144,7 +155,7 @@ impl RunOptions {
         Ok(Self {
             print: cli.print,
             mode: cli.mode(),
-            model: cli.model_name(),
+            model,
             model_chosen: cli.model.is_some(),
             fallback_models,
             session,

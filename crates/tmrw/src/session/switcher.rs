@@ -4,7 +4,7 @@
 //! from the journal as `--resume` reads it.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
@@ -510,7 +510,7 @@ impl fmt::Debug for Switcher {
 
 /// The models of a provider that `/model` offers, newest first. An endpoint of the user's own
 /// has no list: the model in use is all there is, and `/model name` names another.
-fn catalog(provider: &str) -> &'static [&'static str] {
+pub fn catalog(provider: &str) -> &'static [&'static str] {
     match provider {
         ANTHROPIC => &[
             "claude-fable-5-2",
@@ -604,6 +604,10 @@ impl Inner {
             return Err("Usage: /model <name>".to_owned());
         }
         // `/model opus` names the latest Opus, as in Claude Code.
+        if let Ok(dirs) = tmrw_config::Dirs::from_env() {
+            crate::model_settings::ModelSettings::read(Path::new(&self.cwd), dirs.config())
+                .check(name)?;
+        }
         let name = tmrw_provider::ClaudeModel::alias(name).unwrap_or(name);
         self.check(name)?;
         Ok(name.to_owned())
@@ -676,10 +680,18 @@ impl Inner {
 
 impl SessionHost for Switcher {
     fn models(&self) -> Vec<String> {
-        catalog(self.inner.provider)
+        let all: Vec<String> = catalog(self.inner.provider)
             .iter()
             .map(|name| (*name).to_owned())
-            .collect()
+            .collect();
+        match tmrw_config::Dirs::from_env() {
+            Ok(dirs) => crate::model_settings::ModelSettings::read(
+                Path::new(&self.inner.cwd),
+                dirs.config(),
+            )
+            .filter(all),
+            Err(_) => all,
+        }
     }
 
     fn efforts(&self, model: &str) -> Vec<Effort> {

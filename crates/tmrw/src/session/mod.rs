@@ -93,6 +93,7 @@ use selection::ToolSelection;
 pub use services::{Progress, Services, Startup};
 use shell::{SkillShell, UserShell};
 use subagents::Recording;
+pub use switcher::catalog;
 use switcher::{ActiveModel, Framing, ProfileRule, Setup, Switcher, SystemPrompt, Template};
 pub use worktree::LaunchWorktree;
 
