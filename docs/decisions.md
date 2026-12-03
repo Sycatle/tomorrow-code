@@ -1094,3 +1094,27 @@ Planche `web/mockups/tui-securite.html`, toutes les recommandations retenues.
 - **Confiance du dossier :** le refus garde « No, continue without these permissions » ; les hooks du frontmatter des
   skills et agents du projet sont nommés à l'écran et comptés dans l'empreinte. Le juge en `shadow` ne tourne qu'au
   terminal (en `-p`, aucune réponse humaine à comparer).
+
+### Moteur d'autonomie et tâches planifiées (2026-12-03)
+
+Tiré de deux jours d'orchestration de tmrw lui-même : un agent long par lot s'essouffle après 2 ou 3 PR, un
+orchestrateur LLM qui pilote tout coûte cher en contexte, la ressource rare est la machine, et les questions de design
+bloquent quand elles arrivent au fil de l'eau.
+
+- **Un seul moteur :** le daemon exécute un graphe de tâches durable (dépendances, état, reprise), piloté par du code.
+  Pilote auto, `/batch`, workflows et routines remplissent ce graphe ; aucun orchestrateur LLM permanent par tranche ou
+  par objectif.
+- **LLM aux points de jugement seulement :** un planificateur (modèle fort) découpe un objectif en PR avec leurs
+  dépendances et prépare les questions groupées ; un exécutant neuf par PR ; un relecteur à froid ; un superviseur
+  appelé seulement sur événement (échec, stagnation, question). Les questions partent à l'inbox par lots et le moteur
+  continue les PR qui n'en dépendent pas.
+- **Unité de travail :** une session neuve par PR (worktree, garde, fusion), le ticket étant découpé en PR de taille M.
+  Les critères du registre deviennent les preuves de la PR. Remplace « une session par critère » (Travail long).
+- **Concurrence adaptative :** une PR démarre seulement si la charge CPU, la RAM, le disque et le rythme des fenêtres
+  5 h et 7 j le permettent ; plafond réglable ; exécutants distants ajoutés quand ils sont configurés.
+- **Tâches planifiées :** ponctuelles (date précise, « demain 9 h ») et récurrentes (cron, langage naturel), plus des
+  déclencheurs (PR, CI, issue, fichiers) ; elles posent un déclencheur sur le graphe. Elles tournent dans le daemon
+  local et sur le daemon distant quand le portable dort ; un run manqué est rattrapé une fois au réveil. Outils et
+  commandes de Claude Code (`CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup`, `/loop`, `/schedule`) branchés
+  dessus. Avancées de la tranche 6 à la tranche 5, avec le moteur.
+- **Workflows :** scripts écrits par le modèle (API de l'outil `Workflow` de Claude Code) exécutés par le même moteur.

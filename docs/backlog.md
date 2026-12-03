@@ -110,6 +110,10 @@ Ouverture : cadrage et élagage.
 ## Phase 4 : tranche 5
 
 - [ ] Méthode intégrée : cadrage groupé, plan court, registre de critères, une session par critère.
+- [ ] Moteur d'autonomie (décision du 2026-12-03) : graphe de tâches durable dans le daemon, planificateur, exécutant
+  neuf par PR, relecteur, superviseur sur événement, concurrence adaptative.
+- [ ] Tâches planifiées, ponctuelles et récurrentes, et déclencheurs (avancées de la tranche 6) : `CronCreate`,
+  `ScheduleWakeup`, `/loop`, `/schedule`, rattrapage au réveil, daemon distant.
 - [ ] Mission durable, ledger, reset au jalon, `/goal`, boucle `auto`.
 - [ ] Preuves, DoD, reviewer froid, merge autonome au vert.
 - [ ] Pool de worktrees chauds, conflits notifiés, isolation en worktree, hooks `WorktreeCreate`.
@@ -123,7 +127,7 @@ Ouverture : cadrage et élagage.
 - [ ] ACP dans les deux sens (agent pour Zed, Claude Code et Codex comme exécutants).
 - [ ] Canaux : adaptateurs JSON lignes, webhook sortant, `--channels`.
 - [ ] Remote : `remote add` par SSH, `attach`, `teleport`, workers distants.
-- [ ] Routines : `/loop`, cron, wakeup, planificateur local, déclencheurs, surveillance de PR.
+- [ ] Routines : surveillance de PR (le planificateur et les déclencheurs sont avancés en tranche 5).
 - [ ] `mcp serve`, `codex apply`.
 
 ## Phase 6 : tranche 7 et bascule
