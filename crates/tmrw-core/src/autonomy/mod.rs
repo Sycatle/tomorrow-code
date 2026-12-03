@@ -7,9 +7,11 @@ use std::fmt;
 use crate::gauge::WindowPace;
 
 mod estimate;
+mod method;
 mod planner;
 mod supervisor;
 
+pub use method::{Method, MethodPhase, PluginMethod};
 pub use estimate::{Estimate, Phase, PhaseEstimate};
 pub use planner::{GoalPlan, PlannedCriterion, PlannedPr, PlannedQuestion, PlanError};
 pub use supervisor::{SupervisorDecision, SupervisorDecisionError, SupervisorBrief, SupervisorEvent};

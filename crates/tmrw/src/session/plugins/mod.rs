@@ -3,6 +3,7 @@
 //! skills, commands and agents (`plugin:name`), its hooks, its MCP servers
 //! (`plugin:<plugin>:<server>`), its language servers (named the same way) and its `bin` folder, which Bash adds to `PATH`. Its manifest may
 //! hold other fields, `tomorrow.*` among them (spec 3): they are not read here, and say nothing.
+//! (`tomorrow.method` is read by [`Plugins::method`] for the engine of the daemon.)
 
 mod archive;
 mod catalog;
@@ -237,6 +238,17 @@ impl Plugins {
             .collect()
     }
 
+    /// The method the first plugin that brings one replaces the built-in method with
+    /// (`tomorrow.method`); the built-in method when none does.
+    pub fn method(&self, warnings: &mut Vec<String>) -> tmrw_core::Method {
+        self.loaded
+            .iter()
+            .find_map(|plugin| {
+                tmrw_core::Method::from_manifest(plugin.name(), &plugin.manifest, warnings)
+            })
+            .unwrap_or_default()
+    }
+
     /// The `plugins` of the `system/init` line: name, folder, `name@marketplace`, version.
     pub fn describe(&self) -> Vec<Value> {
         self.loaded.iter().map(LoadedPlugin::describe).collect()
@@ -246,6 +258,38 @@ impl Plugins {
     pub fn errors(&self) -> Vec<Value> {
         self.errors.iter().map(PluginError::describe).collect()
     }
+}
+
+/// The method of the plugins the user has enabled, for the engine of the daemon, which has no
+/// session of its own. Warnings go to `warn`.
+pub(crate) fn method_of(
+    vars: &HashMap<String, String>,
+    root: &Path,
+    warn: &mut Vec<String>,
+) -> tmrw_core::Method {
+    let config_dir = vars
+        .get("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            vars.get("HOME")
+                .filter(|home| !home.is_empty())
+                .map(|home| PathBuf::from(home).join(".claude"))
+        });
+    let layers = tmrw_policy::SettingLayers::default();
+    Plugins::load(
+        &PluginSources {
+            config_dir: config_dir.as_deref(),
+            tmrw_dir: None,
+            root,
+            cwd: root,
+            dirs: &[],
+            layers: &layers,
+        },
+        &FolderTrust::default(),
+        warn,
+    )
+    .method(warn)
 }
 
 /// A plugin the session loads: where it is, its data folder, and its manifest.

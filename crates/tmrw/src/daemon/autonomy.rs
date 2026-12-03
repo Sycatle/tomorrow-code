@@ -11,7 +11,7 @@ use serde_json::json;
 use tmrw_config::Probe;
 use tmrw_context::AgentRole;
 use tmrw_core::{
-    Admission, Estimate, Event, GoalPlan, InboxEntry, InboxKind, InboxState, Load, Router, SessionId,
+    Admission, Estimate, Event, GoalPlan, InboxEntry, InboxKind, InboxState, Load, Method, MethodPhase, Router, SessionId,
     WindowPace,
 };
 use tmrw_provider::AccountRegistry;
@@ -48,6 +48,8 @@ pub(super) struct Executor {
     /// The worktree and branch made for a node that starts, until the graph holds them.
     places: BTreeMap<NodeId, (String, String)>,
     pilot: Pilot,
+    /// The method of the plugins, or the built-in one: which skill each phase calls.
+    method: Method,
 }
 
 impl Executor {
@@ -58,6 +60,7 @@ impl Executor {
         events: broadcast::Sender<String>,
         admission: Admission,
         registry: AccountRegistry,
+        method: Method,
     ) -> Self {
         Self {
             journal,
@@ -70,6 +73,7 @@ impl Executor {
             registry,
             waits: BTreeMap::new(),
             places: BTreeMap::new(),
+            method,
         }
     }
 
@@ -489,7 +493,12 @@ impl Executor {
                 "-o".to_owned(),
                 self.plan_file(node.id).to_string_lossy().into_owned(),
             ]);
-            prompt = format!("{}{}", AgentRole::planner().render(), node.title);
+            prompt = format!(
+                "{}{}{}",
+                AgentRole::planner().render(),
+                self.directive(MethodPhase::Frame),
+                node.title
+            );
         }
         match node.kind {
             NodeKind::Pr => prompt = self.executor_prompt(node),
@@ -502,7 +511,11 @@ impl Executor {
                         .to_string_lossy()
                         .into_owned(),
                 ]);
-                prompt = review::reviewer_prompt(&node.title, &criteria);
+                prompt = format!(
+                    "{}{}",
+                    self.directive(MethodPhase::Review),
+                    review::reviewer_prompt(&node.title, &criteria)
+                );
             }
             _ => {}
         }
@@ -536,6 +549,10 @@ impl Executor {
 }
 
 impl Executor {
+    fn directive(&self, phase: MethodPhase) -> String {
+        self.method.directive(phase).unwrap_or_default()
+    }
+
     fn criteria(&self, node: &TaskNode) -> Vec<Criterion> {
         MissionLedger::open(&self.journal)
             .and_then(|ledger| ledger.criteria(&Self::mission_of(node)))
@@ -558,8 +575,10 @@ impl Executor {
             .and_then(|ledger| ledger.markdown(&Self::mission_of(node)))
             .unwrap_or_default();
         let mut prompt = format!(
-            "{}{}",
+            "{}{}{}{}",
             AgentRole::executor(&node.title, &criteria, &ledger).render(),
+            self.directive(MethodPhase::Deliver),
+            self.directive(MethodPhase::Verify),
             node.title
         );
         prompt.push_str(&self.pilot.checking(node, &self.graph).unwrap_or_default());

@@ -38,6 +38,7 @@ mod planning;
 mod plugins;
 mod reasoning_settings;
 pub use plugins::PluginHome;
+pub(crate) use plugins::method_of;
 mod injection;
 mod prompt_history;
 mod prompt_tool;
