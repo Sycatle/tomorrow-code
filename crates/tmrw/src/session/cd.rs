@@ -2,6 +2,7 @@
 //! conversation, as Claude Code 2.1.330's `/cd` ("Move this session to a new working
 //! directory"); the model is told with its next call, in the words a `cd` of Bash gets.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use tmrw_hooks::Hooks;
@@ -14,14 +15,21 @@ pub struct SessionDir {
     home: Option<PathBuf>,
     permissions: Permissions,
     hooks: Hooks,
+    vars: HashMap<String, String>,
 }
 
 impl SessionDir {
-    pub fn new(home: Option<PathBuf>, permissions: Permissions, hooks: Hooks) -> Self {
+    pub fn new(
+        home: Option<PathBuf>,
+        permissions: Permissions,
+        hooks: Hooks,
+        vars: HashMap<String, String>,
+    ) -> Self {
         Self {
             home,
             permissions,
             hooks,
+            vars,
         }
     }
 
@@ -80,7 +88,14 @@ impl SessionDir {
                     ),
                 );
                 self.tell_instructions(&now, session);
-                format!("Moved this session to {}", now.display())
+                let moved = format!("Moved this session to {}", now.display());
+                match crate::trust::Folder::new(&now, &self.vars).known() {
+                    true => moved,
+                    false => format!(
+                        "{moved}\nThis folder was never trusted: its hooks, MCP servers and settings \
+                         stay off for this session. Open tmrw in it to review and trust them."
+                    ),
+                }
             }
             Err(error) => error,
         }

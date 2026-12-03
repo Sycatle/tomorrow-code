@@ -186,6 +186,11 @@ impl Folder {
         self.store.as_ref()?.record(&self.cwd)
     }
 
+    /// Whether the folder was trusted before, by tmrw or by Claude Code.
+    pub fn known(&self) -> bool {
+        !self.is_home() && (self.record().is_some() || self.claude_accepted())
+    }
+
     /// At the terminal: a folder trusted with what it runs now opens; one Claude Code trusted
     /// opens too, and tmrw notes what it runs; any other asks. The home folder always asks:
     /// trusting it lasts for the session only, as in Claude Code.

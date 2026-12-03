@@ -896,6 +896,7 @@ impl Harness {
             home.clone(),
             permissions.clone(),
             guard.hooks().clone(),
+            judge_vars.clone(),
         ))
         .with_rules(permission_rules::PermissionRules::new(permissions.clone()))
         .with_fewer(fewer_prompts::FewerPrompts::new(
