@@ -19,11 +19,22 @@ const LADDER: [&str; 3] = ["haiku", "sonnet", "opus"];
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum SupervisorEvent {
-    AttemptsExhausted { attempts: u32 },
-    Stagnation { stuck: Stuck },
-    BudgetAt80 { spent_usd: String, limit_usd: String },
-    ExecutorQuestion { question: String },
-    MergeConflict { files: Vec<String> },
+    AttemptsExhausted {
+        attempts: u32,
+    },
+    Stagnation {
+        stuck: Stuck,
+    },
+    BudgetAt80 {
+        spent_usd: String,
+        limit_usd: String,
+    },
+    ExecutorQuestion {
+        question: String,
+    },
+    MergeConflict {
+        files: Vec<String>,
+    },
 }
 
 impl fmt::Display for SupervisorEvent {
@@ -31,7 +42,10 @@ impl fmt::Display for SupervisorEvent {
         match self {
             Self::AttemptsExhausted { attempts } => write!(f, "{attempts} attempts spent"),
             Self::Stagnation { stuck } => write!(f, "stuck: {}", stuck.reason()),
-            Self::BudgetAt80 { spent_usd, limit_usd } => {
+            Self::BudgetAt80 {
+                spent_usd,
+                limit_usd,
+            } => {
                 write!(f, "budget at 80 %: ${spent_usd} of ${limit_usd}")
             }
             Self::ExecutorQuestion { question } => write!(f, "the executor asks: {question}"),
@@ -58,7 +72,10 @@ pub struct SupervisorBrief {
 impl SupervisorBrief {
     /// The message the fresh session receives.
     pub fn render(&self) -> String {
-        let mut text = format!("Event: {}\nNode: {}\nModel: {}\n", self.event, self.node, self.model);
+        let mut text = format!(
+            "Event: {}\nNode: {}\nModel: {}\n",
+            self.event, self.node, self.model
+        );
         for (title, lines) in [
             ("Attempts", &self.attempts),
             ("Proofs in failure", &self.failed_proofs),
@@ -86,7 +103,10 @@ pub enum SupervisorDecision {
     /// The node is cut: the planner adds a subgraph for `reason`.
     Split { reason: String },
     /// The node is parked and the person decides in the inbox.
-    Park { question: String, recommendation: String },
+    Park {
+        question: String,
+        recommendation: String,
+    },
 }
 
 /// Why an answer is not a decision.
@@ -142,7 +162,10 @@ impl SupervisorDecision {
 
     /// The model the next session runs on after `RaiseModel`; the top of the ladder stays.
     pub fn raised(model: &str) -> &'static str {
-        let rung = LADDER.iter().position(|name| model.contains(name)).unwrap_or(0);
+        let rung = LADDER
+            .iter()
+            .position(|name| model.contains(name))
+            .unwrap_or(0);
         LADDER[(rung + 1).min(LADDER.len() - 1)]
     }
 }

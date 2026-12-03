@@ -164,7 +164,11 @@ impl Tool for Artifact {
                     if versions.is_empty() {
                         return Err(format!("No artifact {id}."));
                     }
-                    Ok(versions.iter().map(Self::row).collect::<Vec<_>>().join("\n"))
+                    Ok(versions
+                        .iter()
+                        .map(Self::row)
+                        .collect::<Vec<_>>()
+                        .join("\n"))
                 }
                 Action::Open => {
                     let page = self.page(&input)?;
@@ -189,7 +193,10 @@ impl Tool for Artifact {
 
 impl Artifact {
     async fn publish(&self, input: &Input) -> Result<String, String> {
-        let path = input.file_path.as_deref().ok_or("publish needs a file_path.")?;
+        let path = input
+            .file_path
+            .as_deref()
+            .ok_or("publish needs a file_path.")?;
         let full = self.cwd.join(path);
         let kind = match full.extension().and_then(|ext| ext.to_str()) {
             Some("html" | "htm") => "html",
@@ -266,8 +273,10 @@ impl Artifact {
 }
 
 fn stem(path: &Path) -> String {
-    path.file_stem()
-        .map_or_else(|| "Untitled".into(), |stem| stem.to_string_lossy().into_owned())
+    path.file_stem().map_or_else(
+        || "Untitled".into(),
+        |stem| stem.to_string_lossy().into_owned(),
+    )
 }
 
 /// The text of the first `<title>` of a page.

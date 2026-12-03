@@ -1679,7 +1679,7 @@ impl SlashCommand for Desktop {
         });
         match opened {
             Ok(_) => app.notice(Level::Info, "Opening the session in the desktop app."),
-            Err(error) => app.notice(Level::Error, &format!("/desktop: {error}")),
+            Err(error) => app.notice(Level::Error, format!("/desktop: {error}")),
         }
     }
 }
@@ -1699,9 +1699,9 @@ fn run_cli(app: &mut App, command: &str, program: Option<&str>, args: &[&str]) {
         }
         Ok(done) => {
             let text = String::from_utf8_lossy(&done.stderr);
-            app.notice(Level::Error, &format!("{command}: {}", text.trim()));
+            app.notice(Level::Error, format!("{command}: {}", text.trim()));
         }
-        Err(error) => app.notice(Level::Error, &format!("{command}: {error}")),
+        Err(error) => app.notice(Level::Error, format!("{command}: {error}")),
     }
 }
 

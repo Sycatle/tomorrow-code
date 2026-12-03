@@ -78,7 +78,7 @@ async fn transfer(
         (Way::Bring, None) => return Err("--teleport needs the session to bring back".into()),
         (Way::Send, None) => {
             let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-            Journal::open(&dirs.journal())
+            Journal::open(dirs.journal())
                 .and_then(|journal| journal.latest_session(&cwd.to_string_lossy()))
                 .map_err(|error| error.to_string())?
                 .ok_or("no session in this directory to send")?

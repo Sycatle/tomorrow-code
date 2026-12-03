@@ -44,7 +44,7 @@ struct Live {
 
 enum Mode {
     Fresh,
-    Acp(Live),
+    Acp(Box<Live>),
     Headless,
 }
 
@@ -270,7 +270,7 @@ impl Executor for Delegate {
         Box::pin(async move {
             if matches!(self.mode, Mode::Fresh) {
                 self.mode = match self.connect(io).await {
-                    Ok(live) => Mode::Acp(live),
+                    Ok(live) => Mode::Acp(Box::new(live)),
                     Err(reason) => {
                         let line = format!(
                             "headless fallback: {reason}; no permission can be intercepted \

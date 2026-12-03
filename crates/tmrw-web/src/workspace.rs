@@ -87,7 +87,11 @@ impl Workspace {
         let registry = AccountRegistry::new(self.dirs.accounts_registry())
             .load()
             .map_err(|error| error.to_string())?;
-        let mut names: Vec<&str> = registry.accounts.iter().map(|a| a.provider.as_str()).collect();
+        let mut names: Vec<&str> = registry
+            .accounts
+            .iter()
+            .map(|a| a.provider.as_str())
+            .collect();
         names.sort_unstable();
         names.dedup();
         Ok(Value::Array(
@@ -175,14 +179,15 @@ impl Workspace {
         let Some(mcp) = &self.mcp else {
             return Ok(None);
         };
-        Ok(mcp.enable(name).await?.map(|status| json!({"name": name, "status": status.name()})))
+        Ok(mcp
+            .enable(name)
+            .await?
+            .map(|status| json!({"name": name, "status": status.name()})))
     }
 
     /// Cuts a server; `false` for an undeclared server.
     pub fn disconnect(&self, name: &str) -> Result<bool, String> {
-        self.mcp
-            .as_ref()
-            .map_or(Ok(false), |mcp| mcp.disable(name))
+        self.mcp.as_ref().map_or(Ok(false), |mcp| mcp.disable(name))
     }
 
     pub async fn find_files(&self, pattern: &str) -> Result<String, String> {
@@ -232,7 +237,11 @@ impl Workspace {
     /// The diff of the working tree against `HEAD`, cut at 1 MiB.
     pub async fn diff(&self) -> Result<String, String> {
         let mut diff = self.git(&["diff", "HEAD"]).await?;
-        diff.truncate(diff.floor_char_boundary(READ_MAX));
+        let mut end = READ_MAX.min(diff.len());
+        while !diff.is_char_boundary(end) {
+            end -= 1;
+        }
+        diff.truncate(end);
         Ok(diff)
     }
 

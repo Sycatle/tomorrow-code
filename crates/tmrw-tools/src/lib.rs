@@ -9,8 +9,8 @@ mod agent_memory;
 mod agent_runs;
 mod announcer;
 mod apply_patch;
-mod artifact;
 mod approval;
+mod artifact;
 mod ask;
 mod bash;
 mod checkpoints;
@@ -77,6 +77,7 @@ pub use approval::{
     APPROVER, Answer, ApprovedMode, Approver, Caution, Inquiry, InquiryOption, InquiryQuestion,
     OnBehalfOf, Question, Reply, RuleScope, Topic, ask_user, current_approver, park_user,
 };
+pub use artifact::{Artifact, ArtifactShelf, Page};
 pub use ask::{AskUserQuestion, decision_text};
 pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};
 pub use checkpoints::{Checkpointed, Checkpoints};
@@ -92,7 +93,6 @@ pub use list_agents::{Delivery, ListAgents, PeerRow, Peers};
 pub use lsp::{Lsp, LspDiagnostics, LspServerConfig, LspShown};
 pub use monitor::Monitor;
 pub use notebook::NotebookEdit;
-pub use artifact::{Artifact, ArtifactShelf, Page};
 pub use notify::{Notifier, PushNotification, SendUserFile};
 pub use outputs::{OutputArchive, OutputShelf, SHELF};
 pub use plugin::{PluginFolders, PluginParts, PluginVars};

@@ -50,9 +50,10 @@ impl Journal {
 
     /// Revokes every link of the session; how many there were.
     pub fn revoke_shares(&self, session_id: &str) -> Result<usize, Error> {
-        Ok(self
-            .conn
-            .execute("DELETE FROM share_links WHERE session_id = ?1", [session_id])?)
+        Ok(self.conn.execute(
+            "DELETE FROM share_links WHERE session_id = ?1",
+            [session_id],
+        )?)
     }
 
     /// The page a link opens: the session as read-only text, `None` when the token opens nothing.

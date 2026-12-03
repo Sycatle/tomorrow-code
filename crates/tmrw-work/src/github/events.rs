@@ -100,10 +100,7 @@ impl GithubEvents {
         for (&number, sha) in &heads {
             let runs = self
                 .client
-                .pages(&format!(
-                    "/repos/{}/commits/{sha}/check-runs",
-                    self.repo
-                ))
+                .pages(&format!("/repos/{}/commits/{sha}/check-runs", self.repo))
                 .await?;
             let Some(green) = runs.first().and_then(settled) else {
                 continue;

@@ -64,7 +64,9 @@ impl fmt::Display for PlanError {
             Self::Malformed(why) => write!(f, "the plan does not read: {why}"),
             Self::Empty => f.write_str("the plan has no PR"),
             Self::DuplicateKey(key) => write!(f, "the key {key} is used twice"),
-            Self::UnknownReference { from, to } => write!(f, "{from} waits for {to}, which is unknown"),
+            Self::UnknownReference { from, to } => {
+                write!(f, "{from} waits for {to}, which is unknown")
+            }
             Self::Cycle => f.write_str("the dependencies of the PRs form a cycle"),
         }
     }
@@ -132,9 +134,16 @@ impl GoalPlan {
                 .depends_on
                 .iter()
                 .find(|key| !prs.contains(key.as_str()))
-                .or_else(|| pr.after_questions.iter().find(|key| !questions.contains(key.as_str())));
+                .or_else(|| {
+                    pr.after_questions
+                        .iter()
+                        .find(|key| !questions.contains(key.as_str()))
+                });
             if let Some(to) = unknown {
-                return Err(PlanError::UnknownReference { from: pr.key.clone(), to: to.clone() });
+                return Err(PlanError::UnknownReference {
+                    from: pr.key.clone(),
+                    to: to.clone(),
+                });
             }
         }
         self.order().map(|_| ())
@@ -180,6 +189,9 @@ mod tests {
         let cycle = json!({ "prs": [pr("a", &["b"]), pr("b", &["a"])] }).to_string();
         assert_eq!(GoalPlan::parse(&cycle).unwrap_err(), PlanError::Cycle);
         let unknown = json!({ "prs": [pr("a", &["z"])] }).to_string();
-        assert!(matches!(GoalPlan::parse(&unknown), Err(PlanError::UnknownReference { .. })));
+        assert!(matches!(
+            GoalPlan::parse(&unknown),
+            Err(PlanError::UnknownReference { .. })
+        ));
     }
 }

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use tmrw_config::{Lang, Report, Scope, SettingsStore};
 use tmrw_core::{
     Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge,
-    InboxKind, MissionNode, PlanStep, Proposal, Question, QueuedPrompt, RuleScope, SnapshotError, Topic,
-    TreeCost, TurnReview, WaitingSession, WindowPace,
+    InboxKind, MissionNode, PlanStep, Proposal, Question, QueuedPrompt, RuleScope, SnapshotError,
+    Topic, TreeCost, TurnReview, WaitingSession, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -3451,10 +3451,6 @@ impl App {
                 if !text.is_empty() {
                     return Read::Taken(Some(Command::Pin { text }));
                 }
-            }
-            Action::Insert('p') => {
-                let text = self.lines.text(transcript.cursor());
-                return Read::Taken(Some(Command::Pin { text }));
             }
             Action::Insert('o') => {
                 let Some((call, title)) = conversation.call_at(transcript.cursor()) else {

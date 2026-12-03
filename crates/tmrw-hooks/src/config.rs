@@ -226,7 +226,6 @@ impl HookSet {
             .collect()
     }
 
-
     /// Adds the `hooks` an SDK host declared in `initialize`: for each event, matchers with the
     /// `hookCallbackIds` the host answers to, called through `caller`.
     pub fn add_host(&mut self, hooks: &Value, caller: &Arc<dyn HostCaller>) -> Vec<String> {

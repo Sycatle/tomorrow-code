@@ -345,7 +345,11 @@ fn mission_rows(app: &App, width: usize) -> Vec<Line<'static>> {
         if members.is_empty() {
             continue;
         }
-        let head = format!("{} ({})", narration::mission_group(lang, group), members.len());
+        let head = format!(
+            "{} ({})",
+            narration::mission_group(lang, group),
+            members.len()
+        );
         rows.push(Line::styled(head, bold));
         if group == 3 {
             continue;
@@ -364,7 +368,9 @@ fn mission_rows(app: &App, width: usize) -> Vec<Line<'static>> {
                 micro => format!("${:.2}", micro as f64 / 1_000_000.0),
             };
             let left = format!("  #{} {}", node.node, clean(&node.title));
-            let room = width.saturating_sub(cost.width() + waits.width() + 2).max(1);
+            let room = width
+                .saturating_sub(cost.width() + waits.width() + 2)
+                .max(1);
             let line = Line::from(vec![
                 Span::raw(wrap::truncate(&left, room)),
                 Span::styled(waits, dim),
@@ -382,7 +388,12 @@ fn mission_line(app: &App, width: usize) -> Option<Line<'static>> {
         return None;
     }
     let lang = app.lang();
-    let count = |states: &[&str]| nodes.iter().filter(|n| states.contains(&n.state.as_str())).count();
+    let count = |states: &[&str]| {
+        nodes
+            .iter()
+            .filter(|n| states.contains(&n.state.as_str()))
+            .count()
+    };
     let counts = [
         count(&["running"]),
         count(&["ready"]),

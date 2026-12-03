@@ -47,13 +47,19 @@ impl Method {
     /// Reads `tomorrow.method` of the manifest of `plugin`. No `tomorrow` block, or no `method`
     /// in it: `None`. A `version` the engine does not know ignores the whole block, with a
     /// warning pushed to `warnings`; so does a `method` that is not an object of skill names.
-    pub fn from_manifest(plugin: &str, manifest: &Value, warnings: &mut Vec<String>) -> Option<Self> {
+    pub fn from_manifest(
+        plugin: &str,
+        manifest: &Value,
+        warnings: &mut Vec<String>,
+    ) -> Option<Self> {
         let block = manifest.get("tomorrow")?;
         let Some(block) = block.as_object() else {
-            warnings.push(format!("plugin {plugin}: tomorrow is not an object, ignored"));
+            warnings.push(format!(
+                "plugin {plugin}: tomorrow is not an object, ignored"
+            ));
             return None;
         };
-        if block.len() > 0 && block.get("version").and_then(Value::as_i64) != Some(1) {
+        if !block.is_empty() && block.get("version").and_then(Value::as_i64) != Some(1) {
             warnings.push(format!(
                 "plugin {plugin}: tomorrow.version is missing or unknown, the block is ignored"
             ));
@@ -61,7 +67,9 @@ impl Method {
         }
         let method = block.get("method")?;
         let Some(method) = method.as_object() else {
-            warnings.push(format!("plugin {plugin}: tomorrow.method is not an object, ignored"));
+            warnings.push(format!(
+                "plugin {plugin}: tomorrow.method is not an object, ignored"
+            ));
             return None;
         };
         let mut skills: [Option<String>; 4] = Default::default();
@@ -70,7 +78,9 @@ impl Method {
         }
         for key in method.keys() {
             if MethodPhase::ALL.iter().all(|(_, name)| name != key) {
-                warnings.push(format!("plugin {plugin}: tomorrow.method.{key} is unknown, ignored"));
+                warnings.push(format!(
+                    "plugin {plugin}: tomorrow.method.{key} is unknown, ignored"
+                ));
             }
         }
         Some(Self::Plugin(PluginMethod {
@@ -110,7 +120,12 @@ mod tests {
         let mut warnings = Vec::new();
         let manifest = json!({ "tomorrow": { "version": 1, "method": { "deliver": "p:tdd" } } });
         let method = Method::from_manifest("p", &manifest, &mut warnings).unwrap();
-        assert!(method.directive(MethodPhase::Deliver).unwrap().contains("/p:tdd"));
+        assert!(
+            method
+                .directive(MethodPhase::Deliver)
+                .unwrap()
+                .contains("/p:tdd")
+        );
         assert!(method.directive(MethodPhase::Frame).is_none());
         let future = json!({ "tomorrow": { "version": 9, "method": { "deliver": "x" } } });
         assert!(Method::from_manifest("p", &future, &mut warnings).is_none());

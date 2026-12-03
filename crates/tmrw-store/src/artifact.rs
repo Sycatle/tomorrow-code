@@ -84,14 +84,25 @@ impl Journal {
             "INSERT INTO artifact_versions
              (id, version, session_id, title, kind, body, deleted, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, '', 1, ?6)",
-            params![id, last.version as i64 + 1, last.session_id, last.title, last.kind, now_ms()],
+            params![
+                id,
+                last.version as i64 + 1,
+                last.session_id,
+                last.title,
+                last.kind,
+                now_ms()
+            ],
         )?;
         Ok(true)
     }
 
     /// Version `version` of the artifact, the latest when `None`; `None` when it never was or
     /// was deleted.
-    pub fn artifact(&self, id: &str, version: Option<u64>) -> Result<Option<ArtifactVersion>, Error> {
+    pub fn artifact(
+        &self,
+        id: &str,
+        version: Option<u64>,
+    ) -> Result<Option<ArtifactVersion>, Error> {
         let alive: Option<bool> = self
             .conn
             .query_row(
@@ -151,8 +162,18 @@ mod tests {
     fn versions_stack_and_a_deletion_ends_them() {
         let dir = tempfile::tempdir().unwrap();
         let journal = Journal::open(dir.path().join("journal.db")).unwrap();
-        assert_eq!(journal.publish_artifact("a", "s", "T", "html", "one").unwrap(), 1);
-        assert_eq!(journal.publish_artifact("a", "s", "T", "html", "two").unwrap(), 2);
+        assert_eq!(
+            journal
+                .publish_artifact("a", "s", "T", "html", "one")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            journal
+                .publish_artifact("a", "s", "T", "html", "two")
+                .unwrap(),
+            2
+        );
         assert_eq!(journal.artifact("a", None).unwrap().unwrap().body, "two");
         assert_eq!(journal.artifact("a", Some(1)).unwrap().unwrap().body, "one");
         assert_eq!(journal.artifacts().unwrap().len(), 1);

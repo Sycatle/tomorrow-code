@@ -590,6 +590,7 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "Skill",
             "Task",
             "ToolSearch",
+            "Artifact",
             "EnterWorktree",
             "ExitWorktree",
             "Monitor",
@@ -598,7 +599,9 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "TaskCreate",
             "TaskGet",
             "TaskList",
-            "TaskUpdate"
+            "TaskUpdate",
+            "TeamCreate",
+            "TeamDelete"
         ])
     );
     assert_eq!(lines[0]["permissionMode"], "default");
@@ -2873,6 +2876,7 @@ async fn without_mcp_servers_only_the_built_in_deferred_tools_are_deferred() {
         deferred,
         [
             "ListAgents",
+            "Artifact",
             "EnterWorktree",
             "ExitWorktree",
             "Monitor",
@@ -2881,7 +2885,9 @@ async fn without_mcp_servers_only_the_built_in_deferred_tools_are_deferred() {
             "TaskCreate",
             "TaskGet",
             "TaskList",
-            "TaskUpdate"
+            "TaskUpdate",
+            "TeamCreate",
+            "TeamDelete"
         ]
     );
     assert!(tool_names(&strict.requests()[0]).contains(&"ToolSearch"));

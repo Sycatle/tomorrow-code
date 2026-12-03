@@ -77,14 +77,14 @@ pub(crate) async fn run(
         Ok(process) => process,
         Err(error) => return failed(format!("cannot start '{program}': {error}")),
     };
-    if let Some(mut stdin) = process.child.stdin.take() {
-        if claude {
-            let line = json!({
-                "type": "user",
-                "message": { "role": "user", "content": [{ "type": "text", "text": prompt }] },
-            });
-            let _ = stdin.write_all(format!("{line}\n").as_bytes()).await;
-        }
+    if let Some(mut stdin) = process.child.stdin.take()
+        && claude
+    {
+        let line = json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "text", "text": prompt }] },
+        });
+        let _ = stdin.write_all(format!("{line}\n").as_bytes()).await;
     }
     let Some(stdout) = process.child.stdout.take() else {
         return failed("no stdout".into());

@@ -11,18 +11,17 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tmrw_provider::Effort;
-use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityRequirement, SecurityScheme};
-use utoipa::{Modify, OpenApi};
 use tmrw_web_types::{
     Autonomy, Command, DecisionKind, DetailChange, NewSession, PermissionMode, Reply, SessionState,
     SettingValue, StartWhen, Turn,
 };
+use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityRequirement, SecurityScheme};
+use utoipa::{Modify, OpenApi};
 
 use crate::backend::Follow;
 use crate::devices::Identity;
 use crate::server::{App, resume_from};
 use crate::sse;
-use crate::workspace::Workspace;
 
 /// The turns a page of messages holds when the client asks for none, and the most it may ask.
 const PAGE: usize = 50;
@@ -33,11 +32,17 @@ struct Bearer;
 
 impl Modify for Bearer {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        openapi.components.get_or_insert_default().add_security_scheme(
+        openapi
+            .components
+            .get_or_insert_default()
+            .add_security_scheme(
+                "token",
+                SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+            );
+        openapi.security = Some(vec![SecurityRequirement::new(
             "token",
-            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
-        );
-        openapi.security = Some(vec![SecurityRequirement::new("token", Vec::<String>::new())]);
+            Vec::<String>::new(),
+        )]);
     }
 }
 
@@ -634,10 +639,12 @@ fn refused(why: String) -> Response {
 }
 
 /// The workspace of the daemon, or the answer that says it has none.
-fn workspace(app: &App) -> Result<Arc<Workspace>, Response> {
-    app.backend.workspace().ok_or_else(|| {
-        (StatusCode::NOT_IMPLEMENTED, "this daemon has no workspace to read").into_response()
-    })
+fn no_workspace() -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        "this daemon has no workspace to read",
+    )
+        .into_response()
 }
 
 fn json_of(read: Result<serde_json::Value, String>) -> Response {
@@ -657,9 +664,9 @@ fn text_of(read: Result<String, String>) -> Response {
 /// Answers one read of the workspace, 501 without one.
 macro_rules! read {
     ($app:expr, |$w:ident| $body:expr) => {
-        match workspace(&$app) {
-            Ok($w) => $body,
-            Err(none) => none,
+        match $app.backend.workspace() {
+            Some($w) => $body,
+            None => no_workspace(),
         }
     };
 }

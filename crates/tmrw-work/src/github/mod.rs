@@ -14,10 +14,10 @@ mod wire;
 use std::collections::HashMap;
 
 use crate::{Error, NewTicket, Snapshot, TicketRef, TicketSource, TicketState};
+pub use events::{GithubEvent, GithubEvents};
 use reqwest::Method;
 use serde_json::{Value, json};
 use tmrw_policy::{Decision, TrackerWrite, tracker_write};
-pub use events::{GithubEvent, GithubEvents};
 use wire::{Client, Issue, WORKING_LABEL};
 
 /// The issues of one repository.

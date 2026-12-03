@@ -49,9 +49,9 @@ use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
-    Autocompact, Command, CompactTrigger, Gesture, MissionBoard, ContextChange, Event, Inbox, Interruption, Journal,
-    ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace, ansi, interruption,
-    masking,
+    Autocompact, Command, CompactTrigger, ContextChange, Event, Gesture, Inbox, Interruption,
+    Journal, MissionBoard, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
+    ansi, interruption, masking,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 

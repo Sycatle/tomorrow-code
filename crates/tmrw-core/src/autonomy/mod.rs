@@ -11,10 +11,12 @@ mod method;
 mod planner;
 mod supervisor;
 
-pub use method::{Method, MethodPhase, PluginMethod};
 pub use estimate::{Estimate, Phase, PhaseEstimate};
-pub use planner::{GoalPlan, PlannedCriterion, PlannedPr, PlannedQuestion, PlanError};
-pub use supervisor::{SupervisorDecision, SupervisorDecisionError, SupervisorBrief, SupervisorEvent};
+pub use method::{Method, MethodPhase, PluginMethod};
+pub use planner::{GoalPlan, PlanError, PlannedCriterion, PlannedPr, PlannedQuestion};
+pub use supervisor::{
+    SupervisorBrief, SupervisorDecision, SupervisorDecisionError, SupervisorEvent,
+};
 
 /// Load of one core above which no node starts (share of the cores busy over one minute).
 const MAX_LOAD_PER_CORE: f64 = 0.8;

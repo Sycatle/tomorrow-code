@@ -94,11 +94,18 @@ pub fn render_html(sessions: &[SessionInsight], days: u32) -> Option<String> {
     }
     let cost: u64 = kept.iter().map(|session| session.cost_micro_usd).sum();
     let read: u64 = kept.iter().map(|session| session.cache_read_tokens).sum();
-    let written: u64 = kept.iter().map(|session| session.cache_written_tokens).sum();
+    let written: u64 = kept
+        .iter()
+        .map(|session| session.cache_written_tokens)
+        .sum();
     let input: u64 = kept.iter().map(|session| session.input_tokens).sum();
     let routed: u64 = kept.iter().map(|session| session.route_decisions).sum();
     let seen = read + written + input;
-    let rate = if seen == 0 { 0.0 } else { read as f64 * 100.0 / seen as f64 };
+    let rate = if seen == 0 {
+        0.0
+    } else {
+        read as f64 * 100.0 / seen as f64
+    };
     let mut page = format!(
         "<!doctype html><meta charset=utf-8><title>tmrw insights</title>\
          <style>body{{font:15px/1.5 system-ui;max-width:56rem;margin:2rem auto;padding:0 1rem}}\
@@ -112,9 +119,7 @@ pub fn render_html(sessions: &[SessionInsight], days: u32) -> Option<String> {
     );
     for session in kept {
         let name = session.title.as_deref().unwrap_or(&session.id);
-        let total = session.cache_read_tokens
-            + session.cache_written_tokens
-            + session.input_tokens;
+        let total = session.cache_read_tokens + session.cache_written_tokens + session.input_tokens;
         let hit = if total == 0 {
             0.0
         } else {
@@ -134,5 +139,7 @@ pub fn render_html(sessions: &[SessionInsight], days: u32) -> Option<String> {
 }
 
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }

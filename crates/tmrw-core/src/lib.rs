@@ -27,6 +27,7 @@ mod inbound;
 mod inbox;
 mod interruption;
 mod masking;
+pub mod merge_queue;
 mod mission_board;
 mod narrative;
 mod outputs;
@@ -41,12 +42,10 @@ mod relay;
 mod reminders;
 mod route;
 mod router;
-pub mod merge_queue;
 pub mod rpc;
 mod signals;
 mod snapshots;
 mod stagger;
-mod workflow_run;
 mod stagnation;
 mod steering;
 mod subagent;
@@ -54,6 +53,7 @@ mod subtask;
 mod telemetry;
 mod waiting;
 mod work;
+mod workflow_run;
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -71,11 +71,11 @@ pub use tmrw_tools::{
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use autonomy::{
-    Admission, Estimate, Load, GoalPlan, Method, MethodPhase, PluginMethod, Phase, PhaseEstimate, PlanError, PlannedCriterion, PlannedPr, PlannedQuestion, Wait, SupervisorDecision, SupervisorDecisionError, SupervisorBrief, SupervisorEvent,
+    Admission, Estimate, GoalPlan, Load, Method, MethodPhase, Phase, PhaseEstimate, PlanError,
+    PlannedCriterion, PlannedPr, PlannedQuestion, PluginMethod, SupervisorBrief,
+    SupervisorDecision, SupervisorDecisionError, SupervisorEvent, Wait,
 };
-pub use workflow_run::{AgentLauncher, CallLog, CallStatus, LaunchFailure, RecordedCall, WorkflowRunner};
 pub use chapter::chapter_text;
-pub use mission_board::{Gesture, MissionBoard, MissionNode};
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TicketBudget, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
@@ -93,6 +93,8 @@ pub use inbox::{
     Parked, SettledBy,
 };
 pub use interruption::Interruption;
+pub use merge_queue::{Landing, MergeHost, MergeQueue, QueuedUnit, Rebase};
+pub use mission_board::{Gesture, MissionBoard, MissionNode};
 pub use narrative::{
     Activity, Change, DiffLine, EditDiff, FileChange, Plan, PlanStep, StepState, TestFailure,
     TestReport, TurnRecap,
@@ -102,7 +104,6 @@ pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use planb::{Choices, PlanB, ProviderChoice};
 pub use postmortem::{Failure, Motif, Postmortem};
 pub use proposal::Proposal;
-pub use merge_queue::{Landing, MergeHost, MergeQueue, QueuedUnit, Rebase};
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use route::{CellTally, RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
@@ -118,6 +119,9 @@ pub use tmrw_context::{
 };
 pub use waiting::WaitingSession;
 pub use work::WorkEvent;
+pub use workflow_run::{
+    AgentLauncher, CallLog, CallStatus, LaunchFailure, RecordedCall, WorkflowRunner,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

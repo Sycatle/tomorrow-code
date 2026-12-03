@@ -60,7 +60,9 @@ impl ArtifactShelf for JournalShelf {
 
     fn page(&self, id: &str, version: Option<u64>) -> Result<Option<Page>, String> {
         let found = self.open()?.artifact(id, version);
-        found.map(|found| found.map(Self::page)).map_err(|error| error.to_string())
+        found
+            .map(|found| found.map(Self::page))
+            .map_err(|error| error.to_string())
     }
 
     fn pages(&self) -> Result<Vec<Page>, String> {
@@ -78,6 +80,8 @@ impl ArtifactShelf for JournalShelf {
     }
 
     fn delete(&self, id: &str) -> Result<bool, String> {
-        self.open()?.delete_artifact(id).map_err(|error| error.to_string())
+        self.open()?
+            .delete_artifact(id)
+            .map_err(|error| error.to_string())
     }
 }

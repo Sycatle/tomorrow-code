@@ -172,14 +172,14 @@ fn parse_yaml(name: &str, text: &str) -> Case {
             section = "";
         } else if section == "prompt" {
             prompt.push(line.trim().to_owned());
-        } else if section == "expectations" {
-            if let Some(item) = line.trim().strip_prefix("- ") {
-                expectations.push(
-                    item.trim()
-                        .trim_matches(|c| c == '"' || c == '\'')
-                        .to_owned(),
-                );
-            }
+        } else if section == "expectations"
+            && let Some(item) = line.trim().strip_prefix("- ")
+        {
+            expectations.push(
+                item.trim()
+                    .trim_matches(|c| c == '"' || c == '\'')
+                    .to_owned(),
+            );
         }
     }
     Case {

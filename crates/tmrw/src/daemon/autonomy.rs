@@ -56,6 +56,7 @@ pub(super) struct Executor {
 }
 
 impl Executor {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         journal: PathBuf,
         graph: TaskGraph,

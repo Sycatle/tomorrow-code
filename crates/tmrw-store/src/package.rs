@@ -172,11 +172,7 @@ impl Journal {
         let mut statement = self.conn.prepare(&format!(
             "SELECT * FROM {table} WHERE {column} IN ({marks}) ORDER BY rowid"
         ))?;
-        let names: Vec<String> = statement
-            .column_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
         let mut rows = statement.query(rusqlite::params_from_iter(ids))?;
         let mut read = Vec::new();
         while let Some(row) = rows.next()? {

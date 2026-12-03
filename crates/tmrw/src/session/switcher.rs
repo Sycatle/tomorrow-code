@@ -1028,6 +1028,17 @@ fn title(opening: &[String]) -> String {
         )
 }
 
+/// The MagicDNS name of this machine, from the `tailscale` CLI.
+fn tailnet_name() -> Option<String> {
+    let output = std::process::Command::new("tailscale")
+        .args(["status", "--json"])
+        .output()
+        .ok()?;
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let name = status["Self"]["DNSName"].as_str()?.trim_end_matches('.');
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1199,15 +1210,4 @@ mod tests {
         assert!(catalog(GEMINI).iter().all(|name| route(name) == GEMINI));
         assert!(catalog(COMPAT).is_empty());
     }
-}
-
-/// The MagicDNS name of this machine, from the `tailscale` CLI.
-fn tailnet_name() -> Option<String> {
-    let output = std::process::Command::new("tailscale")
-        .args(["status", "--json"])
-        .output()
-        .ok()?;
-    let status: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let name = status["Self"]["DNSName"].as_str()?.trim_end_matches('.');
-    (!name.is_empty()).then(|| name.to_owned())
 }
