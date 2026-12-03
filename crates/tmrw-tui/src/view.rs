@@ -1518,6 +1518,21 @@ fn form_rows(
     let field_row = list.len();
     let field_col = lead.width() + wrap::truncate(&clean(typed), column).width();
     list.push(field);
+    let chat = Form::chat_choice(question);
+    let chat_selected = chat == form.selected();
+    let chat_style = match chat_selected {
+        true => Style::new().fg(theme.accent),
+        false => Style::new(),
+    };
+    list.push(Line::styled(
+        format!(
+            "{}{}. {}",
+            if chat_selected { "❯ " } else { "  " },
+            chat + 1,
+            words::question::chat(lang)
+        ),
+        chat_style,
+    ));
     // Where the cursor is in the list: in the note while it is written, else in the field.
     let note_row = list.iter().position(|line| {
         line.spans

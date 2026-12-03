@@ -37,6 +37,15 @@ const REFUSED: &str = "The user doesn't want to proceed with this tool use. The 
     rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what \
     you are doing and wait for the user to tell you how to proceed.";
 
+/// What the model reads before what the person said instead, when they refuse with words ("Chat
+/// about this").
+const REFUSED_SAYING: &str = "The user doesn't want to proceed with this tool use. The tool use \
+    was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell \
+    you how to proceed, the user said:\n";
+
+/// What an answer left empty but annotated reads as, in Claude Code.
+const NO_OPTION: &str = "(no option selected)";
+
 /// Claude Code's answer to a question with fewer than two options, which nobody is shown.
 const SINGLE_OPTION: &str = "This call included a question with fewer than 2 options, so it was \
     rejected and the person never saw it. A question with a single option has no decision in it. \
@@ -115,6 +124,9 @@ impl Tool for AskUserQuestion {
                 Some(Answer::Replied { replies, notes }) => Ok(result(&inquiry, &replies, &notes)),
                 // A mode to work in or an input does not answer questions: a refusal, as the host
                 // makes it.
+                Some(Answer::Deny {
+                    instruction: Some(said),
+                }) if !said.trim().is_empty() => Err(format!("{REFUSED_SAYING}{said}")),
                 Some(Answer::Deny { .. } | Answer::AllowIn { .. } | Answer::Edited { .. }) => {
                     Err(REFUSED.into())
                 }
@@ -132,39 +144,45 @@ fn result(
     replies: &BTreeMap<String, Reply>,
     notes: &BTreeMap<String, String>,
 ) -> String {
+    let note = |question: &crate::approval::InquiryQuestion| {
+        notes
+            .get(&question.question)
+            .map(|notes| notes.trim())
+            .filter(|notes| !notes.is_empty())
+    };
     let answered = inquiry
         .questions()
         .iter()
-        .filter_map(|question| Some((question, replies.get(&question.question)?)))
+        .filter(|question| replies.contains_key(&question.question) || note(question).is_some())
         .collect::<Vec<_>>();
     if answered.is_empty() {
         return "The user did not answer the questions.".into();
     }
     let listed = answered
         .iter()
-        .map(|(question, reply)| {
-            let text = match reply {
-                Reply::Picked(labels) => labels.join(", "),
-                Reply::Wrote(text) => text.clone(),
-            };
-            let mut parts = vec![format!("\"{}\"=\"{text}\"", question.question)];
-            if let Some(preview) = preview(question, reply) {
+        .map(|question| {
+            let reply = replies.get(&question.question);
+            let mut parts = vec![match reply {
+                Some(Reply::Picked(labels)) => {
+                    format!("\"{}\"=\"{}\"", question.question, labels.join(", "))
+                }
+                Some(Reply::Wrote(text)) => format!("\"{}\"=\"{text}\"", question.question),
+                None => format!("\"{}\"={NO_OPTION}", question.question),
+            }];
+            if let Some(preview) = reply.and_then(|reply| preview(question, reply)) {
                 parts.push(format!("selected preview:\n{preview}"));
             }
-            if let Some(notes) = notes
-                .get(&question.question)
-                .filter(|notes| !notes.trim().is_empty())
-            {
-                parts.push(format!("user notes: {notes}"));
+            if let Some(notes) = note(question) {
+                parts.push(format!("notes: {notes}"));
             }
             parts.join(" ")
         })
         .collect::<Vec<_>>()
         .join(", ");
-    match answered
-        .iter()
-        .all(|(_, reply)| matches!(reply, Reply::Picked(_)))
-    {
+    match answered.iter().all(|question| {
+        note(question).is_none()
+            && !matches!(replies.get(&question.question), Some(Reply::Wrote(_)))
+    }) {
         true => format!(
             "Your questions have been answered: {listed}. You can now continue with these \
              answers in mind."
@@ -294,9 +312,25 @@ mod tests {
         let (result, _) = ask(Answer::Replied { replies, notes }).await;
         assert_eq!(
             result.unwrap(),
-            "Your questions have been answered: \"Which library?\"=\"chrono (Recommended)\" \
-             selected preview:\nchrono::DateTime, \"Which targets?\"=\"Linux\" user notes: and the \
-             CI. You can now continue with these answers in mind."
+            "The user answered: \"Which library?\"=\"chrono (Recommended)\" selected \
+             preview:\nchrono::DateTime, \"Which targets?\"=\"Linux\" notes: and the CI. Read \
+             the answers carefully \u{2014} they may request clarification, changes, or that you \
+             not proceed \u{2014} and follow what they actually say."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_note_without_an_answer_reads_no_option_selected() {
+        let notes = BTreeMap::from([("Which targets?".to_owned(), "ask the CI".to_owned())]);
+        let answer = Answer::Replied {
+            replies: BTreeMap::new(),
+            notes,
+        };
+        let (result, _) = ask(answer).await;
+        assert!(
+            result
+                .unwrap()
+                .starts_with("The user answered: \"Which targets?\"=(no option selected) notes: ask the CI.")
         );
     }
 

@@ -18,6 +18,7 @@ const RECOMMENDED: Localized = Localized::new("recommandé", "recommended");
 const TYPE_SOMETHING: Localized = Localized::new("Écris ta réponse.", "Type something.");
 const NEXT: Localized = Localized::new("Suivant", "Next");
 const SUBMIT: Localized = Localized::new("Envoyer", "Submit");
+const CHAT: Localized = Localized::new("En parler d'abord", "Chat about this");
 const SELECT: Localized = Localized::new("Entrée pour choisir", "Enter to select");
 const NAVIGATE: Localized = Localized::new("←/→ pour naviguer", "←/→ to navigate");
 const NOTE: Localized = Localized::new("tab ajoute une note", "tab to add a note");
@@ -85,6 +86,11 @@ pub(crate) fn recommended(lang: Lang) -> &'static str {
 
 pub(crate) fn type_something(lang: Lang) -> &'static str {
     TYPE_SOMETHING.get(lang)
+}
+
+/// The choice under the field that sends the questions back to talk them over first.
+pub(crate) fn chat(lang: Lang) -> &'static str {
+    CHAT.get(lang)
 }
 
 /// The last choice of a question where several options may be checked: on to the next tab, or

@@ -15,6 +15,14 @@ use tmrw_core::{Answer, Inquiry, InquiryOption, InquiryQuestion, Reply};
 /// What Claude Code asks the model to add to the label of the option it recommends.
 const RECOMMENDED: &str = "(Recommended)";
 
+/// What the model reads when the person picks "Chat about this", before the questions asked.
+const CHAT: &str = "The user wants to clarify these questions.
+    This means they may have additional information, context or questions for you.
+    Take their response into account and then reformulate the questions if appropriate.
+    Start by asking them what they would like to clarify.
+    Questions asked:
+";
+
 /// What the user ends with: one answer per agent that asked, the replies with their notes, or
 /// Claude Code's refusal when they cancel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,15 +198,18 @@ impl Form {
     }
 
     /// How many choices the page shown has: the options, then the one that moves on when several
-    /// may be checked; on the review, send and cancel.
+    /// may be checked, then "Chat about this"; on the review, send and cancel.
     pub fn choices(&self) -> usize {
         match self.page() {
-            Some(Page::Question(question)) => {
-                question.options.len() + usize::from(question.multi_select)
-            }
+            Some(Page::Question(question)) => Self::chat_choice(question) + 1,
             Some(Page::Review) => 2,
             None => 0,
         }
+    }
+
+    /// The place of "Chat about this" among the choices of `question`: the last one.
+    pub fn chat_choice(question: &InquiryQuestion) -> usize {
+        question.options.len() + usize::from(question.multi_select)
     }
 
     pub fn selected(&self) -> usize {
@@ -342,6 +353,9 @@ impl Form {
             }
             Page::Question(question) => question,
         };
+        if self.selected == Self::chat_choice(question) && self.typed().trim().is_empty() {
+            return Some(self.chat());
+        }
         let multi_select = question.multi_select;
         let options = question.options.len();
         let label = question
@@ -434,16 +448,15 @@ impl Form {
             .map(|_| (BTreeMap::new(), BTreeMap::new()))
             .collect::<Vec<_>>();
         for tab in tabs {
-            let Some(answer) = tab.answer else {
-                continue;
-            };
             let text = self.asks[tab.ask].questions[tab.index].question.clone();
             let (replies, notes) = &mut sent[tab.ask];
             let note = tab.note.trim();
             if !note.is_empty() {
                 notes.insert(text.clone(), note.to_owned());
             }
-            replies.insert(text, answer);
+            if let Some(answer) = tab.answer {
+                replies.insert(text, answer);
+            }
         }
         let sent = self
             .asks
@@ -452,6 +465,48 @@ impl Form {
             .map(|(ask, (replies, notes))| Sent {
                 id: ask.id.clone(),
                 answer: Answer::Replied { replies, notes },
+            })
+            .collect();
+        self.clear();
+        sent
+    }
+
+    /// "Chat about this": each agent is refused with Claude Code's words, its questions listed
+    /// with what was answered so far, so that it asks what the person wants to clarify.
+    fn chat(&mut self) -> Vec<Sent> {
+        let sent = self
+            .asks
+            .iter()
+            .enumerate()
+            .map(|(at, ask)| {
+                let listed = self
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.ask == at)
+                    .map(|tab| {
+                        let mut lines = vec![format!(
+                            "- \"{}\"",
+                            ask.questions[tab.index].question
+                        )];
+                        lines.push(match &tab.answer {
+                            Some(Reply::Picked(labels)) => format!("  Answer: {}", labels.join(", ")),
+                            Some(Reply::Wrote(text)) => format!("  Answer: {text}"),
+                            None => "  (No answer provided)".to_owned(),
+                        });
+                        let note = tab.note.trim();
+                        if !note.is_empty() {
+                            lines.push(format!("  User notes: {note}"));
+                        }
+                        lines.join("\n")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Sent {
+                    id: ask.id.clone(),
+                    answer: Answer::Deny {
+                        instruction: Some(format!("{CHAT}{listed}")),
+                    },
+                }
             })
             .collect();
         self.clear();
