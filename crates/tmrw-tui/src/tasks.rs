@@ -1,0 +1,231 @@
+//! The work of the session that runs in the background: the subagents and the commands the model
+//! launched with `run_in_background`, as `/tasks` (alias `/bashes`) lists them and the pile over
+//! the input counts them. A task is known from the result of the call that launched it, which
+//! names its id (`agentId: …`, `with ID: …`), and ends on the [`Event::BackgroundResult`] of
+//! that id or on [`Event::BackgroundStopped`].
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tmrw_core::Event;
+
+/// How long a task that ended stays in the pile before it folds into the story.
+const LINGER: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Agent,
+    Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ending {
+    Done,
+    Failed,
+    Stopped,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Task {
+    pub id: String,
+    pub kind: Kind,
+    /// The agent's type, or the command.
+    pub name: String,
+    /// What the task does: the description of the call.
+    pub label: String,
+    /// The model and the effort the call asked for; the session's when `None`.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    started: Instant,
+    ended: Option<(Instant, Ending)>,
+    /// What the task reported when it ended.
+    pub report: String,
+}
+
+impl Task {
+    /// How long it ran, or runs.
+    pub fn ran(&self) -> Duration {
+        self.ended
+            .map_or_else(Instant::now, |(at, _)| at)
+            .duration_since(self.started)
+    }
+
+    pub fn ending(&self) -> Option<Ending> {
+        self.ended.map(|(_, ending)| ending)
+    }
+
+    /// The model and effort, as `/tasks` says them.
+    pub fn runs_on(&self) -> String {
+        match (&self.model, &self.effort) {
+            (Some(model), Some(effort)) => format!("{model} · {effort}"),
+            (Some(model), None) => model.clone(),
+            (None, Some(effort)) => format!("inherit · {effort}"),
+            (None, None) => "inherit".to_owned(),
+        }
+    }
+
+    fn of(name: &str, input: &Value) -> Option<Self> {
+        let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
+        let (kind, name, label) = match name {
+            "Task" | "Agent" => {
+                if input.get("run_in_background").and_then(Value::as_bool) == Some(false) {
+                    return None;
+                }
+                let agent = text("subagent_type")
+                    .filter(|agent| !agent.is_empty())
+                    .unwrap_or_else(|| "general-purpose".to_owned());
+                (Kind::Agent, agent, text("description").unwrap_or_default())
+            }
+            "Bash" => {
+                if input.get("run_in_background").and_then(Value::as_bool) != Some(true) {
+                    return None;
+                }
+                let command = text("command").unwrap_or_default();
+                let label = text("description").unwrap_or_else(|| command.clone());
+                (Kind::Command, command, label)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            id: String::new(),
+            kind,
+            name,
+            label,
+            model: text("model"),
+            effort: text("effort"),
+            started: Instant::now(),
+            ended: None,
+            report: String::new(),
+        })
+    }
+}
+
+/// The background tasks of the session, in the order they started.
+#[derive(Debug, Default)]
+pub(crate) struct Tasks {
+    /// The calls that may launch one, by call id, until their result names it.
+    launching: HashMap<String, Task>,
+    tasks: Vec<Task>,
+}
+
+impl Tasks {
+    pub fn apply(&mut self, event: &Event) {
+        match event {
+            Event::ToolCall {
+                id, name, input, ..
+            } => {
+                if let Some(task) = Task::of(name, input) {
+                    self.launching.insert(id.clone(), task);
+                }
+            }
+            Event::ToolResult {
+                id,
+                content,
+                is_error,
+                ..
+            } => {
+                let Some(mut task) = self.launching.remove(id) else {
+                    return;
+                };
+                if *is_error {
+                    return;
+                }
+                if let Some(launched) = launched_id(&content.text()) {
+                    task.id = launched;
+                    self.tasks.push(task);
+                }
+            }
+            Event::BackgroundResult {
+                id,
+                content,
+                is_error,
+                ..
+            } => {
+                if let Some(task) = self
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.ended.is_none() && task.id == *id)
+                {
+                    let ending = if *is_error { Ending::Failed } else { Ending::Done };
+                    task.ended = Some((Instant::now(), ending));
+                    task.report = content.text();
+                }
+            }
+            Event::BackgroundStopped { .. } => {
+                let now = Instant::now();
+                for task in self.tasks.iter_mut().filter(|task| task.ended.is_none()) {
+                    task.ended = Some((now, Ending::Stopped));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn all(&self) -> &[Task] {
+        &self.tasks
+    }
+
+    pub fn running(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.iter().filter(|task| task.ended.is_none())
+    }
+
+    /// What the pile over the input shows: the tasks that run, and those that ended a few
+    /// seconds ago, with their outcome.
+    pub fn in_pile(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.iter().filter(|task| match task.ended {
+            None => true,
+            Some((at, _)) => at.elapsed() < LINGER,
+        })
+    }
+}
+
+/// The id a background launch names in its result.
+fn launched_id(text: &str) -> Option<String> {
+    ["agentId: ", "with ID: "].iter().find_map(|marker| {
+        let rest = &text[text.find(marker)? + marker.len()..];
+        let id: String = rest
+            .chars()
+            .take_while(|ch| !ch.is_whitespace() && !matches!(ch, '.' | ',' | ')'))
+            .collect();
+        (!id.is_empty()).then_some(id)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_background_launch_runs_until_its_result_comes() {
+        let mut tasks = Tasks::default();
+        let session_id = tmrw_core::SessionId("s".into());
+        tasks.apply(&Event::ToolCall {
+            session_id: session_id.clone(),
+            id: "c1".into(),
+            name: "Agent".into(),
+            input: json!({"description": "scan", "subagent_type": "Explore", "model": "haiku"}),
+        });
+        tasks.apply(&Event::ToolResult {
+            session_id: session_id.clone(),
+            id: "c1".into(),
+            content: "Async agent launched.\nagentId: a1 (internal ID)".into(),
+            is_error: false,
+            refusal: None,
+            masked: 0,
+        });
+        assert_eq!(tasks.running().count(), 1);
+        assert_eq!(tasks.all()[0].runs_on(), "haiku");
+        tasks.apply(&Event::BackgroundResult {
+            session_id,
+            id: "a1".into(),
+            content: "found".into(),
+            is_error: false,
+        });
+        assert_eq!(tasks.running().count(), 0);
+        assert_eq!(tasks.all()[0].ending(), Some(Ending::Done));
+        assert_eq!(tasks.in_pile().count(), 1);
+    }
+}

@@ -41,6 +41,7 @@ mod slash;
 mod snapshots;
 mod statusline;
 mod suggest;
+mod tasks;
 mod terminal;
 mod theme;
 mod transcript;

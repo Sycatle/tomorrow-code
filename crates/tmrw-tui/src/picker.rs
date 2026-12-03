@@ -24,6 +24,10 @@ pub(crate) enum Choice {
         conversation: bool,
         code: bool,
     },
+    /// `/tasks`: the background task at this index of the session's.
+    Task(usize),
+    /// `/tasks`: stop every background task.
+    StopTasks,
     /// Leave things as they are.
     NeverMind,
     /// A prompt typed earlier, back into the input (Ctrl+R).

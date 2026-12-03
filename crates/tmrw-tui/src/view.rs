@@ -1776,6 +1776,31 @@ fn draw_input(
     }
 }
 
+/// The background tasks in the pile: one line each with how long it ran, and the outcome of
+/// those that ended a few seconds ago, before they fold into the story.
+fn task_rows(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme();
+    let dim = Style::new().fg(theme.dim);
+    app.tasks()
+        .in_pile()
+        .map(|task| {
+            let (mark, color) = match task.ending() {
+                None => ("◷", theme.working),
+                Some(crate::tasks::Ending::Done) => ("✓", theme.dim),
+                Some(_) => ("✗", theme.dim),
+            };
+            let tail = format!(" · {}", narration::short(task.ran()));
+            let room = width.saturating_sub(tail.width() + 2).max(1);
+            let text = wrap::truncate(&clean(&format!("{} {}", task.name, task.label)), room);
+            Line::from(vec![
+                Span::styled(mark, Style::new().fg(color)),
+                Span::raw(format!(" {text}")),
+                Span::styled(tail, dim),
+            ])
+        })
+        .collect()
+}
+
 /// Over this many rows the pile over the input is stacked; under it, it takes one line.
 const STACKED: u16 = 40;
 /// The most subagents listed one a line; over it, one line counts them.
@@ -1833,6 +1858,10 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
                 dim,
             ));
         }
+        let background = app.tasks().running().count();
+        if background > 0 {
+            extra.push(Span::styled(format!("  ◷ {background} bg"), dim));
+        }
         let used: usize = extra.iter().map(|span| span.content.width()).sum();
         let mut line = wait_line(app, width.saturating_sub(used));
         line.spans.extend(extra);
@@ -1889,6 +1918,7 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
             ]));
         }
     }
+    rows.extend(task_rows(app, width));
     if waits {
         rows.push(wait_line(app, width));
     }

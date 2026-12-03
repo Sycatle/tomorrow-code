@@ -47,6 +47,7 @@ use crate::slash::{self, Dispatch};
 use crate::snapshots::FilesRequest;
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
 use crate::suggest::Suggestions;
+use crate::tasks::Tasks;
 use crate::theme::Theme;
 use crate::transcript::Transcript;
 use crate::viewport::Viewport;
@@ -231,6 +232,8 @@ pub struct App {
     stash: Option<String>,
     /// The help bar shows the keys under the input (`?` on an empty input).
     help: bool,
+    /// The work of the session in the background (`/tasks`).
+    tasks: Tasks,
     /// The side panel as the user set it with Ctrl+\; `None` leaves it to the width.
     side: Option<bool>,
     /// The width of the terminal at the last frame.
@@ -378,6 +381,7 @@ impl App {
             prompt_file: None,
             stash: None,
             help: false,
+            tasks: Tasks::default(),
             side: None,
             width: 0,
             totals: Usage::default(),
@@ -1565,7 +1569,13 @@ impl App {
             }
             _ => {}
         }
+        self.tasks.apply(event);
         self.conversation.apply(event, elapsed);
+    }
+
+    /// The work of the session in the background.
+    pub(crate) fn tasks(&self) -> &Tasks {
+        &self.tasks
     }
 
     /// The channel of events closed: the session ended without telling.
@@ -2232,6 +2242,8 @@ impl App {
                         self.composer.take();
                         self.composer.paste(&text);
                     }
+                    Some(Picked::Task(at)) => slash::show_task(self, at),
+                    Some(Picked::StopTasks) => self.ask(Command::StopBackground),
                     Some(Picked::NeverMind) | None => {}
                 }
             }

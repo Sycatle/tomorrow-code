@@ -51,6 +51,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Rewind,
     &Diff,
     &Full,
+    &Tasks,
     &Mcp,
     &Login,
     &Logout,
@@ -122,6 +123,107 @@ pub(crate) fn run(app: &mut App, name: &str) -> Option<Command> {
     let command = COMMANDS.iter().find(|command| command.name() == name)?;
     command.run(app, "");
     app.take_asked()
+}
+
+/// `/tasks` (alias `/bashes`) lists the work of the session in the background, as Claude Code
+/// 2.1.330: each subagent with its model and effort and each command with how long it ran, then
+/// those that ended under « Earlier in this session ». Enter shows one, with its report; the last
+/// row stops them all.
+struct Tasks;
+
+impl SlashCommand for Tasks {
+    fn name(&self) -> &'static str {
+        "tasks"
+    }
+
+    fn summary(&self) -> &'static str {
+        "View and manage this session's background work"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["bashes"]
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let tasks = app.tasks().all();
+        if tasks.is_empty() {
+            app.notice(Level::Info, "No tasks are currently running.");
+            return;
+        }
+        let row = |(at, task): (usize, &crate::tasks::Task)| {
+            let kind = match task.kind {
+                crate::tasks::Kind::Agent => task.runs_on(),
+                crate::tasks::Kind::Command => "shell".to_owned(),
+            };
+            let state = match task.ending() {
+                None => "running",
+                Some(crate::tasks::Ending::Done) => "completed",
+                Some(crate::tasks::Ending::Failed) => "failed",
+                Some(crate::tasks::Ending::Stopped) => "stopped",
+            };
+            Item::new(
+                Choice::Task(at),
+                format!("{} · {}", task.name, task.label),
+                format!(
+                    "{kind} · {state} · {}",
+                    crate::narration::short(task.ran())
+                ),
+            )
+        };
+        let mut items: Vec<Item> = tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| task.ending().is_none())
+            .map(row)
+            .collect();
+        let running = items.len();
+        let earlier: Vec<Item> = tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| task.ending().is_some())
+            .map(row)
+            .collect();
+        if !earlier.is_empty() {
+            items.push(Item::new(Choice::NeverMind, "Earlier in this session", ""));
+            items.extend(earlier);
+        }
+        if running > 0 {
+            items.push(Item::new(
+                Choice::StopTasks,
+                "Stop every background task",
+                "ctrl+x ctrl+k",
+            ));
+        }
+        app.pick(Picker::new("Background tasks", items));
+    }
+}
+
+/// What `/tasks` shows of the task `at`.
+pub(crate) fn show_task(app: &mut App, at: usize) {
+    let Some(task) = app.tasks().all().get(at) else {
+        return;
+    };
+    let state = match task.ending() {
+        None => "running",
+        Some(crate::tasks::Ending::Done) => "completed",
+        Some(crate::tasks::Ending::Failed) => "failed",
+        Some(crate::tasks::Ending::Stopped) => "stopped",
+    };
+    let mut text = format!(
+        "{}\n\nid: {}\nmodel: {}\nstatus: {state}\nruntime: {}\n",
+        task.label,
+        task.id,
+        task.runs_on(),
+        crate::narration::precise(task.ran())
+    );
+    if task.kind == crate::tasks::Kind::Command {
+        text.push_str(&format!("command: {}\n", task.name));
+    }
+    if !task.report.is_empty() {
+        text.push_str(&format!("\n{}\n", task.report));
+    }
+    let title = task.name.clone();
+    app.show(Pager::new(&title, &text));
 }
 
 /// `/keybindings` opens the `keybindings.json` of Claude Code in the user's editor, written with
