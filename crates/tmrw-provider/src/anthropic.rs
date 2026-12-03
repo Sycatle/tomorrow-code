@@ -37,6 +37,8 @@ const IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude
 const OAUTH_BETAS: &str = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14";
 /// Adds `thinking.block_binding` to the request and `input_transformations` to the response.
 const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
+/// Adds `speed: fast` to the request: the fast mode of Claude Code (`/fast`).
+const FAST_BETA: &str = "fast-mode-2026-02-01";
 const BILLING_SALT: &str = "59cf53e54c78";
 /// Refresh only when the token expires within this long before the access token expires.
 const REFRESH_MARGIN_MS: u64 = 60_000;
@@ -157,6 +159,10 @@ impl Provider for AnthropicProvider {
             system_messages: SystemNotice::supported(model),
             ..Capabilities::default()
         }
+    }
+
+    fn fast_mode(&self, model: &str) -> bool {
+        ClaudeModel::parse(model).is_some_and(|model| model.has_fast_mode())
     }
 
     /// The levels of `output_config.effort` the model accepts, from its name (ADR 0018).
@@ -663,6 +669,8 @@ pub(crate) struct Prepared {
     turn: Turn,
     /// The body carries `thinking.block_binding`, so the request needs [`BINDING_BETA`].
     pub(crate) binds_thinking: bool,
+    /// The body carries `speed: fast`, so the request needs [`FAST_BETA`].
+    fast: bool,
     /// The betas of the context management the body carries.
     features: Vec<Feature>,
 }
@@ -673,6 +681,9 @@ impl Prepared {
         let mut betas = Vec::new();
         if self.binds_thinking {
             betas.push(BINDING_BETA);
+        }
+        if self.fast {
+            betas.push(FAST_BETA);
         }
         betas.extend(self.features.iter().map(|feature| feature.beta()));
         betas
@@ -762,6 +773,23 @@ pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Pr
     // The API checks the prefix the signed reasoning blocks were written on. A divergence nothing
     // here foresaw (an old session resumed, an account changed) costs the block, not a 400
     // (ADR 0018); the response counts it.
+    let claude = ClaudeModel::parse(&request.model);
+    // `alwaysThinkingEnabled: false`: no reasoning, and no binding, which `disabled` refuses.
+    // `MAX_THINKING_TOKENS` bounds it on the models that take a budget; the adaptive ones decide.
+    if request.thinking.off {
+        body["thinking"] = json!({ "type": "disabled" });
+    } else if let Some(budget) = request
+        .thinking
+        .budget
+        .filter(|_| !claude.is_some_and(|model| model.preserves_thinking()))
+    {
+        let budget = budget.clamp(1024, request.max_tokens.saturating_sub(1).max(1024));
+        body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
+    }
+    let fast = request.fast && claude.is_some_and(|model| model.has_fast_mode());
+    if fast {
+        body["speed"] = "fast".into();
+    }
     let binds_thinking = bind_thinking(&mut body, &request.model);
     let mut features = write_context_management(&mut body, request, refused);
     features.extend(policy.carried(messages.notices()));
@@ -800,6 +828,7 @@ pub(crate) fn prepare(request: &Request, oauth: bool, refused: &[Feature]) -> Pr
         ),
         turn,
         binds_thinking,
+        fast,
         features,
     }
 }

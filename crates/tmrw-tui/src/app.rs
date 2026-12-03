@@ -245,6 +245,8 @@ pub struct App {
     tasks: Tasks,
     /// The effort `/model` chose with another model, set once that model's session is open.
     effort_after_switch: Option<Effort>,
+    /// `/fast` turned the fast tier on or off; `None` while the session is as it started.
+    fast: Option<bool>,
     /// The side panel as the user set it with Ctrl+\; `None` leaves it to the width.
     side: Option<bool>,
     /// The width of the terminal at the last frame.
@@ -419,6 +421,7 @@ impl App {
             help: false,
             tasks: Tasks::default(),
             effort_after_switch: None,
+            fast: None,
             side: None,
             width: 0,
             totals: Usage::default(),
@@ -1418,6 +1421,17 @@ impl App {
         {
             self.notice(Level::Warning, format!("Effort not saved: {error}"));
         }
+    }
+
+    /// What `/fast` chose in this session, if anything.
+    pub(crate) fn fast(&self) -> Option<bool> {
+        self.fast
+    }
+
+    /// The requests go to the fast tier of the provider, or leave it, from the next call on.
+    pub(crate) fn set_fast(&mut self, on: bool) {
+        self.fast = Some(on);
+        self.ask(Command::Fast { on });
     }
 
     /// `/effort auto`: no level is chosen any more, the table of the core decides each call, and

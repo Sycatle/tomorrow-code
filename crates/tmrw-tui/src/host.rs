@@ -79,6 +79,25 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Err("the effort cannot be remembered in this session".to_owned())
     }
 
+    /// Whether `model` has a fast tier (`/fast`).
+    fn fast_mode(&self, _model: &str) -> bool {
+        false
+    }
+
+    /// The session started in the fast tier (`fastMode`).
+    fn fast_at_start(&self) -> bool {
+        false
+    }
+
+    /// `/fast on|off` remembered in the user's settings; `false` when the fast mode lasts one
+    /// session (`fastModePerSessionOptIn`).
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn remember_fast(&self, _on: bool) -> Result<bool, String> {
+        Ok(false)
+    }
+
     /// The tokens `model` can hold in a request, when the host knows it: the status line shows
     /// how much of it the conversation uses.
     fn context_window(&self, _model: &str) -> Option<u64> {

@@ -37,6 +37,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Clear,
     &Model,
     &Effort,
+    &Fast,
     &Resume,
     &Rename,
     &Branch,
@@ -1105,6 +1106,55 @@ impl SlashCommand for Effort {
                 Level::Error,
                 format!("Usage: /effort <{}|auto>", names.replace(", ", "|")),
             ),
+        }
+    }
+}
+
+/// `/fast [on|off]`: the fast tier of the provider, with Claude Code's words (decision L12-3).
+/// Without a word it toggles.
+struct Fast;
+
+impl SlashCommand for Fast {
+    fn name(&self) -> &'static str {
+        "fast"
+    }
+
+    fn summary(&self) -> &'static str {
+        "toggle fast mode, faster output from the same model"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            app.notice(Level::Warning, "/fast is not available in this session.");
+            return;
+        };
+        let model = app.header().model.clone();
+        let current = app.fast().unwrap_or_else(|| host.fast_at_start());
+        let on = match args.to_ascii_lowercase().as_str() {
+            "" => !current,
+            "on" => true,
+            "off" => false,
+            _ => {
+                app.notice(Level::Error, "Usage: /fast [on|off]");
+                return;
+            }
+        };
+        if on && !host.fast_mode(&model) {
+            app.notice(Level::Info, format!("{model} doesn't have fast mode"));
+            return;
+        }
+        app.set_fast(on);
+        let words = match on {
+            true => "Fast mode ON",
+            false => "Fast mode OFF",
+        };
+        match host.remember_fast(on) {
+            Ok(true) => app.notice(Level::Info, words),
+            Ok(false) => app.notice(
+                Level::Info,
+                format!("{words} · Fast mode lasts this session only"),
+            ),
+            Err(error) => app.notice(Level::Warning, format!("{words} · not saved: {error}")),
         }
     }
 }

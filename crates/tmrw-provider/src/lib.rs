@@ -264,6 +264,12 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether `model` has a fast tier (`/fast`, decision L12-3): Anthropic's fast mode,
+    /// OpenAI's `service_tier: priority`.
+    fn fast_mode(&self, _model: &str) -> bool {
+        false
+    }
+
     /// The efforts a user can choose for `model`, lowest first: none when the model takes no
     /// effort. The adapters that go beyond `high` for some models say so.
     fn efforts(&self, model: &str) -> Vec<Effort> {
@@ -377,6 +383,22 @@ pub struct Request {
     /// a fan-out or the first turn of a cold session. An adapter without an explicit cache
     /// ignores it.
     pub prewarm: bool,
+    /// What the settings say of the model's reasoning: `alwaysThinkingEnabled`,
+    /// `MAX_THINKING_TOKENS`.
+    pub thinking: Thinking,
+    /// The fast tier of the provider (`/fast`, decision L12-3): Anthropic's fast mode,
+    /// `service_tier: priority` at OpenAI; the other adapters ignore it.
+    pub fast: bool,
+}
+
+/// The reasoning the settings ask for, as Claude Code reads them: `alwaysThinkingEnabled: false`
+/// or `CLAUDE_CODE_DISABLE_THINKING` turn it off, `MAX_THINKING_TOKENS` bounds it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Thinking {
+    /// No reasoning: Anthropic's `thinking: disabled`.
+    pub off: bool,
+    /// At most this many tokens of reasoning, on the models that take a budget.
+    pub budget: Option<u32>,
 }
 
 /// A lifetime the settings give the entries a conversation writes to the cache, in place of the

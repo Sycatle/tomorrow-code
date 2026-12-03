@@ -25,6 +25,7 @@ fn tag(command: &Command) -> &'static str {
         Command::Pin { .. } => "pin",
         Command::Effort { .. } => "effort",
         Command::AutoEffort => "auto_effort",
+        Command::Fast { .. } => "fast",
         Command::Context => "context",
         Command::Full => "full",
         Command::Permission { .. } => "permission",
@@ -83,6 +84,7 @@ fn every() -> Vec<Command> {
             effort: Effort::High,
         },
         Command::AutoEffort,
+        Command::Fast { on: true },
         Command::Context,
         Command::Full,
         Command::Permission {

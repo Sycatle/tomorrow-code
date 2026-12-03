@@ -241,6 +241,10 @@ impl Provider for OpenAiProvider {
         effort_update(model, effort)
     }
 
+    fn fast_mode(&self, _model: &str) -> bool {
+        true
+    }
+
     fn efforts(&self, model: &str) -> Vec<Effort> {
         if !self.capabilities(model).effort {
             return Vec::new();
@@ -787,6 +791,10 @@ impl Inner {
                 body["reasoning"]["effort"] = wire_effort(&request.model, effort).into();
             }
             body["include"] = json!(["reasoning.encrypted_content"]);
+        }
+        // `/fast`: the priority tier, as the fast mode of Codex (decision L12-3).
+        if request.fast {
+            body["service_tier"] = "priority".into();
         }
         if let Some(key) = &request.cache_key {
             body["prompt_cache_key"] = key.as_str().into();

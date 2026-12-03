@@ -7,7 +7,8 @@ use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
     AccountSwitch, ClearAt, Compaction, ContentBlock, Effort, ErrorKind, ImageSource, Message,
-    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, ToolSpecs, Usage,
+    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, Thinking, ToolSpecs,
+    Usage,
 };
 use tmrw_tools::{
     APPROVER, Approver, Background, CALLER, Caller, Checkpoints, Failure, Finished, ForkedSkill,
@@ -122,6 +123,10 @@ pub struct Core {
     effort_table: bool,
     /// When the main conversations this opens are told they are stuck.
     stagnation: StagnationThresholds,
+    /// What the settings say of the reasoning of the sessions this opens.
+    thinking: Thinking,
+    /// The sessions this opens start in the fast tier of the provider (`fastMode`).
+    fast: bool,
 }
 
 impl Core {
@@ -144,6 +149,8 @@ impl Core {
             budget_usd: None,
             effort_table: false,
             stagnation: StagnationThresholds::default(),
+            thinking: Thinking::default(),
+            fast: false,
         }
     }
 
@@ -151,6 +158,18 @@ impl Core {
     /// from the table of the kinds of step until a level is asked for (decision L12-1).
     pub fn with_effort_table(mut self, on: bool) -> Self {
         self.effort_table = on;
+        self
+    }
+
+    /// The reasoning the settings ask for (`alwaysThinkingEnabled`, `MAX_THINKING_TOKENS`).
+    pub fn with_thinking(mut self, thinking: Thinking) -> Self {
+        self.thinking = thinking;
+        self
+    }
+
+    /// The sessions this opens start in the fast tier of the provider when `on` (`fastMode`).
+    pub fn with_fast(mut self, on: bool) -> Self {
+        self.fast = on;
         self
     }
 
@@ -361,6 +380,8 @@ impl Core {
             steering: TurnSteering::new(self.skill_turns.clone()),
             pacer: Pacer::new(&config.model),
             stagnation: Some(Stagnation::new(self.stagnation)),
+            thinking: self.thinking,
+            fast: self.fast && config.provider.fast_mode(&config.model),
         };
         if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
             tokio::spawn(journal.prompt_version(&session.id, version));
@@ -463,6 +484,10 @@ pub(crate) struct Session {
     pub(crate) steering: TurnSteering,
     /// The kind of each step, whose effort the table gives when no level is chosen.
     pub(crate) pacer: Pacer,
+    /// What the settings say of the reasoning of the requests.
+    pub(crate) thinking: Thinking,
+    /// The requests go to the fast tier of the provider (`/fast`).
+    pub(crate) fast: bool,
     /// The prompts sent while a turn runs, until they reach the model.
     pub(crate) prompts: PromptQueue,
     /// Times the steps of the plan, for the host.
@@ -494,6 +519,8 @@ enum Queued {
     Effort(Effort),
     /// No level is chosen any more: the table decides.
     AutoEffort,
+    /// `/fast on|off`.
+    Fast(bool),
     /// `cut`: it interrupted the turn that ran, whose prompt it asks again.
     Full {
         cut: bool,
@@ -534,6 +561,7 @@ impl Queued {
             Command::Pin { text } => Some(Queued::Pin(text)),
             Command::Effort { effort } => Some(Queued::Effort(effort)),
             Command::AutoEffort => Some(Queued::AutoEffort),
+            Command::Fast { on } => Some(Queued::Fast(on)),
             Command::Full => Some(Queued::Full { cut: false }),
             Command::Undo => Some(Queued::Undo),
             Command::Rewind {
@@ -1103,6 +1131,11 @@ async fn run_session(
             }
             Queued::AutoEffort => {
                 session.effort.automatic();
+                continue;
+            }
+            // The fast tier has its own cache: the next call writes the prefix again.
+            Queued::Fast(on) => {
+                session.fast = on && session.provider.fast_mode(&session.model);
                 continue;
             }
             Queued::Full { cut } => match session.go_full().await {

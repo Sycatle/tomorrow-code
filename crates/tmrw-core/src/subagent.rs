@@ -435,6 +435,8 @@ impl Subagents {
                 .map(|spending| spending.cost().clone())
                 .unwrap_or_default(),
             pacer,
+            thinking: tmrw_provider::Thinking::default(),
+            fast: false,
             spending: spending.clone(),
             reminders: run
                 .agent

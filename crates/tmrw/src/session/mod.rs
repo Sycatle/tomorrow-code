@@ -12,6 +12,7 @@ mod agent_files;
 mod agent_worktree;
 mod cache_ttl;
 mod cd;
+mod reasoning_settings;
 mod checkout;
 pub(crate) mod code_mode;
 mod commands;
@@ -381,6 +382,12 @@ impl Harness {
             options.layers(),
             &env.vars,
         ));
+        let reasoning = reasoning_settings::ReasoningSettings::read(
+            &project_root,
+            config_dir.as_deref().filter(|_| discovery.customizes()),
+            options.layers(),
+            &env.vars,
+        );
         let style = output_style::StyleChoice::read(
             tmrw_context::OutputStyles::load(&tmrw_context::StyleFolders::new(
                 config_dir.as_deref(),
@@ -963,6 +970,7 @@ impl Harness {
             .with_code_mode(code_mode.then(|| code_mode::prompt(tmrw_tools::REPL_PART_CHARS))),
             effort: options.effort(),
             settings: effort_settings,
+            reasoning,
         });
         let tools = subagents::registry(
             &env.cwd,

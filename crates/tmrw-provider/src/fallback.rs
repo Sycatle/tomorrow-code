@@ -102,6 +102,10 @@ impl Provider for FallbackProvider {
         self.inner.efforts(model)
     }
 
+    fn fast_mode(&self, model: &str) -> bool {
+        self.inner.fast_mode(model)
+    }
+
     fn compact(&self, request: Request) -> BoxFuture<'static, Result<Compacted, ProviderError>> {
         self.inner.compact(request)
     }

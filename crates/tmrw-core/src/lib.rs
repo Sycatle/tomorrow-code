@@ -228,6 +228,12 @@ pub enum Command {
     /// `/effort auto`: no level is chosen any more, and the table of the kinds of step decides
     /// the effort of each call (decision L12-1). Queued like a prompt, answered with nothing.
     AutoEffort,
+    /// `/fast on|off`: the requests go to the fast tier of the provider, or leave it, from the
+    /// next call on; the tier has its own cache (decision L12-3). Queued like a prompt, answered
+    /// with nothing.
+    Fast {
+        on: bool,
+    },
     /// Asks how the context of the session divides and what the prompt cache did: answered with
     /// [`Event::Context`]. Queued like a prompt, and cheap: it changes nothing.
     Context,

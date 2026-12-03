@@ -983,6 +983,8 @@ impl Session {
             frozen_head: self.frozen_head,
             compaction,
             prewarm: false,
+            thinking: self.thinking,
+            fast: self.fast,
             clearing: self.budget.clearing(),
             long_turn: self.budget.long_turn(self.history.bytes(), self.moment()),
         }

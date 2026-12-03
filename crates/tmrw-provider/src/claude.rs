@@ -90,6 +90,11 @@ impl ClaudeModel {
 
     /// Whether the API returns the signed reasoning blocks of the earlier turns and checks the
     /// prefix they were written on (Fable and Mythos 5.x, Opus, Sonnet and Haiku 5.5 and later).
+    /// The model has the fast mode of Claude Code: Opus from 4.6 on.
+    pub fn has_fast_mode(&self) -> bool {
+        matches!(self.line, Line::Opus) && self.at_least(4, 6)
+    }
+
     pub fn preserves_thinking(&self) -> bool {
         match self.line {
             Line::Fable | Line::Mythos => self.at_least(5, 0),

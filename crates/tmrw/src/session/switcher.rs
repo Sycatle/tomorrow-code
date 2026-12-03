@@ -252,6 +252,8 @@ pub(super) struct Framing {
     pub effort: Option<Effort>,
     /// What the settings choose, and where `/effort` remembers a level.
     pub settings: Arc<super::effort_settings::EffortSettings>,
+    /// What the settings say of the reasoning and of the fast tier.
+    pub reasoning: super::reasoning_settings::ReasoningSettings,
 }
 
 impl Framing {
@@ -338,6 +340,8 @@ impl Template {
         .with_context(self.context_policy.clone())
         .with_effort_table(self.framing.chosen(model).is_none())
         .with_stagnation(self.stagnation)
+        .with_thinking(self.framing.reasoning.thinking())
+        .with_fast(self.framing.reasoning.fast())
         .with_prompt_version(&self.framing.prompt_version(model))
         .with_reminders(self.reminders.clone())
         .with_skill_turns(self.skill_turns.clone())
@@ -636,6 +640,18 @@ impl SessionHost for Switcher {
         self.inner.template.framing.settings.remember(model, effort)
     }
 
+    fn fast_mode(&self, model: &str) -> bool {
+        self.inner.template.provider.fast_mode(model)
+    }
+
+    fn fast_at_start(&self) -> bool {
+        self.inner.template.framing.reasoning.fast()
+    }
+
+    fn remember_fast(&self, on: bool) -> Result<bool, String> {
+        self.inner.template.framing.reasoning.remember_fast(on)
+    }
+
     fn context_window(&self, model: &str) -> Option<u64> {
         Some(self.inner.template.provider.capabilities(model).max_context)
     }
@@ -875,6 +891,7 @@ mod tests {
             system: SystemPrompt::new(None, "/work", vec!["MCP note".to_owned()]),
             effort,
             settings: Default::default(),
+            reasoning: Default::default(),
         }
     }
 
