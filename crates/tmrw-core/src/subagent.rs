@@ -430,6 +430,7 @@ impl Subagents {
         let prefix = PrefixKey::of(&model, &system, &specs, context.as_deref());
         let pacer = crate::pace::Pacer::new(&model);
         let mut session = Session {
+            ticket: None,
             cost: spending
                 .as_ref()
                 .map(|spending| spending.cost().clone())

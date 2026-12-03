@@ -320,6 +320,8 @@ pub(super) struct Template {
     pub forker: std::sync::Weak<dyn tmrw_tools::Forker>,
     /// The budget of each session with its subagents, in dollars; `None` sets none.
     pub budget_usd: Option<f64>,
+    /// The budget of the ticket the session works on, with the inbox its 80 % entry goes to.
+    pub ticket_budget: Option<(tmrw_core::TicketBudget, tmrw_core::Inbox)>,
 }
 
 impl Template {
@@ -349,6 +351,12 @@ impl Template {
         .with_hooks(self.hooks.clone())
         .with_forker(self.forker.clone())
         .with_budget(self.budget_usd);
+        let core = match &self.ticket_budget {
+            Some((budget, inbox)) => core
+                .with_ticket_budget(Some(budget.clone()))
+                .with_inbox(inbox.clone()),
+            None => core,
+        };
         let core = match &self.checkpoints {
             Some(checkpoints) => core.with_checkpoints(checkpoints.clone()),
             None => core,

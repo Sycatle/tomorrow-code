@@ -21,7 +21,8 @@ use crate::allowed::AllowedTools;
 use crate::aside::Asides;
 use crate::checkout::{CheckoutWatch, Repository};
 use crate::context::{CachedTail, ContextBudget};
-use crate::cost::{BudgetStage, CostCounter, NOT_RUN};
+use crate::cost::{BudgetStage, CostCounter, NOT_RUN, TicketBudget};
+use std::sync::atomic::{AtomicBool, Ordering};
 use crate::desk::Desk;
 use crate::effort::EffortState;
 use crate::executor::{self, Delegation, ExecutorFactory};
@@ -120,6 +121,8 @@ pub struct Core {
     inbox: Option<Inbox>,
     /// The budget, in dollars, of each session this opens with its subagents; `None` sets none.
     budget_usd: Option<f64>,
+    /// The budget of the ticket the sessions this opens work on; it replaces `budget_usd`.
+    ticket_budget: Option<TicketBudget>,
     /// No level is chosen: the table of the kinds of step decides the effort of each call
     /// (decision L12-1, #81).
     effort_table: bool,
@@ -151,6 +154,7 @@ impl Core {
             forker: None,
             inbox: None,
             budget_usd: None,
+            ticket_budget: None,
             effort_table: false,
             stagnation: StagnationThresholds::default(),
             thinking: Thinking::default(),
@@ -195,6 +199,14 @@ impl Core {
     /// 120 % it stops.
     pub fn with_budget(mut self, usd: Option<f64>) -> Self {
         self.budget_usd = usd;
+        self
+    }
+
+    /// The budget of a ticket for the sessions this opens: its other sessions already spent
+    /// `prior_usd` of it. At 80 % the model is told and the inbox gets an entry of kind budget;
+    /// at 100 % the session concludes, at 120 % it stops.
+    pub fn with_ticket_budget(mut self, budget: Option<TicketBudget>) -> Self {
+        self.ticket_budget = budget;
         self
     }
 
@@ -327,7 +339,12 @@ impl Core {
             config.context.as_deref(),
         )
         .cache_key();
-        let cost = CostCounter::new(self.budget_usd);
+        let cost = match &self.ticket_budget {
+            Some(ticket) => {
+                CostCounter::new(Some(ticket.limit_usd())).starting_at(ticket.prior_usd())
+            }
+            None => CostCounter::new(self.budget_usd),
+        };
         let asides = Asides::new(
             config.provider.clone(),
             event_tx.clone(),
@@ -337,6 +354,11 @@ impl Core {
         let session = Session {
             spending: None,
             cost: cost.clone(),
+            ticket: self.ticket_budget.clone().map(|budget| TicketWatch {
+                budget,
+                inbox: self.inbox.clone(),
+                warned: AtomicBool::new(false),
+            }),
             asides: Some(asides.clone()),
             reminders: self
                 .reminders
@@ -426,6 +448,13 @@ impl Core {
     }
 }
 
+/// The 80 % warning of a ticket's budget, given once per session.
+pub(crate) struct TicketWatch {
+    budget: TicketBudget,
+    inbox: Option<Inbox>,
+    warned: AtomicBool,
+}
+
 pub(crate) struct Session {
     pub(crate) id: SessionId,
     pub(crate) events: mpsc::Sender<Event>,
@@ -434,6 +463,8 @@ pub(crate) struct Session {
     pub(crate) spending: Option<Spending>,
     /// What the tree of the session spent, against its budget.
     pub(crate) cost: CostCounter,
+    /// The budget of the ticket the session works on; `None` for a subagent.
+    pub(crate) ticket: Option<TicketWatch>,
     /// Who answers the questions of the tool calls; `None` when the session has nobody to ask.
     pub(crate) approver: Option<Arc<dyn Approver>>,
     /// Runs the skills of `context: fork` the person types; `None` for a subagent.
@@ -1313,6 +1344,25 @@ impl Session {
                 Err(error) => return Ok(error),
             }
             let cost = self.cost.now();
+            let warning = self
+                .ticket
+                .as_ref()
+                .filter(|watch| {
+                    TicketBudget::warns(&cost) && !watch.warned.swap(true, Ordering::Relaxed)
+                })
+                .map(|watch| {
+                    (
+                        watch.budget.warning(&cost),
+                        watch.inbox.clone(),
+                        watch.budget.parked(self.id.clone(), &cost),
+                    )
+                });
+            if let Some((text, inbox, parked)) = warning {
+                self.notice(SystemNotice::text(text, ClearAt::Never)).await;
+                if let Some(inbox) = inbox {
+                    let _ = inbox.park(parked).await;
+                }
+            }
             match cost.stage() {
                 BudgetStage::Stop => {
                     return Ok(self.error(ErrorKind::InvalidRequest, cost.stopped()));

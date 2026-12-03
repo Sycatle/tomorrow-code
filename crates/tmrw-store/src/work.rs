@@ -245,6 +245,29 @@ impl Journal {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The budget in dollars the last observation of the ticket sets with a `budget:<usd>`
+    /// label; `None` when it sets none or the ticket was never seen.
+    pub fn ticket_budget_usd(&self, source: &str, reference: &str) -> Result<Option<f64>, Error> {
+        use rusqlite::OptionalExtension;
+        let labels: Option<String> = self
+            .conn
+            .prepare_cached(
+                "SELECT labels FROM ticket_observations WHERE source = ?1 AND reference = ?2
+                 ORDER BY seq DESC LIMIT 1",
+            )?
+            .query_row(params![source, reference], |row| row.get(0))
+            .optional()?;
+        let labels: Vec<String> = labels
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        Ok(labels.iter().find_map(|label| {
+            label
+                .strip_prefix("budget:")
+                .and_then(|usd| usd.trim().trim_start_matches('$').parse::<f64>().ok())
+                .filter(|usd| usd.is_finite() && *usd > 0.0)
+        }))
+    }
+
     /// The sessions linked to the objective `objective`, oldest link first.
     pub fn objective_sessions(&self, objective: &str, limit: usize) -> Result<Vec<String>, Error> {
         let mut statement = self.conn.prepare_cached(

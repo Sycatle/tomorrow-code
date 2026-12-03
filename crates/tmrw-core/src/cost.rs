@@ -110,6 +110,85 @@ impl TreeCost {
 pub(crate) const NOT_RUN: &str =
     "Not run: the budget of the session is spent. Conclude without tools.";
 
+/// Where the inbox and the model hear of a ticket's budget, in shares of it.
+const WARN: f64 = 0.8;
+
+/// The budget of the ticket a session works on: what its other sessions already spent counts
+/// with the tree of this one. At 80 % the model is told and an inbox entry of kind budget waits
+/// for the person; at 100 % the session concludes and stops cleanly, its journal and worktree
+/// kept for a later session of the ticket.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TicketBudget {
+    reference: String,
+    project: String,
+    limit_usd: f64,
+    prior_usd: f64,
+}
+
+impl TicketBudget {
+    /// `prior_usd` is what the earlier sessions of the ticket cost, `project` the directory the
+    /// inbox entry belongs to.
+    pub fn new(
+        reference: impl Into<String>,
+        project: impl Into<String>,
+        limit_usd: f64,
+        prior_usd: f64,
+    ) -> Self {
+        Self {
+            reference: reference.into(),
+            project: project.into(),
+            limit_usd,
+            prior_usd,
+        }
+    }
+
+    pub fn limit_usd(&self) -> f64 {
+        self.limit_usd
+    }
+
+    pub fn prior_usd(&self) -> f64 {
+        self.prior_usd
+    }
+
+    /// Whether `cost` reached 80 % of the budget of the ticket.
+    pub(crate) fn warns(cost: &TreeCost) -> bool {
+        cost.share().is_some_and(|share| share >= WARN)
+    }
+
+    /// What the model is told once the threshold is crossed.
+    pub(crate) fn warning(&self, cost: &TreeCost) -> String {
+        format!(
+            "80% of the budget of ticket {} is spent: ${:.2} of ${:.2}, earlier sessions \
+             included. Finish what is under way and keep the rest for a later session.",
+            self.reference,
+            cost.spent_usd(),
+            self.limit_usd
+        )
+    }
+
+    /// What the inbox entry asks the person.
+    pub(crate) fn parked(
+        &self,
+        session: crate::SessionId,
+        cost: &TreeCost,
+    ) -> crate::inbox::Parked {
+        crate::inbox::Parked {
+            session,
+            project: self.project.clone(),
+            kind: crate::inbox::InboxKind::Budget,
+            question: serde_json::json!({
+                "scope": "ticket",
+                "ticket": self.reference,
+                "threshold": 80,
+                "spent_usd": cost.spent_usd(),
+                "limit_usd": self.limit_usd,
+            }),
+            recommendation: None,
+            reversible: false,
+        }
+    }
+}
+
 /// The counter a session shares with its subagents and the calls made for it.
 #[derive(Clone, Default)]
 pub(crate) struct CostCounter {
@@ -127,6 +206,15 @@ impl CostCounter {
 
     /// Counts a call to `model` that cost `usage`; what the tree spent now, or `None` when the
     /// model has no known price and nothing was counted.
+    /// Starts the counter at what the earlier sessions of the ticket spent.
+    pub(crate) fn starting_at(self, prior_usd: f64) -> Self {
+        *self
+            .spent_usd
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = prior_usd;
+        self
+    }
+
     pub(crate) fn add(&self, model: &str, usage: Usage) -> Option<TreeCost> {
         let cost = usage.call_cost_usd(model)?;
         let mut spent = self

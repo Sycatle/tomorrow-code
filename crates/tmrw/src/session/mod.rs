@@ -287,9 +287,9 @@ impl Harness {
         };
         let opened = plan.open(&env, &boards)?;
         let session_id = opened.id;
-        if let Some(ticket) = options.ticket() {
-            link_ticket(&env, &session_id, ticket);
-        }
+        let ticket_budget = options
+            .ticket()
+            .and_then(|ticket| link_ticket(&env, &session_id, ticket));
         if let Some(log) = crate::debug_log::DebugLog::get() {
             log.name_session(&session_id);
         }
@@ -1118,6 +1118,8 @@ impl Harness {
                 checkpoints: checkpoints.clone(),
                 forker: tools.forker,
                 // `-p` keeps Claude Code's `--max-budget-usd` alone.
+                ticket_budget: ticket_budget
+                    .map(|budget| (budget, tmrw_core::Inbox::new(Arc::new(writer.clone())))),
                 budget_usd: match (audience, &tmrw_dir) {
                     (Audience::Terminal, Some(dir)) => {
                         crate::settings::session_budget(&env.cwd, dir, None)
@@ -1588,22 +1590,35 @@ fn skill_overrides(
     )
 }
 
-/// Links the session to the ticket `--ticket` names, in the backlog of the project. A ticket
+/// Links the session to the ticket `--ticket` names, in the backlog of the project, and reads the
+/// budget the ticket sets (`budget:<usd>` label) with what its earlier sessions cost. A ticket
 /// that is not a reference, or a project without a backlog, links nothing.
-fn link_ticket(env: &Env, session_id: &str, ticket: &str) {
-    let Some(reference) = tmrw_work::TicketRef::parse(ticket.trim()) else {
-        return;
-    };
-    let Some(backlog) = tmrw_work::BacklogFile::locate(&env.cwd, None) else {
-        return;
-    };
-    let Ok(journal) = tmrw_store::Journal::open(&env.journal) else {
-        return;
-    };
+fn link_ticket(env: &Env, session_id: &str, ticket: &str) -> Option<tmrw_core::TicketBudget> {
+    let reference = tmrw_work::TicketRef::parse(ticket.trim())?;
+    let backlog = tmrw_work::BacklogFile::locate(&env.cwd, None)?;
+    let journal = tmrw_store::Journal::open(&env.journal).ok()?;
+    let source = tmrw_work::TicketSource::id(&backlog).to_owned();
+    let budget = journal
+        .ticket_budget_usd(&source, reference.as_str())
+        .ok()
+        .flatten()
+        .map(|limit| {
+            let earlier = journal
+                .ticket_sessions(&source, reference.as_str(), 500)
+                .unwrap_or_default();
+            let spent = journal.sessions_cost(&earlier).map_or(0, |cost| cost.cost_micro_usd);
+            tmrw_core::TicketBudget::new(
+                reference.to_string(),
+                env.cwd.display().to_string(),
+                limit,
+                spent as f64 / 1e6,
+            )
+        });
     let _ = journal.record_session_work(&tmrw_store::SessionWork {
         session_id: session_id.to_owned(),
-        source: Some(tmrw_work::TicketSource::id(&backlog).to_owned()),
+        source: Some(source),
         reference: Some(reference.to_string()),
         objective: None,
     });
+    budget
 }
