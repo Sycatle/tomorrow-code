@@ -33,6 +33,17 @@ pub fn handle(app: &mut App, event: &Event) -> Vec<Command> {
         Event::FocusLost => app.focus(false),
         _ => {}
     }
+    // Releasing the key of the dictation ends it when it records while held.
+    if let Event::Key(key) = event
+        && key.kind == KeyEventKind::Release
+    {
+        let ends = app.voice_holding() && app.keymap_mut().action(key) == Some(Action::Voice);
+        return if ends {
+            app.commands(Action::VoiceRelease)
+        } else {
+            Vec::new()
+        };
+    }
     let Some(mut action) = action(app.keymap_mut(), event) else {
         return Vec::new();
     };

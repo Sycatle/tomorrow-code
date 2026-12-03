@@ -60,6 +60,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Focus,
     &Tui,
     &VimToggle,
+    &VoiceToggle,
     &ScrollSpeed,
     &ThemeCommand,
     &Recap,
@@ -613,6 +614,34 @@ impl SlashCommand for ScrollSpeed {
             ),
             Err(error) => app.notice(Level::Error, error),
         }
+    }
+}
+
+/// `/voice`: the dictation, on or off.
+struct VoiceToggle;
+
+impl SlashCommand for VoiceToggle {
+    fn name(&self) -> &'static str {
+        "voice"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Toggle voice dictation"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let message = match app.toggle_voice() {
+            true => match app.voice().settings().mode {
+                crate::voice::Mode::Hold => {
+                    "Voice mode enabled. Hold Alt+V to talk, release to transcribe."
+                }
+                crate::voice::Mode::Tap => {
+                    "Voice mode enabled. Tap Alt+V to start, tap again to transcribe."
+                }
+            },
+            false => "Voice mode disabled.",
+        };
+        app.notice(Level::Info, message);
     }
 }
 

@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 25] = [
+static SETTINGS: [Setting; 27] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -792,6 +792,33 @@ static SETTINGS: [Setting; 25] = [
              pour lecteur d'écran.",
             "The spinner stays still. `CLAUDE_CODE_ACCESSIBILITY=1` adds a flat rendering for \
              screen readers.",
+        ),
+    ),
+    Setting::new(
+        "voiceEnabled",
+        Group::Interface,
+        Kind::Bool { default: false },
+        USER,
+        Localized::new("Dictée vocale", "Voice dictation"),
+        Localized::new(
+            "Active la dictée (`/voice`, touche `voice:pushToTalk`).",
+            "Turns the dictation on (`/voice`, `voice:pushToTalk` key).",
+        ),
+    ),
+    Setting::new(
+        "voice",
+        Group::Interface,
+        Kind::Section,
+        USER,
+        Localized::new("Réglages de la dictée", "Dictation settings"),
+        Localized::new(
+            "`mode` (`hold` : maintenir la touche, ou `tap`), `autoSubmit` (envoyer le texte \
+             transcrit) et `command` : commande shell qui lit le WAV sur son entrée et écrit le \
+             texte, par exemple `whisper-cli -f - -nt`. La capture passe par `arecord` ou \
+             `pw-record`.",
+            "`mode` (`hold`: hold the key, or `tap`), `autoSubmit` (send the transcribed text) \
+             and `command`: a shell command that reads the WAV on its input and prints the text, \
+             for example `whisper-cli -f - -nt`. Capture goes through `arecord` or `pw-record`.",
         ),
     ),
     Setting::new(

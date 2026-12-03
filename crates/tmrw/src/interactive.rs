@@ -190,6 +190,7 @@ pub async fn run(
         .with_thinking_summaries(interface.thinking_summaries)
         .with_spinner(interface.spinner.clone())
         .with_scroll_speed(interface.scroll_speed)
+        .with_voice(interface.voice.clone())
         .with_keymap(interface.keymap)
         .with_away_recap(interface.away_recap)
         .with_waiting_on({

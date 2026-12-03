@@ -25,9 +25,7 @@ use tmrw_tools::{Answer, Topic};
 use tokio::sync::mpsc;
 
 use crate::options::RunOptions;
-use crate::session::{
-    Audience, Connection, Ending, Env, Harness, SessionPlan, Started, Startup,
-};
+use crate::session::{Audience, Connection, Ending, Env, Harness, SessionPlan, Started, Startup};
 use prompt::ClientPrompt;
 use updates::{Updates, stop_reason};
 
@@ -112,7 +110,10 @@ impl State {
     }
 
     async fn open(&self, request: &Value) -> Result<Value, Error> {
-        let cwd = request["cwd"].as_str().map(PathBuf::from).unwrap_or_default();
+        let cwd = request["cwd"]
+            .as_str()
+            .map(PathBuf::from)
+            .unwrap_or_default();
         let started = self
             .launch
             .open(cwd)
@@ -139,11 +140,7 @@ impl State {
     }
 
     /// Runs one turn of `live` for the prompt `request`, telling it to the client as it goes.
-    async fn turn(
-        &self,
-        request: &Value,
-        client: &ConnectionTo<Client>,
-    ) -> Result<Value, Error> {
+    async fn turn(&self, request: &Value, client: &ConnectionTo<Client>) -> Result<Value, Error> {
         let live = self.session(request["sessionId"].as_str().unwrap_or_default())?;
         let ClientPrompt { text, images } = ClientPrompt::read(&request["prompt"]);
         live.cancelled.store(false, Ordering::SeqCst);
@@ -173,10 +170,14 @@ impl State {
                     return Ok(json!({ "stopReason": "cancelled" }));
                 }
                 Event::PromptStopped { message, .. } => {
-                    notify(client, &live.id, json!({
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": { "type": "text", "text": message },
-                    }))?;
+                    notify(
+                        client,
+                        &live.id,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": message },
+                        }),
+                    )?;
                     return Ok(json!({ "stopReason": "end_turn" }));
                 }
                 Event::Error { message, .. } => {
@@ -211,9 +212,14 @@ impl State {
     }
 
     async fn close(&self) {
-        let sessions = std::mem::take(&mut *self.sessions.lock().unwrap_or_else(|e| e.into_inner()));
+        let sessions =
+            std::mem::take(&mut *self.sessions.lock().unwrap_or_else(|e| e.into_inner()));
         for live in sessions.into_values() {
-            let harness = live.harness.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let harness = live
+                .harness
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             if let Some(harness) = harness {
                 harness.shutdown(Ending::Other).await;
             }

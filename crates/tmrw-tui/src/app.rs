@@ -57,6 +57,7 @@ use crate::theme::Theme;
 use crate::transcript::Transcript;
 use crate::viewport::Viewport;
 use crate::vim::{Vim, VimMode};
+use crate::voice::{self, Voice};
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
 use crate::words;
 
@@ -73,6 +74,10 @@ pub enum Action {
     Paste(String),
     /// Ctrl+V: the image on the clipboard goes to the prompt.
     PasteImage,
+    /// `voice:pushToTalk`: starts the dictation, or ends it in tap mode.
+    Voice,
+    /// The key of the dictation was released: ends it in hold mode.
+    VoiceRelease,
     /// Ctrl+R: the prompts typed earlier, to search.
     SearchHistory,
     Newline,
@@ -352,6 +357,10 @@ pub struct App {
     waiting_on: Option<WaitingOn>,
     /// Lines a notch of the wheel scrolls (`scrollSpeed`, `/scroll-speed`).
     scroll_speed: usize,
+    /// The dictation (`/voice`, `voice.*`).
+    voice: Voice,
+    /// The transcription to start, once.
+    dictation: Option<voice::Job>,
     /// The theme's name, and where the custom themes are, the first one tmrw's own.
     theme_name: String,
     theme_dirs: Vec<std::path::PathBuf>,
@@ -495,6 +504,8 @@ impl App {
             spinner: Spinner::default(),
             waiting_on: None,
             scroll_speed: crate::controller::WHEEL_LINES,
+            voice: Voice::default(),
+            dictation: None,
             theme_name: "dark".to_owned(),
             theme_dirs: Vec::new(),
             vim: None,
@@ -2225,6 +2236,97 @@ impl App {
         }
     }
 
+    /// The dictation, from `voiceEnabled` and `voice`.
+    #[must_use]
+    pub fn with_voice(mut self, settings: voice::VoiceSettings) -> Self {
+        self.voice = Voice::new(settings);
+        self
+    }
+
+    pub(crate) fn voice(&self) -> &Voice {
+        &self.voice
+    }
+
+    /// The key of the dictation is held, and its release ends the recording.
+    pub fn voice_holding(&self) -> bool {
+        self.voice.holding()
+    }
+
+    /// `/voice`: the dictation on or off, kept in the user's `voiceEnabled`.
+    pub(crate) fn toggle_voice(&mut self) -> bool {
+        let enabled = !self.voice.enabled();
+        self.voice.set_enabled(enabled);
+        if let Some((store, _)) = &self.settings
+            && let Err(error) = store.set(
+                "voiceEnabled",
+                &enabled.to_string(),
+                &tmrw_config::Scope::User,
+            )
+        {
+            self.notice(Level::Warning, format!("voiceEnabled not saved: {error}"));
+        }
+        enabled
+    }
+
+    fn press_voice(&mut self) {
+        if !self.voice.enabled() {
+            self.notice(Level::Info, "Voice mode is off. Type /voice to turn it on.");
+        } else if self.voice.is_transcribing() {
+            self.notice(Level::Info, "Still transcribing the last recording.");
+        } else if self.voice.is_recording() {
+            if !self.voice.holding() {
+                self.release_voice();
+            }
+        } else if let Err(error) = self.voice.start() {
+            self.notice(Level::Error, error);
+        } else {
+            self.hint = None;
+            self.notice(Level::Info, "Listening...");
+        }
+    }
+
+    fn release_voice(&mut self) {
+        if !self.voice.is_recording() {
+            return;
+        }
+        match self.voice.stop() {
+            Some(job) => self.dictation = Some(job),
+            None => self.notice(Level::Info, "Nothing recorded."),
+        }
+    }
+
+    /// The transcription to start, once.
+    pub(crate) fn take_dictation(&mut self) -> Option<voice::Job> {
+        self.dictation.take()
+    }
+
+    /// The text of the recording goes to the input, and is sent when `voice.autoSubmit` says so.
+    pub(crate) fn finish_dictation(&mut self, text: Result<String, String>) -> Option<Command> {
+        self.voice.finished();
+        match text {
+            Ok(text) if text.is_empty() => {
+                self.notice(Level::Info, "No speech recognized.");
+                None
+            }
+            Ok(text) => {
+                if !self.composer.is_empty() && !self.composer.text().ends_with(char::is_whitespace)
+                {
+                    self.composer.paste(" ");
+                }
+                self.composer.paste(&text);
+                if self.voice.settings().auto_submit {
+                    self.submit(Queuing::Steer)
+                } else {
+                    None
+                }
+            }
+            Err(error) => {
+                self.notice(Level::Error, error);
+                None
+            }
+        }
+    }
+
     /// The reading of mentioned files to start, once.
     pub(crate) fn take_mentions(&mut self) -> Option<mentions::Job> {
         self.mentions.take()
@@ -2618,6 +2720,8 @@ impl App {
             Action::Insert(ch) => self.composer.insert(ch),
             Action::Paste(text) => self.paste(&text),
             Action::PasteImage => self.paste_clipboard_image(),
+            Action::Voice => self.press_voice(),
+            Action::VoiceRelease => self.release_voice(),
             Action::Newline => self.composer.newline(),
             Action::Submit | Action::OpenQuestions
                 if self.composer.is_empty() && self.dialog.has_announced() =>

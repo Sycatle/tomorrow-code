@@ -43,7 +43,10 @@ impl Updates {
         let path = ["file_path", "path", "notebook_path"]
             .iter()
             .find_map(|key| input[key].as_str());
-        let locations: Vec<Value> = path.map(|path| json!({ "path": path })).into_iter().collect();
+        let locations: Vec<Value> = path
+            .map(|path| json!({ "path": path }))
+            .into_iter()
+            .collect();
         let mut call = json!({
             "sessionUpdate": "tool_call",
             "toolCallId": id,

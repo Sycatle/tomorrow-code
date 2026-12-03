@@ -35,6 +35,8 @@ pub struct Interface {
     pub spinner: Spinner,
     /// `scrollSpeed`: lines a notch of the wheel scrolls.
     pub scroll_speed: Option<u64>,
+    /// `voiceEnabled` and `voice`: the dictation.
+    pub voice: tmrw_tui::VoiceSettings,
     /// `showThinkingSummaries`: the thoughts show their text.
     pub thinking_summaries: bool,
     /// `editorMode: "vim"` of tmrw, else of `~/.claude.json`: the input starts in vim mode.
@@ -188,6 +190,10 @@ impl Interface {
             .and_then(|value| value.as_bool())
             .unwrap_or(false);
         let scroll_speed = own("scrollSpeed", &mut warnings).and_then(|value| value.as_u64());
+        let voice = tmrw_tui::VoiceSettings::from_settings(
+            own("voiceEnabled", &mut warnings).as_ref(),
+            own("voice", &mut warnings).as_ref(),
+        );
         let vim = own("editorMode", &mut warnings)
             .or_else(|| global.as_ref()?.get("editorMode").cloned())
             .as_ref()
@@ -213,6 +219,7 @@ impl Interface {
             notif_channel,
             spinner,
             scroll_speed,
+            voice,
             thinking_summaries,
             vim,
             hide_vim_indicator,
@@ -260,6 +267,7 @@ impl Interface {
                     .is_some_and(|value| !matches!(value.as_str(), "" | "0" | "false")),
             ),
             scroll_speed: None,
+            voice: tmrw_tui::VoiceSettings::default(),
             thinking_summaries: false,
             vim: false,
             hide_vim_indicator: false,

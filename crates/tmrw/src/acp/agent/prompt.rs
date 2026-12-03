@@ -30,7 +30,10 @@ impl ClientPrompt {
             Some("text") => self.line(block["text"].as_str().unwrap_or_default()),
             Some("resource_link") => {
                 let uri = block["uri"].as_str().unwrap_or_default();
-                self.line(&format!("[{}]({uri})", block["name"].as_str().unwrap_or(uri)));
+                self.line(&format!(
+                    "[{}]({uri})",
+                    block["name"].as_str().unwrap_or(uri)
+                ));
             }
             Some("resource") => {
                 let uri = block["resource"]["uri"].as_str().unwrap_or_default();
@@ -57,7 +60,9 @@ impl ClientPrompt {
                 media_type: media_type.to_owned(),
                 data: data.to_owned(),
             }),
-            false => self.line(&format!("[image {media_type}: not sent, unreadable or too big]")),
+            false => self.line(&format!(
+                "[image {media_type}: not sent, unreadable or too big]"
+            )),
         }
     }
 

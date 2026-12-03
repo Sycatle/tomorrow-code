@@ -119,7 +119,11 @@ impl OAuthApp {
     }
 
     /// Answers the requests of the browser until the one of the redirect comes.
-    async fn redirected(&self, listener: &TcpListener, state: &str) -> Result<String, ProviderError> {
+    async fn redirected(
+        &self,
+        listener: &TcpListener,
+        state: &str,
+    ) -> Result<String, ProviderError> {
         loop {
             let (mut socket, _) = listener
                 .accept()
@@ -216,9 +220,8 @@ impl OAuthApp {
             refresh_token: Option<Secret>,
             expires_in: Option<u64>,
         }
-        let issued: Issued = serde_json::from_str(&text).map_err(|_| {
-            auth_error("OAuth token endpoint returned an unreadable response")
-        })?;
+        let issued: Issued = serde_json::from_str(&text)
+            .map_err(|_| auth_error("OAuth token endpoint returned an unreadable response"))?;
         Ok(OAuthTokens {
             access: issued.access_token,
             refresh: issued

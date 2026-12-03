@@ -161,6 +161,7 @@ async fn drive<W: Write>(
                 Finished::Status(text) => app.finish_status(text),
                 Finished::Mentions(text) => commands.extend(app.finish_mentions(text)),
                 Finished::Expanded(expanded) => commands.extend(app.finish_expansion(expanded)),
+                Finished::Dictated(text) => commands.extend(app.finish_dictation(text)),
             },
             Some((switch, result)) = arrivals.recv() => {
                 opening = false;
@@ -212,6 +213,17 @@ async fn drive<W: Write>(
         }
         if let Some((text, commands, session)) = app.take_expansion() {
             start_expansion(&text, commands.as_ref(), &session, done.clone());
+        }
+        if let Some(job) = app.take_dictation() {
+            let work = tokio::task::spawn_blocking(move || job.run());
+            let done = done.clone();
+            tokio::spawn(async move {
+                let text = work
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| text);
+                let _ = done.send(Finished::Dictated(text));
+            });
         }
         if app.take_shell_abort()
             && let Some(task) = shell_task.take()
@@ -318,6 +330,8 @@ enum Finished {
     Mentions(String),
     /// The `/name` prompt the host loaded.
     Expanded(Expanded),
+    /// The text of the dictation, or why there is none.
+    Dictated(Result<String, String>),
 }
 
 /// Has the host load a `/name` prompt, and sends what it made of it to `done`.

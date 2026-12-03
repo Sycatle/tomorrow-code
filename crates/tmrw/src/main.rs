@@ -754,7 +754,9 @@ async fn login(api_key: bool) -> ExitCode {
 async fn login_native(provider: LoginProvider, account: Option<&str>) -> ExitCode {
     let paste = |url: &str| {
         println!("Open this URL in your browser and authorize access:\n\n{url}\n");
-        println!("Waiting for the browser; if it cannot reach this machine, paste the code or the address it shows:");
+        println!(
+            "Waiting for the browser; if it cannot reach this machine, paste the code or the address it shows:"
+        );
         let mut code = String::new();
         io::stdin().read_line(&mut code)?;
         Ok(code)
