@@ -44,6 +44,9 @@ pub const TARGET_CONCURRENT_PEAK_RATIO: f64 = 1.5;
 pub const TARGET_WEB_IDLE_KIB: f64 = 2.0 * 1024.0;
 /// Spec target (2-web § 1): what one connected web client costs, in KiB.
 pub const TARGET_WEB_CLIENT_KIB: f64 = 256.0;
+/// Spec target (2-web § 1): what a client that reads nothing makes the daemon grow, in KiB: its
+/// queue is bounded, so the figure stays near zero.
+pub const TARGET_WEB_SLOW_KIB: f64 = 1024.0;
 
 /// Format version of the report; the committed baseline must match it.
 pub const SCHEMA: u32 = 2;
@@ -271,6 +274,18 @@ impl Report {
                 Unit::Kib,
                 Some(TARGET_WEB_CLIENT_KIB),
             );
+            push(
+                "web.slow_growth_kib".into(),
+                web.slow_growth_kib,
+                Unit::Kib,
+                Some(TARGET_WEB_SLOW_KIB),
+            );
+            push(
+                "web.resync_missed".into(),
+                1.0 - web.resynced,
+                Unit::Count,
+                Some(0.0),
+            );
         }
         for peak in &self.peaks {
             push(
@@ -462,8 +477,18 @@ pub fn render_summary(report: &Report) -> String {
     if let Some(web) = &report.web {
         let _ = writeln!(
             out,
-            "web server: {:.0} KiB idle, {:.0} KiB per client (targets {} KiB, {} KiB)",
-            web.idle_server_kib, web.client_kib, TARGET_WEB_IDLE_KIB, TARGET_WEB_CLIENT_KIB
+            "web server: {:.0} KiB idle, {:.0} KiB per client, {:.0} KiB for a slow client cut, resync {} (targets {} KiB, {} KiB, {} KiB)",
+            web.idle_server_kib,
+            web.client_kib,
+            web.slow_growth_kib,
+            if web.resynced >= 1.0 {
+                "sent"
+            } else {
+                "MISSING"
+            },
+            TARGET_WEB_IDLE_KIB,
+            TARGET_WEB_CLIENT_KIB,
+            TARGET_WEB_SLOW_KIB
         );
     }
     if let Some(daemon) = &report.daemon {

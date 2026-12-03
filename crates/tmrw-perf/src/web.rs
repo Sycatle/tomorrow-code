@@ -14,7 +14,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tmrw_web::{Backend, Devices, Follow, Rejected, WebServer, WebSettings};
-use tmrw_web_types::{Command, Delta, DetailDelta, DeviceKind, Reply, SessionDetail, Snapshot};
+use tmrw_web_types::{
+    Change, Command, Delta, DetailDelta, DeviceKind, Reply, SessionDetail, Snapshot,
+};
 use tokio::sync::broadcast;
 
 use crate::load::{median, rss_anon_kib};
@@ -29,7 +31,15 @@ pub struct WebFootprint {
     pub idle_server_kib: f64,
     /// Growth with [`CLIENTS`] streams open, over the client count.
     pub client_kib: f64,
+    /// Growth while a client that reads nothing is fed [`FLOOD`] deltas and cut.
+    pub slow_growth_kib: f64,
+    /// 1 when a client resuming from a `seq` the backend lost is sent a `resync` event, else 0.
+    pub resynced: f64,
 }
+
+/// Deltas published to the client that reads nothing, each of [`DELTA_BYTES`].
+const FLOOD: u64 = 4000;
+const DELTA_BYTES: usize = 4096;
 
 /// A backend with nothing to say: the cost measured is the server's.
 struct Idle {
@@ -42,7 +52,10 @@ impl Backend for Idle {
         Snapshot::default()
     }
 
-    fn follow(&self, _since: Option<u64>) -> Follow<Delta> {
+    fn follow(&self, since: Option<u64>) -> Follow<Delta> {
+        if since.is_some() {
+            return Follow::Lost;
+        }
         Follow::From {
             missed: Vec::new(),
             live: self.live.subscribe(),
@@ -74,9 +87,8 @@ pub fn run_point() -> Result<WebFootprint, String> {
         .map_err(|error| error.to_string())?;
     runtime.block_on(settle());
     let before = rss();
-    let backend = Arc::new(Idle {
-        live: broadcast::channel(64).0,
-    });
+    let live = broadcast::channel(64).0;
+    let backend = Arc::new(Idle { live: live.clone() });
     let store = std::env::temp_dir().join(format!("tmrw-perf-devices-{}", std::process::id()));
     let devices = Devices::new(&store);
     let code = devices
@@ -97,20 +109,69 @@ pub fn run_point() -> Result<WebFootprint, String> {
     runtime.spawn(server.serve(std::future::pending()));
     runtime.block_on(settle());
     let idle = rss();
-    let clients = std::thread::spawn(move || open_clients(address, &token))
-        .join()
-        .map_err(|_| "the client thread panicked".to_owned())??;
+    let clients = std::thread::spawn({
+        let token = token.clone();
+        move || open_clients(address, &token, CLIENTS, "/api/events")
+    })
+    .join()
+    .map_err(|_| "the client thread panicked".to_owned())??;
     runtime.block_on(settle());
     let connected = rss();
     drop(clients);
+    runtime.block_on(settle());
+    let calm = rss();
+    let slow = std::thread::spawn({
+        let token = token.clone();
+        move || open_clients(address, &token, 1, "/api/events")
+    })
+    .join()
+    .map_err(|_| "the client thread panicked".to_owned())??;
+    for seq in 1..=FLOOD {
+        let _ = live.send(Delta {
+            seq,
+            change: Change::DecisionRemove {
+                id: "x".repeat(DELTA_BYTES),
+            },
+        });
+        if seq % 64 == 0 {
+            runtime.block_on(tokio::task::yield_now());
+        }
+    }
+    runtime.block_on(settle());
+    let flooded = rss();
+    drop(slow);
+    let resynced = resync_seen(address, &token)?;
     Ok(WebFootprint {
+        slow_growth_kib: (flooded - calm).max(0.0),
+        resynced: f64::from(u8::from(resynced)),
         idle_server_kib: (idle - before).max(0.0),
         client_kib: ((connected - idle) / CLIENTS as f64).max(0.0),
     })
 }
 
-fn open_clients(address: SocketAddr, token: &str) -> Result<Vec<TcpStream>, String> {
-    (0..CLIENTS)
+/// A client resuming from a `seq` the backend no longer holds is told to take a snapshot.
+fn resync_seen(address: SocketAddr, token: &str) -> Result<bool, String> {
+    let mut stream = open_clients(address, token, 1, "/api/events?since=0")?
+        .pop()
+        .ok_or("no stream")?;
+    let mut seen = Vec::new();
+    let mut chunk = [0; 512];
+    while !String::from_utf8_lossy(&seen).contains("event: resync") {
+        match stream.read(&mut chunk) {
+            Ok(read) if read > 0 => seen.extend_from_slice(&chunk[..read]),
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn open_clients(
+    address: SocketAddr,
+    token: &str,
+    count: usize,
+    path: &str,
+) -> Result<Vec<TcpStream>, String> {
+    (0..count)
         .map(|_| {
             let mut stream = TcpStream::connect(address).map_err(|error| error.to_string())?;
             stream
@@ -119,7 +180,7 @@ fn open_clients(address: SocketAddr, token: &str) -> Result<Vec<TcpStream>, Stri
             stream
                 .write_all(
                     format!(
-                        "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: tmrw_device={token}\r\n\r\n"
+                        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: tmrw_device={token}\r\n\r\n"
                     )
                     .as_bytes(),
                 )
@@ -173,5 +234,7 @@ pub fn run_points(runs: usize) -> Result<WebFootprint, String> {
     Ok(WebFootprint {
         idle_server_kib: of(|footprint| footprint.idle_server_kib),
         client_kib: of(|footprint| footprint.client_kib),
+        slow_growth_kib: of(|footprint| footprint.slow_growth_kib),
+        resynced: of(|footprint| footprint.resynced).floor(),
     })
 }

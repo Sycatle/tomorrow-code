@@ -324,7 +324,9 @@
   ],
   "web": {
     "idle_server_kib": 44.0,
-    "client_kib": 22.48
+    "client_kib": 22.48,
+    "slow_growth_kib": 0.0,
+    "resynced": 1.0
   },
   "not_measurable": [
     "Per-session private memory: the figures are the growth of the whole process divided by the session count; the allocator does not attribute bytes to a session.",
