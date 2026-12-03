@@ -49,17 +49,19 @@ const EFFORTS: [Effort; 5] = [
 /// The mode, the model and the effort of one session, as the client sees them.
 pub struct Controls {
     permissions: Permissions,
-    model: String,
+    model: Mutex<String>,
+    available: Vec<String>,
     effort: Mutex<Option<Effort>>,
     told_mode: Mutex<PermissionMode>,
 }
 
 impl Controls {
-    pub fn new(permissions: Permissions, info: &SessionInfo) -> Self {
+    pub fn new(permissions: Permissions, info: &SessionInfo, available: Vec<String>) -> Self {
         Self {
             told_mode: Mutex::new(permissions.mode()),
             permissions,
-            model: info.model.clone(),
+            model: Mutex::new(info.model.clone()),
+            available,
             effort: Mutex::new(info.effort),
         }
     }
@@ -78,11 +80,27 @@ impl Controls {
         })
     }
 
-    /// The `models` of a `session/new` answer: the session's model, which a session keeps.
+    fn model(&self) -> String {
+        self.model.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The models the client may choose from: the provider's, and the session's own.
+    fn choices(&self) -> Vec<String> {
+        let current = self.model();
+        let mut all = self.available.clone();
+        if !all.contains(&current) {
+            all.insert(0, current);
+        }
+        all
+    }
+
+    /// The `models` of a `session/new` answer.
     pub fn models(&self) -> Value {
         json!({
-            "currentModelId": self.model,
-            "availableModels": [{ "modelId": self.model, "name": self.model }],
+            "currentModelId": self.model(),
+            "availableModels": self.choices().iter()
+                .map(|model| json!({ "modelId": model, "name": model }))
+                .collect::<Vec<_>>(),
         })
     }
 
@@ -90,8 +108,10 @@ impl Controls {
     pub fn options(&self) -> Value {
         let mut options = vec![json!({
             "id": "model", "name": "Model", "category": "model", "type": "select",
-            "currentValue": self.model,
-            "options": [{ "value": self.model, "name": self.model }],
+            "currentValue": self.model(),
+            "options": self.choices().iter()
+                .map(|model| json!({ "value": model, "name": model }))
+                .collect::<Vec<_>>(),
         })];
         if let Some(effort) = *self.effort.lock().unwrap_or_else(|e| e.into_inner()) {
             options.push(json!({
@@ -129,13 +149,14 @@ impl Controls {
         })
     }
 
-    /// Sets the option `id` to `value`; the effort it gives, when it is the effort.
+    /// Sets the option `id` to `value`; the effort it gives, when it is the effort. The model is
+    /// changed by [`Controls::check_model`] and [`Controls::use_model`].
     ///
     /// # Errors
-    /// The option or its value is unknown, or it is the model, which a session keeps.
+    /// The option or its value is unknown.
     pub fn set_option(&self, id: &str, value: &str) -> Result<Option<Effort>, Error> {
         match id {
-            "model" => self.keep_model(value).map(|()| None),
+            "model" => self.check_model(value).map(|()| None),
             "effort" => {
                 let effort = EFFORTS
                     .iter()
@@ -149,16 +170,24 @@ impl Controls {
         }
     }
 
-    /// `session/set_model`: the model of a session is the one it opened with.
+    /// Whether `model` is one the client may switch to.
     ///
     /// # Errors
-    /// `model` is not the session's.
-    pub fn keep_model(&self, model: &str) -> Result<(), Error> {
-        match model == self.model {
+    /// `model` is not in the list.
+    pub fn check_model(&self, model: &str) -> Result<(), Error> {
+        match self.choices().iter().any(|known| known == model) {
             true => Ok(()),
-            false => Err(Error::invalid_params(
-                "the model of a session is chosen when it opens (--model)",
-            )),
+            false => Err(Error::invalid_params(format!("unknown model {model}"))),
         }
+    }
+
+    /// Whether `model` is the one the session answers with.
+    pub fn is_current(&self, model: &str) -> bool {
+        self.model() == model
+    }
+
+    /// The session answers with `model` from now on.
+    pub fn use_model(&self, model: &str) {
+        *self.model.lock().unwrap_or_else(|e| e.into_inner()) = model.to_owned();
     }
 }

@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tmrw_core::{Command, Event};
 use tmrw_provider::{Message, Provider};
 use tmrw_store::{Journal, SessionSummary};
+use tmrw_tui::{SessionHost, Switch};
 use tokio::sync::mpsc;
 
 use crate::options::{RunOptions, SessionChoice};
@@ -147,7 +148,11 @@ impl Launch for Local {
 /// A session a client opened.
 struct Live {
     id: String,
-    commands: mpsc::Sender<Command>,
+    commands: Mutex<mpsc::Sender<Command>>,
+    /// Opens the session again on another model.
+    host: Arc<dyn SessionHost>,
+    /// The prompts of the MCP servers, which the client runs as commands.
+    prompts: tmrw_mcp::Roster,
     events: tokio::sync::Mutex<mpsc::Receiver<Event>>,
     /// `session/cancel` came while the turn ran: it ends as `cancelled`.
     cancelled: AtomicBool,
@@ -163,6 +168,10 @@ struct Live {
 }
 
 impl Live {
+    fn commands(&self) -> mpsc::Sender<Command> {
+        self.commands.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// What opening the session answers.
     fn reply(&self) -> Value {
         json!({
@@ -244,7 +253,9 @@ impl State {
             info,
             ..
         } = started;
-        let controls = Controls::new(harness.permissions(), &info);
+        let host = harness.host();
+        let controls = Controls::new(harness.permissions(), &info, host.models());
+        let prompts = harness.mcp_control().roster();
         let _ = commands.send(Command::Context).await;
         let live = Arc::new(Live {
             id: info.id.clone(),
@@ -253,7 +264,9 @@ impl State {
             window: AtomicU64::new(0),
             used: AtomicU64::new(0),
             slash: info.slash_commands.clone(),
-            commands,
+            commands: Mutex::new(commands),
+            host,
+            prompts,
             events: tokio::sync::Mutex::new(events),
             cancelled: AtomicBool::new(false),
             harness: Mutex::new(Some(harness)),
@@ -323,7 +336,7 @@ impl State {
             .unwrap_or_else(|e| e.into_inner())
             .remove(id)
             .ok_or_else(|| Error::invalid_params(format!("unknown session {id}")))?;
-        let _ = live.commands.send(Command::Interrupt).await;
+        let _ = live.commands().send(Command::Interrupt).await;
         let harness = live
             .harness
             .lock()
@@ -342,6 +355,13 @@ impl State {
             .slash
             .iter()
             .map(|name| json!({ "name": name.trim_start_matches('/'), "description": name }))
+            .chain(live.prompts.prompt_commands().into_iter().map(|prompt| {
+                let mut command = json!({ "name": prompt.name, "description": prompt.description });
+                if !prompt.arguments.is_empty() {
+                    command["input"] = json!({ "hint": prompt.arguments.join(" ") });
+                }
+                command
+            }))
             .collect();
         let _ = notify(
             client,
@@ -364,8 +384,11 @@ impl State {
         let live = self.session(request["sessionId"].as_str().unwrap_or_default())?;
         let option = request["configId"].as_str().unwrap_or_default();
         let value = request["value"].as_str().unwrap_or_default();
+        if option == "model" {
+            self.switch_model(&live, value).await?;
+        }
         if let Some(effort) = live.controls.set_option(option, value)? {
-            let _ = live.commands.send(Command::Effort { effort }).await;
+            let _ = live.commands().send(Command::Effort { effort }).await;
         }
         let options = live.controls.options();
         notify(
@@ -376,11 +399,33 @@ impl State {
         Ok(json!({ "configOptions": options }))
     }
 
-    fn set_model(&self, request: &Value) -> Result<Value, Error> {
+    async fn set_model(&self, request: &Value) -> Result<Value, Error> {
         let live = self.session(request["sessionId"].as_str().unwrap_or_default())?;
-        live.controls
-            .keep_model(request["modelId"].as_str().unwrap_or_default())?;
+        self.switch_model(&live, request["modelId"].as_str().unwrap_or_default())
+            .await?;
         Ok(json!({}))
+    }
+
+    /// The same conversation, answered by `model` from the next turn on.
+    async fn switch_model(&self, live: &Live, model: &str) -> Result<(), Error> {
+        live.controls.check_model(model)?;
+        if live.controls.is_current(model) {
+            return Ok(());
+        }
+        let mut events = live
+            .events
+            .try_lock()
+            .map_err(|_| Error::invalid_params("a turn is running"))?;
+        let opened = live
+            .host
+            .open(Switch::Model(model.to_owned()))
+            .await
+            .map_err(Error::invalid_params)?;
+        let _ = opened.commands.send(Command::Context).await;
+        *events = opened.events;
+        *live.commands.lock().unwrap_or_else(|e| e.into_inner()) = opened.commands;
+        live.controls.use_model(model);
+        Ok(())
     }
 
     /// After an edit the core ran: the file as it is now, for the client that holds it open.
@@ -405,10 +450,13 @@ impl State {
     /// Runs one turn of `live` for the prompt `request`, telling it to the client as it goes.
     async fn turn(&self, request: &Value, client: &Peer) -> Result<Value, Error> {
         let live = self.session(request["sessionId"].as_str().unwrap_or_default())?;
-        let ClientPrompt { text, images } = ClientPrompt::read(&request["prompt"]);
+        let ClientPrompt { mut text, images } = ClientPrompt::read(&request["prompt"]);
+        if let Some(Ok(prompt)) = live.prompts.run_prompt(&text).await {
+            text = prompt;
+        }
         live.cancelled.store(false, Ordering::SeqCst);
         let mut events = live.events.lock().await;
-        live.commands
+        live.commands()
             .send(Command::Prompt { text, images })
             .await
             .map_err(|_| Error::internal("the session has ended"))?;
@@ -505,7 +553,7 @@ impl State {
                     )
                     .await;
                     let _ = live
-                        .commands
+                        .commands()
                         .send(Command::Permission {
                             id: id.clone(),
                             answer,
@@ -521,7 +569,7 @@ impl State {
     async fn cancel(&self, id: &str) {
         let Ok(live) = self.session(id) else { return };
         live.cancelled.store(true, Ordering::SeqCst);
-        let _ = live.commands.send(Command::Interrupt).await;
+        let _ = live.commands().send(Command::Interrupt).await;
     }
 
     async fn close(&self) {
@@ -628,7 +676,10 @@ pub async fn serve(launch: Arc<dyn Launch>) -> Result<(), Error> {
                     });
                 }
                 "session/set_mode" => peer.respond(id, state.set_mode(&params, &peer)),
-                "session/set_model" => peer.respond(id, state.set_model(&params)),
+                "session/set_model" => {
+                    let (state, peer) = (state.clone(), peer.clone());
+                    tokio::spawn(async move { peer.respond(id, state.set_model(&params).await) });
+                }
                 "session/set_config_option" => {
                     let (state, peer) = (state.clone(), peer.clone());
                     tokio::spawn(async move {
