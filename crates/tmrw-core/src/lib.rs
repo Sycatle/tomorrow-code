@@ -51,6 +51,7 @@ mod stagnation;
 mod steering;
 mod subagent;
 mod subtask;
+mod delivery;
 mod telemetry;
 mod waiting;
 mod work;

@@ -459,6 +459,7 @@ impl Core {
                 events: event_tx,
                 approver: Some(Arc::new(desk.clone())),
                 forker: self.forker.clone(),
+                reviews: 0,
                 frozen_head: history.opens_with_context(),
                 cache: CacheLedger::resumed(
                     &config.model,
@@ -572,6 +573,8 @@ pub(crate) struct Session {
     pub(crate) approver: Option<Arc<dyn Approver>>,
     /// Runs the skills of `context: fork` the person types; `None` for a subagent.
     pub(crate) forker: Option<Weak<dyn Forker>>,
+    /// How many times in a row the cold reviewers sent the model back to work.
+    pub(crate) reviews: u32,
     /// The conversation the requests send; the journal keeps the messages as they were produced.
     pub(crate) history: History,
     /// 0 for the main conversation, 1 for a subagent of it, and so on.
@@ -2004,7 +2007,17 @@ impl Session {
                 .stop(&self.history, effort, *tools_since_stop)
                 .await;
             match verdict {
-                StopVerdict::End => {}
+                StopVerdict::End => {
+                    if let Some(report) = self.cold_review(*tools_since_stop).await {
+                        *tools_since_stop = false;
+                        self.record(Message {
+                            role: Role::User,
+                            content: vec![reminder_block(&report)],
+                        })
+                        .await;
+                        return Ok(None);
+                    }
+                }
                 StopVerdict::Continue(feedback) => {
                     *tools_since_stop = false;
                     self.record(Message {

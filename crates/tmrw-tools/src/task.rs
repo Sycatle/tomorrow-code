@@ -2056,6 +2056,12 @@ fn subtask_description(task: &str) -> String {
 
 /// Runs a skill whose frontmatter says `context: fork` in a subagent, and waits for its report.
 pub trait Forker: Send + Sync {
+    /// The agents whose `tomorrow.role` makes them judge the work before delivery: the
+    /// `reviewer`s, then the `security` ones.
+    fn judges(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The report of `agent` given `prompt`, or why it could not run or finish. The effort and
     /// the model of `steering` come before those of the agent's definition, as the ones a call
     /// names, as in Claude Code.
@@ -2075,6 +2081,14 @@ pub trait Forker: Send + Sync {
 }
 
 impl Forker for Task {
+    fn judges(&self) -> Vec<String> {
+        [AgentRole::Reviewer, AgentRole::Security]
+            .into_iter()
+            .flat_map(|role| self.agents.iter().filter(move |agent| agent.role == Some(role)))
+            .map(|agent| agent.name.clone())
+            .collect()
+    }
+
     fn fork(
         &self,
         agent: &str,

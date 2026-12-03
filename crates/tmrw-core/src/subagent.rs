@@ -579,6 +579,7 @@ impl Subagents {
             events,
             approver,
             forker: None,
+            reviews: 0,
             history: History::default(),
             depth,
             specs,
