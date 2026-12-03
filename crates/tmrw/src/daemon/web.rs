@@ -34,6 +34,7 @@ const LIVE: usize = 256;
 pub async fn start(
     jobs: Arc<Jobs>,
     routines: Arc<Routines>,
+    journal: Option<PathBuf>,
     log: impl Fn(&str) + Send + Sync + 'static,
 ) -> Option<Vec<JoinHandle<()>>> {
     let dirs = tmrw_config::Dirs::from_env().ok()?;
@@ -45,7 +46,7 @@ pub async fn start(
             return None;
         }
     };
-    let backend = Arc::new(DaemonBackend::new(jobs, routines, dirs.data()));
+    let backend = Arc::new(DaemonBackend::new(jobs, routines, dirs.data(), journal));
     let server = match WebServer::bind(&settings, backend.clone(), Devices::new(dirs.data())).await
     {
         Ok(server) => server,
@@ -72,6 +73,8 @@ struct DaemonBackend {
     routines: Arc<Routines>,
     terminals: Arc<TerminalHost>,
     data: PathBuf,
+    /// Where `Artifact` keeps its pages; `None` without a journal.
+    shelf: Option<Arc<dyn tmrw_tools::ArtifactShelf>>,
     vue: Mutex<Vue>,
     live: broadcast::Sender<Delta>,
     /// The feed of the session pages, on which nothing comes yet.
@@ -79,12 +82,21 @@ struct DaemonBackend {
 }
 
 impl DaemonBackend {
-    fn new(jobs: Arc<Jobs>, routines: Arc<Routines>, data: &Path) -> Self {
+    fn new(
+        jobs: Arc<Jobs>,
+        routines: Arc<Routines>,
+        data: &Path,
+        journal: Option<PathBuf>,
+    ) -> Self {
         Self {
             jobs,
             routines,
             terminals: Arc::new(TerminalHost::new()),
             data: data.to_owned(),
+            shelf: journal.map(|journal| {
+                Arc::new(crate::artifacts::JournalShelf::new(journal, String::new()))
+                    as Arc<dyn tmrw_tools::ArtifactShelf>
+            }),
             vue: Mutex::new(Vue::default()),
             live: broadcast::channel(LIVE).0,
             pages: broadcast::channel(LIVE).0,
@@ -174,6 +186,10 @@ impl Backend for DaemonBackend {
             },
             Some(_) => Follow::Lost,
         })
+    }
+
+    fn artifacts(&self) -> Option<Arc<dyn tmrw_tools::ArtifactShelf>> {
+        self.shelf.clone()
     }
 
     fn fire_trigger(

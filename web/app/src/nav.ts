@@ -12,6 +12,7 @@ export type PageId =
   | "extensions"
   | "capacity"
   | "journal"
+  | "artifacts"
   | "settings"
   | "system";
 
@@ -52,6 +53,7 @@ export const BUILD: Page[] = [
 export const GLOBAL: Page[] = [
   page("capacity", "/capacite", "nav.capacity", "page.capacity.q", "gauge", "c"),
   page("journal", "/journal", "nav.journal", "page.journal.q", "history", "j"),
+  page("artifacts", "/artifacts", "nav.artifacts", "page.artifacts.q", "ext", "l"),
   page("settings", "/reglages", "nav.settings", "page.settings.q", "settings", "r"),
   page("system", "/systeme", "nav.system", "page.system.q", "shield", "y"),
 ];
