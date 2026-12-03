@@ -1154,3 +1154,43 @@ fn a_branch_reads_its_source_up_to_the_fork_then_its_own_messages() {
     assert_eq!(journal.messages("source").unwrap(), [row(&first), row(&later)]);
     assert_eq!(journal.forked_from("branch").unwrap().as_deref(), Some("source"));
 }
+
+#[test]
+fn ticket_observations_keep_every_change_and_read_the_last_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = open(&dir);
+    let ticket = |reference: &str, state: &str| tmrw_store::TicketObservation {
+        source: "backlog:docs/backlog.md".into(),
+        reference: reference.into(),
+        title: format!("ticket {reference}"),
+        state: state.into(),
+        labels: vec!["web".into()],
+        ..Default::default()
+    };
+    journal.record_ticket_observation(&ticket("#1", "todo")).unwrap();
+    journal.record_ticket_observation(&ticket("#2", "todo")).unwrap();
+    journal.record_ticket_observation(&ticket("#1", "delivered")).unwrap();
+
+    let latest = journal.latest_tickets("backlog:docs/backlog.md", None, 10).unwrap();
+    assert_eq!(latest.len(), 2);
+    assert_eq!(latest[0].ticket.state, "delivered");
+    assert_eq!(latest[0].previous_state.as_deref(), Some("todo"));
+    assert_eq!(latest[0].ticket.labels, ["web"]);
+    let next = journal.latest_tickets("backlog:docs/backlog.md", Some("#1"), 10).unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(journal.ticket_transitions(0, 0, 2).unwrap().len(), 2);
+
+    journal
+        .record_session_work(&tmrw_store::SessionWork {
+            session_id: "s1".into(),
+            source: Some("backlog:docs/backlog.md".into()),
+            reference: Some("#1".into()),
+            objective: None,
+        })
+        .unwrap();
+    assert_eq!(
+        journal.ticket_sessions("backlog:docs/backlog.md", "#1", 10).unwrap(),
+        ["s1"]
+    );
+    assert_eq!(journal.sessions_cost(&["s1".into()]).unwrap().turns, 0);
+}

@@ -4,6 +4,7 @@
 //! sessions write through one [`Writer`] thread that commits by group. Secret masking and
 //! retention come later.
 
+mod work;
 mod writer;
 
 use std::path::Path;
@@ -16,6 +17,7 @@ pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
 };
+pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
 pub use writer::Writer;
 
 /// Messages read per query when a session is loaded: memory stays bounded by the page.
@@ -54,6 +56,9 @@ pub enum Error {
 /// messages of the session it came from up to `fork_seq`, then its own, without copying anything.
 /// From then on `after_messages` counts the messages of the whole chain. Version 14 adds
 /// `typed_prompts`, the prompts the person typed, by directory: what ↑ and Ctrl+R go back to.
+/// Version 15 adds the journal of the work (`work.rs`): `ticket_observations`, the tickets as each
+/// synchronisation saw them in their source; `session_work`, the ticket or objective of a session;
+/// `turn_usage`, the tokens and the list-price cost of each call to the model.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -951,6 +956,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     enable_wal(&conn)?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(work::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }
@@ -1048,6 +1054,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     if version < 14 {
         // `typed_prompts` is created with the schema.
         conn.pragma_update(None, "user_version", 14)?;
+    }
+    if version < 15 {
+        // The tables of the work are created with the schema.
+        conn.pragma_update(None, "user_version", 15)?;
     }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
