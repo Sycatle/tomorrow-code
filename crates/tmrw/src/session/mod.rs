@@ -815,6 +815,7 @@ impl Harness {
             audience == Audience::Terminal,
             warnings,
         );
+        let router = router_mode(&env.cwd, tmrw_dir.as_deref(), warnings);
         let mut context_policy = ContextPolicy {
             cache_ttl,
             ..policy
@@ -1108,6 +1109,7 @@ impl Harness {
                 tool_output,
                 context_policy,
                 stagnation,
+                router,
                 reminders,
                 hooks: guard.hooks().clone(),
                 skill_turns: permissions.skill_turns(),
@@ -1496,6 +1498,27 @@ fn context_policy(
         Err(error) => {
             warnings.push(format!("{error}: the default context settings apply"));
             (defaults, StagnationThresholds::default())
+        }
+    }
+}
+
+/// `router.mode`: what the Router does with its decisions, shadow unless `tmrw.jsonc` says.
+fn router_mode(
+    cwd: &std::path::Path,
+    user_dir: Option<&std::path::Path>,
+    warnings: &mut Vec<String>,
+) -> tmrw_core::RouterMode {
+    let Some(user_dir) = user_dir else {
+        return tmrw_core::RouterMode::default();
+    };
+    let config = tmrw_config::Config::load(cwd, user_dir);
+    match config.router_mode() {
+        Ok(mode) => mode
+            .and_then(|mode| mode.parse().ok())
+            .unwrap_or_default(),
+        Err(error) => {
+            warnings.push(format!("{error}: the Router stays in shadow"));
+            tmrw_core::RouterMode::default()
         }
     }
 }

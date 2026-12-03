@@ -127,6 +127,15 @@ impl StepLog {
         self.calls_at_start = calls;
     }
 
+    /// The type of the step that begins, by how the last one ended.
+    pub(crate) fn next_kind(&self) -> StepKind {
+        if self.failed {
+            StepKind::Debug
+        } else {
+            StepKind::FirstAttempt
+        }
+    }
+
     /// The step that began ends as `end` on `model` at `effort`, the session having made `calls`
     /// calls to the model so far: its outcome, to journal.
     pub(crate) fn end(

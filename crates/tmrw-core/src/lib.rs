@@ -33,6 +33,7 @@ mod queue;
 mod relay;
 mod reminders;
 mod route;
+mod router;
 pub mod rpc;
 mod snapshots;
 mod stagger;
@@ -83,6 +84,7 @@ pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
+pub use router::{Beta, Occupation, Router, RouterMode, Situation};
 pub use route::{CellTally, RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
 pub use snapshots::{DiffScope, SnapshotError, Undo};
 pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
@@ -385,6 +387,11 @@ pub trait Journal: Send + Sync {
         _decision: &RouteDecision,
     ) -> BoxFuture<'static, Option<u64>> {
         Box::pin(async { None })
+    }
+    /// What the journal counts in each cell of the Router, read on its own; empty when it keeps
+    /// none.
+    fn route_cells(&self) -> BoxFuture<'static, Vec<CellTally>> {
+        Box::pin(async { Vec::new() })
     }
     /// Records that `session` reached a threshold of stagnation, and was told to replan. A
     /// journal that keeps none is the default.

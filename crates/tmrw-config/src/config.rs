@@ -472,6 +472,7 @@ struct Settings {
     tool_output: Result<ToolOutputSettings, ConfigError>,
     context: Result<ContextSettings, ConfigError>,
     web: Result<WebSettings, ConfigError>,
+    router_mode: Result<Option<String>, ConfigError>,
 }
 
 impl Settings {
@@ -488,6 +489,17 @@ impl Settings {
             tool_output: ToolOutputSettings::from_value(file, value),
             context: ContextSettings::from_value(file, value),
             web: WebSettings::from_value(file, value),
+            router_mode: match &value["router"]["mode"] {
+                Value::Null => Ok(None),
+                Value::String(mode) if matches!(mode.as_str(), "off" | "shadow" | "on") => {
+                    Ok(Some(mode.clone()))
+                }
+                _ => Err(ConfigError::Context {
+                    file: file.into(),
+                    field: "router.mode".into(),
+                    expected: "off, shadow or on",
+                }),
+            },
         }
     }
 
@@ -684,6 +696,17 @@ impl Config {
         for layer in &self.layers {
             if let Some(name) = layer.settings()?.account.as_ref()? {
                 return Ok(Some(name.as_str()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `router.mode` of the nearest file that sets it: `off`, `shadow` or `on`; `None` says
+    /// nothing.
+    pub fn router_mode(&self) -> Result<Option<&str>, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(mode) = layer.settings()?.router_mode.as_ref()? {
+                return Ok(Some(mode.as_str()));
             }
         }
         Ok(None)

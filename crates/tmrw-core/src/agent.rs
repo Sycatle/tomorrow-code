@@ -39,6 +39,7 @@ use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::route::{StepEnd, StepLog};
+use crate::router::{Occupation, Router, RouterMode, Situation};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
 use crate::stagnation::{Stagnation, StagnationThresholds, Stuck};
@@ -131,6 +132,8 @@ pub struct Core {
     effort_table: bool,
     /// When the main conversations this opens are told they are stuck.
     stagnation: StagnationThresholds,
+    /// What the Router does with its decisions.
+    router: RouterMode,
     /// What the settings say of the reasoning of the sessions this opens.
     thinking: Thinking,
     /// The sessions this opens start in the fast tier of the provider (`fastMode`).
@@ -161,6 +164,7 @@ impl Core {
             ticket_budget: None,
             effort_table: false,
             stagnation: StagnationThresholds::default(),
+            router: RouterMode::default(),
             thinking: Thinking::default(),
             fast: false,
             executors: None,
@@ -309,6 +313,12 @@ impl Core {
         self
     }
 
+    /// What the Router does in the sessions this opens (`router.mode`).
+    pub fn with_router(mut self, mode: RouterMode) -> Self {
+        self.router = mode;
+        self
+    }
+
     /// The budget of a tool result in the sessions this opens: what is over it reaches the model
     /// as a preview and a reference to the full output, which the journal keeps. Subagents have
     /// their own ([`crate::Subagents::new`]).
@@ -395,6 +405,9 @@ impl Core {
             plan: PlanClock::default(),
             told: Vec::new(),
             steps: StepLog::default(),
+            router: self.router,
+            occupation: None,
+            decision: None,
             id,
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
@@ -571,6 +584,12 @@ pub(crate) struct Session {
     pub(crate) asides: Option<Asides>,
     /// How its steps end, for the Router.
     pub(crate) steps: StepLog,
+    /// What the Router does with its decisions.
+    pub(crate) router: RouterMode,
+    /// How full the windows of the subscription were at the last quota the provider sent.
+    pub(crate) occupation: Option<Occupation>,
+    /// The decision of the Router the step in progress follows, by its number in the journal.
+    pub(crate) decision: Option<u64>,
 }
 
 /// The turns that reports of monitors may start with no prompt in between; past them the
@@ -1347,6 +1366,7 @@ impl Session {
         .await?;
         self.turn_results = 0;
         self.steps.begin(self.calls);
+        self.route().await;
         if self.delegation.takes(&self.model) {
             return self.run_delegated().await;
         }
@@ -1460,6 +1480,10 @@ impl Session {
                     Ok(StreamEvent::CacheMiss(miss)) => self.cache.diagnosed(miss),
                     Ok(StreamEvent::Declined { feature }) => self.declined(feature),
                     Ok(StreamEvent::Quota(quota)) => {
+                        self.occupation = Some(Occupation {
+                            five_hour: quota.five_hour.as_ref().map_or(0.0, |w| w.utilization),
+                            seven_day: quota.seven_day.as_ref().map_or(0.0, |w| w.utilization),
+                        });
                         let now = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map_or(0, |since| since.as_secs());
@@ -2443,11 +2467,44 @@ impl Session {
         .await
     }
 
+    /// The step that begins: the Router weighs every pair (model, effort) of the provider for it
+    /// and journals its decision. It changes nothing yet.
+    async fn route(&mut self) {
+        self.decision = None;
+        let Some(journal) = self.journal.clone().filter(|_| self.router != RouterMode::Off) else {
+            return;
+        };
+        let efforts = self.provider.efforts(&self.model);
+        let candidates: Vec<_> = if efforts.is_empty() {
+            vec![(self.model.clone(), None)]
+        } else {
+            efforts
+                .into_iter()
+                .map(|effort| (self.model.clone(), Some(effort)))
+                .collect()
+        };
+        let situation = Situation {
+            step: self.steps.next_kind(),
+            model: self.model.clone(),
+            context_tokens: self.cache.context_tokens(),
+            cache_warm: !self.cache.cold(std::time::Duration::from_secs(
+                if self.cache.long_ttl() { 3600 } else { 300 },
+            )),
+            long_ttl: self.cache.long_ttl(),
+            quota: self.occupation,
+        };
+        let tallies = journal.route_cells().await;
+        if let Some(decision) = Router::default().decide(&situation, &candidates, &tallies) {
+            self.decision = journal.route_decision(&self.id, &decision).await;
+        }
+    }
+
     /// The step in progress ended as `end`: the journal counts it in its cell.
     pub(crate) async fn step_ended(&mut self, end: StepEnd) {
-        let outcome = self
+        let mut outcome = self
             .steps
             .end(end, &self.model, self.effort.in_force(), self.calls);
+        outcome.decision = self.decision.take();
         if let Some(journal) = &self.journal {
             journal.step_outcome(&self.id, &outcome).await;
         }

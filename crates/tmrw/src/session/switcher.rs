@@ -306,6 +306,8 @@ pub(super) struct Template {
     pub context_policy: ContextPolicy,
     /// When a session is told it is stuck.
     pub stagnation: tmrw_core::StagnationThresholds,
+    /// What the Router does with its decisions.
+    pub router: tmrw_core::RouterMode,
     /// What each conversation is told as its turns go on: the reminders of plan mode.
     pub reminders: ReminderFactory,
     /// The hooks of the settings files.
@@ -342,6 +344,7 @@ impl Template {
         .with_context(self.context_policy.clone())
         .with_effort_table(self.framing.chosen(model).is_none())
         .with_stagnation(self.stagnation)
+        .with_router(self.router)
         .with_thinking(self.framing.reasoning.thinking())
         .with_fast(self.framing.reasoning.fast())
         .with_prompt_version(&self.framing.prompt_version(model))

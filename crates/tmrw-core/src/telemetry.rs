@@ -217,6 +217,17 @@ impl CacheLedger {
         self.clock.cold(ttl)
     }
 
+    /// What the conversation weighed at the last call: the tokens the provider read.
+    pub(crate) fn context_tokens(&self) -> u64 {
+        self.last
+            .map_or(0, |turn| turn.read + turn.written + turn.input)
+    }
+
+    /// Whether the last call wrote its end for the long lifetime.
+    pub(crate) fn long_ttl(&self) -> bool {
+        self.last.is_some_and(|turn| turn.written_1h > 0)
+    }
+
     pub(crate) fn clock(&self) -> &CacheClock {
         &self.clock
     }

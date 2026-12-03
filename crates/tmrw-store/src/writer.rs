@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
 use tmrw_core::{
     ContextEdit, Decision, InboxEntry, InboxPage, InboxStore, JournaledEdit, JournaledMessage,
-    RouteDecision, SecurityEvent, SessionId, StepOutcome, Stuck, SubagentEnd, chapter_text,
+    CellTally, RouteDecision, SecurityEvent, SessionId, StepOutcome, Stuck, SubagentEnd, chapter_text,
 };
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage, Usage};
 use tokio::sync::{mpsc, oneshot};
@@ -510,6 +510,25 @@ impl tmrw_core::Journal for Writer {
         Box::pin(async move {
             committed.await;
             number.await.ok()
+        })
+    }
+
+    fn route_cells(&self) -> BoxFuture<'static, Vec<CellTally>> {
+        let (reply, read) = oneshot::channel();
+        let path = self.path.clone();
+        let spawned = std::thread::Builder::new()
+            .name("tmrw-journal-read".into())
+            .spawn(move || {
+                let cells = Journal::open(&path)
+                    .and_then(|journal| journal.route_cells())
+                    .unwrap_or_default();
+                let _ = reply.send(cells);
+            });
+        Box::pin(async move {
+            if spawned.is_err() {
+                return Vec::new();
+            }
+            read.await.unwrap_or_default()
         })
     }
 
