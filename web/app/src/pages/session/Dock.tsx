@@ -1,7 +1,8 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { send, state } from "../../data";
 import type { CoreCommand } from "../../gen/CoreCommand";
 import type { Effort } from "../../gen/Effort";
+import type { Extensions } from "../../gen/Extensions";
 import type { Mate } from "../../gen/Mate";
 import type { PermissionMode } from "../../gen/PermissionMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
@@ -17,7 +18,7 @@ import { exitSession } from "./exit";
 import { Foot, UsageCard } from "./Foot";
 import { panelAsk, setDiffOpen, setPanelAsk } from "./previewState";
 import { renameSession } from "./rename";
-import { parseSlash } from "./slash";
+import { parseSlash, SESSION_COMMANDS, SLASH_COMMANDS } from "./slash";
 
 const ST: Record<SessionState, string> = {
   waiting: "att",
@@ -142,6 +143,25 @@ export function SessionComposer(props: { d: SessionDetail }) {
   const [mode, setMode] = createSignal<SendMode>("steer");
   const [usage, setUsage] = createSignal(false);
   let field: HTMLTextAreaElement | undefined;
+  const [extensions] = createResource(
+    () => props.d.head.project,
+    async (p) => {
+      const res = await fetch(`/api/extensions?p=${encodeURIComponent(p ?? "")}`);
+      return res.ok ? ((await res.json()) as Extensions) : { items: [], suggestion: null };
+    },
+  );
+  /** The `/` menu: the commands of the web, the session commands the host reads, the enabled skills. */
+  const slashMenu = () => {
+    const m = /^\/([a-z-]*)$/.exec(text());
+    if (!m) return [];
+    const skills = (extensions()?.items ?? []).filter((x) => x.kind === "skill" && x.enabled);
+    const all = [
+      ...SLASH_COMMANDS.map((name) => ({ name, note: "" })),
+      ...SESSION_COMMANDS.map((name) => ({ name, note: "" })),
+      ...skills.map((x) => ({ name: x.name, note: x.description })),
+    ];
+    return all.filter((c) => c.name.startsWith(m[1] ?? "")).slice(0, 8);
+  };
   const id = () => props.d.head.id;
 
   /** ↑ on an empty input takes the last queued prompt back to edit it; Alt-↑ moves it first. */
@@ -245,6 +265,29 @@ export function SessionComposer(props: { d: SessionDetail }) {
     >
       <Show when={usage()}>
         <UsageCard quota={props.d.quota ?? []} />
+      </Show>
+      <Show when={slashMenu().length > 0}>
+        <div class="cmp-pop" role="listbox" style="left:0;bottom:calc(100% + 6px);top:auto">
+          <For each={slashMenu()}>
+            {(c) => (
+              <div
+                class="opt"
+                role="option"
+                aria-selected="false"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setText(`/${c.name} `);
+                  field?.focus();
+                }}
+              >
+                <span class="l">/{c.name}</span>
+                <Show when={c.note}>
+                  <small>{c.note}</small>
+                </Show>
+              </div>
+            )}
+          </For>
+        </div>
       </Show>
       <textarea
         ref={field}

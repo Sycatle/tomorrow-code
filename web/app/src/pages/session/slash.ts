@@ -43,6 +43,9 @@ export const SLASH_COMMANDS = [
   "quit",
 ] as const;
 
+/** Session commands the host reads in a prompt: they go as text, not as a command of the web. */
+export const SESSION_COMMANDS = ["init", "debug"] as const;
+
 function autocompact(arg: string): Autocompact | null {
   if (arg === "on" || arg === "off") return arg;
   const n = Number(arg);
