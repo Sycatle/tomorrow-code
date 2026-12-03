@@ -211,6 +211,10 @@ de tickets ou non. Sans ticket, une livraison est une branche ou une PR dont les
   - **Équilibré :** questions groupées dans « T'attend », puis l'agent avance seul dans les règles ;
     livraison avec preuves.
   - **Autonome :** l'agent avance seul jusqu'à la livraison.
+- **Correspondance retenue (réglage `autonomy`, projet, la session y déroge) :** Prudent = `default`, Équilibré =
+  `acceptEdits` (le reste passe par le juge selon son mode, puis par l'inbox), Autonome = `bypassPermissions` avec
+  sandbox (jamais posé par un fichier de projet). `permissions.defaultMode` et `--permission-mode` l'emportent.
+  Rien de neuf dans la politique : la frontière et l'irréversible s'appliquent à tous les niveaux.
 - **Toujours à l'humain, quel que soit le niveau :** une liste éditable. Par défaut : fusion dans `main`,
   nouvelle dépendance, réseau hors liste, secrets, `push --force`.
 - **Confiance gagnée :**

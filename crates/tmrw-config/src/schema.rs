@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 29] = [
+static SETTINGS: [Setting; 30] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -583,6 +583,27 @@ static SETTINGS: [Setting; 29] = [
              est l'attente avant que la recommandation d'une question s'applique seule.",
             "Decisions that wait for sessions without a client. `delay` (seconds, 3600 by \
              default) is how long a question waits before its recommendation applies by itself.",
+        ),
+    ),
+    Setting::new(
+        "autonomy",
+        Group::Agents,
+        Kind::Choice {
+            options: &["cautious", "balanced", "autonomous"],
+            default: "cautious",
+        },
+        USER_AND_PROJECT,
+        Localized::new("Autonomie", "Autonomy"),
+        Localized::new(
+            "Niveau d'autonomie des sessions : `cautious` (Prudent, mode `default`), `balanced` \
+             (Équilibré, `acceptEdits`) ou `autonomous` (Autonome, `bypassPermissions` ; jamais \
+             depuis un fichier de projet). `permissions.defaultMode` l'emporte, `--permission-mode` \
+             aussi. La frontière (`boundary`) et l'irréversible s'appliquent à tous les niveaux.",
+            "Autonomy level of the sessions: `cautious` (Prudent, `default` mode), `balanced` \
+             (Équilibré, `acceptEdits`) or `autonomous` (Autonome, `bypassPermissions`; never \
+             from a project file). `permissions.defaultMode` wins, and so does \
+             `--permission-mode`. The boundary (`boundary`) and the irreversible apply at every \
+             level.",
         ),
     ),
     Setting::new(

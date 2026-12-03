@@ -49,6 +49,18 @@ fn default_mode(source: Source, value: &Value) -> Option<&'static str> {
     (!(from_project && matches!(name, "auto" | "bypassPermissions"))).then_some(name)
 }
 
+/// The mode of an `autonomy` level: Prudent is `default`, Équilibré `acceptEdits`, Autonome
+/// `bypassPermissions`. The boundary and the irreversible apply at every level.
+fn autonomy_mode(source: Source, level: &Value) -> Option<&'static str> {
+    let mode = match level.as_str()? {
+        "cautious" => "default",
+        "balanced" => "acceptEdits",
+        "autonomous" => "bypassPermissions",
+        _ => return None,
+    };
+    default_mode(source, &Value::from(mode))
+}
+
 impl Settings {
     /// Reads `permissions` and `sandbox` from the content of a settings file. `anchor` is what a
     /// leading `/` in a path rule is relative to: the project directory, or `~/.claude` for the
@@ -76,6 +88,10 @@ impl Settings {
             boundary: Boundary::default(),
             frontier: Vec::new(),
         };
+        // `autonomy` is a preset of the modes; `permissions.defaultMode` below overrides it.
+        parsed.default_mode = settings
+            .get("autonomy")
+            .and_then(|level| autonomy_mode(source, level));
         if let Some(list) = settings.get("boundary") {
             let texts = list
                 .as_array()
@@ -125,7 +141,8 @@ impl Settings {
         parsed.boundary = Boundary::parse(permissions)?;
         parsed.default_mode = permissions
             .get("defaultMode")
-            .and_then(|value| default_mode(source, value));
+            .and_then(|value| default_mode(source, value))
+            .or(parsed.default_mode);
         parsed.directories = strings("additionalDirectories")?
             .into_iter()
             .map(PathBuf::from)
