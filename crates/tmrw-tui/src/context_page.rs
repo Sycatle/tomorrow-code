@@ -53,6 +53,7 @@ impl fmt::Display for ContextPage<'_> {
             quality,
             autocompact,
             decisions,
+            plugins,
         } = self.report;
         let model = self.model;
         let estimated = parts.total();
@@ -99,6 +100,17 @@ impl fmt::Display for ContextPage<'_> {
                 bounded.count,
                 grouped(bounded.saved_tokens)
             )?;
+        }
+        if !plugins.is_empty() {
+            writeln!(f, "  Plugins (included above)")?;
+            for entry in plugins {
+                writeln!(
+                    f,
+                    "    {:<36} {:>10}",
+                    entry.plugin,
+                    grouped(entry.tokens)
+                )?;
+            }
         }
         writeln!(f)?;
         writeln!(f, "Prompt cache ({} call(s))", cache.turns)?;
@@ -253,6 +265,7 @@ mod tests {
             },
             quality: 125_000,
             autocompact: Autocompact::On,
+            plugins: Vec::new(),
             decisions: vec![Decision {
                 action: Action::Mask,
                 reason: Reason::Cost,

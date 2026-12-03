@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::inbox::insert_inbox;
 use crate::route::{insert_memory_write, insert_route_decision, insert_step_outcome};
 use crate::stagnation::insert_stagnation;
-use crate::work::insert_turn_usage;
+use crate::work::{insert_plugin_usage, insert_turn_usage};
 use crate::{
     Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_permission_mode,
     insert_prompt_version, insert_security, insert_subagent_end, now_ms, role_name,
@@ -74,6 +74,10 @@ enum Op {
         model: String,
         usage: Usage,
         parts: ContextParts,
+    },
+    PluginUsage {
+        session: String,
+        plugins: Vec<tmrw_core::PluginTokens>,
     },
     CacheTurn {
         session: String,
@@ -271,6 +275,7 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 usage,
                 parts,
             } => insert_turn_usage(&tx, session, model, usage, parts)?,
+            Op::PluginUsage { session, plugins } => insert_plugin_usage(&tx, session, plugins)?,
             Op::CacheTurn { session, turn } => insert_cache_turn(&tx, session, turn)?,
             Op::PromptVersion { session, version } => {
                 insert_prompt_version(&tx, session, version)?;
@@ -470,6 +475,20 @@ impl tmrw_core::Journal for Writer {
             model: model.to_owned(),
             usage: *usage,
             parts: *parts,
+        })
+    }
+
+    fn plugin_usage(
+        &self,
+        session: &SessionId,
+        plugins: &[tmrw_core::PluginTokens],
+    ) -> BoxFuture<'static, ()> {
+        if plugins.is_empty() {
+            return Box::pin(async {});
+        }
+        self.send(Op::PluginUsage {
+            session: session.0.clone(),
+            plugins: plugins.to_vec(),
         })
     }
 

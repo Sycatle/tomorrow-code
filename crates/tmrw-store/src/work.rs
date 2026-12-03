@@ -67,6 +67,19 @@ CREATE TABLE IF NOT EXISTS turn_usage (
     history_tokens INTEGER NOT NULL DEFAULT 0,
     tool_output_tokens INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS plugin_usage (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    turn INTEGER NOT NULL,
+    plugin TEXT NOT NULL,
+    tokens INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS plugin_usage_by_session ON plugin_usage(session_id, turn);
+CREATE TRIGGER IF NOT EXISTS plugin_usage_no_update BEFORE UPDATE ON plugin_usage
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS plugin_usage_no_delete BEFORE DELETE ON plugin_usage
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE INDEX IF NOT EXISTS turn_usage_by_session ON turn_usage(session_id, seq);
 CREATE TRIGGER IF NOT EXISTS turn_usage_no_update BEFORE UPDATE ON turn_usage
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
@@ -414,5 +427,27 @@ pub(crate) fn insert_turn_usage(
         count(parts.history),
         count(parts.tool_outputs),
     ])?;
+    Ok(())
+}
+
+/// Keeps what each plugin put in the request of the call that just ended (the last `turn_usage`
+/// row of the session is that call).
+pub(crate) fn insert_plugin_usage(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    plugins: &[tmrw_core::PluginTokens],
+) -> Result<(), Error> {
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO plugin_usage (session_id, turn, plugin, tokens, created_at)
+         VALUES (?1, (SELECT COUNT(*) FROM turn_usage WHERE session_id = ?1), ?2, ?3, ?4)",
+    )?;
+    for entry in plugins {
+        insert.execute(params![
+            session_id,
+            entry.plugin,
+            i64::try_from(entry.tokens).unwrap_or(i64::MAX),
+            now_ms()
+        ])?;
+    }
     Ok(())
 }

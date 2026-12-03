@@ -119,7 +119,7 @@ pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
 pub use subagent::{
     Child, Inherited, SubagentHost, Subagents, bill_side_call, report_worktree_conflict,
 };
-pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
+pub use telemetry::{CacheSummary, ContextParts, ContextReport, PluginTokens, RelaysLost};
 pub use tmrw_context::{
     Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, RelayPolicy,
     ToolOutputBudget,
@@ -482,6 +482,15 @@ pub trait Journal: Send + Sync {
         _model: &str,
         _usage: &Usage,
         _parts: &ContextParts,
+    ) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+    /// Records what each plugin put in the request of the call that just ended. A journal that
+    /// keeps none is the default.
+    fn plugin_usage(
+        &self,
+        _session: &SessionId,
+        _plugins: &[PluginTokens],
     ) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }

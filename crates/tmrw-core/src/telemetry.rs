@@ -104,6 +104,29 @@ pub struct ContextReport {
     pub autocompact: Autocompact,
     /// The last decisions of the cost model, the oldest first.
     pub decisions: Vec<Decision>,
+    /// What each plugin puts in the request, the largest first.
+    #[serde(default)]
+    pub plugins: Vec<PluginTokens>,
+}
+
+/// The tokens a plugin adds to the request: its tool specs, its skill calls and their results.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginTokens {
+    pub plugin: String,
+    pub tokens: u64,
+}
+
+/// The plugin a tool belongs to: `mcp__plugin_<plugin>_<server>__<tool>` for an MCP tool of a
+/// plugin, `<plugin>:<skill>` for a skill the `Skill` tool loads.
+fn plugin_of_tool(name: &str, input: Option<&serde_json::Value>) -> Option<String> {
+    if let Some(rest) = name.strip_prefix("mcp__plugin_") {
+        return rest.split('_').next().map(str::to_owned);
+    }
+    if name != "Skill" {
+        return None;
+    }
+    let skill = input?.get("skill")?.as_str()?;
+    skill.split_once(':').map(|(plugin, _)| plugin.to_owned())
 }
 
 /// The calls of a session, seen from the cache.
@@ -366,10 +389,11 @@ impl Session {
     /// Records the call that just ended: the journal has its cache turn, and so has the host.
     pub(crate) async fn cache_call(&mut self, usage: &Usage) -> Result<(), Closed> {
         if let Some(journal) = &self.journal {
-            let parts = self.context_report().parts;
+            let report = self.context_report();
             journal
-                .turn_usage(&self.id, &self.model, usage, &parts)
+                .turn_usage(&self.id, &self.model, usage, &report.parts)
                 .await;
+            journal.plugin_usage(&self.id, &report.plugins).await;
         }
         let Some(turn) = self.cache.finish(usage) else {
             return Ok(());
@@ -392,8 +416,33 @@ impl Session {
             tools: json_len(&self.specs),
             ..ContextParts::default()
         };
+        let mut plugins = BTreeMap::<String, u64>::new();
+        let mut owner = BTreeMap::<String, String>::new();
+        for spec in self.specs.iter() {
+            if let Some(plugin) = plugin_of_tool(&spec.name, None) {
+                *plugins.entry(plugin).or_default() += json_len(std::slice::from_ref(spec));
+            }
+        }
         for (at, message) in self.history.request().iter().enumerate() {
             for (position, block) in message.message().content.iter().enumerate() {
+                let own = match block {
+                    ContentBlock::ToolUse { id, name, input } => {
+                        plugin_of_tool(name, Some(input)).inspect(|plugin| {
+                            owner.insert(id.clone(), plugin.clone());
+                        })
+                    }
+                    ContentBlock::ToolResult { tool_use_id, .. } => {
+                        owner.get(tool_use_id.as_str()).cloned()
+                    }
+                    _ => None,
+                };
+                if let Some(plugin) = own {
+                    let bytes = match block {
+                        ContentBlock::ToolResult { content, .. } => content.text().len() as u64,
+                        block => serde_json::to_string(block).map_or(0, |json| json.len() as u64),
+                    };
+                    *plugins.entry(plugin).or_default() += bytes;
+                }
                 let head = self.frozen_head && at == 0 && position == 0;
                 match block {
                     ContentBlock::ToolResult { content, .. } => {
@@ -420,6 +469,14 @@ impl Session {
         ] {
             *part /= BYTES_PER_TOKEN;
         }
+        let mut plugins: Vec<PluginTokens> = plugins
+            .into_iter()
+            .map(|(plugin, bytes)| PluginTokens {
+                plugin,
+                tokens: bytes / BYTES_PER_TOKEN,
+            })
+            .collect();
+        plugins.sort_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| a.plugin.cmp(&b.plugin)));
         ContextReport {
             window: self.budget.window_tokens(),
             measured: self.cache.measured(),
@@ -429,6 +486,7 @@ impl Session {
             quality: self.budget.window().quality(),
             autocompact: self.budget.autocompact(),
             decisions: self.budget.recent(),
+            plugins,
         }
     }
 

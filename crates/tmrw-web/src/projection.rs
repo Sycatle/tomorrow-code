@@ -877,7 +877,7 @@ impl SessionProjection {
             total_k: k(report.window),
             free_k: k(report.window.saturating_sub(used)),
             compaction_k: k(report.quality),
-            groups: vec![ContextGroup {
+            groups: std::iter::once(ContextGroup {
                 name: "Contexte".into(),
                 class: 0,
                 items: [
@@ -893,7 +893,20 @@ impl SessionProjection {
                     k: k(tokens),
                 })
                 .collect(),
-            }],
+            })
+            .chain((!report.plugins.is_empty()).then(|| ContextGroup {
+                name: "Extensions".into(),
+                class: 1,
+                items: report
+                    .plugins
+                    .iter()
+                    .map(|entry| ContextItem {
+                        name: entry.plugin.clone(),
+                        k: k(entry.tokens),
+                    })
+                    .collect(),
+            }))
+            .collect(),
         };
         if let Some(pct) = (used * 100).checked_div(report.window) {
             self.context_pct = pct.min(100) as u8;
