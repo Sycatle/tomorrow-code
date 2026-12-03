@@ -18,6 +18,7 @@ mod cron;
 mod deferred;
 mod edit;
 mod edit_diff;
+mod env_policy;
 mod file_tree;
 mod files;
 mod glob;
@@ -80,6 +81,7 @@ pub use approval::{
 pub use artifact::{Artifact, ArtifactShelf, Page};
 pub use ask::{AskUserQuestion, RequestUserInput, decision_text};
 pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};
+pub use env_policy::EnvPolicy;
 pub use checkpoints::{Checkpointed, Checkpoints};
 pub use cron::{CronCreate, CronDelete, CronList, ScheduleWakeup, entry as cron_entry};
 pub use deferred::{DeferredTools, UPFRONT_DESCRIPTION_CHARS};

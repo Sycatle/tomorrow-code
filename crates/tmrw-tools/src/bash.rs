@@ -13,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
 use crate::edit_diff::EditWatch;
+use crate::env_policy::EnvPolicy;
 use crate::output_cap::OutputCap;
 use crate::shadow::ShadowRepo;
 use crate::shell::{DEFAULT_LIMIT, MAX_LIMIT, Shells, kill_group};
@@ -54,6 +55,8 @@ pub struct Bash {
     edits: Option<EditWatch>,
     /// The memory cgroup every command joins (`CLAUDE_CODE_TOOL_MEMORY_LIMIT`).
     memory: Option<Arc<MemoryCap>>,
+    /// `shell_environment_policy`, from the user's settings.
+    env_policy: Option<Arc<EnvPolicy>>,
 }
 
 impl Bash {
@@ -69,6 +72,7 @@ impl Bash {
             cap: OutputCap::default(),
             edits: None,
             memory: None,
+            env_policy: None,
         }
     }
 
@@ -81,6 +85,14 @@ impl Bash {
     pub fn with_env_file(self, path: PathBuf) -> Self {
         Self {
             env_file: Some(path),
+            ..self
+        }
+    }
+
+    /// Filters the environment of each command (`shell_environment_policy`).
+    pub fn with_env_policy(self, policy: EnvPolicy) -> Self {
+        Self {
+            env_policy: Some(Arc::new(policy)),
             ..self
         }
     }
@@ -253,6 +265,9 @@ impl Bash {
         }
         // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` withholds the credentials of tmrw's environment.
         EnvScrub::process().apply(&mut command);
+        if let Some(policy) = &self.env_policy {
+            policy.apply(&mut command);
+        }
         let command = match &self.memory {
             Some(cap) => cap.confine(command),
             None => command,

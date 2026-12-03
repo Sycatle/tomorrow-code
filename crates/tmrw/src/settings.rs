@@ -72,6 +72,14 @@ pub fn bash_output_chars(
     (chars > 0).then(|| chars.clamp(tmrw_tools::MIN_OUTPUT_CHARS, tmrw_tools::MAX_OUTPUT_CHARS))
 }
 
+/// `shell_environment_policy` of the user's settings file; a repository cannot set it, since
+/// its `set` would put variables in every command.
+pub fn shell_environment_policy(config_dir: Option<&Path>) -> Option<tmrw_tools::EnvPolicy> {
+    let text = std::fs::read_to_string(config_dir?.join("settings.json")).ok()?;
+    let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+    tmrw_tools::EnvPolicy::from_settings(settings.get("shell_environment_policy")?)
+}
+
 /// Whether Bash reports the files a command changed (`bashEditDiffEnabled`), as Claude Code
 /// decides: `CLAUDE_CODE_BASH_EDIT_DIFF` (`env_value`) first; then `false` in any settings file
 /// turns it off; only the user's file can turn it on; off otherwise.

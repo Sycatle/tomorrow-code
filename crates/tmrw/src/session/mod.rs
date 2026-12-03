@@ -829,6 +829,10 @@ impl Harness {
             Some(file) => bash.with_env_file(file),
             None => bash,
         };
+        let bash = match crate::settings::shell_environment_policy(config_dir.as_deref()) {
+            Some(policy) => bash.with_env_policy(policy),
+            None => bash,
+        };
         // One memory cgroup for all the commands; without it, they run uncapped.
         let bash = match MemoryCap::from_env(memory_limit.as_deref()) {
             Ok(Some(cap)) => bash.with_memory_cap(cap),
