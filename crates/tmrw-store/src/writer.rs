@@ -16,7 +16,6 @@ use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage, Usage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::inbox::insert_inbox;
-use crate::retention::{Prune, Pruned};
 use crate::route::{insert_route_decision, insert_step_outcome};
 use crate::stagnation::insert_stagnation;
 use crate::work::insert_turn_usage;
