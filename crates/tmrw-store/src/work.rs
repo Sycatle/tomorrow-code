@@ -262,27 +262,7 @@ impl Journal {
         model: &str,
         usage: &Usage,
     ) -> Result<(), Error> {
-        let count = |tokens: u64| i64::try_from(tokens).unwrap_or(i64::MAX);
-        let micro = usage
-            .call_cost_usd(model)
-            .map(|usd| (usd * 1_000_000.0).round() as i64);
-        self.conn
-            .prepare_cached(
-                "INSERT INTO turn_usage (session_id, model, input_tokens, output_tokens,
-                     cache_read_tokens, cache_written_tokens, cost_micro_usd, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            )?
-            .execute(params![
-                session_id,
-                model,
-                count(usage.input_tokens),
-                count(usage.output_tokens),
-                count(usage.cache_read_input_tokens),
-                count(usage.cache_creation_input_tokens),
-                micro,
-                now_ms()
-            ])?;
-        Ok(())
+        insert_turn_usage(&self.conn, session_id, model, usage)
     }
 
     /// The cost and the cache of `sessions`, the first 500 of them.
@@ -361,4 +341,32 @@ fn session_work(row: &Row<'_>) -> rusqlite::Result<SessionWork> {
         reference: row.get(2)?,
         objective: row.get(3)?,
     })
+}
+
+pub(crate) fn insert_turn_usage(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    model: &str,
+    usage: &Usage,
+) -> Result<(), Error> {
+    let count = |tokens: u64| i64::try_from(tokens).unwrap_or(i64::MAX);
+    let micro = usage
+        .call_cost_usd(model)
+        .map(|usd| (usd * 1_000_000.0).round() as i64);
+    conn.prepare_cached(
+        "INSERT INTO turn_usage (session_id, model, input_tokens, output_tokens,
+                     cache_read_tokens, cache_written_tokens, cost_micro_usd, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?
+    .execute(params![
+        session_id,
+        model,
+        count(usage.input_tokens),
+        count(usage.output_tokens),
+        count(usage.cache_read_input_tokens),
+        count(usage.cache_creation_input_tokens),
+        micro,
+        now_ms()
+    ])?;
+    Ok(())
 }

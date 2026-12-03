@@ -12,12 +12,14 @@ use tmrw_core::{
     ContextEdit, Decision, InboxEntry, InboxPage, InboxStore, JournaledEdit, JournaledMessage,
     RouteDecision, SecurityEvent, SessionId, StepOutcome, Stuck, SubagentEnd, chapter_text,
 };
-use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
+use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage, Usage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::inbox::insert_inbox;
+use crate::retention::{Prune, Pruned};
 use crate::route::{insert_route_decision, insert_step_outcome};
 use crate::stagnation::insert_stagnation;
+use crate::work::insert_turn_usage;
 use crate::{
     Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_permission_mode,
     insert_prompt_version, insert_security, insert_subagent_end, now_ms, role_name,
@@ -66,6 +68,11 @@ enum Op {
         content: String,
         /// Sent the number of the row once it is committed; dropped if it never is.
         reply: Cell<Option<oneshot::Sender<u64>>>,
+    },
+    TurnUsage {
+        session: String,
+        model: String,
+        usage: Usage,
     },
     CacheTurn {
         session: String,
@@ -252,6 +259,11 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                     numbered.push((reply, u64::try_from(tx.last_insert_rowid()).unwrap_or(0)));
                 }
             }
+            Op::TurnUsage {
+                session,
+                model,
+                usage,
+            } => insert_turn_usage(&tx, session, model, usage)?,
             Op::CacheTurn { session, turn } => insert_cache_turn(&tx, session, turn)?,
             Op::PromptVersion { session, version } => {
                 insert_prompt_version(&tx, session, version)?;
@@ -431,6 +443,19 @@ impl tmrw_core::Journal for Writer {
             spawned.map_err(|err| err.to_string())?;
             read.await
                 .map_err(|_| "the journal did not answer".to_owned())?
+        })
+    }
+
+    fn turn_usage(
+        &self,
+        session: &SessionId,
+        model: &str,
+        usage: &Usage,
+    ) -> BoxFuture<'static, ()> {
+        self.send(Op::TurnUsage {
+            session: session.0.clone(),
+            model: model.to_owned(),
+            usage: *usage,
         })
     }
 

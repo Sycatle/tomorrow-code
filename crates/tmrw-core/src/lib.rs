@@ -384,6 +384,16 @@ pub trait Journal: Send + Sync {
     fn stagnation(&self, _session: &SessionId, _stuck: &Stuck) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
+    /// Records the tokens and the list-price cost of one call to the model, at the end of its
+    /// step. A journal that keeps none is the default.
+    fn turn_usage(
+        &self,
+        _session: &SessionId,
+        _model: &str,
+        _usage: &Usage,
+    ) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
     /// Records what the prompt cache did on a call to the model (ADR 0018).
     fn cache_turn(&self, session: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()>;
     /// Records the version of the system prompt the session opens with ([`Core::with_prompt_version`]):
