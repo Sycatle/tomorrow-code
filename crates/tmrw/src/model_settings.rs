@@ -32,6 +32,11 @@ impl ModelSettings {
         self.cleanup_days == Some(0)
     }
 
+    /// `cleanupPeriodDays`: how long the prompts and transcripts are kept, 30 days when unset.
+    pub fn cleanup_days(&self) -> u64 {
+        self.cleanup_days.unwrap_or(30)
+    }
+
     /// Reads the settings files of the project `root` and of the user's `config_dir`.
     pub fn read(root: &Path, config_dir: &Path) -> Self {
         let mut settings = Self::default();

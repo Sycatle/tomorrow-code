@@ -8,6 +8,16 @@ use sha2::{Digest, Sha256};
 use tmrw_store::Journal;
 use tmrw_tui::PastPrompt;
 
+use crate::model_settings::ModelSettings;
+
+const DAY_MS: i64 = 86_400_000;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |at| i64::try_from(at.as_millis()).unwrap_or(i64::MAX))
+}
+
 /// Prompts read from each source.
 const READ: usize = 1000;
 
@@ -59,6 +69,11 @@ impl PromptHistory {
             .collect();
         if let Some(dir) = &self.claude_dir {
             found.extend(claude_code(&dir.join("history.jsonl"), cwd));
+        }
+        if let Some(dir) = &self.claude_dir {
+            let days = ModelSettings::read(Path::new(&self.cwd), dir).cleanup_days();
+            let oldest = now_ms().saturating_sub(i64::try_from(days).unwrap_or(i64::MAX).saturating_mul(DAY_MS));
+            found.retain(|(at, _)| *at >= oldest);
         }
         found.sort_by_key(|found| std::cmp::Reverse(found.0));
         let mut prompts: Vec<PastPrompt> = Vec::new();

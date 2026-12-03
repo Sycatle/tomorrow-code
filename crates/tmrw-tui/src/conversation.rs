@@ -103,7 +103,15 @@ impl ToolCall {
             summary: summarize_input(name, input),
             state: ToolState::Running,
             activity: Activity::of(name, input),
-            diff: EditDiff::of(name, input),
+            diff: EditDiff::of_in(
+                name,
+                input,
+                input
+                    .get("file_path")
+                    .and_then(Value::as_str)
+                    .map(|path| std::fs::read_to_string(path).unwrap_or_default())
+                    .as_deref(),
+            ),
             changed: Vec::new(),
             tests: None,
             proposal: Proposal::of(name, input).map(Box::new),
@@ -1337,6 +1345,7 @@ impl Conversation {
                 Some(DiffLine {
                     change,
                     text: line[1..].to_owned(),
+                    number: None,
                 })
             })
             .collect();

@@ -1479,7 +1479,12 @@ fn diff_lines(
             theme,
         )];
     }
-    let inner = width.saturating_sub(7).max(1);
+    let digits = changed
+        .iter()
+        .filter_map(|line| line.number)
+        .max()
+        .map_or(0, |most| most.to_string().len());
+    let inner = width.saturating_sub(7 + digits + usize::from(digits > 0)).max(1);
     changed
         .iter()
         .enumerate()
@@ -1491,8 +1496,13 @@ fn diff_lines(
             };
             let text = wrap::truncate(&format!("{sign} {}", clean(&line.text)), inner);
             let pad = " ".repeat(inner.saturating_sub(text.width()));
+            let number = match (digits, line.number) {
+                (0, _) => String::new(),
+                (digits, Some(number)) => format!("{number:>digits$} "),
+                (digits, None) => " ".repeat(digits + 1),
+            };
             Line::from(vec![
-                Span::styled(lead, Style::new().fg(theme.dim)),
+                Span::styled(format!("{lead}{number}"), Style::new().fg(theme.dim)),
                 Span::styled(format!("{text}{pad}"), Style::new().bg(tint)),
             ])
         })

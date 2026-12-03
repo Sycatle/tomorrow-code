@@ -294,6 +294,8 @@ pub enum Change {
 pub struct DiffLine {
     pub change: Change,
     pub text: String,
+    /// Its line in the file as the edit found it (removed) or leaves it (added), when known.
+    pub number: Option<usize>,
 }
 
 /// The lines one edit call changes in one file, from what the call asked for.
@@ -308,6 +310,11 @@ pub struct EditDiff {
 impl EditDiff {
     /// The diff of the call `name` with `input`; `None` for a call that edits no file.
     pub fn of(name: &str, input: &Value) -> Option<Self> {
+        Self::of_in(name, input, None)
+    }
+
+    /// Like [`Self::of`], with the lines numbered from the `before` text of the file.
+    pub fn of_in(name: &str, input: &Value, before: Option<&str>) -> Option<Self> {
         let path = text(input, "file_path")?.to_owned();
         let mut diff = Self {
             path,
@@ -319,22 +326,28 @@ impl EditDiff {
             "Edit" => diff.replace(
                 text(input, "old_string").unwrap_or_default(),
                 text(input, "new_string").unwrap_or_default(),
+                before,
             ),
             "MultiEdit" => {
                 for edit in input.get("edits").and_then(Value::as_array)? {
                     diff.replace(
                         text(edit, "old_string").unwrap_or_default(),
                         text(edit, "new_string").unwrap_or_default(),
+                        before,
                     );
                 }
             }
-            "Write" => diff.replace("", text(input, "content").unwrap_or_default()),
+            "Write" => diff.replace("", text(input, "content").unwrap_or_default(), Some("")),
             _ => return None,
         }
         Some(diff)
     }
 
-    fn replace(&mut self, old: &str, new: &str) {
+    fn replace(&mut self, old: &str, new: &str, before: Option<&str>) {
+        let first = before.and_then(|file| match old.is_empty() {
+            true => Some(0),
+            false => file.find(old).map(|at| file[..at].matches('\n').count()),
+        });
         for change in TextDiff::from_lines(old, new).iter_all_changes() {
             let change = match change.tag() {
                 ChangeTag::Equal => continue,
@@ -343,6 +356,9 @@ impl EditDiff {
                     DiffLine {
                         change: Change::Added,
                         text: change.value().trim_end_matches(['\n', '\r']).to_owned(),
+                        number: first
+                            .zip(change.new_index())
+                            .map(|(first, at)| first + at + 1),
                     }
                 }
                 ChangeTag::Delete => {
@@ -350,6 +366,9 @@ impl EditDiff {
                     DiffLine {
                         change: Change::Removed,
                         text: change.value().trim_end_matches(['\n', '\r']).to_owned(),
+                        number: first
+                            .zip(change.old_index())
+                            .map(|(first, at)| first + at + 1),
                     }
                 }
             };
