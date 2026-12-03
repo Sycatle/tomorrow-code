@@ -20,6 +20,8 @@ enum Host {
     Editor(&'static str, &'static str),
     Zed,
     Alacritty,
+    /// Apple Terminal: Option becomes the Meta key, which Alt+Enter and the Alt shortcuts need.
+    AppleTerminal,
     /// tmux or screen: the terminal under it is the one to set up.
     Multiplexer,
     Unknown,
@@ -49,6 +51,9 @@ fn detect(var: &impl Fn(&str) -> Option<String>) -> Host {
     }
     if term == "alacritty" || has("ALACRITTY_WINDOW_ID") || has("ALACRITTY_SOCKET") {
         return Host::Alacritty;
+    }
+    if program == "Apple_Terminal" {
+        return Host::AppleTerminal;
     }
     match () {
         () if program == "iTerm.app" => Host::Native("iTerm2"),
@@ -84,6 +89,7 @@ pub(crate) fn run(var: impl Fn(&str) -> Option<String>, home: &Path) -> Result<S
             "Terminal setup can't run from {}. Shift+Enter works natively in kitty, Ghostty, WezTerm, iTerm2, foot and Windows Terminal; elsewhere type a backslash and press Enter, or press Ctrl+J, to add a newline.",
             var("TERM_PROGRAM").or_else(|| var("TERM")).unwrap_or_else(|| "your current terminal".to_owned())
         )),
+        Host::AppleTerminal => apple_terminal_meta(),
         Host::Editor(name, folder) => {
             let path = config_dir(home).join(folder).join("User/keybindings.json");
             edit_json(&path, name, json!([]), |file| {
@@ -133,6 +139,37 @@ pub(crate) fn run(var: impl Fn(&str) -> Option<String>, home: &Path) -> Result<S
             ))
         }
     }
+}
+
+/// Turns on "Use Option as Meta key" in the default profile of Apple Terminal.
+fn apple_terminal_meta() -> Result<String, String> {
+    let output = |program: &str, args: &[&str]| -> Result<String, String> {
+        let out = std::process::Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|error| format!("Could not run {program}: {error}"))?;
+        match out.status.success() {
+            true => Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned()),
+            false => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
+        }
+    };
+    let profile = output("defaults", &["read", "com.apple.Terminal", "Default Window Settings"])?;
+    let plist = std::env::var("HOME")
+        .map(|home| format!("{home}/Library/Preferences/com.apple.Terminal.plist"))
+        .map_err(|error| error.to_string())?;
+    let key = format!(":'Window Settings':'{profile}':useOptionAsMetaKey");
+    let buddy = "/usr/libexec/PlistBuddy";
+    if output(buddy, &["-c", &format!("Print {key}"), &plist]).as_deref() == Ok("true") {
+        return Ok("Apple Terminal already uses Option as the Meta key".to_owned());
+    }
+    let set = if output(buddy, &["-c", &format!("Set {key} true"), &plist]).is_ok() {
+        Ok(())
+    } else {
+        output(buddy, &["-c", &format!("Add {key} bool true"), &plist]).map(drop)
+    };
+    set.map(|()| {
+        format!("Enabled Option as the Meta key in the Apple Terminal profile {profile}. Restart Terminal for it to apply.")
+    })
 }
 
 /// The text of `path`; `None` when there is no such file.
