@@ -692,6 +692,9 @@ impl Harness {
         let lsp_diagnostics = lsp.as_ref().map(tmrw_tools::Lsp::diagnostics);
         let language_servers = lsp_diagnostics.clone();
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
+        if let Some(json) = options.layers().flag_json() {
+            settings.paths = settings.paths.with_flag(json);
+        }
         settings.config = match discovery.customizes() {
             true => options.mcp_config().to_vec(),
             false => Vec::new(),

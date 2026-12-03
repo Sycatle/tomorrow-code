@@ -57,6 +57,8 @@ pub struct Paths {
     pub(crate) claude_json: Option<PathBuf>,
     /// The user's `settings.json` of Claude Code.
     user_settings: Option<PathBuf>,
+    /// `--settings`, over the files.
+    flag: Option<Value>,
 }
 
 impl Paths {
@@ -79,7 +81,17 @@ impl Paths {
             cwd,
             claude_json,
             user_settings,
+            flag: None,
         }
+    }
+
+    /// Adds the settings of `--settings` (a JSON object), the strongest level.
+    #[must_use]
+    pub fn with_flag(mut self, json: &str) -> Self {
+        self.flag = serde_json::from_str::<Value>(json)
+            .ok()
+            .filter(Value::is_object);
+        self
     }
 
     /// `~/.claude/ide` (or in `$CLAUDE_CONFIG_DIR`): where the extensions of IDEs write their locks.
@@ -392,8 +404,14 @@ impl Choices {
         let mut choices = Self::default();
         let project = project_entry(paths);
         for settings in paths
-            .settings_files()
-            .filter_map(|file| read_json(&file).ok().flatten())
+            .flag
+            .clone()
+            .into_iter()
+            .chain(
+                paths
+                    .settings_files()
+                    .filter_map(|file| read_json(&file).ok().flatten()),
+            )
             .chain(project.clone())
         {
             choices

@@ -244,6 +244,11 @@ impl SettingLayers {
         self
     }
 
+    /// `--settings` as JSON, when given.
+    pub fn flag_json(&self) -> Option<&str> {
+        self.flag.as_ref().map(|(_, json)| json.as_str())
+    }
+
     /// Whether the `.rules` files are read.
     pub fn reads_rules(&self) -> bool {
         !self.rules_ignored
