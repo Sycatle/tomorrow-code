@@ -525,7 +525,11 @@ impl Connection {
             }
             protocol::WORK_VISIT => params["client"]
                 .as_str()
-                .map(|client| json!({ "previous": state.work.visit(client) }))
+                .map(|client| {
+                    let previous = state.work.visit(client);
+                    let digest = previous.map(|since| state.work.digest(since));
+                    json!({ "previous": previous, "digest": digest })
+                })
                 .ok_or_else(|| RpcError::new(INVALID_REQUEST, "work.visit needs a client")),
             protocol::TELEPORT_CODE_EXPORT => super::teleport::code_export(params).await,
             protocol::TELEPORT_CODE_IMPORT => {

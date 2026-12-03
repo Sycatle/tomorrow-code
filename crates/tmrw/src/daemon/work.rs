@@ -112,6 +112,45 @@ impl Work {
         self.visits.record(client)
     }
 
+    /// What happened since `since` (ms since the epoch): the tickets by their last state (to
+    /// decide, in progress, delivered) and what the sessions linked to them cost.
+    pub(super) fn digest(&self, since: i64) -> serde_json::Value {
+        let Some(journal) = self.journal.as_deref().and_then(|path| Journal::open(path).ok())
+        else {
+            return json!({});
+        };
+        let mut last: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut after = 0;
+        while let Ok(page) = journal.ticket_transitions(since, after, PAGE) {
+            let Some(end) = page.last().map(|row| row.seq) else {
+                break;
+            };
+            after = end;
+            for row in page {
+                let ticket = row.ticket;
+                last.insert((ticket.source, ticket.reference), ticket.state);
+            }
+        }
+        let count = |state: TicketState| {
+            last.values()
+                .filter(|name| name.as_str() == state.as_str())
+                .count()
+        };
+        let sessions: Vec<String> = last
+            .keys()
+            .filter_map(|(source, reference)| journal.ticket_sessions(source, reference, PAGE).ok())
+            .flatten()
+            .collect();
+        let cost = journal.sessions_cost(&sessions).unwrap_or_default();
+        json!({
+            "since": since,
+            "to_decide": count(TicketState::Waiting),
+            "in_progress": count(TicketState::Working),
+            "delivered": count(TicketState::Delivered),
+            "cost_micro_usd": cost.cost_micro_usd,
+        })
+    }
+
     pub(super) fn shutdown(&self) {
         for (_, project) in self.lock().drain() {
             project.task.abort();
