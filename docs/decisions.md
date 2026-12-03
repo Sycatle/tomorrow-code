@@ -1118,3 +1118,9 @@ bloquent quand elles arrivent au fil de l'eau.
   commandes de Claude Code (`CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup`, `/loop`, `/schedule`) branchés
   dessus. Avancées de la tranche 6 à la tranche 5, avec le moteur.
 - **Workflows :** scripts écrits par le modèle (API de l'outil `Workflow` de Claude Code) exécutés par le même moteur.
+
+### Cadrage de la phase 2 (2026-12-03)
+
+Les 63 décisions ouvertes des lots 1 à 15 sont arrêtées (toutes les recommandations de la planche
+`web/mockups/cadrage-phase-2.html`) et consignées, avec le travail restant de chaque lot en PR, dans
+`docs/cadrage/phase-2.md`, qui fait foi au même titre que ce fichier.
