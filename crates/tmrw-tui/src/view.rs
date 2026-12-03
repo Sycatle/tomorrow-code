@@ -2434,7 +2434,10 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
     rows.extend(mission_line(app, width));
     if waits {
         rows.push(wait_line(app, width));
-        if let Some(tip) = app.spinner().tip(conversation.turn_count(), app.lang() == Lang::En) {
+        if let Some(tip) = app
+            .spinner()
+            .tip(conversation.turn_count(), app.lang() == Lang::En)
+        {
             let tip = match app.spinner().flat() {
                 true => format!("  Tip: {tip}"),
                 false => format!("  ⎿ Tip: {tip}"),

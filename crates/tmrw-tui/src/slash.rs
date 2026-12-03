@@ -79,6 +79,9 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Mcp,
     &Ide,
     &Desktop,
+    &Update,
+    &ReleaseNotes,
+    &Restart,
     &Login,
     &Logout,
     &Exit,
@@ -1112,7 +1115,10 @@ impl SlashCommand for Teleport {
     fn run(&self, app: &mut App, args: &str) {
         match args.split_whitespace().next() {
             Some(host) => app.leave_for(host),
-            None => app.notice(Level::Warning, "Usage: /teleport <host> (see tmrw remote add)"),
+            None => app.notice(
+                Level::Warning,
+                "Usage: /teleport <host> (see tmrw remote add)",
+            ),
         }
     }
 }
@@ -1644,6 +1650,89 @@ impl SlashCommand for Desktop {
             Ok(_) => app.notice(Level::Info, "Opening the session in the desktop app."),
             Err(error) => app.notice(Level::Error, &format!("/desktop: {error}")),
         }
+    }
+}
+
+/// `/update` and `/restart` run the CLI of the same binary, `/release-notes` reads the release with `gh`: nothing reaches the
+/// network before one of them is typed.
+fn run_cli(app: &mut App, command: &str, program: Option<&str>, args: &[&str]) {
+    let output = match program {
+        Some(program) => std::process::Command::new(program).args(args).output(),
+        None => std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).args(args).output()),
+    };
+    match output {
+        Ok(done) if done.status.success() => {
+            let text = String::from_utf8_lossy(&done.stdout);
+            app.notice(Level::Info, text.trim());
+        }
+        Ok(done) => {
+            let text = String::from_utf8_lossy(&done.stderr);
+            app.notice(Level::Error, &format!("{command}: {}", text.trim()));
+        }
+        Err(error) => app.notice(Level::Error, &format!("{command}: {error}")),
+    }
+}
+
+struct Update;
+
+impl SlashCommand for Update {
+    fn name(&self) -> &'static str {
+        "update"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Install the latest signed release of the channel"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        run_cli(app, "/update", None, &["update"]);
+    }
+}
+
+struct ReleaseNotes;
+
+impl SlashCommand for ReleaseNotes {
+    fn name(&self) -> &'static str {
+        "release-notes"
+    }
+
+    fn summary(&self) -> &'static str {
+        "View the notes of the latest release"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        run_cli(
+            app,
+            "/release-notes",
+            Some("gh"),
+            &[
+                "release",
+                "view",
+                "--repo",
+                "Sycatle/tomorrow-code",
+                "--json",
+                "body",
+                "-q",
+                ".body",
+            ],
+        );
+    }
+}
+
+struct Restart;
+
+impl SlashCommand for Restart {
+    fn name(&self) -> &'static str {
+        "restart"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Restart the background service on the current binary"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        run_cli(app, "/restart", None, &["daemon", "restart"]);
     }
 }
 

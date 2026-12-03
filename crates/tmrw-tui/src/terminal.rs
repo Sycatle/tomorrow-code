@@ -30,8 +30,8 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static MAIN_SCREEN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
     NO_ALT_SCREEN.load(Ordering::Acquire)
         || tmrw_config::Env::from_process()
-        .get("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
-        .is_some_and(|value| !matches!(value, "" | "0" | "false"))
+            .get("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
+            .is_some_and(|value| !matches!(value, "" | "0" | "false"))
 });
 
 /// What tasks other than the screen's panicked with while it was active, not yet shown.
