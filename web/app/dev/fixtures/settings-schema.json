@@ -1216,6 +1216,23 @@
         "link": null
       },
       {
+        "key": "keybindings",
+        "label": "Raccourcis clavier",
+        "hint": "Touche → action, par exemple { \"ctrl+e\": \"chat:lineEnd\", \"ctrl+d\": null } (null libère la touche). Mêmes noms d'actions que le keybindings.json de Claude Code, lu aussi ; ces réglages l'emportent. Pris en compte au prochain démarrage.",
+        "type": "text",
+        "options": [],
+        "mono": true,
+        "min": null,
+        "max": null,
+        "step": null,
+        "unit": null,
+        "auto": null,
+        "wide": true,
+        "scopes": ["global", "project"],
+        "default": "",
+        "link": null
+      },
+      {
         "key": "density",
         "label": "Densité",
         "hint": "",
