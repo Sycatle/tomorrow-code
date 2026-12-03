@@ -470,7 +470,8 @@ async fn tool_call_runs_and_the_turn_continues_with_the_result() {
                 id: "toolu_1".into(),
                 content: result.into(),
                 is_error: false,
-                refusal: None
+                refusal: None,
+                masked: 0
             },
             Event::TextDelta {
                 session_id: sid(),
@@ -501,6 +502,45 @@ async fn tool_call_runs_and_the_turn_continues_with_the_result() {
             }]
         }
     );
+}
+
+#[tokio::test]
+async fn a_secret_a_tool_returns_is_masked_for_the_model_the_journal_and_the_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("deploy.log");
+    // A fake token, made at run time.
+    let token: String = ["ghp_", &"aB3".repeat(12)].concat();
+    std::fs::write(&file, format!("pushed with {token}\n")).unwrap();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply("toolu_1", "Read", json!({ "file_path": file }), usage(1, 1)),
+        text_reply("done", 1, 1),
+    ]);
+    let journal = Arc::new(MemoryJournal::default());
+    let mut core = Harness::open(AgentConfig {
+        journal: Some(journal.clone()),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("read deploy.log").await;
+    let events = core.turn().await;
+
+    let shown = "     1\tpushed with ghp_\u{2026}[masked]";
+    let result = events
+        .iter()
+        .find_map(|event| match event {
+            Event::ToolResult {
+                content, masked, ..
+            } => Some((content.text(), *masked)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(result, (shown.to_owned(), 1));
+    let sent = format!("{:?}", provider.requests()[1].messages.messages());
+    let journaled = format!("{:?}", journal.of(&sid()));
+    for seen in [sent, journaled] {
+        assert!(!seen.contains(&token), "{seen}");
+        assert!(seen.contains("ghp_\u{2026}[masked]"), "{seen}");
+    }
 }
 
 #[tokio::test]

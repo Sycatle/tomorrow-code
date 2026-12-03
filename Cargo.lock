@@ -3520,6 +3520,7 @@ dependencies = [
  "tempfile",
  "tmrw",
  "tmrw-core",
+ "tmrw-policy",
  "tmrw-provider",
  "tmrw-store",
  "tmrw-tools",
@@ -3530,6 +3531,7 @@ dependencies = [
 name = "tmrw-policy"
 version = "0.0.0"
 dependencies = [
+ "aho-corasick",
  "globset",
  "regex",
  "serde_json",

@@ -2381,6 +2381,7 @@ mod tests {
             content: "Entered plan mode.".into(),
             is_error: false,
             refusal: None,
+            masked: 0,
         };
         app.on_event(&result);
         assert_eq!(

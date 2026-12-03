@@ -22,6 +22,7 @@ mod readonly;
 mod rule;
 mod sandbox;
 mod secret_path;
+mod secret_text;
 mod settings;
 mod tool;
 mod units;
@@ -40,6 +41,7 @@ pub use mode::Mode;
 pub use network::NetworkPolicy;
 pub use rule::{Behavior, Source, split_entries};
 pub use sandbox::FilesystemRules;
+pub use secret_text::{MASK, SecretScanner};
 pub use settings::{SettingsFile, SettingsFiles};
 
 use boundary::{Boundary, Held};

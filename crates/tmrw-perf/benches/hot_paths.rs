@@ -53,3 +53,16 @@ fn glob(bencher: divan::Bencher) {
     let glob = hot::GlobCase::new();
     bencher.bench_local(|| glob.find());
 }
+
+/// Masking the secrets of a 28 KB tool result that has none, then of one that has three.
+#[divan::bench]
+fn mask_secrets(bencher: divan::Bencher) {
+    let mut mask = hot::MaskCase::new();
+    bencher.bench_local(|| mask.clean());
+}
+
+#[divan::bench]
+fn mask_three_secrets(bencher: divan::Bencher) {
+    let mask = hot::MaskCase::new();
+    bencher.bench_local(|| mask.three());
+}

@@ -18,13 +18,13 @@ serde_json.workspace = true
 similar.workspace = true
 tmrw-context.workspace = true
 tmrw-hooks.workspace = true
+tmrw-policy.workspace = true
 tmrw-provider.workspace = true
 futures.workspace = true
 tmrw-tools.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
-tmrw-policy.workspace = true
 tmrw-provider = { workspace = true, features = ["bench"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }

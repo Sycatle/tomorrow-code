@@ -24,6 +24,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 tmrw.workspace = true
 tmrw-core.workspace = true
+tmrw-policy.workspace = true
 tmrw-provider = { workspace = true, features = ["bench"] }
 tmrw-store.workspace = true
 tmrw-tools.workspace = true

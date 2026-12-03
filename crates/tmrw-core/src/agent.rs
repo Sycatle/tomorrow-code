@@ -35,7 +35,7 @@ use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Journal, ResumedHistory, SessionId,
-    ToolOutputBudget, WindowPace, ansi,
+    ToolOutputBudget, WindowPace, ansi, masking,
 };
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -1370,8 +1370,9 @@ impl Session {
                 .buffered(MAX_PARALLEL_TOOLS);
             while let Some((id, name, limit, reported)) = outcomes.next().await {
                 let (result, edits) = reported.into_parts();
-                // One place for every tool, the MCP ones included: escape sequences never reach
-                // the model's context nor the events, and no result goes over its budget.
+                // One place for every tool, the MCP ones included: escape sequences and secrets
+                // never reach the model's context, the journal nor the events, and no result goes
+                // over its budget.
                 let (content, is_error, refusal) = match result {
                     Ok(content) => (ansi::strip_content(content), false, None),
                     Err(failure) => {
@@ -1379,6 +1380,7 @@ impl Session {
                         (ansi::strip_content(content), true, refusal)
                     }
                 };
+                let (content, masked) = masking::mask_content(content);
                 let content = self.outputs.bound(&name, content, shared.of(limit)).await;
                 // What this group takes, the groups after it in the message do not have.
                 room = room.spent(content.text_len() as u64);
@@ -1388,6 +1390,7 @@ impl Session {
                     content: content.clone(),
                     is_error,
                     refusal,
+                    masked,
                 })
                 .await?;
                 if let Some(diff) = edits {
@@ -1423,16 +1426,22 @@ impl Session {
     async fn notify(&self, finished: Vec<Finished>) -> Result<Vec<ContentBlock>, Closed> {
         let mut blocks = Vec::new();
         for item in finished {
+            // A background command or a monitor tells its output: masked like a tool result.
+            let (mut outcome, is_error) = match item.outcome.clone() {
+                Ok(text) => (text, false),
+                Err(error) => (error, true),
+            };
+            masking::mask(&mut outcome);
             self.emit(Event::BackgroundResult {
                 session_id: self.id.clone(),
                 id: item.id.clone(),
-                content: item.outcome.clone().unwrap_or_else(|error| error).into(),
-                is_error: item.outcome.is_err(),
+                content: outcome.into(),
+                is_error,
             })
             .await?;
-            blocks.push(ContentBlock::Text {
-                text: item.notification().to_owned(),
-            });
+            let mut text = item.notification().to_owned();
+            masking::mask(&mut text);
+            blocks.push(ContentBlock::Text { text });
         }
         Ok(blocks)
     }

@@ -1,13 +1,14 @@
 //! Whether an allow rule looks like it holds a secret, as Claude Code 2.1.330 checks it before
 //! it writes the rule to a settings file: such a rule is kept for the session only.
 //!
-//! The patterns of a password, a token or a key given to a command are Claude Code's. Its full
-//! scanner of known token formats is not ported (#70): a few formats that cannot be mistaken
-//! stand for it.
+//! The patterns of a password, a token or a key given to a command are Claude Code's; the token
+//! formats, JWTs, private keys and URL passwords are those tool results are masked by
+//! ([`SecretScanner`]).
 
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
+use tmrw_policy::SecretScanner;
 
 /// What the check found in a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,9 @@ impl RuleSecret {
         };
         let mut found = Self::None;
         for candidate in [text.as_str(), unquoted.as_ref()] {
+            if SecretScanner::shared().holds_secret(candidate) {
+                return Self::Held;
+            }
             for pattern in PATTERNS.iter() {
                 match pattern.is_match(candidate) {
                     Ok(true) => return Self::Held,
@@ -91,18 +95,6 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         format!(r"\bredis-cli\b[^|;&]{{0,400}}?\s(?:-a|--pass)\s+{VALUE}"),
         format!(r"\bdocker\s+login\b[^|;&]{{0,400}}?\s-p\s*{VALUE}"),
         format!(r#"\bcurl\b[^|;]{{0,400}}?\s(?:-u|--user)[\s=]*["']?[^\s:"'$]{{1,100}}:{VALUE}"#),
-        // Token formats that are nothing else.
-        r"\bsk-ant-[a-z]{2,6}\d{2}-[A-Za-z0-9_-]{20,}".to_owned(),
-        r"\bgh[pousr]_[A-Za-z0-9]{36,}".to_owned(),
-        r"\bgithub_pat_[A-Za-z0-9_]{22,}".to_owned(),
-        r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b".to_owned(),
-        r"\bxox[abprs]-[A-Za-z0-9-]{10,}".to_owned(),
-        r"\bglpat-[A-Za-z0-9_-]{20,}".to_owned(),
-        r"\bAIza[0-9A-Za-z_-]{35}".to_owned(),
-        r"\bnpm_[A-Za-z0-9]{36}\b".to_owned(),
-        r"\b[sr]k_live_[0-9A-Za-z]{24,}".to_owned(),
-        r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}".to_owned(),
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----".to_owned(),
     ]
     .iter()
     .map(|pattern| Regex::new(pattern).expect("valid pattern"))
@@ -129,6 +121,7 @@ mod tests {
             "Bash(gh auth login --with-token ghp_0123456789abcdefghijklmnopqrstuvwxyzAB)",
             "Bash(aws s3 ls AKIAABCDEFGHIJKLMNOP)",
             "WebFetch(domain:x.io?token=abc)",
+            "Bash(git clone https://me:hunter2@git.example.com/repo.git)",
         ] {
             assert_eq!(RuleSecret::of(rule), RuleSecret::Held, "{rule}");
         }

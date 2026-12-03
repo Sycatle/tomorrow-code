@@ -15,6 +15,7 @@ mod effort;
 mod gauge;
 mod history;
 mod hooked;
+mod masking;
 mod narrative;
 mod outputs;
 mod queue;
@@ -297,6 +298,9 @@ pub enum Event {
         /// What refused the call: an error that is the policy's, not the tool's. Only an
         /// `is_error` result is refused.
         refusal: Option<Refusal>,
+        /// How many secrets `content` had, each masked (`sk-ant-…[masked]`) before the model,
+        /// the journal and this event saw it.
+        masked: usize,
     },
     /// The files the Bash command of call `id` changed, sent after its `ToolResult` when
     /// `bashEditDiffEnabled` is on: for the host to show, never for the model.

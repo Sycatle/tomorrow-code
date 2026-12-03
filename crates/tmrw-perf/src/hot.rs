@@ -1,5 +1,6 @@
 //! Micro-benches of the hot paths: request preparation (`prepare` of the Anthropic adapter),
-//! journal append, SSE stream decoding and `Glob` over a tree of 100 000 files.
+//! journal append, SSE stream decoding, `Glob` over a tree of 100 000 files and the masking of
+//! secrets in a tool result.
 //!
 //! The workloads live here once; `cargo bench -p tmrw-perf` (divan) and the guard
 //! (`bench/perf.sh`) both run them. The guard times them itself rather than reading divan's
@@ -11,6 +12,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use tmrw_policy::SecretScanner;
 use tmrw_provider::bench::{self, Adapter, Preparer};
 use tmrw_provider::{ContentBlock, Message, Request, Role, SharedMessage, Transcript};
 use tmrw_store::Journal;
@@ -242,7 +244,72 @@ pub fn run_all() -> Result<Vec<Micro>, String> {
     out.push(time("glob/100k_files", &mut instructions, || {
         black_box(glob.find());
     }));
+    let mut mask = MaskCase::new();
+    out.push(time("secrets/mask_28kb_none", &mut instructions, || {
+        black_box(mask.clean());
+    }));
+    out.push(time("secrets/mask_28kb_three", &mut instructions, || {
+        black_box(mask.three());
+    }));
     Ok(out)
+}
+
+/// A tool result of 28 KB, near the most a tool returns: text, URLs and words that start like a
+/// token, with no secret or with three. Each result of each tool goes through the scanner.
+pub struct MaskCase {
+    clean: String,
+    three: String,
+}
+
+impl MaskCase {
+    /// Builds both results. The secrets are fakes made at run time.
+    pub fn new() -> Self {
+        let mut rng = workload::Rng::new(11);
+        let mut clean = String::with_capacity(28_400);
+        while clean.len() < 28_000 {
+            clean.push_str(&workload::text(&mut rng, 900));
+            clean.push_str(
+                "\nsee https://docs.rs/regex/latest/regex/ and http://localhost:8080/health, \
+                 task-runner sk-learn eyJhbGciOi AKIA bearer of news\n",
+            );
+        }
+        let token = |prefix: &str, len: usize| -> String {
+            let body: String = (0..len)
+                .map(|i| char::from(b'a' + (i * 7 % 26) as u8))
+                .collect();
+            [prefix, &body].concat()
+        };
+        let three = [
+            &clean[..9_000],
+            " ",
+            &token("ghp_", 36),
+            "\n",
+            &clean[9_000..18_000],
+            " postgres://app:hunter2@db:5432/app ",
+            &clean[18_000..27_000],
+            " ",
+            &token("sk-ant-api03-", 93),
+        ]
+        .concat();
+        Self { clean, three }
+    }
+
+    /// Masks the result without a secret: it is left as it is, nothing allocated.
+    pub fn clean(&mut self) -> usize {
+        SecretScanner::shared().mask(&mut self.clean)
+    }
+
+    /// Masks a copy of the result with three secrets (the copy counts).
+    pub fn three(&self) -> usize {
+        let mut text = self.three.clone();
+        SecretScanner::shared().mask(&mut text)
+    }
+}
+
+impl Default for MaskCase {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// A tree of [`GlobCase::FILES`] files in a throwaway directory, and the `Glob` tool of a

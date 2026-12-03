@@ -2080,6 +2080,7 @@ mod tests {
             content: ToolContent::Text(output.into()),
             is_error,
             refusal: None,
+            masked: 0,
         }
     }
 
@@ -2090,6 +2091,7 @@ mod tests {
             content: ToolContent::Text(reason.into()),
             is_error: true,
             refusal: Some(Refusal::Person),
+            masked: 0,
         }
     }
 
@@ -2763,6 +2765,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                 rule: "Bash(git push --force:*)".into(),
                 file: Some("/home/me/.claude/settings.json".into()),
             }),
+            masked: 0,
         });
         app.on_event(&tool_call(
             "h",
@@ -2775,6 +2778,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             content: ToolContent::Text("\nno writes to .env\nsecond line".into()),
             is_error: true,
             refusal: Some(Refusal::Hook),
+            masked: 0,
         });
 
         let screen = screen(&mut app, 100, 14);

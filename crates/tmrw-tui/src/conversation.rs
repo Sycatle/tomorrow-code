@@ -1033,6 +1033,7 @@ mod tests {
             content: content.into(),
             is_error,
             refusal: None,
+            masked: 0,
         }
     }
 
@@ -1043,6 +1044,7 @@ mod tests {
             content: content.into(),
             is_error: true,
             refusal: Some(Refusal::Person),
+            masked: 0,
         }
     }
 
