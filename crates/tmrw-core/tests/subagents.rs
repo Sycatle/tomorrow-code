@@ -244,6 +244,7 @@ impl Tool for AskingBash {
                     summary: "ls".into(),
                     reason: "needs approval".into(),
                     rule: None,
+                    caution: None,
                 },
             };
             match ask_user(question).await {

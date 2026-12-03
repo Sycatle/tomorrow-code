@@ -1,6 +1,5 @@
 //! Draws an [`App`] on a ratatui frame. Reads the state, changes only the scroll window.
 
-use std::path::Path;
 use std::time::Duration;
 
 use ratatui::Frame;
@@ -1366,9 +1365,15 @@ fn dialog_rows(
     let full = width.max(1);
     let inner = width.saturating_sub(2).max(1);
     let line = |text: &str| wrap::truncate(&format!("  {text}"), full);
+    // What cannot be taken back is framed in red (decision « Mise en page du TUI »).
+    let caution = match topic {
+        Topic::Call { caution, .. } => caution.as_ref(),
+        _ => None,
+    };
+    let irreversible = caution.is_some_and(|caution| caution.irreversible);
     let title = Line::from(Span::styled(
         wrap::truncate(&clean(&title), full),
-        bold.fg(theme.warn),
+        bold.fg(if irreversible { theme.error } else { theme.warn }),
     ));
     // What follows the body: the choices, then what to type or the keys.
     let mut tail = Vec::new();
@@ -1433,20 +1438,10 @@ fn dialog_rows(
         Topic::Call {
             summary, reason, ..
         } => {
-            // What cannot be taken back shows in red, with why.
-            let irreversible = (question.tool == "Bash")
-                .then(|| {
-                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-                    tmrw_policy::Irreversible::of_command(
-                        summary,
-                        Path::new(&app.header().cwd),
-                        home.as_deref(),
-                    )
-                })
-                .flatten();
+            // What cannot be taken back shows in red, with Claude Code's note.
             let style = match irreversible {
-                Some(_) => Style::new().fg(theme.error),
-                None => Style::new(),
+                true => Style::new().fg(theme.error),
+                false => Style::new(),
             };
             body.extend(
                 wrap::words(&clean(summary), inner)
@@ -1454,14 +1449,19 @@ fn dialog_rows(
                     .take(3)
                     .map(|text| Line::styled(format!("  {text}"), style)),
             );
-            if let Some(irreversible) = irreversible {
-                body.push(Line::styled(
+            match caution {
+                Some(caution) if caution.irreversible => body.push(Line::styled(
                     line(&format!(
                         "▲ {}",
-                        words::permission::irreversible(lang, &irreversible.to_string())
+                        words::permission::irreversible(lang, &caution.note)
                     )),
                     style.add_modifier(Modifier::BOLD),
-                ));
+                )),
+                Some(caution) => body.push(Line::styled(
+                    line(&caution.note),
+                    Style::new().fg(theme.warn),
+                )),
+                None => {}
             }
             // An edit tells how many lines it changes, in the colours of a diff.
             if let Some((_, Some(diff))) = app.proposal() {
@@ -3777,6 +3777,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                     summary: "src/a.rs".into(),
                     reason: "Edits need approval".into(),
                     rule: None,
+                    caution: None,
                 },
             },
             call: Some("t1".into()),
@@ -3842,6 +3843,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                     summary: "cargo test --lib".into(),
                     reason: "Bash commands need approval".into(),
                     rule: Some("Bash(cargo test:*)".into()),
+                    caution: None,
                 },
             },
             call: None,

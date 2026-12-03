@@ -132,6 +132,7 @@ mod tests {
                         summary: String::new(),
                         reason: "needs approval".into(),
                         rule: None,
+                        caution: None,
                     },
                 };
                 let command = input["command"].as_str().unwrap_or_default().to_owned();

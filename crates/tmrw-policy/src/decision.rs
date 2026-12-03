@@ -3,6 +3,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::irreversible::Caution;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     Allow,
@@ -72,6 +74,8 @@ pub struct Ask {
     /// The allow rule that settles the question for good, when the policy knows it: the one that
     /// names a file which looks like it holds secrets.
     settled_by: Option<String>,
+    /// Claude Code's note on a command that may lose something, and whether it is irreversible.
+    caution: Option<Caution>,
 }
 
 /// What a question is about, so that a consumer does not read it from the wording of the reason.
@@ -96,6 +100,9 @@ pub enum AskKind {
     /// person's answer, or an allow rule that names the file itself, lets it, once per file and
     /// project (#70).
     Secret,
+    /// The call cannot be taken back (decision `bypass-irreversible`): asked in every mode, only
+    /// a person's answer for this call lets it, never an allow rule, a hook nor a prompt tool.
+    Irreversible,
 }
 
 impl Ask {
@@ -104,6 +111,30 @@ impl Ask {
             reason,
             kind,
             settled_by: None,
+            caution: None,
+        }
+    }
+
+    /// This question with `caution` on the command of `tool`: an irreversible one makes it a
+    /// question only a person answers.
+    pub(crate) fn with_caution(self, tool: &str, caution: Caution) -> Self {
+        match caution.is_irreversible() {
+            true => Self::irreversible(tool, caution),
+            false => Self {
+                caution: Some(caution),
+                ..self
+            },
+        }
+    }
+
+    /// The question about a call of `tool` that cannot be taken back.
+    pub(crate) fn irreversible(tool: &str, caution: Caution) -> Self {
+        Self {
+            caution: Some(caution),
+            ..Self::new(
+                format!("{tool} needs a person's approval: what it does cannot be taken back"),
+                AskKind::Irreversible,
+            )
         }
     }
 
@@ -132,6 +163,16 @@ impl Ask {
     /// narrower one than the tool's.
     pub fn settled_by(&self) -> Option<&str> {
         self.settled_by.as_deref()
+    }
+
+    /// Claude Code's note on a command that may lose something.
+    pub fn caution(&self) -> Option<&Caution> {
+        self.caution.as_ref()
+    }
+
+    /// Only a person's answer for this call lets it run.
+    pub fn is_irreversible(&self) -> bool {
+        self.kind == AskKind::Irreversible
     }
 }
 

@@ -147,6 +147,7 @@ mod tests {
             summary: "ls".into(),
             reason: "r".into(),
             rule: None,
+            caution: None,
         };
         assert_eq!(answered(call.clone(), mode.clone()).await, refused());
         assert_eq!(answered(Topic::EnterPlan, mode.clone()).await, refused());
@@ -169,6 +170,7 @@ mod tests {
                 summary: "a.rs".into(),
                 reason: "r".into(),
                 rule: None,
+                caution: None,
             },
         };
         let caller = tmrw_tools::Caller {
@@ -230,6 +232,7 @@ mod tests {
             summary: "ls".into(),
             reason: "r".into(),
             rule: None,
+            caution: None,
         };
         let plan = Topic::ExitPlan {
             plan: None,

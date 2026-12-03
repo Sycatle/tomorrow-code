@@ -42,7 +42,7 @@ use tmrw_provider::{
     SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{
-    Answer, ApprovedMode, BashEditDiff, FileDiff, ForkedSkill, Hunk, Inquiry, InquiryOption,
+    Answer, ApprovedMode, BashEditDiff, Caution, FileDiff, ForkedSkill, Hunk, Inquiry, InquiryOption,
     InquiryQuestion, Question, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope,
     SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
 };

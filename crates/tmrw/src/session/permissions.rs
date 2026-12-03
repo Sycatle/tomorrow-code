@@ -894,9 +894,13 @@ impl Permissions {
 
     /// [`Self::check`], with what refused the call.
     fn decide(&self, tool: &str, input: &Value) -> Result<(), Failure> {
-        let decision = self.read().policy.check(tool, input);
+        let (decision, mode) = {
+            let live = self.read();
+            (live.policy.check(tool, input), policy_mode(live.mode))
+        };
         match decision {
             Decision::Allow => Ok(()),
+            Decision::Ask(ask) if self.runs_unasked(&ask, mode) => Ok(()),
             Decision::Deny(deny) => Err(denied(&deny)),
             Decision::Ask(ask) => Err(self.unanswered(&ask)),
         }
@@ -943,6 +947,13 @@ impl Permissions {
         }
     }
 
+    /// Whether a call that cannot be taken back runs with nobody asked: in `-p`, the mode decides
+    /// as for `claude -p`, so `bypassPermissions` runs it (decision `bypass-irreversible`). At
+    /// the terminal it is asked in every mode.
+    fn runs_unasked(&self, ask: &Ask, mode: Mode) -> bool {
+        ask.is_irreversible() && !self.audience.can_ask() && mode == Mode::BypassPermissions
+    }
+
     /// The refusal of a call that would ask and has nobody to ask: plan mode's own, which no
     /// answer settles, or the want of an answer.
     fn unanswered(&self, ask: &Ask) -> Failure {
@@ -959,6 +970,12 @@ impl Permissions {
             format!(
                 "{DENIED_PREFIX} {ask}, and {cannot_ask}. No flag grants \
                  sandbox_escape: run the command without dangerouslyDisableSandbox."
+            )
+        } else if ask.is_irreversible() {
+            let note = ask.caution().map_or("", |caution| caution.note());
+            format!(
+                "{DENIED_PREFIX} {ask} ({note}), and {cannot_ask}. No rule, hook nor prompt tool \
+                 grants it: only a person does, or run with --permission-mode bypassPermissions."
             )
         } else if ask.kind() == AskKind::Plan {
             // Claude Code's words, as they are: no rule, flag nor prompt tool lets a file change
@@ -1008,10 +1025,10 @@ impl Permissions {
         let mut note = None;
         // The decision is taken before the wait: the lock is never held across it.
         let turn = self.skill_turns.current(&session);
-        let decision = {
+        let (decision, mode) = {
             let live = self.read();
             let mode = policy_mode(live.mode_of(&session));
-            match turn.allowed().is_empty() && turn.disallowed().is_empty() {
+            let decision = match turn.allowed().is_empty() && turn.disallowed().is_empty() {
                 true => live
                     .policy
                     .check_for(&session, mode, tool, &input, &current),
@@ -1020,10 +1037,12 @@ impl Permissions {
                     live.policy
                         .check_turn(&session, mode, tool, &input, &current, &rules)
                 }
-            }
+            };
+            (decision, mode)
         };
         match (decision, verdict) {
             (Decision::Deny(deny), _) => return Err(denied(&deny)),
+            (Decision::Ask(ask), _) if self.runs_unasked(&ask, mode) => {}
             (Decision::Ask(ask), ToolVerdict::Allow) if ask.kind() == AskKind::Mode => {}
             (Decision::Ask(ask), _) => {
                 (input, note) = self
@@ -1064,7 +1083,7 @@ impl Permissions {
         current: &Path,
         decided: &mut Vec<SecurityEvent>,
     ) -> Result<Admitted, Failure> {
-        if ask.kind() == AskKind::SandboxEscape {
+        if ask.kind() == AskKind::SandboxEscape || ask.is_irreversible() {
             return match self.audience.can_ask() {
                 true => self.ask_person(tool, input, ask, None, None, current).await,
                 false => Err(self.unanswered(ask)),
@@ -1073,7 +1092,7 @@ impl Permissions {
         // The rule the person would be offered, which the hooks are told of too: for a file that
         // looks like it holds secrets, the one that names it, which consents for the project.
         let rule = match ask.kind() {
-            AskKind::Protected | AskKind::Plan => None,
+            AskKind::Protected | AskKind::Plan | AskKind::Irreversible => None,
             AskKind::Secret => ask.settled_by().map(str::to_owned),
             _ => rule_for(tool, &input, &self.cwd),
         };
@@ -1201,6 +1220,10 @@ impl Permissions {
                 summary: summarize(tool, &input),
                 reason,
                 rule,
+                caution: ask.caution().map(|caution| tmrw_tools::Caution {
+                    note: caution.note().to_owned(),
+                    irreversible: caution.is_irreversible(),
+                }),
             },
         };
         match ask_user(question).await {
@@ -1261,6 +1284,7 @@ impl Permissions {
             Decision::Ask(ask)
                 if ask.kind() == AskKind::SandboxEscape
                     || ask.kind() == AskKind::Plan
+                    || (ask.is_irreversible() && !asked.is_irreversible())
                     || (ask.kind() == AskKind::Protected && asked.kind() != AskKind::Protected) =>
             {
                 Err(Failure::denied(

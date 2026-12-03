@@ -205,6 +205,8 @@ pub enum Kind {
     /// A JSON object of settings of its own, some of them objects too. The scopes add up: the
     /// more specific one overrides it field by field, down to the leaves.
     Section,
+    /// A list of texts. The scopes add up: the more specific one only adds to it.
+    List,
 }
 
 /// Why a value is not acceptable for a setting.
@@ -227,7 +229,7 @@ impl Kind {
             Self::Bool { default } => Some(Value::from(default)),
             Self::Integer { default, .. } => Some(Value::from(default)),
             Self::Choice { default, .. } => Some(Value::from(default)),
-            Self::Table | Self::Object | Self::Section => None,
+            Self::Table | Self::Object | Self::Section | Self::List => None,
             Self::AutoInteger { .. } | Self::AutoText => Some(Value::from(AUTO)),
         }
     }
@@ -250,6 +252,7 @@ impl Kind {
             }
             Self::AutoText => "auto or a text".to_owned(),
             Self::Object | Self::Section => "a JSON object".to_owned(),
+            Self::List => "a JSON list of texts".to_owned(),
         }
     }
 
@@ -277,6 +280,7 @@ impl Kind {
             (Self::AutoInteger { .. }, Value::String(text)) => text == AUTO,
             (Self::AutoText, Value::String(text)) => !text.is_empty(),
             (Self::Object | Self::Section, Value::Object(_)) => true,
+            (Self::List, Value::Array(items)) => items.iter().all(Value::is_string),
             _ => false,
         };
         if accepted {
@@ -299,6 +303,7 @@ impl Kind {
             | Self::Table
             | Self::Object
             | Self::Section
+            | Self::List
             | Self::AutoInteger { .. } => serde_json::from_str(raw)
                 .map_err(|_| ValueError(format!("expected {}", self.expects())))?,
         };
@@ -423,6 +428,10 @@ impl Setting {
                     merge_fields(into, fields);
                     from.push(at);
                 }
+                (Kind::List, Some(Value::Array(into)), Value::Array(items)) => {
+                    into.extend(items.iter().filter(|item| !into.contains(item)).cloned().collect::<Vec<_>>());
+                    from.push(at);
+                }
                 _ => {
                     merged = Some(value.clone());
                     from = vec![at];
@@ -453,7 +462,22 @@ const USER: &[ScopeKind] = &[ScopeKind::User];
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 13] = [
+static SETTINGS: [Setting; 14] = [
+    Setting::new(
+        "boundary",
+        Group::Agents,
+        Kind::List,
+        USER_AND_PROJECT,
+        Localized::new("Frontière de décision", "Decision boundary"),
+        Localized::new(
+            "Règles en syntaxe Claude Code (`Bash(gh pr merge *)`) de ce que seule une personne \
+             laisse passer, dans tous les modes, `bypassPermissions` compris. Le projet ne peut \
+             qu'ajouter. Par défaut : fusion (`gh pr merge`), nouvelle dépendance, `push --force`.",
+            "Claude Code rules (`Bash(gh pr merge *)`) for what only a person lets run, in every \
+             mode, `bypassPermissions` included. A project can only add to them. By default: a \
+             merge (`gh pr merge`), a new dependency, `push --force`.",
+        ),
+    ),
     Setting::new(
         "account",
         Group::Accounts,

@@ -22,6 +22,8 @@ pub(crate) struct Settings {
     /// `permissions.defaultMode`, by Claude Code's name for it.
     pub(crate) default_mode: Option<&'static str>,
     pub(crate) boundary: Boundary,
+    /// The `boundary` rules of tmrw: what only a person lets run, in every mode.
+    pub(crate) frontier: Vec<Rule>,
 }
 
 /// The modes `permissions.defaultMode` may name.
@@ -72,7 +74,19 @@ impl Settings {
             directories: Vec::new(),
             default_mode: None,
             boundary: Boundary::default(),
+            frontier: Vec::new(),
         };
+        if let Some(list) = settings.get("boundary") {
+            let texts = list
+                .as_array()
+                .and_then(|list| list.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+                .ok_or("`boundary` must be a list of strings")?;
+            parsed.frontier = texts
+                .into_iter()
+                .filter_map(|text| Rule::parse(Behavior::Ask, source, anchor.to_path_buf(), text))
+                .map(|rule| rule.held_in(file))
+                .collect();
+        }
         let Some(permissions) = settings.get("permissions") else {
             return Ok(parsed);
         };

@@ -574,6 +574,7 @@ mod tests {
                 summary: "ls".into(),
                 reason: "needs approval".into(),
                 rule: rule.map(str::to_owned),
+                caution: None,
             },
         }
     }

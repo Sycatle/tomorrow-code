@@ -64,6 +64,7 @@ impl HostQuestions {
                 summary: format!("Host: {host}:{port}"),
                 reason: format!("{reason}. Do you want to allow this connection?"),
                 rule: Some(format!("WebFetch(domain:{host})")),
+                caution: None,
             },
         };
         let allowed = matches!(approver.ask(question).await, Answer::Allow);
@@ -134,6 +135,7 @@ mod tests {
                 summary: "Host: docs.rs:443".into(),
                 reason: "not listed. Do you want to allow this connection?".into(),
                 rule: Some("WebFetch(domain:docs.rs)".into()),
+                caution: None,
             }
         );
     }

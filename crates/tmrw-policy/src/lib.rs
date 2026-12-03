@@ -38,7 +38,7 @@ use serde_json::Value;
 
 pub use confinement::{Confinement, SandboxPolicy};
 pub use decision::{Ask, AskKind, Decision, Deny, DenyCause};
-pub use irreversible::Irreversible;
+pub use irreversible::{Category, Caution};
 pub use matching::RulePaths;
 pub use mode::Mode;
 pub use network::NetworkPolicy;
@@ -97,7 +97,27 @@ pub struct Policy {
     boundary: Boundary,
     /// The rules of the settings left out, each as `` permission rule `rule` is ignored: why ``.
     ignored_rules: Vec<String>,
+    /// The `boundary` rules: the defaults, then those of every settings file, which only add.
+    frontier: RuleSet,
 }
+
+/// What a person always decides, whatever the level of autonomy (web spec, « Toujours à
+/// l'humain »): a merge into `main` and a new dependency. `push --force` is a category of the
+/// irreversible itself.
+const BOUNDARY_DEFAULTS: [&str; 12] = [
+    "Bash(gh pr merge *)",
+    "Bash(cargo add *)",
+    "Bash(npm install *)",
+    "Bash(npm i *)",
+    "Bash(npm add *)",
+    "Bash(pnpm add *)",
+    "Bash(yarn add *)",
+    "Bash(bun add *)",
+    "Bash(pip install *)",
+    "Bash(uv add *)",
+    "Bash(poetry add *)",
+    "Bash(go get *)",
+];
 
 /// The rules the skills invoked in a turn add to the policy until the next prompt: their
 /// `allowed-tools` allow what the mode alone would ask, their `disallowed-tools` deny. A deny or
@@ -154,7 +174,21 @@ impl Policy {
             default_mode: None,
             boundary: Boundary::default(),
             ignored_rules: Vec::new(),
+            frontier: Self::default_frontier(cwd),
         }
+    }
+
+    fn default_frontier(cwd: &Path) -> RuleSet {
+        let mut rules = RuleSet::default();
+        rules.extend(BOUNDARY_DEFAULTS.into_iter().filter_map(|text| {
+            Rule::parse(Behavior::Ask, Source::User, cwd.to_path_buf(), text)
+        }));
+        rules
+    }
+
+    /// The `boundary` rules in force, the defaults first.
+    pub fn boundary_rules(&self) -> Vec<String> {
+        self.frontier.iter().map(|rule| rule.text.clone()).collect()
     }
 
     /// The skills `names` need approval before the model loads them.
@@ -400,6 +434,7 @@ impl Policy {
         self.rules.extend(settings.rules);
         self.ignored_rules.extend(settings.ignored);
         self.boundary.join(settings.boundary);
+        self.frontier.extend(settings.frontier);
         // The files are not read from the least specific to the most (`~/.config/tmrw` comes
         // last): the source decides.
         if let Some(mode) = settings.default_mode
@@ -802,6 +837,66 @@ impl Policy {
             ));
         }
         let call = Cutter::new(workspace).cut(tool, input);
+        let decision = self.check_call(mode, tool, input, &call, workspace, plan, turn);
+        self.cautioned(mode, tool, input, decision, &call, workspace)
+    }
+
+    /// What may lose something in `call`: a `boundary` rule that covers a part of it, then Claude
+    /// Code's destructive commands.
+    fn caution(&self, input: &Value, call: &units::Call, workspace: &Workspace) -> Option<Caution> {
+        for unit in &call.units {
+            if let Some((rule, _)) = self.frontier.hit(Behavior::Ask, unit, input, workspace) {
+                return Some(Caution::boundary(&rule.text));
+            }
+        }
+        let commands = call
+            .units
+            .iter()
+            .filter_map(|unit| match &unit.subject {
+                Subject::Command(command) => Some(command.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        Caution::of_commands(&commands, workspace)
+    }
+
+    /// `decision` with the caution of the call: a question carries its note, and what cannot be
+    /// taken back is asked in every mode, as `sandbox_escape` is. A refusal stays one.
+    fn cautioned(
+        &self,
+        mode: Mode,
+        tool: &str,
+        input: &Value,
+        decision: Decision,
+        call: &units::Call,
+        workspace: &Workspace,
+    ) -> Decision {
+        if matches!(decision, Decision::Deny(_)) {
+            return decision;
+        }
+        let Some(caution) = self.caution(input, call, workspace) else {
+            return decision;
+        };
+        match decision {
+            Decision::Ask(ask) => Decision::Ask(ask.with_caution(tool, caution)),
+            Decision::Allow if caution.is_irreversible() => {
+                mode.resolve(Ask::irreversible(tool, caution))
+            }
+            decision => decision,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_call(
+        &self,
+        mode: Mode,
+        tool: &str,
+        input: &Value,
+        call: &units::Call,
+        workspace: &Workspace,
+        plan: Option<&Path>,
+        turn: Option<&RuleSet>,
+    ) -> Decision {
         for unit in &call.units {
             if let Subject::Path {
                 access: Access::Edit,

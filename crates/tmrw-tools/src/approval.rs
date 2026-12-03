@@ -55,6 +55,10 @@ pub enum Topic {
         reason: String,
         /// The allow rule that would let the same calls run without asking again.
         rule: Option<String>,
+        /// Claude Code's note on a command that may lose something; an irreversible one is
+        /// shown in red and offers no rule.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caution: Option<Caution>,
     },
     /// `EnterPlanMode`: plan before coding, or start now.
     EnterPlan,
@@ -69,6 +73,14 @@ pub enum Topic {
     /// `AskUserQuestion`: questions with choices that the person answers ([`Answer::Replied`])
     /// rather than allowing a call.
     Inquiry(Inquiry),
+}
+
+/// Claude Code's note on a command that may lose something (`Note: may discard uncommitted
+/// changes`), and whether only a person's answer for this call lets it run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caution {
+    pub note: String,
+    pub irreversible: bool,
 }
 
 /// Questions the model puts to the person, each with its choices: 1 to 4 questions of distinct
@@ -322,6 +334,7 @@ mod tests {
             summary: "ls".into(),
             reason: "r".into(),
             rule: None,
+            caution: None,
         });
         let plan = question(Topic::ExitPlan {
             plan: None,
@@ -377,6 +390,7 @@ mod tests {
                 summary: "ls".into(),
                 reason: "r".into(),
                 rule: None,
+                caution: None,
             }),
             question(Topic::EnterPlan),
             question(Topic::ExitPlan {

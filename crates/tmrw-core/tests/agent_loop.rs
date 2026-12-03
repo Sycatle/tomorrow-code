@@ -1135,6 +1135,7 @@ impl Tool for Ask {
                     summary: "rm -rf build".into(),
                     reason: "needs approval".into(),
                     rule: Some("Ask".into()),
+                    caution: None,
                 },
             };
             match ask_user(question).await {
@@ -1295,6 +1296,7 @@ async fn a_tool_without_anyone_to_ask_is_told_so() {
             summary: String::new(),
             reason: String::new(),
             rule: None,
+            caution: None,
         },
     };
 
@@ -2311,6 +2313,7 @@ impl tmrw_tools::Forker for FakeForker {
                     summary: "secret.txt".into(),
                     reason: "needs approval".into(),
                     rule: None,
+                    caution: None,
                 },
             };
             match ask_user(question).await {
