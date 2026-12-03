@@ -451,7 +451,7 @@ pub async fn agents(
     }
     let cards = collect(paths, dirs, &args).await;
     if args.json {
-        let _ = writeln!(out, "{}", Value::Array(cards));
+        let _ = writeln!(out, "{}", script_cards(dirs, cards));
         return 0;
     }
     for card in &cards {
@@ -466,6 +466,50 @@ pub async fn agents(
         );
     }
     0
+}
+
+/// The cards in the shape of `claude agents --json`, the daemon's own fields under `tomorrow`.
+fn script_cards(dirs: &tmrw_config::Dirs, cards: Vec<Value>) -> Value {
+    let journal = tmrw_store::Journal::open(&dirs.journal()).ok();
+    Value::Array(
+        cards
+            .into_iter()
+            .map(|card| {
+                let id = card["id"].as_str().unwrap_or_default().to_owned();
+                let status = match card["state"].as_str().unwrap_or_default() {
+                    "working" | "starting" => "working",
+                    "waiting" => "waiting",
+                    "idle" => "idle",
+                    "exited" => "finished",
+                    other => other,
+                }
+                .to_owned();
+                let cost = journal
+                    .as_ref()
+                    .and_then(|journal| journal.sessions_cost(std::slice::from_ref(&id)).ok())
+                    .map_or(0.0, |cost| cost.cost_micro_usd as f64 / 1e6);
+                let branch = card["cwd"].as_str().and_then(|cwd| {
+                    let out = std::process::Command::new("git")
+                        .args(["-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"])
+                        .output()
+                        .ok()?;
+                    let name = String::from_utf8(out.stdout).ok()?.trim().to_owned();
+                    (out.status.success() && !name.is_empty()).then_some(name)
+                });
+                json!({
+                    "sessionId": id,
+                    "name": card["name"],
+                    "cwd": card["cwd"],
+                    "pid": card["pid"],
+                    "kind": card["kind"],
+                    "status": status,
+                    "costUsd": cost,
+                    "gitBranch": branch,
+                    "tomorrow": card,
+                })
+            })
+            .collect(),
+    )
 }
 
 /// The cards `agents` shows: those of the daemon, else the live sessions of the machine.
