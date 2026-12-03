@@ -70,6 +70,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Rollout,
     &AutoReview,
     &Rewind,
+    &Redo,
     &Diff,
     &Export,
     &Copy,
@@ -1029,6 +1030,47 @@ pub(crate) fn finish_rewind(
                  ({message})"
             ),
         ),
+    }
+}
+
+/// Shows what [`Command::Redo`] came to.
+pub(crate) fn finish_redo(app: &mut App, result: Result<Undone, SnapshotError>) {
+    match result {
+        Ok(Undone::Nothing) => app.notice(Level::Info, "Nothing to redo: no undo to take back."),
+        Ok(Undone::Restored { paths }) => {
+            let mut shown = paths.iter().take(LISTED).cloned().collect::<Vec<_>>();
+            if paths.len() > LISTED {
+                shown.push(format!("and {} more", paths.len() - LISTED));
+            }
+            let shown = shown.join(", ");
+            app.notice(
+                Level::Info,
+                format!("Redone: {} file(s) back as they were: {shown}.", paths.len()),
+            );
+            app.tell_model(format!(
+                "The user ran /redo: the files restored by the last /undo or /rewind are back as \
+                 they were before it ({shown}). What the tool results said about them is up to \
+                 date again."
+            ));
+        }
+        Err(error) => failed(app, FilesRequest::Redo, error),
+    }
+}
+
+/// `/redo` takes back the last `/undo` or `/rewind` of the files.
+struct Redo;
+
+impl SlashCommand for Redo {
+    fn name(&self) -> &'static str {
+        "redo"
+    }
+
+    fn summary(&self) -> &'static str {
+        "take back the last /undo or /rewind of the files"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        app.ask_files(FilesRequest::Redo);
     }
 }
 

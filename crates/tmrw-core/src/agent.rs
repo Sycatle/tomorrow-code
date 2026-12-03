@@ -711,6 +711,7 @@ enum Queued {
         cut: bool,
     },
     Undo,
+    Redo,
     /// Goes on with the turn an interrupt cut.
     Resume,
     /// Runs the call a hook deferred, then goes on with the turn.
@@ -750,6 +751,7 @@ impl Queued {
             Command::Fast { on } => Some(Queued::Fast(on)),
             Command::Full => Some(Queued::Full { cut: false }),
             Command::Undo => Some(Queued::Undo),
+            Command::Redo => Some(Queued::Redo),
             Command::Rewind {
                 back,
                 conversation,
@@ -1280,6 +1282,7 @@ async fn run_session(
             }
             Queued::Context => Some(Ok(session.context_event())),
             Queued::Undo => Some(Ok(routes.snapshots.undo().await)),
+            Queued::Redo => Some(Ok(routes.snapshots.redo().await)),
             Queued::Rewind {
                 back,
                 conversation,

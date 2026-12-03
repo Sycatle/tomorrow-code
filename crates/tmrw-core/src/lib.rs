@@ -309,6 +309,9 @@ pub enum Command {
     /// forgets that snapshot: the next one goes a turn further back. Queued like a prompt, so a
     /// turn that runs ends first; answered with [`Event::Undone`].
     Undo,
+    /// Takes back the last `/undo` or `/rewind` of the files: they go back as they were before it.
+    /// Queued like [`Command::Undo`]; answered with [`Event::Undone`].
+    Redo,
     /// Takes the conversation and the files back to before a prompt (`/rewind`): `back` counts the
     /// prompts of the current context from the last one (1 is the last prompt). `conversation`
     /// cuts the conversation before that prompt; `code_since`, the time the prompt was sent in

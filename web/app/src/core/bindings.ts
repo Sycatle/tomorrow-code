@@ -28,6 +28,7 @@ export const bindings: Record<CoreCommand["type"], string> = {
   full: "Session page: back to the full history of a chapter",
   permission: "Session page: answer to a permission request, a plan or a question",
   undo: "Session page: Undo the turn",
+  redo: "Session composer: /redo, take back the last undo of the files",
   rewind: "Session page: rewind to a prompt",
   diff: "Session page: changes of the session or of the last turn",
   review: "Session page: review of a turn, file by file",

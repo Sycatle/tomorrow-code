@@ -118,6 +118,21 @@ impl Snapshots {
         }
     }
 
+    /// Takes back the last undo: the event that says what came of it.
+    pub(crate) async fn redo(&self) -> Event {
+        let undo = self
+            .blocking(|checkpoints| match checkpoints.redo() {
+                Ok(Some(paths)) => Ok(Undo::Restored { paths }),
+                Ok(None) => Ok(Undo::Nothing),
+                Err(error) => Err(error.to_string()),
+            })
+            .await;
+        Event::Undone {
+            session_id: self.session.clone(),
+            undo,
+        }
+    }
+
     /// Puts the files back as they were before the first snapshot taken at `since_ms` or later
     /// (`/rewind`), and forgets the snapshots from there on.
     pub(crate) async fn restore_since(&self, since_ms: i64) -> Result<Undo, SnapshotError> {

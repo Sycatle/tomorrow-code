@@ -2718,8 +2718,12 @@ impl App {
                 self.viewport.follow();
             }
             Event::Undone { undo, .. } => {
-                self.busy = None;
-                slash::finish_undo(self, undo.clone());
+                let redo = self.busy.take() == Some(FilesRequest::Redo);
+                if redo {
+                    slash::finish_redo(self, undo.clone());
+                } else {
+                    slash::finish_undo(self, undo.clone());
+                }
             }
             Event::Rewound {
                 conversation, code, ..

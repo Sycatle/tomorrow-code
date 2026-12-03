@@ -32,6 +32,7 @@ fn tag(command: &Command) -> &'static str {
         Command::Full => "full",
         Command::Permission { .. } => "permission",
         Command::Undo => "undo",
+        Command::Redo => "redo",
         Command::Rewind { .. } => "rewind",
         Command::Diff { .. } => "diff",
         Command::Review { .. } => "review",
@@ -103,6 +104,7 @@ fn every() -> Vec<Command> {
             answer: Answer::Allow,
         },
         Command::Undo,
+        Command::Redo,
         Command::Rewind {
             back: 1,
             conversation: true,

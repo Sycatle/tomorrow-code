@@ -7,6 +7,7 @@ use tmrw_core::{Command, DiffScope};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FilesRequest {
     Undo,
+    Redo,
     Diff(DiffScope),
 }
 
@@ -15,6 +16,7 @@ impl FilesRequest {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Undo => "/undo",
+            Self::Redo => "/redo",
             Self::Diff(_) => "/diff",
         }
     }
@@ -23,6 +25,7 @@ impl FilesRequest {
     pub(crate) fn command(self) -> Command {
         match self {
             Self::Undo => Command::Undo,
+            Self::Redo => Command::Redo,
             Self::Diff(scope) => Command::Diff { scope },
         }
     }
