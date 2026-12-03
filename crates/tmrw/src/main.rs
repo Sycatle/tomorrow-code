@@ -49,15 +49,16 @@ fn main() -> ExitCode {
 }
 
 async fn run() -> ExitCode {
-    let mut cli = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(error) => {
-            // Claude Code exits 1 on a usage error where clap exits 2; help and version stay 0.
-            let code = u8::from(error.use_stderr());
-            let _ = error.print();
-            return ExitCode::from(code);
-        }
-    };
+    let mut cli =
+        match Cli::try_parse_from(tmrw::wrapper::argv_without_claude_path(std::env::args_os())) {
+            Ok(cli) => cli,
+            Err(error) => {
+                // Claude Code exits 1 on a usage error where clap exits 2; help and version stay 0.
+                let code = u8::from(error.use_stderr());
+                let _ = error.print();
+                return ExitCode::from(code);
+            }
+        };
     if cli.no_alt_screen {
         tmrw_tui::disable_alternate_screen();
     }

@@ -190,11 +190,18 @@ pub async fn run(
     let mut control = (options.permission_prompt_tool() == Some(STDIO)).then(Control::new);
     let asking = control.as_ref().map(Control::asking);
     let mut declared = None;
-    let (mut first, prompts) =
-        match Prompts::open(options, env.stdin.take(), asking.clone(), &mut declared, out).await {
-            Ok(opened) => opened,
-            Err(message) => return fail(err, &message).unwrap_or(1),
-        };
+    let (mut first, prompts) = match Prompts::open(
+        options,
+        env.stdin.take(),
+        asking.clone(),
+        &mut declared,
+        out,
+    )
+    .await
+    {
+        Ok(opened) => opened,
+        Err(message) => return fail(err, &message).unwrap_or(1),
+    };
     if let (Some(hooks), Some(asking)) = (declared, &asking) {
         env.host = Some(HostHooks {
             hooks,

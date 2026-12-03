@@ -564,7 +564,8 @@ impl Executor {
             return Ok(());
         }
         let (path, branch) = place.unzip();
-        self.graph.start(node.id, &id, path.as_deref(), branch.as_deref())?;
+        self.graph
+            .start(node.id, &id, path.as_deref(), branch.as_deref())?;
         self.publish(&Event::TaskStarted {
             node: node.id.0,
             session_id: SessionId(id),
@@ -574,7 +575,11 @@ impl Executor {
 }
 
 impl Executor {
-    fn cwd_of(node: &TaskNode, place: Option<&(String, String)>, root: &std::path::Path) -> PathBuf {
+    fn cwd_of(
+        node: &TaskNode,
+        place: Option<&(String, String)>,
+        root: &std::path::Path,
+    ) -> PathBuf {
         node.worktree
             .clone()
             .or_else(|| place.map(|(path, _)| path.clone()))
@@ -595,9 +600,14 @@ impl Executor {
         }
         self.places.remove(&node.id);
         let (path, branch) = place.unzip();
-        let started = self.graph.start(node.id, &id, path.as_deref(), branch.as_deref());
+        let started = self
+            .graph
+            .start(node.id, &id, path.as_deref(), branch.as_deref());
         if started.is_ok() {
-            self.publish(&Event::TaskStarted { node: node.id.0, session_id: SessionId(id) });
+            self.publish(&Event::TaskStarted {
+                node: node.id.0,
+                session_id: SessionId(id),
+            });
         }
         true
     }

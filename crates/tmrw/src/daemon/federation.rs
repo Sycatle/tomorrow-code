@@ -37,7 +37,11 @@ struct Host {
 impl Host {
     /// Whether one more session fits there, by the same rule as the local machine's.
     fn has_room(&self) -> bool {
-        let running = self.cards.iter().filter(|card| card.state != JobState::Exited).count();
+        let running = self
+            .cards
+            .iter()
+            .filter(|card| card.state != JobState::Exited)
+            .count();
         self.online
             && Admission::new(self.load.cores, None)
                 .admit(running + self.reserved, &self.load)
@@ -119,7 +123,8 @@ impl Federation {
         client.status().await.ok()?;
         let list = client.call(protocol::JOB_LIST, Value::Null).await.ok()?;
         let cards = serde_json::from_value(list).ok()?;
-        let script = "cat /proc/loadavg; nproc; grep MemAvailable /proc/meminfo; df -Pm . | tail -1";
+        let script =
+            "cat /proc/loadavg; nproc; grep MemAvailable /proc/meminfo; df -Pm . | tail -1";
         let text = self.ssh.output(host, &[script]).await?;
         let mut lines = text.lines();
         let load = lines
@@ -152,7 +157,12 @@ impl Federation {
 
     /// Runs `launch` on a host with room, with the code of `worktree`; the host and the session
     /// are kept for the node. `false` when no host takes it.
-    pub(super) async fn place(&mut self, node: NodeId, worktree: &Path, mut launch: Launch) -> bool {
+    pub(super) async fn place(
+        &mut self,
+        node: NodeId,
+        worktree: &Path,
+        mut launch: Launch,
+    ) -> bool {
         let Some(name) = self
             .hosts
             .iter()
@@ -168,7 +178,10 @@ impl Federation {
         let started = async {
             let mut client: Client = self.ssh.client(&name)?;
             let landed = client
-                .call(protocol::TELEPORT_CODE_IMPORT, json!({"code": code, "name": session}))
+                .call(
+                    protocol::TELEPORT_CODE_IMPORT,
+                    json!({"code": code, "name": session}),
+                )
                 .await?;
             let cwd = landed["cwd"].as_str().unwrap_or_default().to_owned();
             // The host knows its own binary and environment.
@@ -186,7 +199,12 @@ impl Federation {
         }
         self.placed.insert(
             node.0,
-            Placed { host: name, session, cwd, returned: false },
+            Placed {
+                host: name,
+                session,
+                cwd,
+                returned: false,
+            },
         );
         self.save();
         true
@@ -199,7 +217,10 @@ impl Federation {
             .placed
             .iter()
             .filter(|(_, placed)| !placed.returned)
-            .filter(|(_, placed)| self.card_of(placed).is_some_and(|c| c.state == JobState::Exited))
+            .filter(|(_, placed)| {
+                self.card_of(placed)
+                    .is_some_and(|c| c.state == JobState::Exited)
+            })
             .map(|(node, placed)| (*node, placed.clone()))
             .collect();
         for (node, placed) in ended {

@@ -27,9 +27,7 @@ enum WebCommand {
     /// List the paired devices and scripts
     Devices,
     /// Revoke a device or a script by its name
-    Revoke {
-        name: String,
-    },
+    Revoke { name: String },
 }
 
 impl WebArgs {

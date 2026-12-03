@@ -450,7 +450,12 @@ pub(super) async fn land(worktree: &Path, code: &Value) -> Result<(), RpcError> 
         let dir = tempfile::tempdir().map_err(|error| refused(error.to_string()))?;
         let file = dir.path().join("code.bundle");
         std::fs::write(&file, bundle).map_err(|error| refused(error.to_string()))?;
-        git(worktree, &["fetch", "-q", &file.to_string_lossy(), "HEAD"], &[]).await?;
+        git(
+            worktree,
+            &["fetch", "-q", &file.to_string_lossy(), "HEAD"],
+            &[],
+        )
+        .await?;
     }
     git(worktree, &["reset", "-q", "--hard", head], &[]).await?;
     Ok(())

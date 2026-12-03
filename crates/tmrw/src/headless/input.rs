@@ -221,7 +221,10 @@ impl Prompts {
                     Incoming::Prompt(first) => break first,
                     Incoming::Control(request) if request["request"]["subtype"] == "initialize" => {
                         let declared = &request["request"]["hooks"];
-                        if declared.as_object().is_some_and(|events| !events.is_empty()) {
+                        if declared
+                            .as_object()
+                            .is_some_and(|events| !events.is_empty())
+                        {
                             *hooks = Some(declared.clone());
                         }
                         initialize(&request, out)

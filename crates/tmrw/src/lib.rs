@@ -39,3 +39,4 @@ pub mod teleport;
 pub mod trust;
 pub mod update;
 pub mod web_pair;
+pub mod wrapper;
