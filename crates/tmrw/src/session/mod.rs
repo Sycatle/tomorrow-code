@@ -61,7 +61,8 @@ use tmrw_context::{
     Surroundings, managed_dir,
 };
 use tmrw_core::{
-    Command, ContextPolicy, Event, Recalled, ReminderFactory, SessionId, ToolOutputBudget,
+    Command, ContextPolicy, Event, Recalled, ReminderFactory, SessionId, StagnationThresholds,
+    ToolOutputBudget,
 };
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
@@ -766,14 +767,15 @@ impl Harness {
             }
         };
         let tool_output = tool_output_budget(&env.cwd, tmrw_dir.as_deref(), bash_chars, warnings);
+        let (policy, stagnation) = context_policy(
+            &env.cwd,
+            tmrw_dir.as_deref(),
+            audience == Audience::Terminal,
+            warnings,
+        );
         let mut context_policy = ContextPolicy {
             cache_ttl,
-            ..context_policy(
-                &env.cwd,
-                tmrw_dir.as_deref(),
-                audience == Audience::Terminal,
-                warnings,
-            )
+            ..policy
         };
         // `--autocompact` wins over `context.autocompact` for this session.
         if let Some(autocompact) = options.autocompact() {
@@ -1007,6 +1009,7 @@ impl Harness {
                 max_turns: options.max_turns(),
                 tool_output,
                 context_policy,
+                stagnation,
                 reminders,
                 hooks: guard.hooks().clone(),
                 skill_turns: permissions.skill_turns(),
@@ -1304,22 +1307,23 @@ fn tool_output_budget(
 /// The settings of the context engine from `context.*` in `tmrw.jsonc`: when the cost model
 /// rewrites the context, and with which prices and weights. A file that cannot give them is a
 /// warning, and the defaults apply. Only a session with a person at the screen lets the model
-/// weigh the wait of a compaction.
+/// weigh the wait of a compaction. With it, when a session is stuck (`context.stagnation`).
 fn context_policy(
     cwd: &std::path::Path,
     user_dir: Option<&std::path::Path>,
     interactive: bool,
     warnings: &mut Vec<String>,
-) -> ContextPolicy {
+) -> (ContextPolicy, StagnationThresholds) {
     let defaults = ContextPolicy {
         interactive,
         ..ContextPolicy::default()
     };
     let Some(user_dir) = user_dir else {
-        return defaults;
+        return (defaults, StagnationThresholds::default());
     };
     match tmrw_config::Config::load(cwd, user_dir).context() {
-        Ok(settings) => ContextPolicy {
+        Ok(settings) => (
+            ContextPolicy {
             autocompact: match settings.autocompact {
                 None | Some(AutocompactSetting::On) => Autocompact::On,
                 Some(AutocompactSetting::Off) => Autocompact::Off,
@@ -1366,10 +1370,24 @@ fn context_policy(
                 .map_or(defaults.stagger, Duration::from_millis),
             cache_ttl: defaults.cache_ttl,
         },
+            stagnation_thresholds(&settings.stagnation),
+        ),
         Err(error) => {
             warnings.push(format!("{error}: the default context settings apply"));
-            defaults
+            (defaults, StagnationThresholds::default())
         }
+    }
+}
+
+/// The thresholds of stagnation `context.stagnation` sets, the defaults where it says nothing.
+fn stagnation_thresholds(settings: &tmrw_config::StagnationSettings) -> StagnationThresholds {
+    let defaults = StagnationThresholds::default();
+    let count = |value: Option<u64>, default: u32| {
+        value.map_or(default, |value| u32::try_from(value).unwrap_or(u32::MAX))
+    };
+    StagnationThresholds {
+        repeats: count(settings.repeats, defaults.repeats),
+        idle_steps: count(settings.idle_steps, defaults.idle_steps),
     }
 }
 

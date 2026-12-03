@@ -34,6 +34,7 @@ mod reminders;
 mod route;
 mod snapshots;
 mod stagger;
+mod stagnation;
 mod steering;
 mod subagent;
 mod telemetry;
@@ -76,6 +77,7 @@ pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use route::{CellTally, RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
 pub use snapshots::{DiffScope, SnapshotError, Undo};
+pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
 pub use subagent::{Child, Inherited, SubagentHost, Subagents, bill_side_call};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
 pub use tmrw_context::{
@@ -368,6 +370,11 @@ pub trait Journal: Send + Sync {
     ) -> BoxFuture<'static, Option<u64>> {
         Box::pin(async { None })
     }
+    /// Records that `session` reached a threshold of stagnation, and was told to replan. A
+    /// journal that keeps none is the default.
+    fn stagnation(&self, _session: &SessionId, _stuck: &Stuck) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
     /// Records what the prompt cache did on a call to the model (ADR 0018).
     fn cache_turn(&self, session: &SessionId, turn: &CacheTurn) -> BoxFuture<'static, ()>;
     /// Records the version of the system prompt the session opens with ([`Core::with_prompt_version`]):
@@ -637,6 +644,12 @@ pub enum Event {
         windows: Vec<WindowPace>,
         /// The headers as the response gave them: `-p` prints them as a `rate_limit_event`.
         quota: Box<tmrw_provider::Quota>,
+    },
+    /// The session reached a threshold of stagnation: the model is told to rewrite its plan or
+    /// its todos, in a system message cleared after one step.
+    Stagnation {
+        session_id: SessionId,
+        stuck: Stuck,
     },
     /// The steps of the plan, each time a `TodoWrite` rewrites them or a `Task` delegates the
     /// step in progress: what the detailed plan shows.

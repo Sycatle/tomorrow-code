@@ -546,8 +546,10 @@ static SETTINGS: [Setting; 17] = [
              Bash), `preview_chars` (2 000) et `per_tool` (`{ \"Bash\": 5000 }`, en tokens). \
              Au-delà, le modèle reçoit un aperçu et `output:<id>`, que Read et Grep relisent. \
              `relay` (`enabled`, `margin_seconds`, `max_prepare`) prépare un résumé pendant \
-             l'absence, `keepalive` (`enabled`, `max_pings`) garde le cache au chaud et \
-             `fork.stagger_ms` borne l'attente des sous-agents d'un même lancement.",
+             l'absence, `keepalive` (`enabled`, `max_pings`) garde le cache au chaud, \
+             `fork.stagger_ms` borne l'attente des sous-agents d'un même lancement et \
+             `stagnation` (`repeats`, 3 appels identiques ; `idle_steps`, 8 pas sans \
+             changement) dit quand la session doit replanifier.",
             "Context settings, field by field. `autocompact` (`true`, `false` or the tokens \
              where the quality zone starts; `/autocompact` changes it in a session), \
              `quality_tokens`, `hard_percent` (hard ceiling, in % of the window), `margin`, \
@@ -558,8 +560,10 @@ static SETTINGS: [Setting; 17] = [
              `preview_chars` (2,000) and `per_tool` (`{ \"Bash\": 5000 }`, in tokens). Past \
              it, the model gets a preview and `output:<id>`, which Read and Grep read back. \
              `relay` (`enabled`, `margin_seconds`, `max_prepare`) prepares a summary while \
-             the person is away, `keepalive` (`enabled`, `max_pings`) keeps the cache warm \
-             and `fork.stagger_ms` bounds the wait of the subagents of one fan-out.",
+             the person is away, `keepalive` (`enabled`, `max_pings`) keeps the cache warm, \
+             `fork.stagger_ms` bounds the wait of the subagents of one fan-out and \
+             `stagnation` (`repeats`, 3 identical calls; `idle_steps`, 8 steps without a \
+             change) says when the session must replan.",
         ),
     ),
     Setting::new(

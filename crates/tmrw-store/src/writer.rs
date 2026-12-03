@@ -10,13 +10,14 @@ use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
 use tmrw_core::{
     ContextEdit, Decision, InboxEntry, InboxPage, InboxStore, JournaledEdit, JournaledMessage,
-    RouteDecision, SecurityEvent, SessionId, StepOutcome, SubagentEnd, chapter_text,
+    RouteDecision, SecurityEvent, SessionId, StepOutcome, Stuck, SubagentEnd, chapter_text,
 };
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::inbox::insert_inbox;
 use crate::route::{insert_route_decision, insert_step_outcome};
+use crate::stagnation::insert_stagnation;
 use crate::{
     Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_permission_mode,
     insert_prompt_version, insert_security, insert_subagent_end, now_ms, role_name,
@@ -83,6 +84,10 @@ enum Op {
     Security {
         session: String,
         event: SecurityEvent,
+    },
+    Stagnation {
+        session: String,
+        stuck: Stuck,
     },
     SubagentEnd {
         session: String,
@@ -262,6 +267,7 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 }
             }
             Op::Security { session, event } => insert_security(&tx, session, event)?,
+            Op::Stagnation { session, stuck } => insert_stagnation(&tx, session, stuck)?,
             Op::SubagentEnd { session, end } => insert_subagent_end(&tx, session, end)?,
             // Counted at commit, as an edit is.
             Op::PermissionMode { session, mode } => insert_permission_mode(&tx, session, mode)?,
@@ -480,6 +486,13 @@ impl tmrw_core::Journal for Writer {
         Box::pin(async move {
             committed.await;
             number.await.ok()
+        })
+    }
+
+    fn stagnation(&self, session: &SessionId, stuck: &Stuck) -> BoxFuture<'static, ()> {
+        self.send(Op::Stagnation {
+            session: session.0.clone(),
+            stuck: stuck.clone(),
         })
     }
 

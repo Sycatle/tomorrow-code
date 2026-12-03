@@ -1099,6 +1099,9 @@ impl Conversation {
                 self.end_turn(Outcome::Failed);
             }
             Event::HookWarning { message, .. } => self.notice(Level::Warning, message.clone()),
+            Event::Stagnation { stuck, .. } => {
+                self.notice(Level::Info, format!("stuck: {} · replanning", stuck.reason()))
+            }
             Event::Error { kind, message, .. } => {
                 self.close_turn();
                 match wait_reason(*kind) {

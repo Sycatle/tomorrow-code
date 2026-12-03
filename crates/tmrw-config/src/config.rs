@@ -173,6 +173,15 @@ pub struct KeepaliveSettings {
     pub max_pings: Option<u64>,
 }
 
+/// `context.stagnation`: when a session is told it is stuck and must replan.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StagnationSettings {
+    /// Identical calls, with the same result, that make a loop.
+    pub repeats: Option<u64>,
+    /// Steps in a row without a useful change.
+    pub idle_steps: Option<u64>,
+}
+
 /// `web` of the user file: the web server of the daemon. A field left out keeps its default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebSettings {
@@ -243,6 +252,7 @@ pub struct ContextSettings {
     /// `context.fork.stagger_ms`: how long at most the subagents of a fan-out wait for the
     /// request that warms their shared prefix, in milliseconds.
     pub stagger_ms: Option<u64>,
+    pub stagnation: StagnationSettings,
 }
 
 impl ContextSettings {
@@ -331,6 +341,18 @@ impl ContextSettings {
             None => None,
             Some(fork) => fork.count("stagger_ms", 0, 60_000, "a whole number up to 60000")?,
         };
+        let stagnation = match fields.object("stagnation", "context.stagnation")? {
+            None => StagnationSettings::default(),
+            Some(stagnation) => StagnationSettings {
+                repeats: stagnation.count("repeats", 2, 1_000, "a whole number from 2 to 1000")?,
+                idle_steps: stagnation.count(
+                    "idle_steps",
+                    1,
+                    10_000,
+                    "a whole number from 1 to 10000",
+                )?,
+            },
+        };
         Ok(Self {
             autocompact,
             quality_tokens: fields.count(
@@ -349,6 +371,7 @@ impl ContextSettings {
             relay,
             keepalive,
             stagger_ms,
+            stagnation,
         })
     }
 }
@@ -702,6 +725,10 @@ impl Config {
                 max_pings: merged.keepalive.max_pings.or(found.keepalive.max_pings),
             };
             merged.stagger_ms = merged.stagger_ms.or(found.stagger_ms);
+            merged.stagnation = StagnationSettings {
+                repeats: merged.stagnation.repeats.or(found.stagnation.repeats),
+                idle_steps: merged.stagnation.idle_steps.or(found.stagnation.idle_steps),
+            };
         }
         Ok(merged)
     }

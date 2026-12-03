@@ -36,6 +36,7 @@ use crate::route::{StepEnd, StepLog};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
 use crate::pace::Pacer;
+use crate::stagnation::{Stagnation, StagnationThresholds, Stuck};
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
@@ -119,6 +120,8 @@ pub struct Core {
     /// No level is chosen: the table of the kinds of step decides the effort of each call
     /// (decision L12-1, #81).
     effort_table: bool,
+    /// When the main conversations this opens are told they are stuck.
+    stagnation: StagnationThresholds,
 }
 
 impl Core {
@@ -140,6 +143,7 @@ impl Core {
             inbox: None,
             budget_usd: None,
             effort_table: false,
+            stagnation: StagnationThresholds::default(),
         }
     }
 
@@ -242,6 +246,12 @@ impl Core {
     /// ([`crate::Subagents::new`]).
     pub fn with_context(mut self, policy: ContextPolicy) -> Self {
         self.context = Arc::new(policy);
+        self
+    }
+
+    /// When the main conversations this opens are told they are stuck and must replan.
+    pub fn with_stagnation(mut self, thresholds: StagnationThresholds) -> Self {
+        self.stagnation = thresholds;
         self
     }
 
@@ -350,6 +360,7 @@ impl Core {
             turn_results: 0,
             steering: TurnSteering::new(self.skill_turns.clone()),
             pacer: Pacer::new(&config.model),
+            stagnation: Some(Stagnation::new(self.stagnation)),
         };
         if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
             tokio::spawn(journal.prompt_version(&session.id, version));
@@ -446,6 +457,8 @@ pub(crate) struct Session {
     pub(crate) reported: u32,
     /// The results of tool calls the turn in progress recorded: what an interrupt keeps.
     pub(crate) turn_results: u32,
+    /// Watches the steps for a loop or a lack of progress; `None` for a subagent.
+    pub(crate) stagnation: Option<Stagnation>,
     /// The effort and the model the skills invoked in the turn ask for.
     pub(crate) steering: TurnSteering,
     /// The kind of each step, whose effort the table gives when no level is chosen.
@@ -1199,6 +1212,9 @@ impl Session {
         .await?;
         self.turn_results = 0;
         self.steps.begin(self.calls);
+        if let Some(stagnation) = self.stagnation.as_mut() {
+            stagnation.prompted();
+        }
         let mut usage = Usage::default();
         // The model called tools since a `Stop` hook last sent it back.
         let mut tools_since_stop = false;
@@ -1442,6 +1458,11 @@ impl Session {
                     reminders.called(id, name, input);
                 }
             }
+            if let Some(stagnation) = self.stagnation.as_mut() {
+                for (id, name, input) in &tool_uses {
+                    stagnation.called(id, name, input);
+                }
+            }
             // The plan of the session; a subagent's own stays its own.
             if self.depth == 0 {
                 let now = std::time::SystemTime::now()
@@ -1488,6 +1509,10 @@ impl Session {
             if let Some(reminders) = self.reminders.as_mut() {
                 reminders.answered(&results);
             }
+            let stuck = self
+                .stagnation
+                .as_mut()
+                .and_then(|stagnation| stagnation.answered(&results));
             // A hook of a call said `continue: false`: the turn ends once the results are kept.
             let mut stops = tool_stop.is_some();
             if let Some(reason) = tool_stop.filter(|reason| !reason.is_empty()) {
@@ -1532,6 +1557,9 @@ impl Session {
             }
             if self.reminders.is_some() && self.provider.capabilities(&self.model).system_messages {
                 self.remind(Step::Results).await;
+            }
+            if let Some(stuck) = stuck {
+                self.replan(stuck).await?;
             }
             // A skill loaded by these calls asks for its effort from the next call on.
             self.steer();
@@ -1818,6 +1846,24 @@ impl Session {
         if let Some(text) = reminder {
             self.notice(SystemNotice::text(text, ClearAt::Never)).await;
         }
+    }
+
+    /// The session is stuck: the journal keeps it, the host is told, and the model is asked to
+    /// rewrite its plan in a system message cleared after one step. A model that takes no system
+    /// message in the conversation is not told, so that nothing is stuck to a `tool_result`.
+    async fn replan(&mut self, stuck: Stuck) -> Result<(), Closed> {
+        if let Some(journal) = &self.journal {
+            journal.stagnation(&self.id, &stuck).await;
+        }
+        if self.provider.capabilities(&self.model).system_messages {
+            self.notice(SystemNotice::text(stuck.reminder(), ClearAt::NextUserMessage))
+                .await;
+        }
+        self.emit(Event::Stagnation {
+            session_id: self.id.clone(),
+            stuck,
+        })
+        .await
     }
 
     /// Adds `message` to the history, writes its bytes to the journal as they are and waits until

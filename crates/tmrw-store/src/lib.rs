@@ -6,6 +6,7 @@
 
 mod inbox;
 mod route;
+mod stagnation;
 mod work;
 mod writer;
 
@@ -65,6 +66,7 @@ pub enum Error {
 /// decision is a new row, the last of which is where it stands. Version 17 adds the journal of
 /// the Router (`route.rs`): `step_outcomes`, how each step ended, `route_decisions`, the decisions
 /// of the Router with their calculation, and `route_cells`, the count of each cell, kept for good.
+/// Version 18 adds `stagnations` (`stagnation.rs`), the thresholds of stagnation a session reached.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -985,6 +987,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(work::SCHEMA)?;
     conn.execute_batch(inbox::SCHEMA)?;
     conn.execute_batch(route::SCHEMA)?;
+    conn.execute_batch(stagnation::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }
@@ -1094,6 +1097,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     if version < 17 {
         // The tables of the Router are created with the schema.
         conn.pragma_update(None, "user_version", 17)?;
+    }
+    if version < 18 {
+        // `stagnations` is created with the schema.
+        conn.pragma_update(None, "user_version", 18)?;
     }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(

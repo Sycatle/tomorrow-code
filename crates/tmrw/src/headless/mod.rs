@@ -770,7 +770,8 @@ impl Turns {
                 | Event::Delivered { .. }
                 | Event::Checkout { .. }
                 | Event::Waiting { .. }
-                | Event::Plan { .. } => {}
+                | Event::Plan { .. }
+                | Event::Stagnation { .. } => {}
                 // A headless run keeps no snapshots and asks for none.
                 Event::Undone { .. }
                 | Event::Rewound { .. }

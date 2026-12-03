@@ -302,6 +302,8 @@ pub(super) struct Template {
     pub tool_output: ToolOutputBudget,
     /// When the session rewrites its own context, and what that costs.
     pub context_policy: ContextPolicy,
+    /// When a session is told it is stuck.
+    pub stagnation: tmrw_core::StagnationThresholds,
     /// What each conversation is told as its turns go on: the reminders of plan mode.
     pub reminders: ReminderFactory,
     /// The hooks of the settings files.
@@ -335,6 +337,7 @@ impl Template {
         .with_tool_output(self.tool_output.clone())
         .with_context(self.context_policy.clone())
         .with_effort_table(self.framing.chosen(model).is_none())
+        .with_stagnation(self.stagnation)
         .with_prompt_version(&self.framing.prompt_version(model))
         .with_reminders(self.reminders.clone())
         .with_skill_turns(self.skill_turns.clone())
