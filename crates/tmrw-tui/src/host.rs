@@ -124,6 +124,15 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     /// A message for the user.
     fn sessions(&self) -> Result<Vec<SessionEntry>, String>;
 
+    /// Writes the report of the sessions of the last `days` days, read from the journal, and
+    /// returns where. `None` when no session qualified.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn insights(&self, _days: u32) -> Result<Option<std::path::PathBuf>, String> {
+        Err("the journal is not available".to_owned())
+    }
+
     /// The sessions of the project that moved since `since_ms` and what their calls cost in
     /// millionths of a dollar: the intent line of the welcome. `None` when the host does not
     /// know.

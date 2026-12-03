@@ -6,6 +6,7 @@
 
 mod graph;
 mod inbox;
+mod insights;
 mod mission;
 mod package;
 mod route;
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
+pub use insights::{SessionInsight, render_html as insights_html};
 pub use graph::{NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
 pub use mission::{Criterion, LedgerEntry, LedgerKind, MissionLedger, MissionReport};
 pub use package::{PACKAGE_VERSION, SessionPackage};

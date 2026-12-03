@@ -49,6 +49,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Fork,
     &Cost,
     &Usage,
+    &Insights,
     &Status,
     &Config,
     &Keybindings,
@@ -1835,6 +1836,37 @@ impl SlashCommand for Cost {
                 usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens
             ),
         );
+    }
+}
+
+/// `/insights` writes a report of the recent sessions, read from the journal, and opens it.
+struct Insights;
+
+impl SlashCommand for Insights {
+    fn name(&self) -> &'static str {
+        "insights"
+    }
+
+    fn summary(&self) -> &'static str {
+        "report of the sessions of the last 30 days: cost, cache, router"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            return;
+        };
+        let days = args.trim().parse().unwrap_or(30);
+        match host.insights(days) {
+            Ok(Some(path)) => {
+                let shown = path.display();
+                match crate::app::open_with_system(&path) {
+                    Ok(()) => app.notice(Level::Info, format!("Report opened: {shown}")),
+                    Err(_) => app.notice(Level::Info, format!("Report written: {shown}")),
+                }
+            }
+            Ok(None) => app.notice(Level::Info, "No session qualified"),
+            Err(message) => app.notice(Level::Error, format!("/insights failed: {message}")),
+        }
     }
 }
 

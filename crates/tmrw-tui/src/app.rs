@@ -3922,7 +3922,7 @@ fn asks_deeper(text: &str) -> bool {
 
 /// Opens `path` with the opener of the system (`open` on macOS, `xdg-open` elsewhere), without
 /// waiting for it.
-fn open_with_system(path: &Path) -> std::io::Result<()> {
+pub(crate) fn open_with_system(path: &Path) -> std::io::Result<()> {
     let opener = match cfg!(target_os = "macos") {
         true => "open",
         false => "xdg-open",

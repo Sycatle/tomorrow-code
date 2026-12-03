@@ -762,6 +762,24 @@ impl SessionHost for Switcher {
         Ok(sessions.iter().map(entry).collect())
     }
 
+    fn insights(&self, days: u32) -> Result<Option<std::path::PathBuf>, String> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(0));
+        let since = now - i64::from(days) * 86_400_000;
+        let journal = Journal::open(&self.inner.journal)
+            .map_err(|error| format!("cannot open the journal: {error}"))?;
+        let sessions = journal
+            .insights(since, 500, 0)
+            .map_err(|error| format!("cannot read the journal: {error}"))?;
+        let Some(page) = tmrw_store::insights_html(&sessions, days) else {
+            return Ok(None);
+        };
+        let path = std::env::temp_dir().join(format!("tmrw-insights-{}.html", std::process::id()));
+        std::fs::write(&path, page).map_err(|error| format!("cannot write the report: {error}"))?;
+        Ok(Some(path))
+    }
+
     fn activity_since(&self, since_ms: i64) -> Option<(u64, u64)> {
         Journal::open(&self.inner.journal)
             .and_then(|journal| journal.activity_since(&self.inner.cwd, since_ms))
