@@ -1073,3 +1073,24 @@ Planche `web/mockups/tui-securite.html`, toutes les recommandations retenues.
   est lu en plus pour l'historique d'avant, jamais écrit.
 - **`/skill-doctor`, « 7d tokens » :** les tokens du tour (ou du sous-agent pour un skill `context: fork`) depuis
   l'invocation jusqu'à la fin du tour, lus du journal, avec à part ceux du texte du skill.
+
+### Précisions remontées par les lots (2026-12-03)
+
+- **Environnement des commandes :** comme Claude Code 2.1.330, rien n'est retiré par défaut (les secrets restent
+  masqués dans les sorties) ; `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (et GitHub Actions) retire les identifiants, et ce mode
+  exige le sandbox bwrap, comme Claude Code. `shell_environment_policy` de Codex rejoint le lot 15. Remplace le point
+  « variables sensibles retirées » de la décision du 2026-11-28.
+- **Dialogue d'interruption :** la lettre (`r`, `u`, `s`) s'écrit dans la saisie ; Entrée sur une saisie qui ne
+  contient que cette lettre déclenche l'action, tout texte plus long part comme consigne. `s` arrête les tâches de fond
+  de tout l'arbre de la session. `d` sur un tour sans snapshot dit qu'il n'a rien changé.
+- **`isolation: "worktree"` :** comme Claude Code en phase 2 (worktree temporaire, nettoyé s'il est inchangé, gardé
+  avec sa branche sinon) ; le pool chaud de la tranche 5 se branchera dessous.
+- **Définitions d'agents :** un skill préchargé dont une commande `!` échoue fait échouer le lancement de l'agent, comme
+  Claude Code. Les `mcpServers` inline d'un dossier projet passent par la confiance du dossier (#300) : nommés à
+  l'écran, comptés dans l'empreinte. `--agent` applique aussi les `skills` et `mcpServers` de l'agent principal.
+- **Outil LSP :** offert seulement quand un serveur est déclaré, comme Claude Code ; `clientInfo` vaut `tmrw`.
+- **Citations de WebSearch :** un champ `citations` optionnel sur `ContentBlock::Text`, comme l'API Anthropic, avec
+  `citations_delta` dans le flux.
+- **Confiance du dossier :** le refus garde « No, continue without these permissions » ; les hooks du frontmatter des
+  skills et agents du projet sont nommés à l'écran et comptés dans l'empreinte. Le juge en `shadow` ne tourne qu'au
+  terminal (en `-p`, aucune réponse humaine à comparer).
