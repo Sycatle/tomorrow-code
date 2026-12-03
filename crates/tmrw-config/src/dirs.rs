@@ -25,6 +25,7 @@ pub struct Dirs {
     data: PathBuf,
     state: PathBuf,
     config: PathBuf,
+    runtime: PathBuf,
 }
 
 impl Dirs {
@@ -54,10 +55,17 @@ impl Dirs {
             };
             Ok(base.join("tmrw"))
         };
+        let state = xdg("XDG_STATE_HOME", &[".local", "state"])?;
+        // The daemon's socket lives in `$XDG_RUNTIME_DIR`, which systemd makes per user and 0700;
+        // without it, beside the state.
+        let runtime = lookup("XDG_RUNTIME_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map_or_else(|| state.clone(), |dir| PathBuf::from(dir).join("tmrw"));
         Ok(Self {
             data: xdg("XDG_DATA_HOME", &[".local", "share"])?,
-            state: xdg("XDG_STATE_HOME", &[".local", "state"])?,
+            state,
             config: xdg("XDG_CONFIG_HOME", &[".config"])?,
+            runtime,
         })
     }
 
@@ -89,6 +97,26 @@ impl Dirs {
     /// Where `tmrw login --account <name>` keeps the tokens it obtained.
     pub fn accounts_dir(&self) -> PathBuf {
         self.data.join("accounts")
+    }
+
+    /// The folder of the daemon's socket: `$XDG_RUNTIME_DIR/tmrw`, else the state folder.
+    pub fn runtime(&self) -> &Path {
+        &self.runtime
+    }
+
+    /// The daemon's control socket (0600, in a 0700 folder).
+    pub fn daemon_socket(&self) -> PathBuf {
+        self.runtime.join("daemon.sock")
+    }
+
+    /// The single-instance lock of the daemon, which holds its pid.
+    pub fn daemon_lock(&self) -> PathBuf {
+        self.state.join("daemon.lock")
+    }
+
+    /// The daemon's log, unless `--log-file` names another.
+    pub fn daemon_log(&self) -> PathBuf {
+        self.state.join("daemon.log")
     }
 }
 
@@ -147,6 +175,22 @@ mod tests {
         assert_eq!(dirs.data(), Path::new("/data/tmrw"));
         assert_eq!(dirs.state(), Path::new("/home/a/.local/state/tmrw"));
         assert_eq!(dirs.config(), Path::new("/conf/tmrw"));
+    }
+
+    #[test]
+    fn the_daemon_socket_is_in_the_runtime_folder_else_beside_the_state() {
+        let dirs = Dirs::resolve(lookup(&[("HOME", "/h"), ("XDG_RUNTIME_DIR", "/run/user/1")]))
+            .unwrap();
+        assert_eq!(
+            dirs.daemon_socket(),
+            Path::new("/run/user/1/tmrw/daemon.sock")
+        );
+        assert_eq!(dirs.daemon_log(), Path::new("/h/.local/state/tmrw/daemon.log"));
+        let dirs = Dirs::resolve(lookup(&[("HOME", "/h")])).unwrap();
+        assert_eq!(
+            dirs.daemon_socket(),
+            Path::new("/h/.local/state/tmrw/daemon.sock")
+        );
     }
 
     #[test]

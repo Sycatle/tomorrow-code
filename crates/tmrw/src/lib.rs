@@ -4,6 +4,7 @@
 pub mod accounts;
 pub mod bench;
 pub mod cli;
+pub mod daemon;
 pub mod debug_log;
 pub mod doctor;
 pub mod headless;

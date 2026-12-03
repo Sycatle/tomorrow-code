@@ -353,6 +353,8 @@ pub enum Command {
     Config(ConfigCommand),
     /// Show the machine profile, the values the settings come to on it, and what is wrong
     Doctor,
+    /// Run and control the supervisor of background sessions
+    Daemon(crate::daemon::DaemonArgs),
     /// Run a prompt and exit, as `codex exec`: the same as `tmrw -p`, whose options go before
     /// `exec`
     Exec(ExecArgs),

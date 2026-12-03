@@ -40,6 +40,24 @@ passe l'historique à `open`. `Event::AssistantMessage` porte chaque message com
 les appels d'outils concurrents d'un même message s'exécutent en parallèle et l'interruption
 s'étend aux outils et aux sous-agents.
 
+## Amendement (2026-12-03, P3-1) : superviseur et ouvriers
+
+Claude Code 2.1.330 sépare un superviseur et un processus ouvrier par session de fond, dans un PTY
+(`claude logs`, `attach`, `daemon stop --keep-workers`, `respawn`). tmrw fait de même :
+
+- **Superviseur :** `tmrw daemon run` (premier plan) ou le service systemd utilisateur. Un seul par
+  utilisateur, tenu par un verrou (`$XDG_STATE_HOME/tmrw/daemon.lock`, qui porte son pid). Il sert
+  JSON-RPC 2.0 en NDJSON sur `$XDG_RUNTIME_DIR/tmrw/daemon.sock` (0600, dossier 0700) et refuse
+  tout pair d'un autre uid (SO_PEERCRED, `EPEERUID`). Une poignée de main échange la version : un
+  client refuse un daemon plus ancien que lui. Son journal est `$XDG_STATE_HOME/tmrw/daemon.log`.
+- **Ouvriers :** chaque session de fond est un `tmrw` interactif lancé par le superviseur dans un
+  PTY. Un passage au fond reprend la session depuis le journal, sous le même id.
+- **Premier plan et `-p` :** restent en processus, sans aller-retour vers le daemon (cible de
+  50 ms) ; ils ne s'y connectent qu'en asynchrone, pour publier leur état.
+
+Les `Command` et `Event` de `tmrw-core` passent tels quels sur le socket, en paramètres et
+résultats des méthodes JSON-RPC.
+
 ## Alternatives considered
 
 - **Daemon obligatoire, même pour le direct :** une seule topologie. Contre : un aller-retour et un

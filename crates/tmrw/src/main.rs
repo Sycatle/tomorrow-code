@@ -157,6 +157,14 @@ async fn run() -> ExitCode {
             let code = doctor::run(&cwd, &dirs, lang, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Daemon(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code =
+                tmrw::daemon::run(args, &dirs, &mut io::stdout(), &mut io::stderr()).await;
+            ExitCode::from(code as u8)
+        }
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,
         Some(Command::Completion { shell }) => match Cli::completion(shell, &mut io::stdout()) {
