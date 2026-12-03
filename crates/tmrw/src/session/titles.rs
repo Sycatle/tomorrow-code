@@ -15,6 +15,12 @@ topic or goal of this coding session, from the user's first message. Answer with
 no quotes, no punctuation at the end.";
 /// The longest answer of the small model: a title.
 const MAX_TOKENS: u32 = 40;
+const FACETS_SYSTEM: &str = "Each line below is the title of a coding session, as `n: title`. \
+Name what kind of work each one is in one to three lowercase words (bug fix, feature, refactor, \
+question, docs, chore…). Answer with one line `n: kind` per session, nothing else.";
+/// The sessions one request of facets holds, and the longest answer to it.
+const FACETED: usize = 60;
+const FACETS_TOKENS: u32 = 600;
 /// Characters of the prompt the model reads.
 const PROMPT: usize = 2000;
 /// Characters of a title.
@@ -85,6 +91,62 @@ impl Titler {
                 Err(error) => tracing::debug!("no title for session {id}: {error}"),
             }
         });
+    }
+
+    /// The kind of work of each of `titled` (`(id, title)`), asked of the small model in one
+    /// request; those it does not answer for are left out.
+    pub(super) async fn facets(
+        &self,
+        titled: &[(String, String)],
+    ) -> std::collections::HashMap<String, String> {
+        let titled = &titled[..titled.len().min(FACETED)];
+        let listing: String = titled
+            .iter()
+            .enumerate()
+            .map(|(n, (_, title))| format!("{n}: {title}\n"))
+            .collect();
+        let active = self.active.current();
+        let model = active
+            .profile
+            .fetch_model()
+            .map_or(active.model, str::to_owned);
+        let request = Request {
+            model,
+            system: FACETS_SYSTEM.to_owned().into(),
+            messages: vec![
+                Message {
+                    role: Role::User,
+                    content: vec![ContentBlock::text(listing)],
+                }
+                .into(),
+            ]
+            .into(),
+            max_tokens: FACETS_TOKENS,
+            ..Request::default()
+        };
+        let mut stream = self.provider.stream(request);
+        while let Some(Ok(event)) = stream.next().await {
+            if let StreamEvent::MessageDone { message, .. } = event {
+                let text: String = message
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                return text
+                    .lines()
+                    .filter_map(|line| {
+                        let (n, kind) = line.split_once(':')?;
+                        let (id, _) = titled.get(n.trim().parse::<usize>().ok()?)?;
+                        let kind = kind.trim().to_lowercase();
+                        (!kind.is_empty()).then(|| (id.clone(), kind.chars().take(24).collect()))
+                    })
+                    .collect();
+            }
+        }
+        std::collections::HashMap::new()
     }
 
     async fn ask(&self, prompt: &str) -> Result<String, String> {

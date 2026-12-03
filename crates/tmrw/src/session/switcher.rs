@@ -451,6 +451,28 @@ pub(super) struct Setup {
 }
 
 impl Switcher {
+    /// Gives the titled sessions of a report the kind of work the small model sees in them;
+    /// without a multi-thread runtime, or if the model fails, the report goes without.
+    fn facets(&self, sessions: &mut [tmrw_store::SessionInsight]) {
+        let titled: Vec<(String, String)> = sessions
+            .iter()
+            .filter(|session| session.prompts >= 2)
+            .filter_map(|session| Some((session.id.clone(), session.title.clone()?)))
+            .collect();
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if titled.is_empty() || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
+        {
+            return;
+        }
+        let titler = self.inner.titler.clone();
+        let mut facets =
+            tokio::task::block_in_place(|| handle.block_on(async { titler.facets(&titled).await }));
+        for session in sessions {
+            session.facet = facets.remove(&session.id);
+        }
+    }
     pub(super) fn new(setup: Setup) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -801,9 +823,10 @@ impl SessionHost for Switcher {
         let since = now - i64::from(days) * 86_400_000;
         let journal = Journal::open(&self.inner.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;
-        let sessions = journal
+        let mut sessions = journal
             .insights(since, 500, 0)
             .map_err(|error| format!("cannot read the journal: {error}"))?;
+        self.facets(&mut sessions);
         let Some(page) = tmrw_store::insights_html(&sessions, days) else {
             return Ok(None);
         };

@@ -23,6 +23,8 @@ pub struct SessionInsight {
     pub cache_written_tokens: u64,
     /// The decisions of the Router in the session.
     pub route_decisions: u64,
+    /// What the small model made of the session in a few words (`bug fix`, `feature`…).
+    pub facet: Option<String>,
 }
 
 impl Journal {
@@ -73,6 +75,7 @@ impl Journal {
                 cache_read_tokens: count(row, 8)?,
                 cache_written_tokens: count(row, 9)?,
                 route_decisions: count(row, 10)?,
+                facet: None,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -113,7 +116,7 @@ pub fn render_html(sessions: &[SessionInsight], days: u32) -> Option<String> {
          border-bottom:1px solid #8884;text-align:left}}</style>\
          <h1>Last {days} days</h1>\
          <p>{} sessions · ${:.2} · cache hit rate {rate:.0}% · {routed} Router decisions</p>\
-         <table><tr><th>Session<th>Prompts<th>Cost<th>Cache<th>Router</tr>",
+         <table><tr><th>Session<th>Prompts<th>Cost<th>Cache<th>Router<th>Kind</tr>",
         kept.len(),
         cost as f64 / 1_000_000.0,
     );
@@ -126,12 +129,13 @@ pub fn render_html(sessions: &[SessionInsight], days: u32) -> Option<String> {
             session.cache_read_tokens as f64 * 100.0 / total as f64
         };
         page.push_str(&format!(
-            "<tr><td>{}<br><small>{}</small><td>{}<td>${:.2}<td>{hit:.0}%<td>{}</tr>",
+            "<tr><td>{}<br><small>{}</small><td>{}<td>${:.2}<td>{hit:.0}%<td>{}<td>{}</tr>",
             escape(name),
             escape(&session.cwd),
             session.prompts,
             session.cost_micro_usd as f64 / 1_000_000.0,
             session.route_decisions,
+            escape(session.facet.as_deref().unwrap_or("")),
         ));
     }
     page.push_str("</table>");
