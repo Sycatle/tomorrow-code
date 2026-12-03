@@ -1017,6 +1017,16 @@ pub struct Background {
 /// What a teammate that ended its turn tells: the `TeammateIdle` hooks of Claude Code.
 pub trait IdleGate: Send + Sync {
     fn idle(&self, session: &str, team: &str, teammate: &str) -> BoxFuture<'_, ()>;
+
+    /// The teammate's task is done: the `TaskCompleted` hooks of Claude Code.
+    fn completed(
+        &self,
+        session: &str,
+        team: &str,
+        teammate: &str,
+        id: &str,
+        subject: &str,
+    ) -> BoxFuture<'_, ()>;
 }
 
 /// What a background task watches to end when a person stops them all ([`Background::stop_all`]).
@@ -1537,6 +1547,8 @@ impl Background {
             if let (Ok(_), Some((team, name)), Some(gate)) =
                 (&ended, &teammate, background.idle.get())
             {
+                gate.completed(&session, team, name, &agent, &description)
+                    .await;
                 gate.idle(&session, team, name).await;
             }
             let finished = match ended {

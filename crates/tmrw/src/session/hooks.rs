@@ -681,7 +681,7 @@ pub struct TeammateIdle {
 impl TeammateIdle {
     /// `None` when no `TeammateIdle` hook listens.
     pub fn listening(hooks: &Hooks) -> Option<Arc<dyn tmrw_tools::IdleGate>> {
-        hooks.listens(HookEvent::TeammateIdle).then(|| {
+        (hooks.listens(HookEvent::TeammateIdle) || hooks.listens(HookEvent::TaskCompleted)).then(|| {
             Arc::new(Self {
                 hooks: hooks.clone(),
             }) as Arc<dyn tmrw_tools::IdleGate>
@@ -693,6 +693,25 @@ impl tmrw_tools::IdleGate for TeammateIdle {
     fn idle(&self, session: &str, team: &str, teammate: &str) -> BoxFuture<'_, ()> {
         let fire = Fire::new(HookEvent::TeammateIdle, session)
             .scope(session)
+            .field("teammate_name", teammate.to_owned())
+            .field("team_name", team.to_owned());
+        Box::pin(async move {
+            self.hooks.fire(fire).await;
+        })
+    }
+
+    fn completed(
+        &self,
+        session: &str,
+        team: &str,
+        teammate: &str,
+        id: &str,
+        subject: &str,
+    ) -> BoxFuture<'_, ()> {
+        let fire = Fire::new(HookEvent::TaskCompleted, session)
+            .scope(session)
+            .field("task_id", id.to_owned())
+            .field("task_subject", subject.to_owned())
             .field("teammate_name", teammate.to_owned())
             .field("team_name", team.to_owned());
         Box::pin(async move {
