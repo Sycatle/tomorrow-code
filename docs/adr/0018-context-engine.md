@@ -572,6 +572,9 @@ un résumé ; un chapitre laisse l'historique au journal).
   `match` sur un nom.
 - Le banc de perf (`bench/perf.sh`) garde la boucle chaude : le calcul d'une décision est en temps
   constant par tour, et un lot qui change les chiffres refait la base.
+- Le banc de charge ne refuse plus une session qui masque ou compacte (décision L6-1) : la cible de
+  mémoire à 10 000 tours porte sur la vue projetée plus ce qui reste après compaction, mesurée une fois
+  la mémoire libérée rendue au système.
 
 ## Questions ouvertes
 

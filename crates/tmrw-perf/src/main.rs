@@ -269,7 +269,6 @@ fn collect(measure: &Measure) -> Result<Report, String> {
 fn not_measurable() -> Vec<String> {
     [
         "Per-session private memory: the figures are the growth of the whole process divided by the session count; the allocator does not attribute bytes to a session.",
-        "Memory bounded by the projected context (before #58-#59): the whole history stays resident, so the 10,000-turn figures are the cost of unbounded history.",
         "Interactive first input: only `tmrw -p` waiting on stdin is timed, not the TUI.",
     ]
     .map(String::from)

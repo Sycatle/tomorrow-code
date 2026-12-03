@@ -132,3 +132,7 @@ entier ; ce que la session envoie est une projection qu'il rejoue (voir plus bas
   des seuils, jamais à chaque tour.
 - Une consigne de rôle en message pilote un peu moins fort qu'en système. Le banc le mesure.
 - Le code mode ajoute un moteur JS embarqué, à tenir à jour et à sandboxer.
+- La mémoire résidente d'une session suit la vue : ce qu'une compaction ou un chapitre clos retire de
+  la vue quitte la mémoire (le journal garde tout et se relit par pages). Le banc de charge donne aux
+  sessions la fenêtre réelle du modèle (1 M) et laisse masquer et compacter : cible de 25 Mo à 10 000
+  tours (#59).

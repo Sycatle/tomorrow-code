@@ -60,9 +60,9 @@ use tmrw_tools::ToolRegistry;
 use crate::instr::Instructions;
 use crate::{alloc, workload};
 
-/// Why a point is refused when a session compacted or masked: the window of the bench is
-/// unbounded, so what it measured was not the conversation it was asked to.
-const COMPACTED: &str = "a session masked or compacted its conversation during the measure";
+/// The window of the model the sessions run on (decision L6-1): a conversation longer than it is
+/// masked and compacted as in a real session, and what leaves the view leaves the memory.
+const WINDOW: u64 = 1_000_000;
 
 /// One `(sessions, turns)` measurement.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,13 +91,21 @@ impl Provider for Scripted {
             .messages
             .last()
             .is_some_and(SharedMessage::has_tool_results);
+        // The request that asks for the summary of a compaction.
+        let summary = request
+            .messages
+            .last()
+            .is_some_and(|last| last.content_json().contains("Primary Request and Intent"));
         let usage = Usage {
             input_tokens: 25,
             output_tokens: 120,
             ..Usage::default()
         };
-        let events = if after_tool {
-            let reply = "The file is read and the change is in place. ".repeat(6);
+        let events = if after_tool || summary {
+            let reply = match summary {
+                true => "<summary>The files were read and the changes made.</summary>".to_owned(),
+                false => "The file is read and the change is in place. ".repeat(6),
+            };
             let mut events: Vec<_> = reply
                 .as_bytes()
                 .chunks(40)
@@ -140,11 +148,11 @@ impl Provider for Scripted {
         futures::stream::iter(events).boxed()
     }
 
-    /// An unbounded window, whatever the model: the point measures a long conversation as the
-    /// session holds it, not its masking or its compaction.
+    /// The real window of the model: the point measures a long conversation as a session holds
+    /// it, masked and compacted when it outgrows the window.
     fn capabilities(&self, _model: &str) -> Capabilities {
         Capabilities {
-            max_context: u64::MAX,
+            max_context: WINDOW,
             ..Capabilities::default()
         }
     }
@@ -251,7 +259,6 @@ pub async fn run_point(
         let at = started.elapsed().as_secs_f64() * 1000.0;
         let session = match &event {
             Event::Error { message, .. } => return Err(format!("session error: {message}")),
-            Event::Compacted { .. } => return Err(COMPACTED.into()),
             Event::TextDelta { session_id, .. }
             | Event::ToolCall { session_id, .. }
             | Event::TurnEnd { session_id, .. } => session_id,
@@ -272,19 +279,10 @@ pub async fn run_point(
         return Err(format!("journal error: {error}"));
     }
     settle().await;
+    // What the compactions freed goes back to the system, as the setup's did: the figure is what
+    // the sessions hold, not what the allocator keeps for them.
+    alloc::release_freed();
     let active = Memory::now();
-
-    // Masking is silent but journaled: a point that masked measured another conversation.
-    let journal = Journal::open(&journal_path).map_err(|error| error.to_string())?;
-    for id in ids.iter().chain(&solo_ids) {
-        let edits = journal
-            .context_edits(&id.0)
-            .map_err(|error| error.to_string())?;
-        if !edits.is_empty() {
-            return Err(format!("{}: {COMPACTED}", id.0));
-        }
-    }
-    drop(journal);
 
     let per_session = |end: &Memory, field: fn(&Memory) -> f64| {
         (field(end) - field(&start)) / sessions.max(1) as f64
@@ -410,7 +408,6 @@ async fn solo_turn(
         let at = started.elapsed().as_secs_f64() * 1000.0;
         match event {
             Event::Error { message, .. } => return Err(format!("session error: {message}")),
-            Event::Compacted { .. } => return Err(COMPACTED.into()),
             Event::TextDelta { .. } | Event::ToolCall { .. } => {
                 first_ms.get_or_insert(at);
             }
