@@ -1231,7 +1231,13 @@ impl Permissions {
         {
             let caller = CALLER.try_with(Clone::clone).unwrap_or_default();
             let call = JudgedCall::new(tool, input.clone(), ask.reason(), current, &caller);
-            let ruling = match zone.consult(call, self.audience.can_ask()).await {
+            let ruling = match zone
+                .consult(
+                    call,
+                    self.audience.can_ask(),
+                    self.mode() == PermissionMode::Auto,
+                )
+                .await {
                 Consulted::Ruled(ruling, event) => {
                     security.extend(event);
                     Some(ruling)
@@ -1285,7 +1291,7 @@ impl Permissions {
         };
         let caller = CALLER.try_with(Clone::clone).unwrap_or_default();
         let call = JudgedCall::new(tool, input.clone(), ask.reason(), current, &caller);
-        match zone.consult(call, false).await {
+        match zone.consult(call, false, false).await {
             Consulted::Ruled(Ruling::Deny(reason), event) => {
                 let text = format!("{DENIED_PREFIX} the judge refused this {tool} call: {reason}");
                 let refused = Failure::denied(text, Refusal::Judge { reason });

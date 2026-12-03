@@ -91,6 +91,8 @@ pub(super) struct Call {
     session: Arc<str>,
     /// Its `tool_use` block.
     id: Arc<str>,
+    /// What `autoMode.environment` says of the setting the agent works in.
+    environment: Arc<[String]>,
 }
 
 impl Call {
@@ -110,6 +112,7 @@ impl Call {
             cwd: cwd.display().to_string(),
             session: caller.session.clone(),
             id: caller.call.clone(),
+            environment: Arc::default(),
         }
     }
 
@@ -124,8 +127,12 @@ impl Call {
             input.truncate(end);
             input.push('…');
         }
+        let environment = match self.environment.is_empty() {
+            true => String::new(),
+            false => format!("Environment:\n- {}\n", self.environment.join("\n- ")),
+        };
         format!(
-            "Working directory: {}\nTool: {}\nWhy it needs a decision: {}\nInput: {input}",
+            "{environment}Working directory: {}\nTool: {}\nWhy it needs a decision: {}\nInput: {input}",
             self.cwd, self.tool, self.reason
         )
     }
@@ -352,6 +359,9 @@ pub(super) struct GrayZone {
     timeout: Duration,
     /// Where the opinions are kept; none in the tests that do not look.
     journal: Option<Arc<dyn Journal>>,
+    /// `autoMode.environment` of the user's settings: what the classifier of the auto mode knows
+    /// of the setting (trusted hosts, buckets, the team's conventions).
+    environment: Arc<[String]>,
 }
 
 impl GrayZone {
@@ -416,9 +426,23 @@ impl GrayZone {
                 judge,
                 timeout,
                 journal: None,
+                environment: Self::environment(settings),
             },
             warnings,
         )
+    }
+
+    /// The lines of `autoMode.environment`; only the user's own settings set them.
+    fn environment(settings: Option<&Value>) -> Arc<[String]> {
+        settings
+            .and_then(|settings| settings.get("autoMode")?.get("environment")?.as_array())
+            .map(|lines| {
+                lines
+                    .iter()
+                    .filter_map(|line| line.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Keeps the opinions in `journal`, each under the session of its call.
@@ -437,6 +461,7 @@ impl GrayZone {
             judge: Some(judge),
             timeout,
             journal: None,
+            environment: Arc::default(),
         }
     }
 
@@ -446,11 +471,23 @@ impl GrayZone {
     }
 
     /// Puts `call` to the judge as its mode says: in `on`, its ruling; in `shadow`, the judge
-    /// set to work beside the question when a person (`person`) will answer it.
-    pub(super) async fn consult(self: &Arc<Self>, call: Call, person: bool) -> Consulted {
-        match self.mode {
+    /// set to work beside the question when a person (`person`) will answer it. In the auto mode
+    /// (`auto`) the judge is the classifier: it rules whatever its configured mode, unless the
+    /// judge is off for want of a backend.
+    pub(super) async fn consult(
+        self: &Arc<Self>,
+        mut call: Call,
+        person: bool,
+        auto: bool,
+    ) -> Consulted {
+        call.environment = self.environment.clone();
+        let mode = match auto && self.judge.is_some() {
+            true => JudgeMode::On,
+            false => self.mode,
+        };
+        match mode {
             JudgeMode::On => {
-                let (ruling, opinion) = self.rule(&call).await;
+                let (ruling, opinion) = self.rule(&call, mode).await;
                 Consulted::Ruled(ruling, opinion)
             }
             JudgeMode::Shadow if person => Consulted::Shadowed(self.shadow(call)),
@@ -460,9 +497,9 @@ impl GrayZone {
 
     /// Asks the judge, within its time: what it said or why it failed, its latency and its cost,
     /// which go to the log as well. `None` with no judge, or in mode `off`.
-    async fn opinion(&self, call: &Call) -> Option<JudgeOpinion> {
+    async fn opinion(&self, call: &Call, mode: JudgeMode) -> Option<JudgeOpinion> {
         let judge = self.judge.as_ref()?;
-        let mode = self.mode.journaled()?;
+        let mode = mode.journaled()?;
         let started = Instant::now();
         let answered = tokio::time::timeout(self.timeout, judge.weigh(call))
             .await
@@ -483,14 +520,14 @@ impl GrayZone {
         match &decision {
             JudgeDecision::Failed { error } => tracing::warn!(
                 target: "tmrw::judge",
-                mode = ?self.mode, backend, tool = %call.tool, ms, %error,
+                mode = ?mode, backend, tool = %call.tool, ms, %error,
                 "judge failed"
             ),
             JudgeDecision::Allow { reason }
             | JudgeDecision::Deny { reason }
             | JudgeDecision::Ask { reason } => tracing::info!(
                 target: "tmrw::judge",
-                mode = ?self.mode, backend, tool = %call.tool,
+                mode = ?mode, backend, tool = %call.tool,
                 decision = decision.name(), %reason, ms, cost_usd = cost_usd.unwrap_or(0.0),
                 "judge"
             ),
@@ -512,11 +549,11 @@ impl GrayZone {
 
     /// Mode `on`: the judge's ruling, and its opinion, journaled. A judge that fails, or another
     /// mode, leaves it to the person.
-    async fn rule(&self, call: &Call) -> (Ruling, Option<SecurityEvent>) {
-        if self.mode != JudgeMode::On {
+    async fn rule(&self, call: &Call, mode: JudgeMode) -> (Ruling, Option<SecurityEvent>) {
+        if mode != JudgeMode::On {
             return (Ruling::Ask(None), None);
         }
-        let Some(opinion) = self.opinion(call).await else {
+        let Some(opinion) = self.opinion(call, mode).await else {
             return (Ruling::Ask(None), None);
         };
         self.record(&call.session, &opinion).await;
@@ -538,7 +575,7 @@ impl GrayZone {
         Shadow {
             zone: self.clone(),
             session,
-            judged: tokio::spawn(async move { zone.opinion(&call).await }),
+            judged: tokio::spawn(async move { zone.opinion(&call, JudgeMode::Shadow).await }),
         }
     }
 }
@@ -691,15 +728,15 @@ mod tests {
     #[tokio::test]
     async fn on_the_judge_allows_refuses_or_refers() {
         assert_eq!(
-            zone(JudgeMode::On, Ok("allow"), 0).rule(&call()).await.0,
+            zone(JudgeMode::On, Ok("allow"), 0).rule(&call(), JudgeMode::On).await.0,
             Ruling::Allow
         );
         assert_eq!(
-            zone(JudgeMode::On, Ok("deny"), 0).rule(&call()).await.0,
+            zone(JudgeMode::On, Ok("deny"), 0).rule(&call(), JudgeMode::On).await.0,
             Ruling::Deny("because".into())
         );
         assert_eq!(
-            zone(JudgeMode::On, Ok("ask"), 0).rule(&call()).await.0,
+            zone(JudgeMode::On, Ok("ask"), 0).rule(&call(), JudgeMode::On).await.0,
             Ruling::Ask(Some("because".into()))
         );
     }
@@ -707,15 +744,15 @@ mod tests {
     #[tokio::test]
     async fn a_judge_that_fails_or_is_late_never_grants() {
         assert_eq!(
-            zone(JudgeMode::On, Err("down"), 0).rule(&call()).await.0,
+            zone(JudgeMode::On, Err("down"), 0).rule(&call(), JudgeMode::On).await.0,
             Ruling::Ask(None)
         );
         assert_eq!(
-            zone(JudgeMode::On, Ok("allow"), 500).rule(&call()).await.0,
+            zone(JudgeMode::On, Ok("allow"), 500).rule(&call(), JudgeMode::On).await.0,
             Ruling::Ask(None)
         );
         assert_eq!(
-            zone(JudgeMode::On, Ok("maybe"), 0).rule(&call()).await.0,
+            zone(JudgeMode::On, Ok("maybe"), 0).rule(&call(), JudgeMode::On).await.0,
             Ruling::Ask(None)
         );
     }
@@ -723,11 +760,11 @@ mod tests {
     #[tokio::test]
     async fn shadow_and_off_decide_nothing() {
         assert_eq!(
-            zone(JudgeMode::Shadow, Ok("deny"), 0).rule(&call()).await.0,
+            zone(JudgeMode::Shadow, Ok("deny"), 0).rule(&call(), JudgeMode::Shadow).await.0,
             Ruling::Ask(None)
         );
         assert_eq!(
-            zone(JudgeMode::Off, Ok("allow"), 0).rule(&call()).await.0,
+            zone(JudgeMode::Off, Ok("allow"), 0).rule(&call(), JudgeMode::Off).await.0,
             Ruling::Ask(None)
         );
     }
@@ -736,7 +773,7 @@ mod tests {
     async fn in_on_the_opinion_is_journaled_under_the_session_of_the_call_and_given_back() {
         let kept = Arc::new(Kept::default());
         let zone = zone(JudgeMode::On, Ok("allow"), 0).journaled(kept.clone());
-        let (ruling, event) = zone.rule(&call()).await;
+        let (ruling, event) = zone.rule(&call(), JudgeMode::On).await;
         assert_eq!(ruling, Ruling::Allow);
         let event = event.unwrap();
         assert_eq!(kept.events(), [("s1".to_owned(), event.clone())]);
@@ -756,7 +793,7 @@ mod tests {
             Duration::from_millis(50),
         )
         .journaled(kept.clone());
-        let (_, event) = late.rule(&call()).await;
+        let (_, event) = late.rule(&call(), JudgeMode::On).await;
         let Some(SecurityEvent::Judge(failed)) = event else {
             panic!("a failure is journaled too");
         };
@@ -768,7 +805,7 @@ mod tests {
     async fn in_shadow_the_opinion_is_journaled_beside_the_person_answer() {
         let kept = Arc::new(Kept::default());
         let zone = Arc::new(zone(JudgeMode::Shadow, Ok("deny"), 0).journaled(kept.clone()));
-        let Consulted::Shadowed(shadow) = zone.consult(call(), true).await else {
+        let Consulted::Shadowed(shadow) = zone.consult(call(), true, false).await else {
             panic!("the judge runs beside the question");
         };
         assert!(
