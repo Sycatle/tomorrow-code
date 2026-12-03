@@ -274,6 +274,14 @@ impl Executor {
             .worktree
             .as_ref()
             .map_or_else(|| self.root.clone(), PathBuf::from);
+        let file = review::side_file(&self.journal, "mission-report", node.id.0);
+        if let Some(report) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<tmrw_store::MissionReport>(&text).ok())
+        {
+            ledger.file_report(&mission, &card.id, &report)?;
+            let _ = std::fs::remove_file(&file);
+        }
         let failed = review::run_proofs(&ledger, &mission, &worktree)?;
         if !failed.is_empty() {
             let report = failed
@@ -307,6 +315,9 @@ impl Executor {
                 if criterion.proof_command.is_none() {
                     ledger.record_proof(&mission, &criterion.id, true)?;
                 }
+            }
+            if self.mechanics.decides(review::size(&worktree)) {
+                return self.ask_merge(node, &mission, "is of a size the plugin leaves to a person");
             }
             return self.merge(node, &card.id);
         }
@@ -398,6 +409,9 @@ impl Executor {
         let base = review::merge_base(&worktree).unwrap_or_else(|| review::BASE.to_owned());
         if review::first_failing(&self.mechanics.boundary(&base), &worktree).is_some() {
             return self.ask_merge(&pr, &mission, "crosses the boundary of the plugin");
+        }
+        if self.mechanics.decides(review::size(&worktree)) {
+            return self.ask_merge(&pr, &mission, "is of a size the plugin leaves to a person");
         }
         self.merge(&pr, &card.id)
     }
@@ -1098,6 +1112,10 @@ impl Executor {
         );
         prompt.push_str(&self.pilot.checking(node, &self.graph).unwrap_or_default());
         prompt.push_str(&Self::milestone(cwd));
+        prompt.push_str(&format!(
+            "\n\nBefore you stop, write your report as JSON {{\"facts\": [], \"decisions\": [], \"dead_ends\": []}} to `{}`.",
+            review::side_file(&self.journal, "mission-report", node.id.0).display()
+        ));
         let report = review::side_file(&self.journal, "report", node.id.0);
         if let Ok(text) = std::fs::read_to_string(&report) {
             prompt.push_str("\n\n## Report of the previous attempt\n");

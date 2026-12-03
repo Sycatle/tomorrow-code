@@ -9,6 +9,7 @@ use serde_json::Value;
 pub struct Mechanics {
     proofs: Vec<String>,
     boundary: Vec<String>,
+    sizes: Vec<String>,
 }
 
 impl Mechanics {
@@ -45,7 +46,22 @@ impl Mechanics {
                 .get("boundary")
                 .and_then(|boundary| boundary.get("commands")),
         );
-        Self { proofs, boundary }
+        let sizes = block
+            .get("boundary")
+            .and_then(|boundary| boundary.get("sizes"))
+            .and_then(Value::as_array)
+            .map(|sizes| {
+                sizes
+                    .iter()
+                    .filter_map(|size| size.as_str().map(str::to_uppercase))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            proofs,
+            boundary,
+            sizes,
+        }
     }
 
     /// The first plugin's mechanics that bring any.
@@ -57,7 +73,7 @@ impl Mechanics {
     }
 
     fn is_empty(&self) -> bool {
-        self.proofs.is_empty() && self.boundary.is_empty()
+        self.proofs.is_empty() && self.boundary.is_empty() && self.sizes.is_empty()
     }
 
     /// The proof commands, `{base}` replaced by the quoted `base`; empty when the plugin brings
@@ -69,6 +85,11 @@ impl Mechanics {
     /// The boundary commands, `{base}` replaced by the quoted `base`.
     pub fn boundary(&self, base: &str) -> Vec<String> {
         self.boundary.iter().map(|c| Self::fill(c, base)).collect()
+    }
+
+    /// Whether the humans decide the tickets of `size` (`S`, `M` or `L`): `tomorrow.boundary.sizes`.
+    pub fn decides(&self, size: &str) -> bool {
+        self.sizes.iter().any(|decided| decided == size)
     }
 
     fn fill(command: &str, base: &str) -> String {

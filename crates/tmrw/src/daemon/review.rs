@@ -153,6 +153,22 @@ pub(super) fn adds_dependency(worktree: &Path) -> bool {
     })
 }
 
+/// The size of the change since the base, by changed lines: `S` up to 50, `M` up to 300, else `L`.
+pub(super) fn size(worktree: &Path) -> &'static str {
+    let range = format!("{BASE}...HEAD");
+    let lines: u64 = git(worktree, &["diff", "--numstat", &range])
+        .unwrap_or_default()
+        .lines()
+        .flat_map(|line| line.split('\t').take(2))
+        .filter_map(|count| count.parse::<u64>().ok())
+        .sum();
+    match lines {
+        0..=50 => "S",
+        51..=300 => "M",
+        _ => "L",
+    }
+}
+
 /// Merges the pull request of the branch of `worktree`, squashed.
 ///
 /// # Errors
