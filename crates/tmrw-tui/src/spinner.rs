@@ -81,11 +81,29 @@ const TIPS: &[&str] = &[
     "/tasks lists what runs in the background",
 ];
 
+/// The same tips in French, for a screen in French.
+const TIPS_FR: &[&str] = &[
+    "Ctrl+K sur une saisie vide ouvre la palette : commandes, skills, sessions, modèles",
+    "/btw pose une question à part pendant que le tour continue",
+    "Ctrl+O montre toute la transcription ; o y montre la sortie complète d'un appel",
+    "/focus ne garde que vos prompts, les résumés et les réponses",
+    "Ctrl+\\ ouvre le panneau latéral : fichiers modifiés, plan, équipe, contexte",
+    "Ctrl+Q garde votre message pour la fin du tour au lieu de le diriger",
+    "/usage montre chaque fenêtre de votre forfait et sa réinitialisation",
+    "/theme change les couleurs, /vim active le mode vim",
+    "/statusline configure votre propre ligne d'état",
+    "↓ sur la dernière ligne de la saisie atteint l'équipe et les tâches",
+    "/recap résume la session en une ligne",
+    "/tasks liste ce qui tourne en arrière-plan",
+];
+
 /// The spinner of the screen: its verbs, its tips, and whether it moves.
 #[derive(Debug, Clone)]
 pub struct Spinner {
     verbs: Vec<String>,
     tips: Vec<String>,
+    /// The tips of tmrw in French; empty once the person chose their own or turned tips off.
+    tips_fr: Vec<String>,
     /// `prefersReducedMotion` or `CLAUDE_CODE_ACCESSIBILITY`: the sign stays still.
     still: bool,
     /// `CLAUDE_CODE_ACCESSIBILITY`: plain words for a screen reader, no signs that turn.
@@ -99,6 +117,7 @@ impl Default for Spinner {
         Self {
             verbs: VERBS.iter().map(|verb| (*verb).to_owned()).collect(),
             tips: TIPS.iter().map(|tip| (*tip).to_owned()).collect(),
+            tips_fr: TIPS_FR.iter().map(|tip| (*tip).to_owned()).collect(),
             still: false,
             flat: false,
             custom_verbs: false,
@@ -141,6 +160,7 @@ impl Spinner {
     pub fn with_tips(mut self, enabled: bool, setting: Option<&Value>) -> Self {
         if !enabled {
             self.tips.clear();
+            self.tips_fr.clear();
             return self;
         }
         let Some(setting) = setting else {
@@ -156,8 +176,13 @@ impl Spinner {
             .map(str::to_owned);
         if setting.get("excludeDefault").and_then(Value::as_bool) == Some(true) {
             self.tips.clear();
+            self.tips_fr.clear();
         }
-        self.tips.extend(tips);
+        let tips: Vec<String> = tips.collect();
+        self.tips.extend(tips.iter().cloned());
+        if !self.tips_fr.is_empty() {
+            self.tips_fr.extend(tips);
+        }
         self
     }
 
@@ -199,8 +224,13 @@ impl Spinner {
     }
 
     /// The tip of turn `turn`, if tips are on.
-    pub(crate) fn tip(&self, turn: usize) -> Option<&str> {
-        (!self.tips.is_empty()).then(|| self.tips[turn % self.tips.len()].as_str())
+    pub(crate) fn tip(&self, turn: usize, english: bool) -> Option<&str> {
+        let tips = if english || self.tips_fr.is_empty() {
+            &self.tips
+        } else {
+            &self.tips_fr
+        };
+        (!tips.is_empty()).then(|| tips[turn % tips.len()].as_str())
     }
 }
 
@@ -219,8 +249,8 @@ mod tests {
                 Some(&json!({ "tips": ["Mine"], "excludeDefault": true })),
             );
         assert_eq!(spinner.verb(7, false), Some("Shipping"));
-        assert_eq!(spinner.tip(3), Some("Mine"));
-        assert_eq!(Spinner::default().with_tips(false, None).tip(0), None);
+        assert_eq!(spinner.tip(3, true), Some("Mine"));
+        assert_eq!(Spinner::default().with_tips(false, None).tip(0, true), None);
         assert_eq!(Spinner::default().verb(0, false), None);
     }
 

@@ -58,6 +58,9 @@ async fn run() -> ExitCode {
             return ExitCode::from(code);
         }
     };
+    if cli.no_alt_screen {
+        tmrw_tui::disable_alternate_screen();
+    }
     init_logging();
     start_debug(&cli);
     match cli.command.take() {

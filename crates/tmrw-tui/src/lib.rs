@@ -74,6 +74,7 @@ pub use files::FileIndex;
 pub use host::{Exit, Leaving, Opened, PastPrompt, SessionEntry, SessionHost, Switch};
 pub use inquiry::{Form, Input, Page, Reviewed, Sent, TabLabel};
 pub use keymap::Keymap;
+pub use terminal::disable_alternate_screen;
 pub use login::Login;
 pub use mcp::McpServers;
 pub use memory_panel::{AutoDreamRow, AutoMemoryToggle, MemoryDialog, MemoryRow};

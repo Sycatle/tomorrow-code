@@ -189,7 +189,10 @@ impl Interface {
                 setting("prefersReducedMotion")
                     .and_then(|value| value.as_bool())
                     .unwrap_or(false),
-                truthy("CLAUDE_CODE_ACCESSIBILITY"),
+                truthy("CLAUDE_CODE_ACCESSIBILITY")
+                    || setting("axScreenReader")
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false),
             );
         let thinking_summaries = setting("showThinkingSummaries")
             .and_then(|value| value.as_bool())

@@ -331,6 +331,10 @@ pub struct Cli {
     #[arg(long, value_name = "SOURCES")]
     pub setting_sources: Option<String>,
 
+    /// Draw on the terminal's own screen, so the scrollback keeps what was shown
+    #[arg(long)]
+    pub no_alt_screen: bool,
+
     /// Connect to the IDE that has this folder open, at startup
     #[arg(long)]
     pub ide: bool,

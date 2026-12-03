@@ -22,11 +22,14 @@ use tokio::sync::Notify;
 
 static PANIC_HOOK: Once = Once::new();
 /// The terminal is in full-screen mode.
+/// `--no-alt-screen`: same as `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN`, set before the terminal is taken.
+static NO_ALT_SCREEN: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN`: the screen draws on the terminal's own, and what it
 /// showed last stays in the scrollback when the program ends.
 static MAIN_SCREEN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-    tmrw_config::Env::from_process()
+    NO_ALT_SCREEN.load(Ordering::Acquire)
+        || tmrw_config::Env::from_process()
         .get("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
         .is_some_and(|value| !matches!(value, "" | "0" | "false"))
 });
@@ -39,6 +42,12 @@ thread_local! {
     /// This thread is running the code that owns the terminal. A task can move between the
     /// threads of the runtime, so the thread alone says nothing: see [`owned`].
     static OWNS_TERMINAL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `--no-alt-screen`: draw on the terminal's own screen, so the scrollback keeps what was shown.
+/// Call before the first [`TerminalGuard::enter`].
+pub fn disable_alternate_screen() {
+    NO_ALT_SCREEN.store(true, Ordering::Release);
 }
 
 /// The terminal while the program owns it. Dropping it restores the terminal; so does a panic of

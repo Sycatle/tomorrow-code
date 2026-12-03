@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 32] = [
+static SETTINGS: [Setting; 33] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -875,6 +875,17 @@ static SETTINGS: [Setting; 32] = [
              demandé aux API qu'avec ce réglage.",
             "A folded thought shows its summary instead of its size; the summary is asked of the \
              APIs only with this setting.",
+        ),
+    ),
+    Setting::new(
+        "axScreenReader",
+        Group::Interface,
+        Kind::Bool { default: false },
+        USER_AND_PROJECT,
+        Localized::new("Mode lecteur d'écran", "Screen reader mode"),
+        Localized::new(
+            "Rendu plat pour lecteur d'écran : mots simples, aucun signe qui tourne.",
+            "Flat rendering for screen readers: plain words, no sign that turns.",
         ),
     ),
     Setting::new(
