@@ -262,7 +262,8 @@ async fn run() -> ExitCode {
             };
             let cwd = std::env::current_dir().unwrap_or_default();
             let settings = model_settings::ModelSettings::read(&cwd, dirs.config());
-            let default = Cli::parse_from(["tmrw"]).model_name_or(settings.default_model(), settings.oss_provider());
+            let default = Cli::parse_from(["tmrw"])
+                .model_name_or(settings.default_model(), settings.oss_provider());
             match settings.list(&default, &mut io::stdout()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,
@@ -560,7 +561,9 @@ async fn run() -> ExitCode {
                 }
             }
         }
-        Some(command @ (Command::Session(_) | Command::Archive { .. } | Command::Unarchive { .. })) => {
+        Some(
+            command @ (Command::Session(_) | Command::Archive { .. } | Command::Unarchive { .. }),
+        ) => {
             let command = match command {
                 Command::Session(command) => command,
                 Command::Archive { session } => SessionCommand::Archive { session },
@@ -692,7 +695,11 @@ async fn session(cli: Cli) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Some(mode) = cli.tmux.as_deref().filter(|mode| !matches!(*mode, "" | "classic")) {
+    if let Some(mode) = cli
+        .tmux
+        .as_deref()
+        .filter(|mode| !matches!(*mode, "" | "classic"))
+    {
         eprintln!("Error: --tmux takes no value or `classic`, not `{mode}`");
         return ExitCode::FAILURE;
     }

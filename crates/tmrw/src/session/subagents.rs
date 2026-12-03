@@ -16,13 +16,13 @@ use tmrw_core::{
 use tmrw_mcp::{Manager, Settings, Status, WaitForMcpServers};
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
-    Advisor, AgentDef, ApplyPatch, AskUserQuestion, RequestUserInput, Background, Bash, CALLER, Checkpointed,
+    Advisor, AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed,
     Checkpoints, CronCreate, CronDelete, CronList, DeferredTools, Edit, ExtensionRoots, FileState,
     Forker, Glob, Grep, Injector, Isolation, KeptWorktree, ListAgents, Lsp, LspDiagnostics,
-    LspShown, Monitor, NotebookEdit, Preloaded, Read, Repl, ReplTools, ReportFindings, SendMessage,
-    Shells, Skill, Skills, SubagentRun, SubagentRunner, Task, TaskBoards, TaskCreate, TaskGet,
-    TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch,
-    agents_of_json, load_agents,
+    LspShown, Monitor, NotebookEdit, Preloaded, Read, Repl, ReplTools, ReportFindings,
+    RequestUserInput, SendMessage, Shells, Skill, Skills, SubagentRun, SubagentRunner, Task,
+    TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool,
+    ToolRegistry, WebFetch, WebSearch, agents_of_json, load_agents,
 };
 
 use tmrw_schedule::Schedule;
@@ -585,12 +585,20 @@ impl Host {
             match profile.edit_format() {
                 EditFormat::ApplyPatch => {
                     let asking = RequestUserInput::new();
-                    let asking = if attended { asking } else { asking.unattended() };
+                    let asking = if attended {
+                        asking
+                    } else {
+                        asking.unattended()
+                    };
                     tools.register(Guarded::new(asking, &self.guard));
                 }
                 EditFormat::EditWrite => {
                     let asking = AskUserQuestion::for_model(&active.model);
-                    let asking = if attended { asking } else { asking.unattended() };
+                    let asking = if attended {
+                        asking
+                    } else {
+                        asking.unattended()
+                    };
                     tools.register(Guarded::new(asking, &self.guard));
                 }
             }

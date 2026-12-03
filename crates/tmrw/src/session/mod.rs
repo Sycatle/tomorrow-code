@@ -863,7 +863,36 @@ impl Harness {
             bash.clone(),
             &Guard::new(&permissions, ToolHooks::default()),
         ));
-        let skill_source = commands::SkillSource::new(roots, permissions.clone());
+        let reader: commands::PluginReader = {
+            let (config, tmrw, root, cwd) = (
+                found_config.map(Path::to_path_buf),
+                found_tmrw.map(Path::to_path_buf),
+                project_root.clone(),
+                env.cwd.clone(),
+            );
+            let (dirs, layers, trust) = (
+                plugin_dirs.clone(),
+                options.layers().clone(),
+                env.trust.clone(),
+            );
+            Arc::new(move || {
+                plugins::Plugins::load(
+                    &plugins::PluginSources {
+                        config_dir: config.as_deref(),
+                        tmrw_dir: tmrw.as_deref(),
+                        root: &root,
+                        cwd: &cwd,
+                        dirs: &dirs,
+                        layers: &layers,
+                    },
+                    &trust,
+                    &mut Vec::new(),
+                )
+                .parts(&mut Vec::new())
+            })
+        };
+        let skill_source =
+            commands::SkillSource::new(roots, permissions.clone()).with_plugins(reader);
         skill_source.reload_on_hook(guard.hooks(), &skills);
         let (shells, background) = (services.shells(), services.background());
         guard.hooks().on_background_tasks(move || {
@@ -991,12 +1020,11 @@ impl Harness {
             guard.hooks().clone(),
             tmrw_worktree::WorktreeSettings::load(&project_root, home.as_deref()),
         );
-        let session_worktrees =
-            worktree::SessionWorktrees::new(
-                permissions.clone(),
-                worktrees.clone(),
-                services.background(),
-            );
+        let session_worktrees = worktree::SessionWorktrees::new(
+            permissions.clone(),
+            worktrees.clone(),
+            services.background(),
+        );
         services.deferred().add([
             Arc::new(Guarded::new(session_worktrees.enter_tool(), &guard)) as Arc<dyn Tool>,
             Arc::new(Guarded::new(session_worktrees.exit_tool(), &guard)),

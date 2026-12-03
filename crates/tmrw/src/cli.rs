@@ -945,9 +945,7 @@ impl Cli {
         let configured = oss_provider
             .and_then(|name| <LocalProvider as ValueEnum>::from_str(name, true).ok())
             .unwrap_or(LocalProvider::Ollama);
-        let local = self
-            .local_provider
-            .or(self.oss.then_some(configured));
+        let local = self.local_provider.or(self.oss.then_some(configured));
         let model = match (&self.model, self.oss) {
             (Some(model), _) => Self::expand(model),
             (None, true) => "gpt-oss:20b".to_owned(),

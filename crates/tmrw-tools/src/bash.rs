@@ -405,7 +405,15 @@ impl Tool for Bash {
             let marker = (!input.run_in_background).then(CwdMarker::new);
             let script = self.script(&input.command, &cwd, marker.as_ref(), true);
             let sandboxed = input.dangerously_disable_sandbox != Some(true);
-            let (command, run, sandbox) = self.prepare(&script, &cwd, &session, sandboxed, input.allowed_domains.clone()).await?;
+            let (command, run, sandbox) = self
+                .prepare(
+                    &script,
+                    &cwd,
+                    &session,
+                    sandboxed,
+                    input.allowed_domains.clone(),
+                )
+                .await?;
             if input.run_in_background {
                 let shells = self
                     .shells

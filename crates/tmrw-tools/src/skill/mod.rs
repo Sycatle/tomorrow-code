@@ -506,6 +506,19 @@ impl ExtensionRoots {
         Self { plugins, ..self }
     }
 
+    /// Replaces the plugins, as a reload of them found them.
+    pub fn set_plugins(&mut self, plugins: Vec<PluginParts>) {
+        self.plugins = plugins;
+    }
+
+    /// The names of the plugins, in order.
+    pub fn plugin_names(&self) -> Vec<String> {
+        self.plugins
+            .iter()
+            .map(|part| part.name().to_owned())
+            .collect()
+    }
+
     pub(crate) fn plugins(&self) -> &[PluginParts] {
         &self.plugins
     }

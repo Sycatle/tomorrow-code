@@ -22,7 +22,12 @@ pub struct PluginChoices {
 impl PluginChoices {
     /// Adds the choices of the settings file `json`, a more specific one than those added before.
     pub fn add(&mut self, json: &str) {
-        let Ok(Settings { enabled, markets, configs }) = serde_json::from_str::<Settings>(json) else {
+        let Ok(Settings {
+            enabled,
+            markets,
+            configs,
+        }) = serde_json::from_str::<Settings>(json)
+        else {
             return;
         };
         for (id, on) in enabled.map(|ordered| ordered.0).unwrap_or_default() {
@@ -33,7 +38,9 @@ impl PluginChoices {
             }
         }
         for (id, config) in configs.unwrap_or_default() {
-            let Some(options) = config["options"].as_object() else { continue };
+            let Some(options) = config["options"].as_object() else {
+                continue;
+            };
             let at = match self.options.iter().position(|(known, _)| *known == id) {
                 Some(at) => at,
                 None => {

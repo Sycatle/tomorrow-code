@@ -72,7 +72,11 @@ impl PromptHistory {
         }
         if let Some(dir) = &self.claude_dir {
             let days = ModelSettings::read(Path::new(&self.cwd), dir).cleanup_days();
-            let oldest = now_ms().saturating_sub(i64::try_from(days).unwrap_or(i64::MAX).saturating_mul(DAY_MS));
+            let oldest = now_ms().saturating_sub(
+                i64::try_from(days)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(DAY_MS),
+            );
             found.retain(|(at, _)| *at >= oldest);
         }
         found.sort_by_key(|found| std::cmp::Reverse(found.0));

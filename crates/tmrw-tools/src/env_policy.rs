@@ -63,7 +63,11 @@ impl EnvPolicy {
             .and_then(Value::as_bool)
             .unwrap_or(true);
         let default_excludes = (!keep_defaults).then(|| {
-            globs(&["*KEY*".to_owned(), "*SECRET*".to_owned(), "*TOKEN*".to_owned()])
+            globs(&[
+                "*KEY*".to_owned(),
+                "*SECRET*".to_owned(),
+                "*TOKEN*".to_owned(),
+            ])
         });
         let set = block
             .get("set")
@@ -114,4 +118,3 @@ impl EnvPolicy {
         }
     }
 }
-

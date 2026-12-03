@@ -42,7 +42,9 @@ pub fn run(
         }
         SessionCommand::Delete { session } => {
             let id = resolve(&journal, session)?;
-            journal.delete_session(&id).map_err(|error| error.to_string())?;
+            journal
+                .delete_session(&id)
+                .map_err(|error| error.to_string())?;
             writeln!(out, "Deleted {id}").map_err(|error| error.to_string())
         }
         SessionCommand::Archive { session } => archive(&journal, session, true, out),
@@ -76,17 +78,24 @@ fn archive(
 /// # Errors
 /// The journal cannot be read or written.
 pub fn run_db(command: &DbCommand, journal: &Path, out: &mut impl Write) -> Result<(), String> {
-    let DbCommand::Prune { older_than_days, dry_run } = command;
+    let DbCommand::Prune {
+        older_than_days,
+        dry_run,
+    } = command;
     let journal = Journal::open(journal).map_err(|error| error.to_string())?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
     let before = now - i64::from(*older_than_days) * 86_400_000;
     let line = if *dry_run {
-        let count = journal.sessions_older_than(before).map_err(|error| error.to_string())?;
+        let count = journal
+            .sessions_older_than(before)
+            .map_err(|error| error.to_string())?;
         format!("{count} sessions would be erased")
     } else {
-        let count = journal.prune_sessions(before).map_err(|error| error.to_string())?;
+        let count = journal
+            .prune_sessions(before)
+            .map_err(|error| error.to_string())?;
         journal.vacuum().map_err(|error| error.to_string())?;
         format!("Erased {count} sessions")
     };

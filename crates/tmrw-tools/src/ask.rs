@@ -285,9 +285,11 @@ impl Tool for RequestUserInput {
                 return parked.map(|id| parked_text(&id));
             }
             match ask_user(question).await {
-                None => Err("No one can answer questions in this session: decide with what \
+                None => Err(
+                    "No one can answer questions in this session: decide with what \
                      you know, and say what you assumed."
-                    .into()),
+                        .into(),
+                ),
                 Some(Answer::Replied { replies, notes }) => {
                     let mut answers = serde_json::Map::new();
                     for (text, id) in &ids {

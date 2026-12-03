@@ -344,11 +344,7 @@ impl Prompts {
 
 /// Answers the `initialize` request of an SDK client with what tmrw has to tell (no slash
 /// commands, agents or model list yet).
-pub fn initialize(
-    request: &Value,
-    style: Option<Value>,
-    out: &mut impl Write,
-) -> io::Result<()> {
+pub fn initialize(request: &Value, style: Option<Value>, out: &mut impl Write) -> io::Result<()> {
     let mut response = json!({
         "commands": [],
         "agents": [],

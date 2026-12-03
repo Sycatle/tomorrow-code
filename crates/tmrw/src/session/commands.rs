@@ -31,6 +31,8 @@ enum Own {
     List,
     /// `/reload-skills` reads them again.
     Reload,
+    /// `/reload-plugins [--force]` reads the enabled plugins again.
+    ReloadPlugins,
     /// `/init` asks the model for a `CLAUDE.md`, in the words of Claude Code 2.1.330.
     Init,
     /// `/skill-doctor` reports the use and cost of the skills.
@@ -42,9 +44,10 @@ enum Own {
 }
 
 impl Own {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::List,
         Self::Reload,
+        Self::ReloadPlugins,
         Self::Init,
         Self::Doctor,
         Self::Debug,
@@ -55,6 +58,7 @@ impl Own {
         match self {
             Self::List => "skills",
             Self::Reload => "reload-skills",
+            Self::ReloadPlugins => "reload-plugins",
             Self::Init => "init",
             Self::Doctor => "skill-doctor",
             Self::Debug => "debug",
@@ -67,6 +71,7 @@ impl Own {
         match self {
             Self::List => "List available skills",
             Self::Reload => "Reload skills from disk",
+            Self::ReloadPlugins => "Reload plugins from disk",
             Self::Init => "Initialize a new CLAUDE.md file with codebase documentation",
             Self::Doctor => "Report on skill usage and token cost",
             Self::Debug => "Enable debug logging for this session and help diagnose issues",
@@ -185,14 +190,51 @@ pub struct SkillSource {
     /// Shared: a directory `/add-dir` adds stays for the next `/reload-skills`.
     roots: Arc<Mutex<ExtensionRoots>>,
     permissions: Permissions,
+    /// Reads the enabled plugins again: `None` where the session has none to read.
+    plugins: Option<PluginReader>,
 }
+
+/// Reads the enabled plugins from the settings and the folders again.
+pub type PluginReader = Arc<dyn Fn() -> Vec<tmrw_tools::PluginParts> + Send + Sync>;
 
 impl SkillSource {
     pub fn new(roots: ExtensionRoots, permissions: Permissions) -> Self {
         Self {
             roots: Arc::new(Mutex::new(roots)),
             permissions,
+            plugins: None,
         }
+    }
+
+    /// The same source, with the way `/reload-plugins` reads the plugins.
+    pub fn with_plugins(self, plugins: PluginReader) -> Self {
+        Self {
+            plugins: Some(plugins),
+            ..self
+        }
+    }
+
+    /// `/reload-plugins`: the plugins read again, their skills and commands with them. A plugin
+    /// added or removed changes what comes before the conversation (the agents and the tools it
+    /// lists), so that the prompt cache would be lost: without `force` nothing is reloaded.
+    fn reload_plugins(&self, skills: &Skills, force: bool) -> String {
+        let Some(read) = &self.plugins else {
+            return "No plugins to reload.".to_owned();
+        };
+        let fresh = read();
+        let mut roots = self.roots.lock().unwrap_or_else(PoisonError::into_inner);
+        let names = fresh
+            .iter()
+            .map(|part| part.name().to_owned())
+            .collect::<Vec<_>>();
+        if !force && names != roots.plugin_names() {
+            return "Warning: the enabled plugins changed, and reloading them would invalidate the prompt cache (the agents and tools listed before the conversation). Run /reload-plugins --force to reload anyway.".to_owned();
+        }
+        roots.set_plugins(fresh);
+        drop(roots);
+        let count = names.len();
+        let noun = if count == 1 { "plugin" } else { "plugins" };
+        format!("Reloaded {count} {noun}. {}", self.reload(skills))
     }
 
     /// Reads the skills again into `skills` with those of `dir`, a directory added to the
@@ -555,6 +597,10 @@ impl SessionCommands {
             return match own {
                 Own::List => Expansion::Local(listing(&self.skills, &self.root)),
                 Own::Reload => Expansion::Local(self.source.reload(&self.skills)),
+                Own::ReloadPlugins => Expansion::Local(self.source.reload_plugins(
+                    &self.skills,
+                    args.split_whitespace().any(|a| a == "--force"),
+                )),
                 Own::Init => Expansion::framed(
                     own.name(),
                     args,
