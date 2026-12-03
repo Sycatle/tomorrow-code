@@ -99,6 +99,8 @@ pub enum Action {
     Effort(bool),
     /// Meta+P: the list of the models.
     ModelPicker,
+    /// `theme:editCustom` (no key by default): the file of the current custom theme opens in the editor.
+    EditTheme,
     /// Ctrl+K: the palette on an empty input; else cuts the rest of the line.
     Palette,
     /// Ctrl+\: the side panel, open or closed.
@@ -2533,6 +2535,14 @@ impl App {
             Action::Stash => self.stash(),
             Action::Effort(up) => return self.step_effort(up),
             Action::ModelPicker => return slash::run(self, "model"),
+            Action::EditTheme => {
+                let name = self.theme_name.strip_prefix("custom:").map(str::to_owned);
+                match name.map(|name| self.edit_custom_theme(&name)) {
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => self.notice(Level::Error, error),
+                    None => self.notice(Level::Info, "Pick a custom theme first: /theme edit <name>"),
+                }
+            }
             Action::SidePanel => self.side = Some(!self.shows_side()),
             Action::Palette if self.composer.is_empty() => self.open_palette(),
             Action::Palette => self.composer.kill_to_end(),

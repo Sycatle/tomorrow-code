@@ -33,6 +33,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("chat:increaseEffort", Action::Effort(true)),
     ("chat:decreaseEffort", Action::Effort(false)),
     ("chat:modelPicker", Action::ModelPicker),
+    ("theme:editCustom", Action::EditTheme),
     ("app:palette", Action::Palette),
     ("app:toggleSidePanel", Action::SidePanel),
     ("app:toggleTodos", Action::Details),
