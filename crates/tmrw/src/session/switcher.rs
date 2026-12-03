@@ -462,7 +462,8 @@ impl Switcher {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        if titled.is_empty() || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
+        if titled.is_empty()
+            || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
         {
             return;
         }

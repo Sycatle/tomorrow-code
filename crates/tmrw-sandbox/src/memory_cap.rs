@@ -161,7 +161,10 @@ impl MemoryCap {
     }
 
     /// [`Self::confined`] for a blocking command.
-    pub fn confined_std(class: ProcessClass, command: std::process::Command) -> std::process::Command {
+    pub fn confined_std(
+        class: ProcessClass,
+        command: std::process::Command,
+    ) -> std::process::Command {
         Self::confined(class, Command::from(command)).into_std()
     }
 

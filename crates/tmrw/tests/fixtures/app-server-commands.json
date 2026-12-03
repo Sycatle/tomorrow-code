@@ -35,6 +35,19 @@
     "type": "stop_background"
   },
   {
+    "type": "agent_view",
+    "id": "a1"
+  },
+  {
+    "type": "agent_write",
+    "id": "a1",
+    "text": "go on"
+  },
+  {
+    "type": "agent_stop",
+    "id": "a1"
+  },
+  {
     "type": "clean_worktrees"
   },
   {
@@ -89,6 +102,9 @@
   },
   {
     "type": "undo"
+  },
+  {
+    "type": "redo"
   },
   {
     "type": "rewind",

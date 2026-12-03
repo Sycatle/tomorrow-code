@@ -80,7 +80,11 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             ])
             .areas(conversation);
             // A screen reader reads the rule as noise: flat rendering leaves it out.
-            let edge = if app.spinner().flat() { Borders::NONE } else { Borders::LEFT };
+            let edge = if app.spinner().flat() {
+                Borders::NONE
+            } else {
+                Borders::LEFT
+            };
             let block = Block::default()
                 .borders(edge)
                 .border_style(Style::new().fg(app.theme().dim));
@@ -225,7 +229,11 @@ fn draw_pager(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     };
     let width = area.width as usize;
-    let hints = if agent { "" } else { " · ↑↓ PgUp PgDn scroll · q or Esc closes" };
+    let hints = if agent {
+        ""
+    } else {
+        " · ↑↓ PgUp PgDn scroll · q or Esc closes"
+    };
     let title = wrap::truncate(&format!("{}{hints}", clean(pager.title())), width);
     let mut rows = vec![Line::from(Span::styled(
         title,
@@ -2289,7 +2297,11 @@ fn draw_input(
     theme: Theme,
     flat: bool,
 ) {
-    let edges = if flat { Borders::NONE } else { Borders::TOP | Borders::BOTTOM };
+    let edges = if flat {
+        Borders::NONE
+    } else {
+        Borders::TOP | Borders::BOTTOM
+    };
     let visible = area.height.saturating_sub(if flat { 0 } else { 2 }) as usize;
     // Keep the cursor row on screen when the input is taller than its box; without a cursor, the
     // end of the rows.

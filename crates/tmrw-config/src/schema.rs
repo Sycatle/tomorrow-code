@@ -613,7 +613,10 @@ static SETTINGS: [Setting; 42] = [
         Group::Agents,
         Kind::Text { default: None },
         USER_AND_PROJECT,
-        Localized::new("Profil de permissions par défaut", "Default permission profile"),
+        Localized::new(
+            "Profil de permissions par défaut",
+            "Default permission profile",
+        ),
         Localized::new(
             "Nom du profil de `permissions.profiles` posé sur `permissions` : ses listes de \
              règles s'y ajoutent, ses autres clés les remplacent. Un nom inconnu est une erreur.",

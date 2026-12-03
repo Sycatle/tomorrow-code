@@ -148,9 +148,10 @@ impl ToolHooks {
             Source::Project => 1,
             Source::Local | Source::Cli => 2,
         });
-        let managed = std::fs::read_to_string(tmrw_context::managed_dir().join("managed-settings.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let managed =
+            std::fs::read_to_string(tmrw_context::managed_dir().join("managed-settings.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok());
         // `allowManagedHooksOnly`: only the managed hooks and the plugins it enables run.
         let managed_only = managed
             .as_ref()
@@ -703,11 +704,13 @@ pub struct TeammateIdle {
 impl TeammateIdle {
     /// `None` when no `TeammateIdle` hook listens.
     pub fn listening(hooks: &Hooks) -> Option<Arc<dyn tmrw_tools::IdleGate>> {
-        (hooks.listens(HookEvent::TeammateIdle) || hooks.listens(HookEvent::TaskCompleted)).then(|| {
-            Arc::new(Self {
-                hooks: hooks.clone(),
-            }) as Arc<dyn tmrw_tools::IdleGate>
-        })
+        (hooks.listens(HookEvent::TeammateIdle) || hooks.listens(HookEvent::TaskCompleted)).then(
+            || {
+                Arc::new(Self {
+                    hooks: hooks.clone(),
+                }) as Arc<dyn tmrw_tools::IdleGate>
+            },
+        )
     }
 }
 

@@ -250,7 +250,11 @@ impl<'a> Host<'a> {
                 json!({ "source": name, "settings": settings })
             })
             .collect::<Vec<_>>();
-        if self.flags.as_object().is_some_and(|flags| !flags.is_empty()) {
+        if self
+            .flags
+            .as_object()
+            .is_some_and(|flags| !flags.is_empty())
+        {
             merge(&mut effective, &self.flags);
             sources.push(json!({ "source": "flagSettings", "settings": self.flags }));
         }

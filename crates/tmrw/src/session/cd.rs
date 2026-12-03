@@ -80,9 +80,8 @@ impl SessionDir {
             Ok(now) if now == before => format!("Already in {}", now.display()),
             Ok(now) => {
                 let shell = self.vars.get("SHELL").map(String::as_str);
-                let block = tmrw_context::Environment::new(&tmrw_context::Surroundings::probe(
-                    &now, shell,
-                ));
+                let block =
+                    tmrw_context::Environment::new(&tmrw_context::Surroundings::probe(&now, shell));
                 self.hooks.hold(
                     session,
                     format!(

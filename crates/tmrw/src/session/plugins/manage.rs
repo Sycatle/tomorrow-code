@@ -175,7 +175,10 @@ impl PluginHome {
                 if !named {
                     problems.push("name: required, without spaces".to_owned());
                 }
-                if file.file_name().is_some_and(|name| name == "marketplace.json") {
+                if file
+                    .file_name()
+                    .is_some_and(|name| name == "marketplace.json")
+                {
                     if !manifest["plugins"].is_array() {
                         problems.push("plugins: required array".to_owned());
                     }
@@ -471,13 +474,15 @@ impl PluginHome {
         let installed = ordered::read(&self.installed_file())?;
         let mut kept = Vec::new();
         for other in installed.get("plugins").map(Node::keys).unwrap_or_default() {
-            let Some(Node::Array(entries)) = installed.get("plugins").and_then(|all| all.get(other))
+            let Some(Node::Array(entries)) =
+                installed.get("plugins").and_then(|all| all.get(other))
             else {
                 continue;
             };
-            for entry in entries.iter().filter(|entry| {
-                entry.get("scope").and_then(Node::as_str) == Some(scope.name())
-            }) {
+            for entry in entries
+                .iter()
+                .filter(|entry| entry.get("scope").and_then(Node::as_str) == Some(scope.name()))
+            {
                 if let Some(dir) = entry.get("installPath").and_then(Node::as_str) {
                     kept.extend(listed(&manifest_of(Path::new(dir)), other));
                 }

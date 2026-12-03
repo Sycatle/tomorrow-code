@@ -4,8 +4,8 @@
 
 mod shape;
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -309,9 +309,10 @@ impl Tool for ReplPoll {
         ToolSpec {
             defer_loading: false,
             name: "Poll".into(),
-            description: "Reports whether the REPL scripts that were dispatched are still running. \
+            description:
+                "Reports whether the REPL scripts that were dispatched are still running. \
                 Their output arrives by itself when they end: use this to check, not to wait."
-                .into(),
+                    .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -343,7 +344,10 @@ impl Tool for ReplPoll {
                     ),
                 },
                 None if live.is_empty() => "No REPL script is running.\n".to_owned(),
-                None => live.iter().map(|(eval, label)| state(*eval, label)).collect(),
+                None => live
+                    .iter()
+                    .map(|(eval, label)| state(*eval, label))
+                    .collect(),
             };
             Ok(format!("<repl-status>\n{body}</repl-status>"))
         })

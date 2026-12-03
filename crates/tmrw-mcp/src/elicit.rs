@@ -248,7 +248,10 @@ fn fits_field(field: &Value, value: &Value) -> Result<(), String> {
                 _ => true,
             };
             if !well_formed {
-                return Err(format!("not a valid {}", field["format"].as_str().unwrap_or("")));
+                return Err(format!(
+                    "not a valid {}",
+                    field["format"].as_str().unwrap_or("")
+                ));
             }
         }
         Some(kind @ ("number" | "integer")) => {

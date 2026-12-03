@@ -459,7 +459,10 @@ fn withheld(name: &OsStr, value: &OsStr) -> bool {
     if is_proxy(&upper) || is_git_config(&upper) || exempt(&upper) {
         return false;
     }
-    secret_name(name) || bundler_credential(bare) || registry_username(bare) || url_with_password(&value.to_string_lossy())
+    secret_name(name)
+        || bundler_credential(bare)
+        || registry_username(bare)
+        || url_with_password(&value.to_string_lossy())
 }
 
 /// A proxy keeps its variable: the sandbox sets its own.
@@ -545,9 +548,15 @@ fn bundler_credential(bare: &str) -> bool {
 /// `TWINE_USERNAME`; the registry pairs it with a password it keeps apart.
 fn registry_username(bare: &str) -> bool {
     bare.ends_with("_USERNAME")
-        && ["UV_INDEX_", "POETRY_HTTP_BASIC_", "UV_PUBLISH", "TWINE", "PDM_REPOSITORY_"]
-            .iter()
-            .any(|prefix| bare.starts_with(prefix))
+        && [
+            "UV_INDEX_",
+            "POETRY_HTTP_BASIC_",
+            "UV_PUBLISH",
+            "TWINE",
+            "PDM_REPOSITORY_",
+        ]
+        .iter()
+        .any(|prefix| bare.starts_with(prefix))
 }
 
 /// Whether `value` holds a URL with a password: `postgres://user:pass@host`.

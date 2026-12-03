@@ -40,7 +40,10 @@ pub(crate) async fn serve(sink: &SkillSink, server: &str, peer: &Peer<RoleClient
     for skill in listed {
         let name = skill.frontmatter.name.clone();
         let Some(text) = read(peer, &skill.uri).await else {
-            eprintln!("Failed to load skill {server}:{name}: could not read {}", skill.uri);
+            eprintln!(
+                "Failed to load skill {server}:{name}: could not read {}",
+                skill.uri
+            );
             continue;
         };
         let Some(file) = keep(&dir, &name, &text) else {

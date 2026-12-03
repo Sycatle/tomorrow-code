@@ -86,7 +86,6 @@ pub use cron::{CronCreate, CronDelete, CronList, ScheduleWakeup, entry as cron_e
 pub use deferred::{DeferredTools, UPFRONT_DESCRIPTION_CHARS};
 pub use edit::Edit;
 pub use edit_diff::{BashEditDiff, FileDiff, Hunk};
-pub use tmrw_sandbox::EnvPolicy;
 pub use files::FileState;
 pub use glob::{Glob, ReadDenials};
 pub use grep::Grep;
@@ -128,6 +127,7 @@ pub use tasks::{
     TaskUpdate,
 };
 pub use team::{TeamCreate, TeamDelete, Teams};
+pub use tmrw_sandbox::EnvPolicy;
 pub use tmrw_sandbox::{EnvScrub, MemoryCap, ProcessClass};
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;

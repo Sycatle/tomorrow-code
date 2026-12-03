@@ -142,7 +142,9 @@ impl Debug {
                 extensions.join(", ")
             )?;
         }
-        warnings.iter().try_for_each(|warning| writeln!(out, "warning: {warning}"))
+        warnings
+            .iter()
+            .try_for_each(|warning| writeln!(out, "warning: {warning}"))
     }
 
     /// The file `program` names, or the first of `PATH` that holds it.

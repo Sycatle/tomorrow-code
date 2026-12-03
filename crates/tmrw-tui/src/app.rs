@@ -460,11 +460,7 @@ struct AgentPage {
 
 impl AgentPage {
     fn title(&self) -> String {
-        let state = if self.running {
-            "esc to stop"
-        } else {
-            "ended"
-        };
+        let state = if self.running { "esc to stop" } else { "ended" };
         format!(
             "{} · {state} · ← back · enter refreshes · write to it: {}",
             self.name, self.draft
@@ -3290,7 +3286,9 @@ impl App {
             }
             Action::Up => self.composer.up(),
             Action::Down if self.browsing.is_some() => self.history_next(),
-            Action::Down if self.composer.is_empty() && self.tasks.first_running_agent().is_some() => {
+            Action::Down
+                if self.composer.is_empty() && self.tasks.first_running_agent().is_some() =>
+            {
                 let task = self.tasks.first_running_agent().cloned();
                 if let Some(task) = task {
                     return Some(self.open_agent(&task.id, &task.name, true));

@@ -17,8 +17,8 @@ use tmrw_tools::{
 };
 use tokio::sync::mpsc;
 
-use crate::allowed::AllowedTools;
 use crate::AgentLine;
+use crate::allowed::AllowedTools;
 use crate::aside::Asides;
 use crate::checkout::{CheckoutWatch, Repository};
 use crate::context::{CachedTail, ContextBudget};
@@ -1084,7 +1084,14 @@ impl Routes {
 /// The lines a subagent's journaled messages read as: what it was asked, what it said, the calls
 /// it made and what they returned, cut to a line each for the calls and results.
 fn agent_lines(messages: &[crate::history::JournaledMessage]) -> Vec<AgentLine> {
-    let cut = |text: &str| text.lines().next().unwrap_or("").chars().take(200).collect();
+    let cut = |text: &str| {
+        text.lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(200)
+            .collect()
+    };
     let mut lines = Vec::new();
     for journaled in messages {
         let Ok(message) = serde_json::from_str::<Message>(&journaled.json) else {
@@ -1098,7 +1105,9 @@ fn agent_lines(messages: &[crate::history::JournaledMessage]) -> Vec<AgentLine> 
         for block in &message.content {
             let (role, text) = match block {
                 ContentBlock::Text { text, .. } => (role, text.clone()),
-                ContentBlock::ToolUse { name, input, .. } => ("tool", cut(&format!("{name} {input}"))),
+                ContentBlock::ToolUse { name, input, .. } => {
+                    ("tool", cut(&format!("{name} {input}")))
+                }
                 ContentBlock::ToolResult { content, .. } => ("tool", cut(&content.text())),
                 _ => continue,
             };

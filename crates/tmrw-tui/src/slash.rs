@@ -1052,7 +1052,10 @@ pub(crate) fn finish_redo(app: &mut App, result: Result<Undone, SnapshotError>) 
             let shown = shown.join(", ");
             app.notice(
                 Level::Info,
-                format!("Redone: {} file(s) back as they were: {shown}.", paths.len()),
+                format!(
+                    "Redone: {} file(s) back as they were: {shown}.",
+                    paths.len()
+                ),
             );
             app.tell_model(format!(
                 "The user ran /redo: the files restored by the last /undo or /rewind are back as \

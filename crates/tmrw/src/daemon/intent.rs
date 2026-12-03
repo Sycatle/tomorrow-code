@@ -11,7 +11,10 @@ use super::protocol::{INVALID_REQUEST, REFUSED, RpcError};
 /// Files the planner node of the `intention` of `params`, linked to its `ticket` when it has one.
 pub(super) fn launch(journal: Option<&Path>, params: &Value) -> Result<Value, RpcError> {
     let journal = journal.ok_or_else(|| RpcError::new(REFUSED, "the daemon has no journal"))?;
-    let intention = params["intention"].as_str().map(str::trim).unwrap_or_default();
+    let intention = params["intention"]
+        .as_str()
+        .map(str::trim)
+        .unwrap_or_default();
     if intention.is_empty() {
         return Err(RpcError::new(INVALID_REQUEST, "the intention is empty"));
     }
