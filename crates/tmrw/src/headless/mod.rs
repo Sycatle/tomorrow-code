@@ -67,8 +67,8 @@
 //!   a `system/status` line with `permissionMode`), `set_model` (from the next turn on),
 //!   `set_max_thinking_tokens` (the nearest effort: tmrw sets no budget), `stop_task` and
 //!   `cancel_async_message` (a message read during a turn waits for the next one),
-//!   `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `get_settings` and `get_context_usage` (the
-//!   core's measure by category). `mcp_set_servers`, `reload_plugins`, `apply_flag_settings`,
+//!   `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `get_settings`, `reload_plugins` and `get_context_usage` (the
+//!   core's measure by category). `mcp_set_servers`, `apply_flag_settings`,
 //!   `rewind_files`, `seed_read_state` and `mcp_message` are refused with Claude Code's error,
 //!   as is any other subtype. The `hooks` of `initialize` (events, matchers, `hookCallbackIds`)
 //!   run as hooks of the session: each firing is a `hook_callback` request to the host, whose

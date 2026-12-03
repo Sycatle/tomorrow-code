@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tmrw_core::{Command, ContextReport};
 use tmrw_policy::Source;
 use tmrw_provider::Effort;
+use tmrw_tools::Expansion;
 use tokio::sync::mpsc;
 
 use super::emit;
@@ -109,6 +110,7 @@ impl<'a> Host<'a> {
             "mcp_reconnect" => self.reconnect(request).await,
             "mcp_toggle" => self.toggle(request).await,
             "get_settings" => Ok(Some(self.settings())),
+            "reload_plugins" => Ok(Some(self.reload_plugins().await)),
             // Answered once the core tells how the context divides.
             "get_context_usage" => {
                 if commands.send(Command::Context).await.is_ok() {
@@ -171,6 +173,16 @@ impl<'a> Host<'a> {
             Some(_) => Ok(None),
             None => Err(format!("Server not found: {name}")),
         }
+    }
+
+    /// `reload_plugins`: the plugins, skills and commands read again (`/reload-plugins --force`),
+    /// told with what the session offers once they are.
+    async fn reload_plugins(&self) -> Value {
+        let report = match self.harness.expand("/reload-plugins --force", &self.session_id).await {
+            Expansion::Local(text) => text,
+            _ => String::new(),
+        };
+        json!({ "message": report, "mcpServers": self.harness.mcp_servers() })
     }
 
     /// `mcp_toggle`: enables or disables the server, for this session and the next ones.
