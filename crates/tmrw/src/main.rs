@@ -511,7 +511,7 @@ async fn run() -> ExitCode {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
             };
-            let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
+            let code = args.run(&dirs, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
         Some(Command::Attach(args)) => {
@@ -693,7 +693,7 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let args = tmrw::desktop::DesktopArgs::default();
-            let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
+            let code = args.run(&dirs, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
         None if cli.bg => {

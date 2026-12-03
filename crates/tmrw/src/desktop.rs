@@ -39,11 +39,15 @@ enum DesktopCommand {
 
 impl DesktopArgs {
     /// Returns the exit code.
-    pub fn run(&self, data: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    pub async fn run(&self, dirs: &tmrw_config::Dirs, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+        let data = dirs.data();
         let result = match self.command {
             Some(DesktopCommand::Install) => install(data, out),
             Some(DesktopCommand::Uninstall) => uninstall(data, out),
-            None => open(data, self.session.as_deref(), out),
+            None => match ensure_daemon(dirs).await {
+                Ok(()) => open(data, self.session.as_deref(), out),
+                Err(error) => Err(std::io::Error::other(error.to_string())),
+            },
         };
         match result {
             Ok(()) => 0,
@@ -53,6 +57,12 @@ impl DesktopArgs {
             }
         }
     }
+}
+
+/// The window needs the web server of the daemon: starts a transient daemon when none runs.
+async fn ensure_daemon(dirs: &tmrw_config::Dirs) -> Result<(), crate::daemon::CallError> {
+    let paths = crate::daemon::DaemonPaths::from_dirs(dirs, None);
+    crate::daemon::ensure(&paths, false).await.map(drop)
 }
 
 /// Opens the window, or the default browser when no Chromium is installed. The window is unique:
