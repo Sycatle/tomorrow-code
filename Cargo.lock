@@ -4378,6 +4378,7 @@ dependencies = [
  "tmrw-tools",
  "tmrw-tui",
  "tmrw-web",
+ "tmrw-web-types",
  "tmrw-work",
  "tokio",
  "toml",

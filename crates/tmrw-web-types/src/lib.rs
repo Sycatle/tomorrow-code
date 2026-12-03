@@ -656,6 +656,53 @@ pub enum Command {
     SetAutoSwitch {
         enabled: bool,
     },
+    /// The answer to the trust screen of a folder: `trust` lets run what the screen lists, not
+    /// trusting lets run what was trusted before, or nothing.
+    AnswerTrust {
+        folder: String,
+        trust: bool,
+    },
+}
+
+/// How a thing the folder runs stands against what the person trusted before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TrustChange {
+    /// On a first opening: everything the folder runs.
+    Kept,
+    Added,
+    Removed,
+}
+
+/// One thing the folder runs, as the screen names it: `PostToolUse Edit -> pnpm prettier`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TrustItem {
+    pub text: String,
+    pub change: TrustChange,
+}
+
+/// The things of one kind (hooks, MCP servers...) and the files that declare them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TrustGroup {
+    pub title: String,
+    pub files: Vec<String>,
+    pub items: Vec<TrustItem>,
+}
+
+/// The trust screen before the first session of a folder, with the content and the fingerprint of
+/// the TUI's: the folder never trusted, or the changes alone when what it runs changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TrustScreen {
+    pub folder: String,
+    /// The home folder: trusting lasts for the session only.
+    pub home: bool,
+    /// The groups hold the changes alone.
+    pub changed: bool,
+    pub groups: Vec<TrustGroup>,
 }
 
 // ---------------------------------------------------------------------------

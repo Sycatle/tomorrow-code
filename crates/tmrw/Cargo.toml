@@ -50,6 +50,7 @@ tmrw-store.workspace = true
 tmrw-tools.workspace = true
 tmrw-tui.workspace = true
 tmrw-web.workspace = true
+tmrw-web-types.workspace = true
 tmrw-work.workspace = true
 toml.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

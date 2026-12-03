@@ -25,7 +25,8 @@ async function pairHere(): Promise<boolean> {
     location.replace("/");
     return true;
   }
-  document.body.textContent = "Lien d'appairage invalide ou expiré. Lancez `tmrw web` pour en obtenir un nouveau.";
+  document.body.textContent =
+    "Lien d'appairage invalide ou expiré. Lancez `tmrw web` pour en obtenir un nouveau.";
   return false;
 }
 

@@ -86,6 +86,15 @@ export const fr = {
   "session.rewind.both": "Conversation et fichiers",
   "session.rewind.conv": "Conversation seule",
   "session.rewind.done": "Retour effectué",
+  "session.trust.title": "Accès au dossier",
+  "session.trust.title_changed": "Ce que le dossier exécute a changé",
+  "session.trust.ask":
+    "Ce dossier est-il un projet que tu as créé ou en qui tu as confiance ? tmrw pourra y lire, modifier et exécuter des fichiers.",
+  "session.trust.home": "C'est ton dossier personnel : « Oui » ne vaut que pour cette session.",
+  "session.trust.yes": "Oui, je fais confiance",
+  "session.trust.no": "Non",
+  "session.trust.added": "ajouté",
+  "session.trust.removed": "retiré",
 } as const;
 
 export const en: Record<keyof typeof fr, string> = {
@@ -176,4 +185,13 @@ export const en: Record<keyof typeof fr, string> = {
   "session.rewind.both": "Conversation and files",
   "session.rewind.conv": "Conversation only",
   "session.rewind.done": "Rewound",
+  "session.trust.title": "Accessing workspace",
+  "session.trust.title_changed": "What the folder runs has changed",
+  "session.trust.ask":
+    "Is this a project you created or one you trust? tmrw will be able to read, edit, and execute files here.",
+  "session.trust.home": "This is your home folder, so Yes lasts for this session only.",
+  "session.trust.yes": "Yes, I trust it",
+  "session.trust.no": "No",
+  "session.trust.added": "added",
+  "session.trust.removed": "removed",
 };

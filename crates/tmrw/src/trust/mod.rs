@@ -300,6 +300,42 @@ impl Question {
         }
     }
 
+    /// The same screen for the web client: same groups, same items, same fingerprint-driven
+    /// content as the TUI's, the files as paths relative to the folder.
+    pub fn web_screen(&self) -> tmrw_web_types::TrustScreen {
+        use tmrw_web_types::{TrustChange as Web, TrustGroup, TrustItem, TrustScreen};
+        let prompt = self.prompt();
+        TrustScreen {
+            folder: prompt.folder,
+            home: prompt.home,
+            changed: prompt.changed,
+            groups: prompt
+                .groups
+                .into_iter()
+                .map(|group| TrustGroup {
+                    title: group.title,
+                    files: group
+                        .files
+                        .iter()
+                        .map(|file| file.display().to_string())
+                        .collect(),
+                    items: group
+                        .items
+                        .into_iter()
+                        .map(|item| TrustItem {
+                            text: item.text,
+                            change: match item.change {
+                                tmrw_tui::TrustChange::Kept => Web::Kept,
+                                tmrw_tui::TrustChange::Added => Web::Added,
+                                tmrw_tui::TrustChange::Removed => Web::Removed,
+                            },
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
     /// The person's answer. Yes trusts what the folder runs now, noted unless it is the home
     /// folder; no lets run what was trusted before, or nothing. Returns the warning to show when
     /// the trust cannot be noted.
