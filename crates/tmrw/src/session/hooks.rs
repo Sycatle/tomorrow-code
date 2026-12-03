@@ -194,6 +194,10 @@ impl ToolHooks {
             cwd: sources.cwd.to_path_buf(),
             project_dir: sources.cwd.to_path_buf(),
             spill_dir: tmrw_tools::scratch_dir().join("hooks"),
+            titles: transcript.clone().map(|journal| {
+                Arc::new(super::titles::HookTitles::new(journal, sources.cwd.display().to_string()))
+                    as Arc<dyn tmrw_hooks::SessionTitles>
+            }),
             transcript: transcript.map(|journal| {
                 Arc::new(super::transcripts::JournalTranscripts::new(
                     journal,
@@ -676,8 +680,10 @@ pub struct PromptExpansion<'a> {
     pub session: &'a str,
     pub name: &'a str,
     pub args: &'a str,
-    /// `projectSettings` or `userSettings`.
+    /// `projectSettings`, `userSettings`, `plugin`, `bundled` or `mcp`.
     pub source: &'static str,
+    /// `slash_command`, or `mcp_prompt` for the prompt of an MCP server.
+    pub kind: &'static str,
 }
 
 impl PromptExpansion<'_> {
@@ -690,17 +696,20 @@ impl PromptExpansion<'_> {
         };
         let fire = Fire::new(HookEvent::UserPromptExpansion, self.session)
             .target(self.name)
-            .field("expansion_type", "slash_command")
+            .field("expansion_type", self.kind)
             .field("command_name", self.name)
             .field("command_args", self.args)
             .field("command_source", self.source)
             .field("prompt", prompt.as_str());
         let outcome = hooks.fire(fire).await;
         if outcome.blocked() {
-            return Err(format!(
-                "UserPromptExpansion operation blocked by hook:\n{}\nOriginal prompt: {prompt}",
-                outcome.block_reasons().join("\n")
-            ));
+            let reasons = outcome.block_reasons().join("\n");
+            return Err(match outcome.suppresses_prompt() {
+                true => format!("UserPromptExpansion operation blocked by hook:\n{reasons}"),
+                false => format!(
+                    "UserPromptExpansion operation blocked by hook:\n{reasons}\nOriginal prompt: {prompt}"
+                ),
+            });
         }
         if let Some(reason) = outcome.stop() {
             return Err(match reason.is_empty() {
@@ -932,6 +941,7 @@ mod tests {
                 project_dir: dir.path().to_path_buf(),
                 spill_dir: dir.path().join("spill"),
                 transcript: None,
+                titles: None,
                 mode: None,
                 stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
                 judge: None,

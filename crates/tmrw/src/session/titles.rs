@@ -20,6 +20,31 @@ const PROMPT: usize = 2000;
 /// Characters of a title.
 const TITLE: usize = 80;
 
+/// Keeps the `sessionTitle` a hook gives a session, as a name the person would give it.
+pub(super) struct HookTitles {
+    journal: PathBuf,
+    cwd: String,
+}
+
+impl HookTitles {
+    pub(super) fn new(journal: PathBuf, cwd: String) -> Self {
+        Self { journal, cwd }
+    }
+}
+
+impl tmrw_hooks::SessionTitles for HookTitles {
+    fn retitle(&self, session: &str, title: &str) {
+        let title = title.chars().take(TITLE).collect::<String>();
+        let kept = Journal::open(&self.journal).and_then(|journal| {
+            journal.open_session(session, &self.cwd)?;
+            journal.record_title(session, TitleKind::Custom, &title)
+        });
+        if let Err(error) = kept {
+            tracing::debug!("no hook title for session {session}: {error}");
+        }
+    }
+}
+
 /// Titles the sessions of one journal with the small model of the model in use.
 pub(super) struct Titler {
     provider: Arc<dyn Provider>,

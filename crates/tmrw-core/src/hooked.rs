@@ -272,10 +272,14 @@ impl SessionHooks {
         let outcome = self.hooks.fire(fire).await;
         if outcome.blocked() {
             let reasons = outcome.block_reasons().join("\n");
-            return Err((
-                format!(
+            let message = match outcome.suppresses_prompt() {
+                true => format!("UserPromptSubmit operation blocked by hook:\n{reasons}"),
+                false => format!(
                     "UserPromptSubmit operation blocked by hook:\n{reasons}\n\nOriginal prompt: {prompt}"
                 ),
+            };
+            return Err((
+                message,
                 PromptStop::BlockedByHook {
                     reason: Some(reasons),
                 },
@@ -558,6 +562,7 @@ mod tests {
             project_dir: dir.to_path_buf(),
             spill_dir: dir.join("spill"),
             transcript: None,
+            titles: None,
             mode: None,
             stop_continuations: 3,
             judge: None,

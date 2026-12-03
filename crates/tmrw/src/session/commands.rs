@@ -358,26 +358,53 @@ impl SessionCommands {
             };
         }
         if self.skills.invoked(prompt).is_none()
-            && let Some(run) = self.mcp.run_prompt(prompt).await
+            && let Some((name, args)) = command(prompt)
+            && self.mcp.knows_prompt(name)
         {
-            return match run {
-                Ok(text) => Expansion::Prompt(text),
-                Err(why) => Expansion::Local(why),
+            let mut context = Vec::new();
+            if self.hooks.listens(HookEvent::UserPromptExpansion) {
+                let expansion = PromptExpansion {
+                    session,
+                    name,
+                    args,
+                    source: "mcp",
+                    kind: "mcp_prompt",
+                };
+                match expansion.fire(&self.hooks).await {
+                    Ok(given) => context = given,
+                    Err(message) => return Expansion::Local(message),
+                }
+            }
+            return match self.mcp.run_prompt(prompt).await {
+                Some(Ok(text)) => Expansion::Prompt(
+                    std::iter::once(text)
+                        .chain(context)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                Some(Err(why)) => Expansion::Local(why),
+                None => Expansion::Prompt(prompt.to_owned()),
             };
         }
         let mut context = Vec::new();
         if self.hooks.listens(HookEvent::UserPromptExpansion)
             && let Some((def, args)) = self.skills.invoked(prompt)
         {
-            let source = match def.file().starts_with(&self.root) {
-                true => "projectSettings",
-                false => "userSettings",
+            let source = if def.is_bundled() {
+                "bundled"
+            } else if def.is_plugin() {
+                "plugin"
+            } else if def.file().starts_with(&self.root) {
+                "projectSettings"
+            } else {
+                "userSettings"
             };
             let expansion = PromptExpansion {
                 session,
                 name: def.name(),
                 args,
                 source,
+                kind: "slash_command",
             };
             match expansion.fire(&self.hooks).await {
                 Ok(given) => context = given,

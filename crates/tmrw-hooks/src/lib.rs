@@ -59,6 +59,11 @@ pub trait Transcripts: Send + Sync {
     fn path(&self, session: &str) -> Option<PathBuf>;
 }
 
+/// What keeps the title a hook gives a session (`sessionTitle`).
+pub trait SessionTitles: Send + Sync {
+    fn retitle(&self, session: &str, title: &str);
+}
+
 /// Where the hooks of a session run, and what every hook input says of the session.
 #[derive(Clone)]
 pub struct HookEnv {
@@ -70,6 +75,8 @@ pub struct HookEnv {
     pub spill_dir: PathBuf,
     /// What writes the conversations hooks read by `transcript_path`.
     pub transcript: Option<Arc<dyn Transcripts>>,
+    /// What keeps the `sessionTitle` of `UserPromptSubmit` and `SessionStart` hooks.
+    pub titles: Option<Arc<dyn SessionTitles>>,
     /// `permission_mode`; absent when nothing tells it.
     pub mode: Option<Arc<dyn ModeSource>>,
     /// How many times in a row `Stop` hooks may send the model back to work
@@ -182,6 +189,7 @@ struct Engine {
     notices: Mutex<Vec<String>>,
     stop_continuations: u32,
     transcripts: Option<Arc<dyn Transcripts>>,
+    titles: Option<Arc<dyn SessionTitles>>,
     cwd: String,
     mode: Option<Arc<dyn ModeSource>>,
     /// The files that hooks asked `FileChanged` to watch with `watchPaths`, the last list given.
@@ -229,6 +237,7 @@ impl Hooks {
             notices: Mutex::default(),
             stop_continuations: env.stop_continuations,
             transcripts: env.transcript,
+            titles: env.titles,
             cwd: env.cwd.display().to_string(),
             mode: env.mode,
             watched: Mutex::default(),
@@ -492,6 +501,9 @@ impl Hooks {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .extend(notices);
+        }
+        if let (Some(titles), Some(title)) = (&engine.titles, outcome.session_title()) {
+            titles.retitle(&session, title);
         }
         if let Some(paths) = outcome.watch_paths() {
             *engine

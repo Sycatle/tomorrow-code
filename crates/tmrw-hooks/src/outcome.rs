@@ -99,6 +99,10 @@ pub struct Outcome {
     watch_paths: Option<Vec<String>>,
     /// A `PermissionDenied` hook told the model it may retry the call.
     retry: bool,
+    /// `sessionTitle` of `UserPromptSubmit` or `SessionStart`: the last hook's.
+    session_title: Option<String>,
+    /// `suppressOriginalPrompt`: a block of a prompt does not quote it.
+    suppress_prompt: bool,
     #[cfg(test)]
     ran: usize,
 }
@@ -127,6 +131,8 @@ impl Outcome {
             instructions: Vec::new(),
             watch_paths: None,
             retry: false,
+            session_title: None,
+            suppress_prompt: false,
             #[cfg(test)]
             ran: 0,
         }
@@ -246,6 +252,17 @@ impl Outcome {
                 }
             }
             HookEvent::PermissionRequest => self.apply_permission_request(&output),
+            HookEvent::UserPromptSubmit | HookEvent::UserPromptExpansion => {
+                if let Some(title) = output.specific_str("sessionTitle")
+                    && event == HookEvent::UserPromptSubmit
+                    && !title.trim().is_empty()
+                {
+                    self.session_title = Some(title.trim().to_owned());
+                }
+                self.suppress_prompt |=
+                    output.specific.get("suppressOriginalPrompt").and_then(Value::as_bool)
+                        == Some(true);
+            }
             HookEvent::PermissionDenied => {
                 self.retry |= output.specific.get("retry").and_then(Value::as_bool) == Some(true);
             }
@@ -518,6 +535,16 @@ impl Outcome {
             .chain(self.errors.iter().cloned())
             .chain(stopped)
             .collect()
+    }
+
+    /// The title a hook gave the session (`sessionTitle`).
+    pub fn session_title(&self) -> Option<&str> {
+        self.session_title.as_deref()
+    }
+
+    /// Whether a hook asked that a blocked prompt not be quoted (`suppressOriginalPrompt`).
+    pub fn suppresses_prompt(&self) -> bool {
+        self.suppress_prompt
     }
 
     /// The reasons of the blocking errors, one per line.
