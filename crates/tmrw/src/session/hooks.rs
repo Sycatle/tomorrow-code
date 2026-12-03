@@ -486,7 +486,7 @@ fn millis(duration: Duration) -> u64 {
 
 /// What `PostToolUse` hooks read as `tool_response`, in the shapes of Claude Code 2.1.330: the
 /// output object of Bash (with the files the command changed when the diff is on), of Read,
-/// Write, Edit, Grep and Glob as far as the call and its text tell them, the text of the others.
+/// Write, Edit, Grep, Glob, WebFetch, WebSearch, TodoWrite, NotebookEdit and Task as far as the call and its text tell them, the text of the others.
 fn tool_response(
     tool: &str,
     input: &Value,
@@ -585,6 +585,37 @@ fn tool_response(
                 }
             }
         }
+        "WebFetch" => json!({
+            "bytes": text.len(),
+            "code": 200,
+            "codeText": "OK",
+            "result": text,
+            "durationMs": millis(duration),
+            "url": field("url"),
+        }),
+        "WebSearch" => json!({
+            "query": field("query"),
+            "results": [text],
+            "durationSeconds": duration.as_secs_f64(),
+        }),
+        "TodoWrite" => json!({
+            "oldTodos": [],
+            "newTodos": field("todos"),
+        }),
+        "NotebookEdit" => json!({
+            "new_source": field("new_source"),
+            "cell_id": field("cell_id"),
+            "cell_type": field("cell_type"),
+            "edit_mode": input.get("edit_mode").cloned().unwrap_or_else(|| "replace".into()),
+            "error": "",
+            "notebook_path": field("notebook_path"),
+        }),
+        "Task" | "Agent" => json!({
+            "status": "completed",
+            "prompt": field("prompt"),
+            "content": [{"type": "text", "text": text}],
+            "totalDurationMs": millis(duration),
+        }),
         _ => text.into(),
     }
 }
