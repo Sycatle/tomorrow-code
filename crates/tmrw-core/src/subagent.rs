@@ -333,6 +333,7 @@ impl SubagentRunner for Subagents {
             ),
             prompts: PromptQueue::new(SessionId(id.clone()), events.clone()),
             plan: crate::narrative::PlanClock::default(),
+            told: Vec::new(),
             id: SessionId(id.clone()),
             events,
             approver,

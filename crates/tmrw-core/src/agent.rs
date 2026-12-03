@@ -245,6 +245,7 @@ impl Core {
             hooks: SessionHooks::new(self.hooks.clone(), id.0.clone(), None, None),
             prompts: PromptQueue::new(id.clone(), event_tx.clone()),
             plan: PlanClock::default(),
+            told: Vec::new(),
             id,
             events: event_tx,
             approver: Some(Arc::new(desk.clone())),
@@ -381,6 +382,9 @@ pub(crate) struct Session {
     pub(crate) prompts: PromptQueue,
     /// Times the steps of the plan, for the host.
     pub(crate) plan: PlanClock,
+    /// What the commands of the host changed that the model learns with the next prompt: a
+    /// hunk the person took back.
+    pub(crate) told: Vec<String>,
 }
 
 /// The turns that reports of monitors may start with no prompt in between; past them the
@@ -809,7 +813,11 @@ async fn run_session(
                 .await
             }
             Queued::Revert(path, hunk, snapshot) => {
-                Some(Ok(routes.snapshots.revert(snapshot, path, hunk).await))
+                let (event, note) = routes.snapshots.revert(snapshot, path, hunk).await;
+                if let Some(note) = note {
+                    session.tell(note);
+                }
+                Some(Ok(event))
             }
             Queued::Autocompact(setting) => {
                 session.set_autocompact(setting);
@@ -1383,6 +1391,15 @@ impl Session {
             self.notice(SystemNotice::text(context, ClearAt::Never))
                 .await;
         }
+        // The history is not rewritten when the person changes files: the model learns it here.
+        for note in std::mem::take(&mut self.told) {
+            self.notice(SystemNotice::text(note, ClearAt::Never)).await;
+        }
+    }
+
+    /// The model learns `note` with the next prompt: a change the host made to the files.
+    pub(crate) fn tell(&mut self, note: String) {
+        self.told.push(note);
     }
 
     /// Reads what the skills of the turn ask for: their effort is due from the next call on.

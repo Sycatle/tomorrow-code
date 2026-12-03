@@ -81,6 +81,10 @@ const NO_REVIEW: Localized = Localized::new(
     "Aucun tour n'a changé de fichier : rien à revoir.",
     "No turn changed files: nothing to review.",
 );
+const TURN_UNCHANGED: Localized = Localized::new(
+    "Ce tour n'a changé aucun fichier : rien à revoir.",
+    "This turn changed no files: nothing to review.",
+);
 const AT_WORK: Localized = Localized::new("au travail", "working");
 const WAITS: Localized = Localized::new("t'attend", "waits for you");
 const AGENTS: Localized = Localized::new("{} agents", "{} agents");
@@ -780,6 +784,11 @@ pub fn files(lang: Lang, count: usize) -> String {
 /// The review asked for while no turn changed files.
 pub fn no_review(lang: Lang) -> &'static str {
     NO_REVIEW.get(lang)
+}
+
+/// `d` in Ctrl+O on a turn that took no snapshot.
+pub fn turn_unchanged(lang: Lang) -> &'static str {
+    TURN_UNCHANGED.get(lang)
 }
 
 #[cfg(test)]

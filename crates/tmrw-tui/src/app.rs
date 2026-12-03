@@ -17,7 +17,7 @@ use crate::cache::LineCache;
 use crate::composer::Composer;
 use crate::config_panel::{ConfigPanel, Outcome};
 use crate::context_page::ContextPage;
-use crate::conversation::{Conversation, Level};
+use crate::conversation::{Conversation, Level, TurnChanges};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
@@ -127,6 +127,8 @@ pub enum Hint {
     ShellRunning,
     /// The user queued a command or a prompt that mentions files while another is prepared.
     Preparing,
+    /// The user asked the review of a turn that changed no file.
+    TurnUnchanged,
 }
 
 /// What the host tells the screen outside of the core's events: what its background work
@@ -174,7 +176,7 @@ pub struct App {
     /// The last sessions of the folder, under the welcome.
     resume_point: Option<ResumePoint>,
     /// What the last interruption left to choose, and its keys as the footer says them, until
-    /// the user types or a turn starts.
+    /// a turn starts.
     interrupted: Option<(Choices, String)>,
     /// The steps of the plan, as the core last told them.
     steps: Vec<PlanStep>,
@@ -208,8 +210,6 @@ pub struct App {
     review: Option<Review>,
     /// A review was asked of the core: it opens when it comes.
     review_asked: bool,
-    /// What the model is told once the core took back what the user asked from the review.
-    reverting: Option<String>,
     /// The settings files, when the host has them: what `/config` edits.
     settings: Option<(Arc<SettingsStore>, Lang)>,
     /// The settings over the conversation (`/config`), until the user closes them.
@@ -330,7 +330,6 @@ impl App {
             pager: None,
             review: None,
             review_asked: false,
-            reverting: None,
             settings: None,
             config: None,
             welcome: None,
@@ -541,17 +540,25 @@ impl App {
     }
 
     /// The keys of what the last interruption left to choose, while they hold: the input is
-    /// empty and nothing runs or asks.
+    /// empty or holds only the letter of a choice, and nothing runs or asks.
     pub(crate) fn interruption_keys(&self) -> Option<&str> {
+        let choices = self.interruption()?;
+        let shown = match self.composer.single() {
+            Some(key) => choices.offers(key),
+            None => self.composer.is_empty(),
+        };
         self.interrupted
             .as_ref()
-            .filter(|_| {
-                self.composer.is_empty()
-                    && !self.is_running()
-                    && !self.dialog.is_open()
-                    && self.preparing.is_none()
-            })
+            .filter(|_| shown)
             .map(|(_, keys)| keys.as_str())
+    }
+
+    /// What the last interruption left to choose, while nothing runs or asks.
+    fn interruption(&self) -> Option<Choices> {
+        self.interrupted
+            .as_ref()
+            .filter(|_| !self.is_running() && !self.dialog.is_open() && self.preparing.is_none())
+            .map(|(choices, _)| *choices)
     }
 
     /// What the last interruption leaves to choose is now `choices`.
@@ -1715,9 +1722,14 @@ impl App {
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
             Action::Insert('e') => self.editing = conversation.place(transcript.cursor()),
             Action::Insert('d') => {
-                let snapshot = conversation
-                    .snapshot_of(transcript.cursor())
-                    .map(str::to_owned);
+                let snapshot = match conversation.changes_of(transcript.cursor()) {
+                    TurnChanges::Nothing => {
+                        self.hint = Some(Hint::TurnUnchanged);
+                        return Read::Taken(None);
+                    }
+                    TurnChanges::Outside => None,
+                    TurnChanges::Since(snapshot) => Some(snapshot.to_owned()),
+                };
                 self.close_transcript();
                 return Read::Taken(Some(self.ask_review(snapshot)));
             }
@@ -1771,23 +1783,10 @@ impl App {
             }
             Asked::Revert { path, hunk } => {
                 let snapshot = review.snapshot().map(str::to_owned);
-                let earlier = review.earlier();
                 if self.is_running() {
                     self.hint = Some(Hint::TurnRunning);
                     return Read::Taken(None);
                 }
-                let what = match hunk {
-                    Some(line) => format!("the change at line {line} of {path}"),
-                    None => format!("every change of {path}"),
-                };
-                let turn = match earlier {
-                    true => "an earlier turn",
-                    false => "the last turn that changed files",
-                };
-                self.reverting = Some(format!(
-                    "The user took back {what} made by {turn}. What the tool results of that \
-                     turn said about it is out of date."
-                ));
                 return Read::Taken(Some(Command::Revert {
                     path,
                     hunk,
@@ -1805,14 +1804,10 @@ impl App {
         let review = match review {
             Ok(review) => review,
             Err(error) => {
-                self.reverting = None;
                 slash::failed(self, FilesRequest::Diff(DiffScope::LastTurn), error.clone());
                 return;
             }
         };
-        if let Some(note) = self.reverting.take() {
-            self.tell_model(note);
-        }
         match self.review.as_mut() {
             Some(open) if open.snapshot() == snapshot => open.update(review.clone()),
             // The review of another turn: the one open stays.
@@ -1844,29 +1839,21 @@ impl App {
         self.send(prompt)
     }
 
-    /// A key of what the last interruption left to choose: `r` resumes the turn, `u` undoes it,
-    /// `s` stops the background tasks too. Any other key typed is a new instruction, and the
-    /// choices go.
+    /// Enter on an input that holds only the letter of what the last interruption left to
+    /// choose: `r` resumes the turn, `u` undoes it, `s` stops the background tasks too. Any
+    /// longer text is a new instruction, sent as such.
     fn after_interrupt(&mut self, action: &Action) -> Read {
-        if self.interruption_keys().is_none() {
+        if !matches!(action, Action::Submit) {
             return Read::Passed;
         }
-        let Some((choices, _)) = self.interrupted.as_mut() else {
+        let (Some(mut choices), Some(key)) = (self.interruption(), self.composer.single()) else {
             return Read::Passed;
-        };
-        let key = match action {
-            Action::Insert(key) => *key,
-            Action::Paste(_) | Action::PasteImage | Action::Newline => {
-                self.interrupted = None;
-                return Read::Passed;
-            }
-            _ => return Read::Passed,
         };
         let Some(choice) = choices.take(key) else {
-            self.interrupted = None;
             return Read::Passed;
         };
-        let choices = *choices;
+        self.composer.take();
+        self.suggestions = None;
         match choice {
             AfterInterrupt::Resume => {
                 self.interrupted = None;

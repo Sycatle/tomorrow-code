@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::edit_diff::{Hunk, Parsed, Status};
+use crate::edit_diff::{Hunk, Parsed};
 
 /// What a turn that changed files changed, file by file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,9 +24,6 @@ pub struct ReviewedFile {
     deleted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     binary: bool,
-    /// The lines its kept hunks add and remove.
-    added: usize,
-    removed: usize,
     hunks: Vec<ReviewedHunk>,
 }
 
@@ -52,17 +49,15 @@ impl TurnReview {
     /// marked so when the patch still holds them.
     pub(crate) fn read(patch: &str, undone: &[UndoneHunk]) -> Self {
         let mut files = Parsed::read(patch)
-            .0
+            .into_files()
             .into_iter()
             .map(|file| ReviewedFile {
-                path: file.path,
-                created: file.status == Status::Created,
-                deleted: file.status == Status::Deleted,
-                binary: file.binary,
-                added: 0,
-                removed: 0,
+                path: file.path().to_owned(),
+                created: file.created(),
+                deleted: file.deleted(),
+                binary: file.binary(),
                 hunks: file
-                    .hunks
+                    .into_hunks()
                     .into_iter()
                     .map(|hunk| ReviewedHunk {
                         hunk,
@@ -80,8 +75,6 @@ impl TurnReview {
                         created: taken.created,
                         deleted: taken.deleted,
                         binary: false,
-                        added: 0,
-                        removed: 0,
                         hunks: Vec::new(),
                     });
                     files.len() - 1
@@ -102,12 +95,6 @@ impl TurnReview {
         }
         for file in &mut files {
             file.hunks.sort_by_key(|hunk| hunk.hunk.old_start());
-            (file.added, file.removed) = file
-                .hunks
-                .iter()
-                .filter(|hunk| !hunk.undone)
-                .map(|hunk| hunk.hunk.counts())
-                .fold((0, 0), |(a, r), (added, removed)| (a + added, r + removed));
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Self {
@@ -181,12 +168,21 @@ impl ReviewedFile {
 
     /// The lines its kept hunks add.
     pub fn added(&self) -> usize {
-        self.added
+        self.counts().0
     }
 
     /// The lines its kept hunks remove.
     pub fn removed(&self) -> usize {
-        self.removed
+        self.counts().1
+    }
+
+    /// The lines its kept hunks add and remove.
+    fn counts(&self) -> (usize, usize) {
+        self.hunks
+            .iter()
+            .filter(|hunk| !hunk.undone)
+            .map(|hunk| hunk.hunk.counts())
+            .fold((0, 0), |(a, r), (added, removed)| (a + added, r + removed))
     }
 
     pub fn hunks(&self) -> &[ReviewedHunk] {

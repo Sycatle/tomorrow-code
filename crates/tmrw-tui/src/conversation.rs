@@ -13,6 +13,17 @@ use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 use crate::editor::Place as EditorPlace;
 use crate::shell::ShellOutput;
 
+/// What the turn that holds an entry changed in the files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnChanges<'a> {
+    /// The entry is in no turn.
+    Outside,
+    /// The turn took no snapshot: it changed no file.
+    Nothing,
+    /// The turn changed files from the snapshot it took first.
+    Since(&'a str),
+}
+
 /// How a tool call stands. A call the turn left behind (interrupted, failed) is `Cancelled`, never
 /// left running.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -602,13 +613,18 @@ impl Conversation {
         }
     }
 
-    /// The snapshot of the turn that holds entry `at`, when it changed files: what its review
-    /// asks for.
-    pub(crate) fn snapshot_of(&self, at: usize) -> Option<&str> {
+    /// What the turn that holds entry `at` changed: the snapshot its review is asked by.
+    pub(crate) fn changes_of(&self, at: usize) -> TurnChanges<'_> {
         let turn = self.turns.iter().rev().find(|turn| {
             turn.head.is_some_and(|head| head <= at) && turn.end.is_none_or(|end| at < end)
-        })?;
-        turn.snapshot.as_deref()
+        });
+        match turn {
+            None => TurnChanges::Outside,
+            Some(turn) => match turn.snapshot.as_deref() {
+                Some(snapshot) => TurnChanges::Since(snapshot),
+                None => TurnChanges::Nothing,
+            },
+        }
     }
 
     /// The turn that runs, if one does.

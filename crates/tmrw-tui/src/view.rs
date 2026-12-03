@@ -1869,21 +1869,22 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         Some(Hint::FilesBusy) => Some("The files are being read: wait for /undo or /diff"),
         Some(Hint::ShellRunning) => Some("A ! command is running: wait for it or press Esc"),
         Some(Hint::Preparing) => Some(narration::preparing(lang)),
+        Some(Hint::TurnUnchanged) => Some(narration::turn_unchanged(lang)),
         None => None,
     };
     // Claude Code parts the mode from what follows with a grey middle dot.
     let dot = if left.is_empty() { "" } else { " · " };
     let used: usize = left.iter().map(|span| span.content.width()).sum();
     let room = budget.saturating_sub(used + dot.width()).max(1);
-    let middle: Vec<Span<'static>> = if app.shows_transcript() {
-        vec![Span::styled(
-            wrap::truncate(narration::transcript_keys(lang), room),
-            dim,
-        )]
-    } else if let Some(hint) = hint {
+    let middle: Vec<Span<'static>> = if let Some(hint) = hint {
         vec![Span::styled(
             wrap::truncate(hint, room),
             Style::new().fg(theme.warn),
+        )]
+    } else if app.shows_transcript() {
+        vec![Span::styled(
+            wrap::truncate(narration::transcript_keys(lang), room),
+            dim,
         )]
     } else if app.is_running() {
         // The dialog says its own keys; while the agent works, the key that holds a message
@@ -2907,11 +2908,11 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
     fn reviewed(undone: bool) -> Event {
         let review = serde_json::json!({ "files": [
-            { "path": "src/date.rs", "added": if undone { 0 } else { 1 }, "removed": if undone { 0 } else { 1 },
+            { "path": "src/date.rs",
               "hunks": [{ "hunk": { "oldStart": 86, "oldLines": 1, "newStart": 86, "newLines": 1,
                 "lines": ["-  parse_offset(tz)?;", "+  parse_offset(tz).unwrap_or(Utc);"] },
                 "undone": undone }] },
-            { "path": "tests/date.rs", "created": true, "added": 18, "removed": 0,
+            { "path": "tests/date.rs", "created": true,
               "hunks": [{ "hunk": { "oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": 1,
                 "lines": ["+#[test]"] } }] },
         ]});
@@ -2935,7 +2936,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let shown = screen(&mut app, 80, 12);
         assert!(
-            shown.starts_with("Review of the last turn · 2 files +19 −1"),
+            shown.starts_with("Review of the last turn · 2 files +2 −1"),
             "{shown}"
         );
         assert!(
@@ -2959,7 +2960,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         );
         app.on_event(&reviewed(true));
         let shown = screen(&mut app, 80, 12);
-        assert!(shown.contains("2 files +18 −0 · 1 undone"), "{shown}");
+        assert!(shown.contains("2 files +1 −0 · 1 undone"), "{shown}");
         assert!(shown.contains("undone"), "{shown}");
         assert!(
             !shown.contains("+  parse_offset"),
@@ -2973,15 +2974,12 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         assert_eq!(app.composer().text(), "tests/date.rs:1 ");
         assert!(screen(&mut app, 80, 12).contains("the conversation"));
 
-        // The model hears of what was taken back with the next prompt.
+        // The core tells the model what was taken back: the prompt goes as typed.
         app.apply(Action::Paste("why?".into()));
         let Some(Command::Prompt { text, .. }) = app.apply(Action::Submit) else {
             panic!("no prompt");
         };
-        assert!(
-            text.contains("took back the change at line 86 of src/date.rs"),
-            "{text}"
-        );
+        assert!(!text.contains("took back"), "{text}");
     }
 
     #[test]
@@ -3041,6 +3039,24 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             snapshot: None,
         });
         assert!(screen(&mut app, 80, 12).contains("src/date.rs"));
+    }
+
+    #[test]
+    fn d_on_a_turn_without_snapshot_says_it_changed_nothing() {
+        let mut app = app();
+        app.send("look".into());
+        app.on_event(&started(1_000));
+        app.on_event(&text("done"));
+        app.on_event(&ended());
+        app.apply(Action::Transcript);
+        app.apply(Action::Insert('['));
+        assert_eq!(app.apply(Action::Insert('d')), None);
+        assert!(app.shows_transcript(), "Ctrl+O stays open");
+        let shown = screen(&mut app, 120, 12);
+        assert!(
+            shown.contains("This turn changed no files: nothing to review."),
+            "{shown}"
+        );
     }
 
     #[test]
@@ -3202,10 +3218,12 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             ),
             "{shown}"
         );
-        assert_eq!(
-            app.apply(Action::Insert('s')),
-            Some(Command::StopBackground)
-        );
+        assert_eq!(app.apply(Action::Insert('s')), None, "the letter is typed");
+        let shown = screen(&mut app, 150, 14);
+        assert!(shown.contains("› s"), "{shown}");
+        assert!(shown.contains("r resume · u undo"), "{shown}");
+        assert_eq!(app.apply(Action::Submit), Some(Command::StopBackground));
+        assert!(app.composer().is_empty());
         app.on_event(&Event::BackgroundStopped {
             session_id: session(),
             count: 2,
@@ -3216,14 +3234,16 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             shown.contains("r resume · u undo this turn · or type"),
             "{shown}"
         );
-        assert_eq!(app.apply(Action::Insert('u')), Some(Command::Undo));
+        app.apply(Action::Insert('u'));
+        assert_eq!(app.apply(Action::Submit), Some(Command::Undo));
         app.on_event(&Event::Undone {
             session_id: session(),
             undo: Ok(tmrw_core::Undo::Restored {
                 paths: vec!["a.rs".into()],
             }),
         });
-        assert_eq!(app.apply(Action::Insert('r')), Some(Command::Resume));
+        app.apply(Action::Insert('r'));
+        assert_eq!(app.apply(Action::Submit), Some(Command::Resume));
         assert!(app.is_running());
         assert!(screen(&mut app, 150, 14).contains("Go on where you were"));
     }
@@ -3236,11 +3256,36 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             session_id: session(),
             interruption: tmrw_core::Interruption::default(),
         });
-        assert_eq!(app.apply(Action::Insert('f')), None);
-        assert_eq!(app.apply(Action::Insert('r')), None, "typed, not a choice");
+        assert_eq!(
+            app.apply(Action::Insert('r')),
+            None,
+            "typed, not yet a choice"
+        );
+        app.apply(Action::Insert('e'));
+        app.apply(Action::Insert('d'));
         let shown = screen(&mut app, 80, 10);
-        assert!(shown.contains("fr"), "{shown}");
+        assert!(shown.contains("red"), "{shown}");
         assert!(!shown.contains("r resume"), "{shown}");
+        assert!(
+            matches!(app.apply(Action::Submit), Some(Command::Prompt { .. })),
+            "a longer text is an instruction"
+        );
+    }
+
+    #[test]
+    fn a_letter_that_offers_nothing_is_an_instruction() {
+        let mut app = app();
+        app.send("go".into());
+        app.on_event(&Event::Interrupted {
+            session_id: session(),
+            interruption: tmrw_core::Interruption::default(),
+        });
+        app.apply(Action::Insert('u'));
+        assert!(!screen(&mut app, 80, 10).contains("r resume"));
+        assert!(matches!(
+            app.apply(Action::Submit),
+            Some(Command::Prompt { .. })
+        ));
     }
 
     #[test]

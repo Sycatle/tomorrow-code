@@ -32,6 +32,15 @@ impl Composer {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }
 
+    /// The one character the input holds, if it holds only that.
+    pub fn single(&self) -> Option<char> {
+        let [line] = self.lines.as_slice() else {
+            return None;
+        };
+        let mut chars = line.chars();
+        chars.next().filter(|_| chars.next().is_none())
+    }
+
     pub fn text(&self) -> String {
         self.lines.join("\n")
     }

@@ -2207,3 +2207,49 @@ async fn a_turn_ends_while_a_monitor_runs_and_its_event_starts_a_turn_of_its_own
     assert!(text.contains("<event>hit</event>"), "{text}");
     shells.kill_all();
 }
+
+#[tokio::test]
+async fn a_hunk_the_person_takes_back_is_told_to_the_model_with_the_next_prompt() {
+    let project = tempfile::tempdir().unwrap();
+    let shadow = tempfile::tempdir().unwrap();
+    let file = project.path().join("f.txt");
+    std::fs::write(&file, "before\n").unwrap();
+    let checkpoints = Arc::new(tmrw_tools::Checkpoints::new(
+        tmrw_tools::ShadowRepo::for_project(shadow.path(), project.path()),
+        "s",
+    ));
+    let provider = ScriptedProvider::new(vec![text_reply("one", 1, 1), text_reply("two", 1, 1)]);
+    let core =
+        Core::new(config(provider.clone(), project.path())).with_checkpoints(checkpoints.clone());
+    let mut core = Harness::resume(&core, sid(), Vec::new());
+
+    core.prompt("first").await;
+    core.turn().await;
+    // What the tools of the turn would have done.
+    checkpoints.before_mutation();
+    std::fs::write(&file, "after\n").unwrap();
+    core.commands
+        .send(Command::Revert {
+            path: "f.txt".into(),
+            hunk: None,
+            snapshot: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        core.next().await,
+        Event::Review { review: Ok(_), .. }
+    ));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "before\n");
+    core.prompt("second").await;
+    core.turn().await;
+
+    let told = |request: &Request| {
+        sent(request).iter().flat_map(|message| &message.content).any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("The user took back every change of f.txt"))
+        })
+    };
+    let requests = provider.requests();
+    assert!(!told(&requests[0]));
+    assert!(told(&requests[1]), "{:?}", sent(&requests[1]));
+}

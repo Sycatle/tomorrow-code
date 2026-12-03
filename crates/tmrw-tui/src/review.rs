@@ -54,11 +54,6 @@ impl Review {
         }
     }
 
-    /// Whether a later turn changed files since the one reviewed, as the core told.
-    pub(crate) fn earlier(&self) -> bool {
-        self.review.earlier()
-    }
-
     /// The snapshot of the turn reviewed: what a revert names.
     pub(crate) fn snapshot(&self) -> Option<&str> {
         self.snapshot.as_deref()

@@ -1,5 +1,6 @@
 //! What the screen offers once a turn was interrupted: resume it, undo it, stop the background
-//! tasks too, or type a new instruction. The keys hold while the input is empty and no turn runs.
+//! tasks too, or type a new instruction. The letter of a choice is typed in the input, and Enter
+//! on an input that holds only that letter takes the choice; anything longer is an instruction.
 
 use tmrw_core::Interruption;
 
@@ -35,6 +36,12 @@ impl Choices {
 
     pub(crate) fn stop(self) -> bool {
         self.stop
+    }
+
+    /// Whether `key` offers a choice.
+    pub(crate) fn offers(self, key: char) -> bool {
+        let mut choices = self;
+        choices.take(key).is_some()
     }
 
     /// The choice of key `key`, which it uses up: `None` for a key that offers nothing.

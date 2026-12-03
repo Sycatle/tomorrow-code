@@ -31,21 +31,19 @@ impl BashEditDiff {
     /// Reads `patch`, git's unified diff of the work tree `root` without renames; `None` when it
     /// holds no file.
     fn read(root: &Path, patch: &str) -> Option<Self> {
-        let parsed = Parsed::read(patch);
-        if parsed.0.is_empty() {
+        let parsed = Parsed::read(patch).into_files();
+        if parsed.is_empty() {
             return None;
         }
-        let total = parsed.0.len();
+        let total = parsed.len();
         let absolute = |path: &str| root.join(path).to_string_lossy().into_owned();
         let changed_files = parsed
-            .0
             .iter()
             .take(MAX_CHANGED_FILES)
             .map(|file| absolute(&file.path))
             .collect();
         // As Claude Code: the empty files created or deleted first, then those with hunks.
         let (empty, rest): (Vec<_>, Vec<_>) = parsed
-            .0
             .into_iter()
             .filter(|file| !file.binary)
             .partition(|file| file.hunks.is_empty() && file.status != Status::Modified);
@@ -67,9 +65,9 @@ impl BashEditDiff {
             .take(SHOWN_FILES)
             .map(|file| FileDiff {
                 file_path: absolute(&file.path),
+                created: file.created(),
+                deleted: file.deleted(),
                 hunks: file.hunks,
-                created: file.status == Status::Created,
-                deleted: file.status == Status::Deleted,
             })
             .collect::<Vec<_>>();
         Some(Self {
@@ -208,7 +206,7 @@ fn range(text: &str) -> Option<(u32, u32)> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Status {
+enum Status {
     Created,
     Deleted,
     Modified,
@@ -216,16 +214,45 @@ pub(crate) enum Status {
 
 /// One file of a patch as git wrote it.
 pub(crate) struct PatchFile {
-    pub(crate) path: String,
-    pub(crate) status: Status,
-    pub(crate) binary: bool,
-    pub(crate) hunks: Vec<Hunk>,
+    path: String,
+    status: Status,
+    binary: bool,
+    hunks: Vec<Hunk>,
+}
+
+impl PatchFile {
+    /// The path from the root of the work tree.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub(crate) fn created(&self) -> bool {
+        self.status == Status::Created
+    }
+
+    pub(crate) fn deleted(&self) -> bool {
+        self.status == Status::Deleted
+    }
+
+    pub(crate) fn binary(&self) -> bool {
+        self.binary
+    }
+
+    /// Its hunks, in the order of the file.
+    pub(crate) fn into_hunks(self) -> Vec<Hunk> {
+        self.hunks
+    }
 }
 
 /// The files of a patch, in its order.
-pub(crate) struct Parsed(pub(crate) Vec<PatchFile>);
+pub(crate) struct Parsed(Vec<PatchFile>);
 
 impl Parsed {
+    /// Its files, in its order.
+    pub(crate) fn into_files(self) -> Vec<PatchFile> {
+        self.0
+    }
+
     pub(crate) fn read(patch: &str) -> Self {
         let mut files: Vec<PatchFile> = Vec::new();
         for line in patch.lines() {

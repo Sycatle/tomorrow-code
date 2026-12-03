@@ -165,17 +165,38 @@ impl Snapshots {
 
     /// Takes back, from the turn of `snapshot` or the last turn that changed files, the hunk of
     /// `path` that starts at line `hunk` of the snapshot, or the whole file: the review that
-    /// follows.
+    /// follows, and what the model is to learn of it once something was taken back.
     pub(crate) async fn revert(
         &self,
         snapshot: Option<String>,
         path: String,
         hunk: Option<u32>,
-    ) -> Event {
-        self.reviewed(snapshot, move |checkpoints, snapshot| {
-            checkpoints.revert_in(snapshot, &path, hunk)
-        })
-        .await
+    ) -> (Event, Option<String>) {
+        let what = match hunk {
+            Some(line) => format!("the change at line {line} of {path}"),
+            None => format!("every change of {path}"),
+        };
+        let event = self
+            .reviewed(snapshot, move |checkpoints, snapshot| {
+                checkpoints.revert_in(snapshot, &path, hunk)
+            })
+            .await;
+        let note = match &event {
+            Event::Review {
+                review: Ok(review), ..
+            } => {
+                let turn = match review.earlier() {
+                    true => "an earlier turn",
+                    false => "the last turn that changed files",
+                };
+                Some(format!(
+                    "The user took back {what} made by {turn}. What the tool results of that \
+                     turn said about it is out of date."
+                ))
+            }
+            _ => None,
+        };
+        (event, note)
     }
 
     async fn reviewed(
@@ -313,8 +334,16 @@ mod tests {
         assert_eq!(review.files()[0].path(), "f.txt");
         assert_eq!((review.added(), review.removed()), (1, 1));
 
-        let review = reviewed(snapshots.revert(snapshot, "f.txt".into(), None).await);
+        let (event, note) = snapshots.revert(snapshot, "f.txt".into(), None).await;
+        let review = reviewed(event);
         assert!(review.files()[0].undone());
+        assert_eq!(
+            note.as_deref(),
+            Some(
+                "The user took back every change of f.txt made by the last turn that changed \
+                 files. What the tool results of that turn said about it is out of date."
+            )
+        );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "before\n");
     }
 
