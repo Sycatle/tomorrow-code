@@ -1,5 +1,6 @@
 import { createEffect, For, Show } from "solid-js";
 import { send } from "../../data";
+import type { Autocompact } from "../../gen/Autocompact";
 import type { MissionNode } from "../../gen/MissionNode";
 import type { ContextMap } from "../../gen/ContextMap";
 import type { Mate } from "../../gen/Mate";
@@ -36,7 +37,13 @@ function Node(props: { m: Mate; all: Mate[] }) {
   );
 }
 
-function ContextView(props: { c: ContextMap }) {
+function ContextView(props: { c: ContextMap; session: string }) {
+  const autocompact = (setting: Autocompact) =>
+    void send({ cmd: "session", session: props.session, command: { type: "autocompact", setting } });
+  const threshold = (e: Event) => {
+    const k = Number((e.currentTarget as HTMLInputElement).value);
+    if (Number.isFinite(k) && k > 0) autocompact({ quality: Math.round(k * 1000) });
+  };
   const used = () => props.c.total_k - props.c.free_k;
   const total = (items: { k: number }[]) => items.reduce((a, i) => a + i.k, 0);
   return (
@@ -72,6 +79,24 @@ function ContextView(props: { c: ContextMap }) {
             title={`${t("session.free")} · ${props.c.free_k - props.c.compaction_k}k ${t("session.before_compaction")}`}
           />
         </div>
+      </div>
+      <div class="muted" style="font-size:var(--fs-xs);display:flex;gap:6px;align-items:center;margin:6px 0">
+        {t("session.autocompact")}
+        <input
+          type="number"
+          min="1"
+          style="width:64px"
+          value={props.c.compaction_k}
+          aria-label={t("session.autocompact")}
+          onChange={threshold}
+        />
+        k
+        <button class="btn sm ghost" type="button" onClick={() => autocompact("on")}>
+          on
+        </button>
+        <button class="btn sm ghost" type="button" onClick={() => autocompact("off")}>
+          off
+        </button>
       </div>
     </>
   );
@@ -205,7 +230,7 @@ export function Panel(props: { d: SessionDetail; open: boolean; onClose: () => v
         </div>
       </section>
       <section>
-        <ContextView c={props.d.context} />
+        <ContextView c={props.d.context} session={props.d.head.id} />
         <p class="muted" style="font-size:var(--fs-xs);margin:0">
           {t("session.cache_note", {
             cache: props.d.head.cache_pct,

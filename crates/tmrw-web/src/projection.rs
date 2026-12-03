@@ -249,7 +249,10 @@ impl SessionProjection {
                     tokens_before / 1000,
                     tokens_after / 1000
                 );
-                self.add_block(Block::Intent { text }, out);
+                self.notice("info", text, out);
+            }
+            Event::CompactionFailed { message, .. } => {
+                self.notice("warn", format!("Compaction échouée : {message}"), out);
             }
             Event::PermissionRequest { id, question, .. } => {
                 if let tmrw_tools::Topic::Inquiry(inquiry) = &question.topic {
