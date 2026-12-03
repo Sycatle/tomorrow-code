@@ -548,6 +548,10 @@ impl SubagentHost for Host {
             .spawn(&id, &run.parent.session, declared);
         Ok(Child { id })
     }
+
+    fn close(&self, child: &str) {
+        self.guard.permissions().forget(child);
+    }
 }
 
 #[cfg(test)]

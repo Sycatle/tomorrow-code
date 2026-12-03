@@ -249,6 +249,8 @@ struct TestHost {
     provider: Arc<Router>,
     opened: AtomicUsize,
     parents: Mutex<Vec<String>>,
+    /// The subagents whose run is over.
+    closed: Mutex<Vec<String>>,
     context: Option<String>,
     /// The `Bash` of the subagents asks the user.
     asking: bool,
@@ -287,6 +289,10 @@ impl SubagentHost for TestHost {
         Ok(Child {
             id: format!("child-{n}"),
         })
+    }
+
+    fn close(&self, child: &str) {
+        self.closed.lock().unwrap().push(child.to_owned());
     }
 }
 
@@ -418,6 +424,7 @@ impl Core {
             provider: provider.clone(),
             opened: AtomicUsize::new(0),
             parents: Mutex::default(),
+            closed: Mutex::default(),
             context: context.map(str::to_owned),
             asking,
             shares,
@@ -610,6 +617,11 @@ async fn a_subagent_runs_in_a_context_of_its_own_and_only_its_report_comes_back(
     );
     assert_eq!(tool_names(child), ["Read", "Grep", "Glob", "Bash"]);
     assert_eq!(core.host.parents.lock().unwrap().as_slice(), ["main"]);
+    assert_eq!(
+        core.host.closed.lock().unwrap().as_slice(),
+        ["child-0"],
+        "the host hears that the subagent's run is over"
+    );
 
     let parent_second = &router.parent()[1];
     let last = parent_second.messages.last().unwrap().message();

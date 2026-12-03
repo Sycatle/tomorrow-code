@@ -120,6 +120,10 @@ pub trait SubagentHost: Send + Sync {
 
     /// Names the session of a subagent.
     fn open(&self, run: &SubagentRun) -> Result<Child, String>;
+
+    /// The run of the subagent `child` that [`Self::open`] named is over, finished or dropped:
+    /// what the host keeps for it can go. Nothing by default.
+    fn close(&self, _child: &str) {}
 }
 
 pub struct Child {
@@ -331,8 +335,13 @@ impl SubagentRunner for Subagents {
         // A prefix that a cache keeps for a known time is written once for the siblings.
         let caches = capabilities.cache != CacheMode::None && session.budget.cache_expires();
         let stagger = caches.then(|| (self.stagger.clone(), prefix));
+        let closing = Closing {
+            host: self.host.clone(),
+            child: id.clone(),
+        };
         let run = async move {
             let _scoped = scoped;
+            let _closing = closing;
             // Nobody follows the events of a subagent: the parent only gets the report.
             tokio::spawn(async move { while sink.recv().await.is_some() {} });
             if let Some(journal) = &session.journal {
@@ -373,6 +382,18 @@ struct Scoped {
 impl Drop for Scoped {
     fn drop(&mut self) {
         self.hooks.unscope(&self.scope);
+    }
+}
+
+/// A subagent's run, which tells its host when it ends, even when it is dropped.
+struct Closing {
+    host: Arc<dyn SubagentHost>,
+    child: String,
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.host.close(&self.child);
     }
 }
 

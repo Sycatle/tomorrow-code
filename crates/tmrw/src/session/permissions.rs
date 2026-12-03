@@ -404,6 +404,11 @@ impl Permissions {
         self.write().subagents.spawn(child, parent, declared);
     }
 
+    /// The run of the subagent `child` is over.
+    pub fn forget(&self, child: &str) {
+        self.write().subagents.forget(child);
+    }
+
     /// Whether the mode is `plan`: no lock is taken, for a check on every prompt.
     pub fn planning(&self) -> bool {
         self.planning.load(Ordering::Relaxed)
