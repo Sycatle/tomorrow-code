@@ -349,6 +349,51 @@ impl SessionWorktrees {
         }
     }
 
+    /// The person leaves while the conversation is in a worktree: one this session made and
+    /// that holds nothing is removed, one that holds work is kept or removed as they answer on
+    /// the terminal (kept when there is none to ask). What is told; empty when it was in none.
+    pub(crate) async fn farewell(&self, session: &str) -> String {
+        let Some((path, base)) = self
+            .lock()
+            .get(session)
+            .map(|entered| (entered.path.clone(), entered.base.clone()))
+        else {
+            return String::new();
+        };
+        let Some(base) = base else {
+            return format!("Worktree kept at {}", path.display());
+        };
+        let (files, commits) = work(&path, &base).await;
+        let held = described(files, commits);
+        let mut discard = false;
+        if !held.is_empty() {
+            use std::io::{IsTerminal, Write};
+            if !std::io::stdin().is_terminal() {
+                return format!("Worktree kept at {} ({})", path.display(), held.join(", "));
+            }
+            eprint!(
+                "Worktree {} has {}. Keep it or remove it? [K/r] ",
+                path.display(),
+                held.join(" and ")
+            );
+            let _ = std::io::stderr().flush();
+            let answer = tokio::task::spawn_blocking(|| {
+                let mut line = String::new();
+                let _ = std::io::stdin().read_line(&mut line);
+                line
+            })
+            .await
+            .unwrap_or_default();
+            if !answer.trim().to_lowercase().starts_with('r') {
+                return format!("Worktree kept at {}", path.display());
+            }
+            discard = true;
+        }
+        match self.exit_for(session.into(), exit("remove", discard)).await {
+            Ok(told) | Err(told) => told,
+        }
+    }
+
     /// `/worktree`: no argument or a name enters a worktree (made when there is none of that
     /// name), `exit` leaves it and keeps it, `remove` leaves it and removes it, `remove
     /// discard` even when it holds work. What the person is told.

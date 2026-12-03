@@ -253,6 +253,8 @@ pub struct Harness {
     _watch: Option<file_watch::FileWatch>,
     /// The language servers of the plugins, stopped with the session.
     language_servers: Option<tmrw_tools::LspDiagnostics>,
+    /// The worktree the conversation may still be in when the person leaves.
+    worktrees: worktree::SessionWorktrees,
     /// The scheduled prompts of the session.
     schedule: Schedule,
 }
@@ -1384,6 +1386,7 @@ impl Harness {
                 hook_status,
                 _watch: watch,
                 language_servers,
+                worktrees: session_worktrees.clone(),
                 schedule,
             },
             connection: Connection { commands, events },
@@ -1485,6 +1488,9 @@ impl Harness {
     /// (`claude -p` waits for them; tmrw does not) and the MCP servers.
     pub async fn shutdown(self, ending: Ending) {
         let session = self.switcher.session_id();
+        if matches!(ending, Ending::PromptInputExit) {
+            eprintln!("{}", self.worktrees.farewell(&session).await);
+        }
         let reason = match ending {
             Ending::PromptInputExit => "prompt_input_exit",
             Ending::Other => "other",
