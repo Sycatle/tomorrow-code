@@ -699,6 +699,9 @@ toujours globale.
     montre la page d'appairage ;
   - le daemon ne garde que le haché du jeton (SHA-256), avec nom, type d'appareil, date d'ajout et dernier usage,
     en 0600 dans `~/.local/share/tmrw/devices.json` ;
+  - un script reçoit son jeton de `tmrw web pair --token <nom>` (affiché une fois, `Authorization: Bearer` sur
+    `/api/v1`, 401 sinon) ; `tmrw web devices` et `tmrw web revoke <nom>` le listent et le révoquent, la liste
+    d'appareils le montre avec l'icône « code » ;
   - pas d'expiration : l'appareil vit jusqu'à sa révocation, possible pour tout appareil sauf le courant ; elle
     coupe ses flux ouverts.
 - **Maintenance :**

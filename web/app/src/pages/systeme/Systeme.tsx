@@ -288,7 +288,7 @@ export default function Systeme() {
                     {(d) => (
                       <div class="item dev">
                         <span class="ico">
-                          <Icon name={d.kind === "phone" ? "phone" : "laptop"} />
+                          <Icon name={d.kind === "phone" ? "phone" : d.kind === "script" ? "code" : "laptop"} />
                         </span>
                         <span class="t">
                           <b>{d.name}</b>

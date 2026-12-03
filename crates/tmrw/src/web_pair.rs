@@ -24,6 +24,12 @@ enum WebCommand {
         #[arg(long, value_name = "NAME")]
         token: Option<String>,
     },
+    /// List the paired devices and scripts
+    Devices,
+    /// Revoke a device or a script by its name
+    Revoke {
+        name: String,
+    },
 }
 
 impl WebArgs {
@@ -41,6 +47,24 @@ impl WebArgs {
                 }
             };
         }
+        match &self.command {
+            Some(WebCommand::Devices) => {
+                for (name, kind) in Devices::new(data).names() {
+                    let _ = writeln!(out, "{name}\t{kind:?}");
+                }
+                return 0;
+            }
+            Some(WebCommand::Revoke { name }) => {
+                return match Devices::new(data).revoke_named(name) {
+                    Ok(()) => 0,
+                    Err(reason) => {
+                        let _ = writeln!(err, "tmrw web: {reason}");
+                        1
+                    }
+                };
+            }
+            _ => {}
+        }
         let base = format!("http://127.0.0.1:{DEFAULT_PORT}/pair");
         let pairing = match Devices::new(data).mint(&base) {
             Ok(pairing) => pairing,
@@ -52,7 +76,7 @@ impl WebArgs {
         let link = format!("{base}#{}", pairing.code);
         let minutes = CODE_TTL / 60;
         match self.command {
-            Some(WebCommand::Pair { .. }) => {
+            Some(_) => {
                 let _ = writeln!(out, "{}", qr_text(&link));
                 let _ = writeln!(out, "Code: {}\nLink: {link}", pairing.code);
             }

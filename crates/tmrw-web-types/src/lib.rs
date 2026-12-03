@@ -1630,6 +1630,8 @@ pub struct HostReport {
 pub enum DeviceKind {
     Laptop,
     Phone,
+    /// A script with a token of `tmrw web pair --token`.
+    Script,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -106,7 +106,7 @@ impl Devices {
     /// names it; it is revoked like any other.
     pub fn issue(&self, name: &str) -> Option<String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.enroll(name, DeviceKind::Laptop)
+        self.enroll(name, DeviceKind::Script)
     }
 
     /// Adds a device under a free name and returns its token. The caller holds the lock.
@@ -149,6 +149,20 @@ impl Devices {
             let _ = store(&self.devices, &devices);
         }
         Some(identity)
+    }
+
+    /// The names and kinds of the paired devices, for the CLI.
+    pub fn names(&self) -> Vec<(String, DeviceKind)> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        load::<Record>(&self.devices)
+            .into_iter()
+            .map(|device| (device.name, device.kind))
+            .collect()
+    }
+
+    /// Removes `name` from the CLI, where no device is current, and cuts its open streams.
+    pub fn revoke_named(&self, name: &str) -> Result<(), String> {
+        self.revoke(name, &Identity(String::new()))
     }
 
     pub(crate) fn list(&self, current: &Identity) -> Vec<Device> {
