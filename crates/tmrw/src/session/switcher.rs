@@ -667,7 +667,8 @@ impl Inner {
         // What `SessionStart` hooks read; `/model` goes on with the same conversation.
         let start = match &switch {
             Switch::New => Some(SessionStart::Clear),
-            Switch::Resume(_) | Switch::Branch(_) => Some(SessionStart::Resume),
+            Switch::Resume(_) => Some(SessionStart::Resume),
+            Switch::Branch(_) => Some(SessionStart::Fork),
             Switch::Model(_) => None,
         };
         let (model, id) = match &switch {

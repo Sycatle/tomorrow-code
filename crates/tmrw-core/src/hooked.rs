@@ -18,6 +18,8 @@ pub enum SessionStart {
     Resume,
     /// `/clear`.
     Clear,
+    /// `/branch`: a copy of the conversation that goes on apart.
+    Fork,
     /// The conversation was just compacted.
     Compact,
 }
@@ -28,6 +30,7 @@ impl SessionStart {
             Self::Startup => "startup",
             Self::Resume => "resume",
             Self::Clear => "clear",
+            Self::Fork => "fork",
             Self::Compact => "compact",
         }
     }
@@ -285,7 +288,7 @@ impl SessionHooks {
             .field("model", model);
         let outcome = self.hooks.fire(fire).await;
         self.pending.extend(outcome.context());
-        matches!(source, SessionStart::Startup | SessionStart::Resume)
+        matches!(source, SessionStart::Startup | SessionStart::Resume | SessionStart::Fork)
             .then(|| outcome.initial_message().map(str::to_owned))
             .flatten()
     }
