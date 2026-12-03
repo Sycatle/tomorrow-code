@@ -237,7 +237,25 @@ impl Backend for DaemonBackend {
             }
             Command::Intent {
                 text,
+                autonomous,
+                ..
+            } if autonomous
+                .unwrap_or_else(|| tmrw_core::Depth::choose(&text) == tmrw_core::Depth::Autonomous) =>
+            {
+                let journal = self.data.join("journal.db");
+                let launched = super::intent::launch(
+                    Some(&journal),
+                    &serde_json::json!({ "intention": text }),
+                )
+                .map_err(|error| Rejected::new(error.message))?;
+                Ok(Some(Reply::Framing {
+                    node: launched["node"].as_u64().unwrap_or_default(),
+                }))
+            }
+            Command::Intent {
+                text,
                 project: Some(project),
+                ..
             } => self.spawn(&project, text, Vec::new()).map(Some),
             Command::Intent { project: None, .. } => Ok(Some(Reply::AskProject)),
             Command::Session {

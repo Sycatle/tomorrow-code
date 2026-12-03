@@ -13,7 +13,7 @@ account: string | null, model: string | null, effort: string | null,
 /**
  * The agent the session runs as (`--agent`); `None` runs the default one.
  */
-agent?: string | null, 
+agent?: string, 
 /**
  * « Arrêter au-delà de »: the budget of the session with its subagents, in cents of dollars
  * at list prices; `0` sets none, `None` keeps the inherited `budget` setting.

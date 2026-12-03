@@ -63,6 +63,8 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
   const isNew = () => props.variant === "new";
   const [text, setText] = createSignal(props.seed?.() ?? "");
   const [open, setOpen] = createSignal(false);
+  /** Depth picked with Meta+D; `null` lets the core choose from the text. */
+  const [deep, setDeep] = createSignal<boolean | null>(null);
   const [pop, setPop] = createSignal<{
     for: string;
     items: (Option & { i: number; active: boolean; grp?: string; pid: string; ins?: string })[];
@@ -335,8 +337,10 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
   };
 
   const go = async (value: string, p: string) => {
-    const reply = await ask({ cmd: "intent", text: value, project: p || null });
+    const reply = await ask({ cmd: "intent", text: value, project: p || null, autonomous: deep() });
+    setDeep(null);
     if (!reply) return toast(t("composer.error"));
+    if (reply.reply === "framing") return toast(t("composer.framing"));
     if (reply.reply === "started") {
       toast(t("composer.started"));
       navigate(`/session?s=${reply.session}`);
@@ -485,6 +489,11 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
               }
             }}
             onKeyDown={(e) => {
+              if (e.metaKey && e.key.toLowerCase() === "d") {
+                e.preventDefault();
+                setDeep((d) => !(d ?? false));
+                return toast(t(deep() ? "composer.deep" : "composer.direct"));
+              }
               if (pop()) {
                 const n = pop()?.items.length ?? 1;
                 if (e.key === "ArrowDown" || e.key === "ArrowUp") {

@@ -50,6 +50,14 @@ export const SLASH_COMMANDS = [
 /** Session commands the host reads in a prompt: they go as text, not as a command of the web. */
 export const SESSION_COMMANDS = ["init", "debug", "cd", "pwd"] as const;
 
+/** What the menu says of each session command. */
+export const SESSION_NOTES: Record<(typeof SESSION_COMMANDS)[number], string> = {
+  init: "",
+  debug: "[filter] debug log by category (--debug, --verbose)",
+  cd: "<dir> move the session, keep the conversation",
+  pwd: "the folder of the session",
+};
+
 function autocompact(arg: string): Autocompact | null {
   if (arg === "on" || arg === "off") return arg;
   const n = Number(arg);

@@ -732,6 +732,8 @@ pub enum Command {
     Intent {
         text: String,
         project: Option<String>,
+        /// The depth the user picked (Meta+D): `None` lets the core choose from the text.
+        autonomous: Option<bool>,
     },
     SetAutopilotGlobal {
         enabled: bool,
@@ -2147,6 +2149,10 @@ pub enum Reply {
     },
     Started {
         session: String,
+    },
+    /// Autonomous work: the intention is a planner node that frames it in the inbox first.
+    Framing {
+        node: u64,
     },
     AskProject,
 }

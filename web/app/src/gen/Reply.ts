@@ -4,4 +4,4 @@ import type { ReplyAction } from "./ReplyAction";
 /**
  * Answer of the daemon to an `Intent`.
  */
-export type Reply = { "reply": "answer", text: string, actions: Array<ReplyAction>, } | { "reply": "started", session: string, } | { "reply": "ask_project" };
+export type Reply = { "reply": "answer", text: string, actions: Array<ReplyAction>, } | { "reply": "started", session: string, } | { "reply": "framing", node: number, } | { "reply": "ask_project" };

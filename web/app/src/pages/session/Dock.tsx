@@ -19,7 +19,7 @@ import { exitSession } from "./exit";
 import { Foot, UsageCard } from "./Foot";
 import { panelAsk, setDiffOpen, setPanelAsk } from "./previewState";
 import { renameSession } from "./rename";
-import { parseSlash, SESSION_COMMANDS, SLASH_COMMANDS } from "./slash";
+import { parseSlash, SESSION_COMMANDS, SESSION_NOTES, SLASH_COMMANDS } from "./slash";
 
 const ST: Record<SessionState, string> = {
   waiting: "att",
@@ -220,7 +220,7 @@ export function SessionComposer(props: { d: SessionDetail }) {
           .map((x) => ({ name: x.name, note: x.description }));
     const all = [
       ...SLASH_COMMANDS.map((name) => ({ name, note: "" })),
-      ...SESSION_COMMANDS.map((name) => ({ name, note: "" })),
+      ...SESSION_COMMANDS.map((name) => ({ name, note: SESSION_NOTES[name] })),
       ...skills,
     ];
     return all.filter((c) => c.name.startsWith(m[1] ?? "")).slice(0, 8);
