@@ -85,3 +85,19 @@ impl Drop for ScheduleHost {
 fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
+
+/// The wakeup that waits in a [`Schedule`], for the status row.
+pub struct NextWakeup(pub Schedule);
+
+impl std::fmt::Debug for NextWakeup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NextWakeup")
+    }
+}
+
+impl tmrw_tui::Wakeups for NextWakeup {
+    fn next(&self) -> Option<u64> {
+        let (at, _) = self.0.with(|scheduler| scheduler.wakeup())?;
+        u64::try_from(at / 1000).ok()
+    }
+}

@@ -209,6 +209,7 @@ pub async fn run(
         .with_control(Arc::new(Controls(harness.permissions())))
         .with_inbound(inbound)
         .with_host(harness.host())
+        .with_wakeups(Arc::new(crate::schedule_host::NextWakeup(harness.schedule())))
         .with_files(FileIndex::start(PathBuf::from(&info.cwd)))
         .with_lang(interface.lang)
         .with_theme(interface.theme)

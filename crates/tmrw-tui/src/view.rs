@@ -2627,6 +2627,15 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     let lang = app.lang();
     let dim = Style::new().fg(theme.dim);
     let mut right = gauges(app);
+    if let Some(at) = app.next_wakeup() {
+        if !right.is_empty() {
+            right.push(Span::styled(" · ", dim));
+        }
+        right.push(Span::styled(
+            words::footer::wakes(lang, &narration::clock(at)),
+            dim,
+        ));
+    }
     let place = if let Some(waiting) = waiting_label(app) {
         Some(Span::styled(waiting, Style::new().bold()))
     } else {

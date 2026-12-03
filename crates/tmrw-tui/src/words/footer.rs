@@ -17,6 +17,7 @@ const PREPARING: Localized = Localized::new(
     "A message is being prepared: wait for it",
 );
 const SESSION_WAITS: Localized = Localized::new("{} t'attend", "{} waits");
+const WAKES: Localized = Localized::new("réveil à {}", "wakes at {}");
 const SESSIONS_WAIT: Localized = Localized::new("{} sessions t'attendent", "{} sessions wait");
 const TRANSCRIPT_KEYS: Localized = Localized::new(
     "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · o sortie · d revue · ctrl+o ferme",
@@ -62,6 +63,11 @@ pub(crate) fn preparing(lang: Lang) -> &'static str {
 /// `fix the date parser waits`: another session waits for the user.
 pub(crate) fn session_waits(lang: Lang, title: &str) -> String {
     SESSION_WAITS.fill(lang, &[&title])
+}
+
+/// `wakes at 16:40`: the next wakeup of the session.
+pub(crate) fn wakes(lang: Lang, clock: &str) -> String {
+    WAKES.fill(lang, &[&clock])
 }
 
 /// `2 sessions wait`.

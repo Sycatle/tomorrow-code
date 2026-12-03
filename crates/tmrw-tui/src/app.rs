@@ -333,6 +333,8 @@ pub struct App {
     notes: Vec<String>,
     /// What opens other sessions and names the models, when the host has one.
     host: Option<Arc<dyn SessionHost>>,
+    /// The wakeup that waits, shown in the status row.
+    wakeups: Option<Arc<dyn crate::host::Wakeups>>,
     /// The files of the project, for `@`.
     files: Option<FileIndex>,
     /// A list over the conversation (`/model`, `/resume`) that the keys go to.
@@ -553,6 +555,7 @@ impl App {
             welcome: None,
             notes: Vec::new(),
             host: None,
+            wakeups: None,
             files: None,
             picker: None,
             skills_panel: None,
@@ -1332,6 +1335,18 @@ impl App {
         } else {
             self.notice(Level::Info, text);
         }
+    }
+
+    /// Shows the next wakeup of the session in the status row.
+    #[must_use]
+    pub fn with_wakeups(mut self, wakeups: Arc<dyn crate::host::Wakeups>) -> Self {
+        self.wakeups = Some(wakeups);
+        self
+    }
+
+    /// When the session wakes by itself, in Unix seconds.
+    pub fn next_wakeup(&self) -> Option<u64> {
+        self.wakeups.as_ref()?.next()
     }
 
     /// Gives `/clear`, `/model` and `/resume` a host to open sessions with.

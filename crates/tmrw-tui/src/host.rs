@@ -116,6 +116,12 @@ pub struct Opened {
     pub events: Receiver<Event>,
 }
 
+/// When the session wakes by itself: the `ScheduleWakeup` that waits.
+pub trait Wakeups: Send + Sync + fmt::Debug {
+    /// The instant of the next wakeup, in Unix seconds.
+    fn next(&self) -> Option<u64>;
+}
+
 pub trait SessionHost: Send + Sync + fmt::Debug {
     /// The models the session's provider serves, to choose from.
     fn models(&self) -> Vec<String>;
