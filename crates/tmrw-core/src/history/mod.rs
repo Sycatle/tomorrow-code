@@ -212,6 +212,20 @@ impl History {
         Ok(history)
     }
 
+    /// The history of a fork: `transcript` as it is, its bytes kept.
+    pub(crate) fn forked(transcript: &Transcript) -> Self {
+        let mut history = Self::default();
+        for message in transcript.messages() {
+            history.push(message);
+        }
+        history
+    }
+
+    /// The conversation as it is now, without the results a request closes it with.
+    pub(crate) fn transcript(&self) -> Transcript {
+        self.transcript.clone()
+    }
+
     fn push(&mut self, message: SharedMessage) {
         self.bytes = match message.has_summary() {
             true => size(&message),

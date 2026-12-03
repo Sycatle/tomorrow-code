@@ -74,6 +74,11 @@ impl SubagentLimits {
 /// A report longer than this is cut: it costs the parent's context, not the subagent's.
 const MAX_REPORT_CHARS: usize = 20_000;
 const GENERAL_PURPOSE: &str = "general-purpose";
+/// The `subagent_type` that forks the conversation that calls `Task`, as in Claude Code 2.1.330:
+/// the fork opens with its history and runs on its model, at its effort.
+pub const FORK: &str = "fork";
+/// The model calls a fork may make, as in Claude Code 2.1.330.
+const FORK_MAX_TURNS: u32 = 200;
 
 tokio::task_local! {
     /// Who is calling a tool. `tmrw-core` sets it around every tool call.
@@ -221,6 +226,19 @@ impl AgentDef {
             rest.strip_prefix(mcp_name_part(server).as_str())
                 .is_some_and(|rest| rest.starts_with("__"))
         })
+    }
+
+    /// The fork of the conversation that calls `Task` (`subagent_type: "fork"`): every tool, no
+    /// prompt of its own, the model and the effort of that conversation, whatever the call says.
+    fn fork(call: &Input) -> Self {
+        Self {
+            name: FORK.into(),
+            description: "Fork \u{2014} inherits full conversation context.".into(),
+            max_turns: Some(FORK_MAX_TURNS),
+            isolation: call.isolation,
+            briefed: true,
+            ..Self::default()
+        }
     }
 
     /// The definition `Task` runs: its prompt followed by what Claude Code tells every agent it
@@ -1507,15 +1525,17 @@ impl Background {
     }
 }
 
-/// Claude Code 2.1.330's description of `Agent`, without what tmrw does not have (forks,
-/// `SendMessage`, remote agents); the agent list sits between the two parts, where Claude Code
+/// Claude Code 2.1.330's description of `Agent`, without what tmrw does not have (`SendMessage`,
+/// remote agents, the transcript file of a fork); the agent list sits between the two parts, where Claude Code
 /// sends it in a reminder.
 const DESCRIPTION_HEAD: &str = "Launch a new agent to handle complex, multi-step tasks. Each \
 agent type has specific capabilities and tools available to it.\n\nAvailable agent types and the \
 tools they have access to:\n";
 
 const DESCRIPTION_TAIL: &str = "\n\nWhen using the Task tool, specify a subagent_type to select \
-an agent; omitting it starts a general-purpose agent.\n\n## Usage notes\n\n- Always include a \
+an agent: `\"fork\"` forks yourself (the fork inherits your full conversation context and always \
+runs on your model \u{2014} a `model` override is ignored); any other type \u{2014} or omitting \
+it \u{2014} starts a fresh agent (general-purpose by default).\n\n## Usage notes\n\n- Always include a \
 short description summarizing what the agent will do\n- When the agent is done, its final report \
 is not visible to the user. To show the user the result, you should send a text message back to \
 the user with a concise summary of the result.\n- Trust but verify: an agent's summary describes \
@@ -1533,8 +1553,8 @@ race**: after launching a background agent, you know nothing about its results. 
 or predict them in any format \u{2014} not as prose, summary, or structured output. The \
 completion notification arrives in a later turn; it is never something you write yourself. If \
 the user asks before it lands, say the agent is still running \u{2014} give status, not a \
-guess.\n- A new Task call starts a fresh agent with no memory of prior runs, so the prompt must be \
-self-contained.\n- Each agent type's model, reasoning effort, and tool access are set in its \
+guess.\n- A new Task call starts a fresh agent with no memory of prior runs (except subagent_type: \
+\"fork\"), so the prompt must be self-contained.\n- Each agent type's model, reasoning effort, and tool access are set in its \
 definition (`.claude/agents/*.md` frontmatter); the `model` parameter here overrides the \
 definition for this one call.\n- Clearly tell the agent whether you expect it to write code or \
 just to do research (search, file reads, web fetches, etc.), since a fresh agent is not aware of \
@@ -1544,8 +1564,21 @@ specifies that they want you to run agents \"in parallel\", you MUST send a sing
 multiple Task tool use content blocks. For example, if you need to launch both a build-validator \
 agent and a test-runner agent in parallel, send a single message with both tool calls.\n- With \
 `isolation: \"worktree\"`, the worktree is automatically cleaned up if the agent makes no \
-changes; otherwise the path and branch are returned in the result.\n\n## \
-Writing the prompt\n\nAn agent starts with zero context. Brief the agent like a smart colleague \
+changes; otherwise the path and branch are returned in the result.\n\n## When to fork\n\nFork \
+yourself (pass `subagent_type: \"fork\"`) when the intermediate tool output isn't worth keeping \
+in your context. The criterion is qualitative \u{2014} \"will I need this output again\" \
+\u{2014} not task size. Fork open-ended questions. If research can be broken into independent \
+questions, launch parallel forks in one message. A fork beats a fresh subagent for this \
+\u{2014} it inherits context and shares your cache.\n\nForks are cheap because they share your \
+prompt cache.\n\n**Don't race.** After launching a background fork, you know nothing about what \
+it found. Never fabricate or predict fork results in any format \u{2014} not as prose, summary, \
+or structured output. The notification arrives as a user-role message in a later turn; it is \
+never something you write yourself. If the user asks a follow-up before the notification lands, \
+tell them the fork is still running \u{2014} give status, not a guess.\n\n**Writing a fork \
+prompt.** Since the fork inherits your context, the prompt is a *directive* \u{2014} what to do, \
+not what the situation is. Be specific about scope: what's in, what's out, what another agent is \
+handling. Don't re-explain background.\n\n\n## Writing the prompt\n\nAny agent other than a \
+fork starts with zero context. Brief the agent like a smart colleague \
 who just walked into the room \u{2014} it hasn't seen this conversation, doesn't know what you've \
 tried, doesn't understand why this task matters.\n- Explain what you're trying to accomplish and \
 why.\n- Describe what you've already learned or ruled out.\n- Give enough context about the \
@@ -1602,7 +1635,11 @@ impl Task {
 
     async fn launch(&self, input: Input) -> Result<String, String> {
         let name = input.subagent_type.as_deref().unwrap_or(GENERAL_PURPOSE);
-        let Some(agent) = self.agents.iter().find(|agent| agent.name == name) else {
+        let fork = (name == FORK).then(|| AgentDef::fork(&input));
+        let Some(agent) = fork
+            .as_ref()
+            .or_else(|| self.agents.iter().find(|agent| agent.name == name))
+        else {
             return Err(format!(
                 "Agent type '{name}' not found. Available agents: {}",
                 self.agents
@@ -1628,7 +1665,10 @@ impl Task {
         let started = self
             .runner
             .start(SubagentRun {
-                agent: agent.briefed(&input),
+                agent: match fork {
+                    Some(_) => agent.clone(),
+                    None => agent.briefed(&input),
+                },
                 description: input.description.clone(),
                 prompt: input.prompt,
                 parent,
@@ -1777,7 +1817,8 @@ impl Tool for Task {
                             over the agent definition's model frontmatter and the configured \
                             default subagent model. If omitted, uses the agent definition's \
                             model, else the default (inherits from the parent unless a default \
-                            subagent model is configured).",
+                            subagent model is configured). Ignored for subagent_type: \"fork\" \
+                            \u{2014} forks always inherit the parent model.",
                         "type": "string",
                         "enum": ["sonnet", "opus", "haiku", "fable"]
                     },
@@ -1786,7 +1827,8 @@ impl Tool for Task {
                             user, or instructions such as CLAUDE.md or a skill, explicitly ask \
                             that this agent or delegated work run at a specific effort level, \
                             never on your own judgment; otherwise omit it and the agent runs at \
-                            its usual effort.",
+                            its usual effort. Ignored for subagent_type: \"fork\": a fork runs at \
+                            your own effort.",
                         "type": "string",
                         "enum": ["low", "medium", "high", "xhigh", "max"]
                     },

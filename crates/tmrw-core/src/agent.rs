@@ -20,6 +20,7 @@ use crate::checkout::{CheckoutWatch, Repository};
 use crate::context::{CachedTail, ContextBudget};
 use crate::desk::Desk;
 use crate::effort::EffortState;
+use crate::fork::ForkBase;
 use crate::history::History;
 use crate::hooked::{
     ModelSwitch, Opening, SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks,
@@ -1464,6 +1465,22 @@ impl Session {
         }
     }
 
+    /// Records the first message of a fork, after the history it inherits: its directive.
+    pub(crate) async fn record_directive(&mut self, content: Vec<ContentBlock>) {
+        self.steering.prompted(&self.id.0);
+        self.steer();
+        self.sync_effort().await;
+        self.record(Message {
+            role: Role::User,
+            content,
+        })
+        .await;
+        for context in self.hooks.take_pending() {
+            self.notice(SystemNotice::text(context, ClearAt::Never))
+                .await;
+        }
+    }
+
     /// The model learns `note` with the next prompt: a change the host made to the files.
     pub(crate) fn tell(&mut self, note: String) {
         self.told.push(note);
@@ -1709,7 +1726,14 @@ impl Session {
             prompt_id: self.hooks.prompt_id().cloned(),
             effort: self.effort.in_force(),
         };
+        let fork = ForkBase::asked(name, &input).then(|| ForkBase::of(self));
         let call = CALLER.scope(caller, tool.call_reported(input));
+        let call = async {
+            match fork {
+                Some(base) => base.around(call).await,
+                None => call.await,
+            }
+        };
         let call = async {
             match &self.approver {
                 Some(approver) => APPROVER.scope(approver.clone(), call).await,

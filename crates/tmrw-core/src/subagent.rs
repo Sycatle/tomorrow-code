@@ -16,13 +16,14 @@ use tmrw_provider::{
 };
 use tmrw_tools::{
     AgentDef, Background, DeferredTools, KeptWorktree, OnBehalfOf, Preloaded, Report, SkillTurns,
-    Started, StopCause, SubagentEnd, SubagentRun, SubagentRunner, Tool, ToolRegistry,
+    FORK, Started, StopCause, SubagentEnd, SubagentRun, SubagentRunner, Tool, ToolRegistry,
     current_approver,
 };
 use tokio::sync::mpsc;
 
 use crate::agent::Session;
 use crate::allowed::AllowedTools;
+use crate::fork::ForkBase;
 use crate::context::ContextBudget;
 use crate::effort::EffortState;
 use crate::history::History;
@@ -277,17 +278,26 @@ impl Subagents {
 impl SubagentRunner for Subagents {
     fn start(&self, run: SubagentRun) -> BoxFuture<'_, Result<Started, String>> {
         Box::pin(async move {
+            // Read within the call of `Task`, before anything is opened for it.
+            let fork = match run.agent.name == FORK {
+                true => Some(ForkBase::current()?),
+                false => None,
+            };
             let child = self.host.open(&run).await?;
-            Ok(self.started(run, child))
+            Ok(self.started(run, child, fork))
         })
     }
 }
 
 impl Subagents {
     /// The run of the subagent `child` that the host opened for `run`.
-    fn started(&self, run: SubagentRun, child: Child) -> Started {
+    /// A fork (`fork`) opens with the history of its parent, on its model, at its effort.
+    fn started(&self, run: SubagentRun, child: Child, fork: Option<ForkBase>) -> Started {
         let depth = run.parent.depth + 1;
-        let named = run.agent.model.clone().or_else(|| self.host.model());
+        let named = match fork {
+            Some(_) => None,
+            None => run.agent.model.clone().or_else(|| self.host.model()),
+        };
         let model = resolve_model(named.as_deref(), &run.parent.model);
         let policy = ContextPolicy {
             cache_ttl: self.context.cache_ttl.of_subagent(run.agent.cache_ttl),
@@ -303,11 +313,11 @@ impl Subagents {
         // background subagent keeps it after that call is over.
         let approver = current_approver()
             .map(|parent| Arc::new(OnBehalfOf::new(parent, run.agent.name.clone())) as _);
-        let effort = run
-            .agent
-            .effort
-            .or_else(|| self.host.effort())
-            .or(tmrw_context::Profile::of(&model).effort());
+        let effort = match fork {
+            Some(_) => run.parent.effort,
+            None => run.agent.effort.or_else(|| self.host.effort()),
+        }
+        .or(tmrw_context::Profile::of(&model).effort());
         let caller = (id.as_str().into(), model.as_str().into());
         let context = if run.agent.omit_claude_md {
             None
@@ -393,8 +403,15 @@ impl Subagents {
         };
         let parent = SessionId(run.parent.session.to_string());
         let prompt = run.prompt;
-        // A prefix that a cache keeps for a known time is written once for the siblings.
-        let caches = capabilities.cache != CacheMode::None && session.budget.cache_expires();
+        let call = run.parent.call.clone();
+        if let Some(fork) = &fork {
+            fork.shape(&mut session);
+        }
+        // A prefix that a cache keeps for a known time is written once for the siblings; a fork's
+        // is its parent's, which the parent just read or wrote.
+        let caches = capabilities.cache != CacheMode::None
+            && session.budget.cache_expires()
+            && fork.is_none();
         let stagger = caches.then(|| (self.stagger.clone(), prefix));
         let cause = StopCause::default();
         let closing = Closing {
@@ -422,7 +439,14 @@ impl Subagents {
                 own.answered();
             }
             let preloaded = closing.host.preload(&definition, &session.id.0).await;
-            session.record_prompt(prompt, Vec::new()).await;
+            match &fork {
+                Some(fork) => {
+                    fork.inherit(&mut session).await;
+                    let directive = fork.directive(&call, &prompt);
+                    session.record_directive(directive).await;
+                }
+                None => session.record_prompt(prompt, Vec::new()).await,
+            }
             // As in Claude Code, its skills follow its task, each in a message of its own.
             for skill in preloaded {
                 let content = skill.blocks().into_iter().map(ContentBlock::text).collect();
