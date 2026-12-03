@@ -355,6 +355,13 @@ async fn run() -> ExitCode {
             let code = args.run(&cwd, &dirs.journal(), &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Queue(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let directory = tmrw::peers::PeerHost::directory(&dirs);
+            ExitCode::from(args.run(&directory, &mut io::stderr()).await as u8)
+        }
         Some(Command::Daemon(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

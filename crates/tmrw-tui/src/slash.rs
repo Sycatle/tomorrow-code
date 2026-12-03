@@ -65,6 +65,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &VoiceToggle,
     &ScrollSpeed,
     &Chrome,
+    &ListAgentsCommand,
     &ThemeCommand,
     &Recap,
     &Full,
@@ -1418,6 +1419,54 @@ impl SlashCommand for Mcp {
             Some(mcp) => mcp.command(args.to_owned()),
             None => app.notice(Level::Warning, "/mcp is not available in this session."),
         }
+    }
+}
+
+/// `/list-agents`, `/peers`: the other live sessions of this machine, as `ListAgents` shows them.
+struct ListAgentsCommand;
+
+impl SlashCommand for ListAgentsCommand {
+    fn name(&self) -> &'static str {
+        "list-agents"
+    }
+
+    fn summary(&self) -> &'static str {
+        "List the other live sessions on this machine"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["peers"]
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let Ok(dirs) = tmrw_config::Dirs::from_env() else {
+            app.notice(
+                Level::Warning,
+                "No runtime folder: no live sessions to list.",
+            );
+            return;
+        };
+        let own = app.header().session_id.clone();
+        let cards: Vec<_> = tmrw_core::Directory::new(dirs.runtime().join("peers"))
+            .list()
+            .into_iter()
+            .filter(|card| card.session_id().0 != own)
+            .collect();
+        if cards.is_empty() {
+            app.notice(Level::Info, "No other live session on this machine.");
+            return;
+        }
+        let rows: Vec<String> = cards
+            .iter()
+            .map(|card| {
+                let state = match card.state() {
+                    tmrw_core::PeerState::Busy => "busy",
+                    tmrw_core::PeerState::Idle => "idle",
+                };
+                format!("{}  {state}  {}", card.name(), card.cwd().display())
+            })
+            .collect();
+        app.notice(Level::Info, rows.join("\n"));
     }
 }
 

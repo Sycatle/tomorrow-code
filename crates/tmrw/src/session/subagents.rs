@@ -18,9 +18,9 @@ use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
     CronCreate, CronDelete, CronList, DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob,
-    Grep, Injector, Isolation, KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit,
-    Preloaded, Read, Repl, ReplTools, ReportFindings, SendMessage, Shells, Skill, Skills,
-    SubagentRun, SubagentRunner, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
+    Grep, Injector, Isolation, KeptWorktree, ListAgents, Lsp, LspDiagnostics, LspShown, Monitor,
+    NotebookEdit, Preloaded, Read, Repl, ReplTools, ReportFindings, SendMessage, Shells, Skill,
+    Skills, SubagentRun, SubagentRunner, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
     TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, agents_of_json,
     load_agents,
 };
@@ -587,10 +587,18 @@ impl Host {
             CronList::new(self.schedule.clone()),
             &self.guard,
         ));
-        tools.register(Guarded::new(
-            SendMessage::new(self.background.clone()),
-            &self.guard,
-        ));
+        let mut send = SendMessage::new(self.background.clone());
+        let roster = crate::peers::PeerRoster::open();
+        if let Some(roster) = &roster {
+            send = send.with_peers(roster.clone());
+        }
+        tools.register(Guarded::new(send, &self.guard));
+        if let Some(roster) = roster {
+            tools.register(Guarded::new(
+                ListAgents::new(self.background.clone(), roster),
+                &self.guard,
+            ));
+        }
         if self.skills.offers_tool() && self.guard.permissions().offers("Skill") {
             let mut skill = Skill::new(
                 self.skills.clone(),

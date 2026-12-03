@@ -1423,6 +1423,22 @@ impl Background {
         &self.book
     }
 
+    /// One line per background subagent, running or ended, by name.
+    pub(crate) fn agent_rows(&self) -> Vec<String> {
+        let mut rows: Vec<_> = self
+            .book
+            .all()
+            .into_iter()
+            .map(|(id, launch)| {
+                let state = if self.runs(&id) { "running" } else { "ended" };
+                let name = launch.name.unwrap_or_else(|| id.clone());
+                format!("{name} (subagent {id}, {state}) {}", launch.description)
+            })
+            .collect();
+        rows.sort();
+        rows
+    }
+
     /// Whether the background subagent `id` runs.
     pub(crate) fn runs(&self, id: &str) -> bool {
         self.agents.runs(id)

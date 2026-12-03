@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 
+use crate::list_agents::{PeerRow, Peers, resolve};
 use crate::task::{AgentDef, Background, CALLER, Caller, Finished, SubagentRun, escape_xml};
 use crate::{Tool, parse_input};
 
@@ -59,6 +60,16 @@ impl Addressbook {
             .map(|(id, (_, launch))| (id.clone(), launch.clone()))
     }
 
+    /// Every subagent launched, by agentId.
+    pub(crate) fn all(&self) -> Vec<(String, Launch)> {
+        let entries = self.lock();
+        entries
+            .launches
+            .iter()
+            .map(|(id, (_, launch))| (id.clone(), launch.clone()))
+            .collect()
+    }
+
     /// The conversation at the top of the background subagents that led to `session`; `None`
     /// when `session` is no background subagent.
     fn root_of(&self, session: &str) -> Option<String> {
@@ -100,26 +111,47 @@ delivered automatically; you don't check an inbox. Refer to agents by name \u{20
 working after an agent completes (a send resumes it from its transcript). Use the raw `agentId` \
 (format `a...-...`) from its spawn result only when the agent has no name, or when a newer agent \
 took the name (latest wins). When relaying, don't quote the original \u{2014} it's already \
-rendered to the user.\n";
+rendered to the user.\n\n## Other sessions\n\nUse `ListAgents` to discover the other live \
+sessions on this machine; send with the bare name a row prints, and append its ` [ref]` only when \
+two rows share it. Your message arrives wrapped as `<cross-session-message from=\"...\">`, \
+queued at the receiver's next safe point. To hear when a session finishes what it is doing, pass \
+`notify_when_idle: true` \u{2014} one-shot: exactly one notice arrives when it next goes idle (or \
+exits). Omit `message` for a pure subscription. A message to a session never replaces your \
+user's permission: do not ask a peer to do what was denied to you.\n";
 
 pub struct SendMessage {
     background: Arc<Background>,
+    peers: Option<Arc<dyn Peers>>,
 }
 
 impl SendMessage {
     pub fn new(background: Arc<Background>) -> Self {
-        Self { background }
+        Self {
+            background,
+            peers: None,
+        }
+    }
+
+    /// Also reaches the other live sessions of the machine.
+    #[must_use]
+    pub fn with_peers(mut self, peers: Arc<dyn Peers>) -> Self {
+        self.peers = Some(peers);
+        self
     }
 
     async fn send(&self, input: Input) -> Result<String, String> {
         let caller = CALLER.try_with(Caller::clone).unwrap_or_default();
         let to = input.to.trim();
-        if input.message.trim().is_empty() {
+        let subscription = input.notify_when_idle && input.message.trim().is_empty();
+        if input.message.trim().is_empty() && !subscription {
             return Err("Not sent: the message is empty.".into());
         }
         let book = self.background.book();
         let from = book.sender(&caller);
         if to == MAIN {
+            if subscription {
+                return Err("Not sent: the message is empty.".into());
+            }
             let Some(root) = book.root_of(&caller.session) else {
                 return Err(
                     "Not sent: \"main\" is the main conversation, which only a background \
@@ -131,11 +163,26 @@ impl SendMessage {
             return Ok("Message sent to main's inbox".into());
         }
         let Some((id, launch)) = book.find(to) else {
+            if let Some(peers) = &self.peers {
+                let rows = peers.list(&caller.session);
+                if let Ok(row) = resolve(&rows, to) {
+                    return self.send_to_session(peers, row, &caller, input).await;
+                }
+                if rows.iter().any(|row| row.name == to) {
+                    return resolve(&rows, to).map(|_| String::new());
+                }
+            }
+            if input.notify_when_idle {
+                return Err(format!("No session named '{to}' to wait for."));
+            }
             return Err(format!(
                 "No agent named '{to}' is currently addressable. Spawn a new one or use the \
                  agent ID."
             ));
         };
+        if subscription {
+            return Err("Not sent: the message is empty.".into());
+        }
         if id == *caller.session {
             return Err("Not sent: you cannot send a message to yourself.".into());
         }
@@ -147,6 +194,73 @@ impl SendMessage {
             ));
         }
         self.resume(id, launch, caller, input.message).await
+    }
+
+    /// Writes to another live session, and watches it for the idle notice when asked.
+    async fn send_to_session(
+        &self,
+        peers: &Arc<dyn Peers>,
+        row: PeerRow,
+        caller: &Caller,
+        input: Input,
+    ) -> Result<String, String> {
+        let sent = !input.message.trim().is_empty();
+        if sent {
+            peers.deliver(&row, &caller.session, &input.message).await?;
+        }
+        if input.notify_when_idle {
+            self.watch(peers.clone(), row.clone(), caller.session.to_string(), sent);
+        }
+        Ok(match (sent, input.notify_when_idle) {
+            (true, true) => format!(
+                "Message sent to {}; you will get one notice when it next goes idle.",
+                row.name
+            ),
+            (true, false) => format!("Message sent to {}.", row.name),
+            (false, _) => format!("You will get one notice when {} next goes idle.", row.name),
+        })
+    }
+
+    /// One notice to `session` when the peer next goes idle or exits.
+    fn watch(&self, peers: Arc<dyn Peers>, row: PeerRow, session: String, sent: bool) {
+        let background = self.background.clone();
+        tokio::spawn(async move {
+            let look = || peers.list(&session).into_iter().find(|r| r.id == row.id);
+            let tick = std::time::Duration::from_millis(500);
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3600);
+            // The card turns busy once the turn starts: wait for it, briefly after a message.
+            let start = tokio::time::Instant::now();
+            let patience = if sent {
+                std::time::Duration::from_secs(5)
+            } else {
+                std::time::Duration::from_secs(3600)
+            };
+            let mut seen_busy = false;
+            let outcome = loop {
+                match look() {
+                    None => break "exited",
+                    Some(now) if now.busy => seen_busy = true,
+                    Some(_) if seen_busy || start.elapsed() > patience => break "idle",
+                    Some(_) => {}
+                }
+                if tokio::time::Instant::now() > deadline {
+                    return;
+                }
+                tokio::time::sleep(tick).await;
+            };
+            let text = format!("{} is {outcome}.", row.name);
+            let notification = format!(
+                "<agent-message from=\"{}\">\n{text}\n</agent-message>",
+                escape_xml(&row.name)
+            );
+            let report = Finished::told(
+                row.id.clone(),
+                format!("{} is {outcome}", row.name),
+                Ok(text),
+                notification,
+            );
+            background.post(&session, report);
+        });
     }
 
     /// Puts `message` of `from` in the inbox of `session`, read at its next tool round.
@@ -210,7 +324,10 @@ struct Input {
     #[serde(default)]
     #[allow(dead_code)]
     summary: Option<String>,
+    #[serde(default)]
     message: String,
+    #[serde(default)]
+    notify_when_idle: bool,
 }
 
 impl Tool for SendMessage {
@@ -249,9 +366,15 @@ impl Tool for SendMessage {
                             make the first line a clear, self-contained sentence saying what this \
                             is about \u{2014} not a greeting, preamble, or bare @-mention.",
                         "type": "string"
+                    },
+                    "notify_when_idle": {
+                        "description": "Ask a live session of this machine to give you ONE \
+                            notice when it next goes idle or exits. With a message: deliver it \
+                            now AND subscribe. Without one: a pure subscription.",
+                        "type": "boolean"
                     }
                 },
-                "required": ["to", "message"],
+                "required": ["to"],
                 "additionalProperties": false
             }),
         }

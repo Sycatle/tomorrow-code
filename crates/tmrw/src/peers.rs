@@ -188,6 +188,57 @@ impl Drop for PeerHost {
     }
 }
 
+/// The live sessions of the machine for the tools `ListAgents` and `SendMessage`.
+pub struct PeerRoster {
+    directory: Directory,
+}
+
+impl PeerRoster {
+    /// The roster of the user's directory; `None` without a runtime folder.
+    pub fn open() -> Option<Arc<Self>> {
+        let dirs = tmrw_config::Dirs::from_env().ok()?;
+        Some(Arc::new(Self {
+            directory: PeerHost::directory(&dirs),
+        }))
+    }
+}
+
+impl tmrw_tools::Peers for PeerRoster {
+    fn list(&self, own: &str) -> Vec<tmrw_tools::PeerRow> {
+        self.directory
+            .list()
+            .into_iter()
+            .filter(|card| card.session_id().0 != own)
+            .map(|card| tmrw_tools::PeerRow {
+                id: card.session_id().0.clone(),
+                name: card.name().to_owned(),
+                cwd: card.cwd().display().to_string(),
+                busy: card.state() == PeerState::Busy,
+            })
+            .collect()
+    }
+
+    fn deliver<'a>(
+        &'a self,
+        to: &'a tmrw_tools::PeerRow,
+        own: &'a str,
+        text: &'a str,
+    ) -> futures::future::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let card = self
+                .directory
+                .find(&SessionId(to.id.clone()))
+                .ok_or_else(|| format!("{} is no longer live.", to.name))?;
+            let own = SessionId(own.to_owned());
+            let from = self.directory.find(&own).map_or_else(
+                || tmrw_core::peer_name(None, &own),
+                |card| card.name().to_owned(),
+            );
+            deliver(&card, &CrossSessionMessage::new(from, text)).await
+        })
+    }
+}
+
 /// A session in the directory. Dropped, its card and its route go.
 pub struct Published {
     host: Arc<PeerHost>,

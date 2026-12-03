@@ -22,6 +22,7 @@ pub mod otel;
 pub mod peers;
 pub mod presence;
 pub mod prompt_audit;
+pub mod queue;
 pub mod schedule_host;
 pub mod serve;
 pub mod session;
