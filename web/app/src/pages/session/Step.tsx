@@ -107,6 +107,17 @@ export function Part(props: { p: BodyPart }) {
           </pre>
         )}
       </Match>
+      <Match when={props.p.part === "refused" ? (props.p as Extract<BodyPart, { part: "refused" }>) : null}>
+        {(x) => (
+          <p class="refused">
+            {t(`session.refused_${x().by}` as never)}
+            <Show when={x().detail}>
+              {" "}
+              · <code>{x().detail}</code>
+            </Show>
+          </p>
+        )}
+      </Match>
       <Match
         when={props.p.part === "open_file" ? (props.p as Extract<BodyPart, { part: "open_file" }>) : null}
       >

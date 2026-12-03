@@ -965,7 +965,10 @@ fn refusal_source(refusal: &Refusal) -> &'static str {
 
 fn refusal_detail(refusal: &Refusal) -> Option<String> {
     match refusal {
-        Refusal::Rule { rule, .. } => Some(rule.clone()),
+        Refusal::Rule { rule, file } => Some(match file {
+            Some(file) => format!("{rule} · {}", file.display()),
+            None => rule.clone(),
+        }),
         Refusal::Judge { reason } => Some(reason.clone()),
         _ => None,
     }
