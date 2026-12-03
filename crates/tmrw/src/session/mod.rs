@@ -39,6 +39,7 @@ mod skill_doctor;
 mod subagent_modes;
 mod subagents;
 mod switcher;
+mod transcripts;
 mod titles;
 
 use std::collections::HashMap;

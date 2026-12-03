@@ -194,7 +194,12 @@ impl ToolHooks {
             cwd: sources.cwd.to_path_buf(),
             project_dir: sources.cwd.to_path_buf(),
             spill_dir: tmrw_tools::scratch_dir().join("hooks"),
-            transcript,
+            transcript: transcript.map(|journal| {
+                Arc::new(super::transcripts::JournalTranscripts::new(
+                    journal,
+                    sources.cwd.display().to_string(),
+                )) as Arc<dyn tmrw_hooks::Transcripts>
+            }),
             mode: Some(mode),
             stop_continuations: sources.stop_continuations,
             judge: Some(judge),

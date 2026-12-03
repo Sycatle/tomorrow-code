@@ -210,7 +210,7 @@ async fn a_pre_tool_use_hook_reads_the_call_and_blocks_it_with_exit_2() {
     assert!(
         input["transcript_path"]
             .as_str()
-            .is_some_and(|path| path.ends_with("journal.db"))
+            .is_some_and(|path| path.ends_with(".jsonl"))
     );
 }
 

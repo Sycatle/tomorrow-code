@@ -155,7 +155,13 @@ impl Judge for HookJudge {
             return Box::pin(async { Err("agent hooks cannot run without subagents".into()) });
         };
         let mut prompt = judgement.prompt;
-        if let Some(transcript) = &judgement.transcript {
+        if judgement.transcript.is_some() && !judgement.transcript_path.is_empty() {
+            // The same `.jsonl` the hooks read by `transcript_path`.
+            prompt = format!(
+                "The conversation transcript is in {}: read it with Read.\n\n{prompt}",
+                judgement.transcript_path
+            );
+        } else if let Some(transcript) = &judgement.transcript {
             match write_transcript(&judgement.session, transcript) {
                 Ok(path) => {
                     prompt = format!(

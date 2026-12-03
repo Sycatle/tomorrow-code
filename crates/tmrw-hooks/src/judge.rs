@@ -18,6 +18,9 @@ pub struct Judgement {
     pub session: String,
     /// The conversation so far, which a `Stop` or `SubagentStop` hook judges.
     pub transcript: Option<String>,
+    /// The `.jsonl` of that conversation, which an `agent` hook reads; empty when none was
+    /// written.
+    pub transcript_path: String,
 }
 
 /// Implemented by the host, which holds the provider and the subagents.

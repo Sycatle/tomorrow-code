@@ -51,6 +51,14 @@ pub trait ModeSource: Send + Sync {
     fn permission_mode(&self, conversation: Option<&str>) -> &'static str;
 }
 
+/// What gives hooks a conversation as a `.jsonl` file in the format of Claude Code's transcripts,
+/// for `transcript_path` and `agent_transcript_path`.
+pub trait Transcripts: Send + Sync {
+    /// The file of conversation `session` (the main one's id or a subagent's), brought up to
+    /// date; `None` when it cannot be written.
+    fn path(&self, session: &str) -> Option<PathBuf>;
+}
+
 /// Where the hooks of a session run, and what every hook input says of the session.
 #[derive(Clone)]
 pub struct HookEnv {
@@ -60,8 +68,8 @@ pub struct HookEnv {
     pub project_dir: PathBuf,
     /// Where an output over the cap is saved.
     pub spill_dir: PathBuf,
-    /// `transcript_path`: the journal of the session.
-    pub transcript: Option<PathBuf>,
+    /// What writes the conversations hooks read by `transcript_path`.
+    pub transcript: Option<Arc<dyn Transcripts>>,
     /// `permission_mode`; absent when nothing tells it.
     pub mode: Option<Arc<dyn ModeSource>>,
     /// How many times in a row `Stop` hooks may send the model back to work
@@ -173,7 +181,7 @@ struct Engine {
     /// What the runs told the person, until the host shows it.
     notices: Mutex<Vec<String>>,
     stop_continuations: u32,
-    transcript: String,
+    transcripts: Option<Arc<dyn Transcripts>>,
     cwd: String,
     mode: Option<Arc<dyn ModeSource>>,
     /// The files that hooks asked `FileChanged` to watch with `watchPaths`, the last list given.
@@ -220,9 +228,7 @@ impl Hooks {
             inbox: Inbox::default(),
             notices: Mutex::default(),
             stop_continuations: env.stop_continuations,
-            transcript: env
-                .transcript
-                .map_or_else(String::new, |path| path.display().to_string()),
+            transcripts: env.transcript,
             cwd: env.cwd.display().to_string(),
             mode: env.mode,
             watched: Mutex::default(),
@@ -389,7 +395,25 @@ impl Hooks {
             return outcome;
         }
         let mut input = fire.input;
-        input.insert("transcript_path".into(), engine.transcript.clone().into());
+        let written = |session: &str| {
+            engine
+                .transcripts
+                .as_ref()
+                .and_then(|transcripts| transcripts.path(session))
+                .map_or_else(String::new, |path| path.display().to_string())
+        };
+        let main = input
+            .get("session_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        input.insert("transcript_path".into(), written(&main).into());
+        if fire.event == HookEvent::SubagentStop
+            && let Some(agent) = input.get("agent_id").and_then(Value::as_str)
+        {
+            let path = written(agent);
+            input.insert("agent_transcript_path".into(), path.into());
+        }
         let cwd = fire.cwd.unwrap_or_else(|| engine.cwd.clone());
         input.insert("cwd".into(), cwd.into());
         let scope = fire.scope;
