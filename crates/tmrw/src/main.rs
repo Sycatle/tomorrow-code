@@ -403,7 +403,14 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let cwd = std::env::current_dir().unwrap_or_default();
-            let code = args.run(&cwd, &dirs.journal(), &mut io::stdout(), &mut io::stderr());
+            let code = match &args.host {
+                Some(host) => {
+                    let ssh = tmrw::remote::Ssh::from_config(&dirs);
+                    args.run_remote(&ssh, host, &cwd, &mut io::stdout(), &mut io::stderr())
+                        .await
+                }
+                None => args.run(&cwd, &dirs.journal(), &mut io::stdout(), &mut io::stderr()),
+            };
             ExitCode::from(code as u8)
         }
         Some(Command::Schedule(args)) => {

@@ -11,11 +11,20 @@ use std::process::{Command, Stdio};
 use clap::Args;
 use tmrw_store::Journal;
 
+use crate::remote::{REMOTE_BIN, Ssh};
+
 #[derive(Debug, Args)]
 pub struct ApplyArgs {
     /// The session to replay: its id, or the start of it; the latest session of this repository
     /// that has a diff when absent
     pub session: Option<String>,
+    /// Replay the diff of a session of this host (`user@host`, as `tmrw remote add` knows it)
+    /// instead of one of a local worktree; its checkout is at the same path as this one
+    #[arg(long)]
+    pub host: Option<String>,
+    /// Print the binary diff of the session instead of applying it (what `--host` calls)
+    #[arg(long, hide = true, conflicts_with = "host")]
+    pub emit: bool,
 }
 
 impl ApplyArgs {
@@ -28,6 +37,42 @@ impl ApplyArgs {
         err: &mut impl Write,
     ) -> i32 {
         match self.apply(cwd, journal, out) {
+            Ok(clean) => i32::from(!clean),
+            Err(message) => {
+                let _ = writeln!(err, "Error: {message}");
+                1
+            }
+        }
+    }
+
+    /// Applies the diff of the session of `host`, fetched over `ssh`: 0, or 1 when nothing was applied cleanly.
+    pub async fn run_remote(
+        &self,
+        ssh: &Ssh,
+        host: &str,
+        cwd: &Path,
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> i32 {
+        let result = async {
+            let target = Repository::at(cwd).ok_or("not in a git repository")?;
+            let script = format!(
+                "cd '{}' && {REMOTE_BIN} apply --emit {}",
+                target.root.display(),
+                self.session.as_deref().unwrap_or("")
+            );
+            let diff = ssh
+                .bytes(host, &["sh", "-c", &format!("'{script}'")])
+                .await
+                .ok_or_else(|| format!("cannot read the diff of a session on {host}"))?;
+            if diff.is_empty() {
+                let _ = writeln!(out, "No session of {host} has a diff to apply.");
+                return Ok(true);
+            }
+            target.apply(&format!("of {host}"), &diff, out)
+        }
+        .await;
+        match result {
             Ok(clean) => i32::from(!clean),
             Err(message) => {
                 let _ = writeln!(err, "Error: {message}");
@@ -61,6 +106,13 @@ impl ApplyArgs {
         }
         for (_, id, worktree) in candidates {
             let diff = target.diff_of(&worktree)?;
+            if self.emit {
+                out.write_all(&diff).map_err(|error| error.to_string())?;
+                if !diff.is_empty() {
+                    return Ok(true);
+                }
+                continue;
+            }
             if diff.is_empty() {
                 if self.session.is_some() {
                     let _ = writeln!(out, "Session {id} changed nothing in its worktree.");

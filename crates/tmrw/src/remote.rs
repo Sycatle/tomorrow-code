@@ -156,6 +156,18 @@ impl Ssh {
             .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 
+    /// The raw output of a remote command; `None` when it fails.
+    pub(crate) async fn bytes(&self, host: &str, remote: &[&str]) -> Option<Vec<u8>> {
+        let output = self
+            .command(host, remote)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .await
+            .ok()?;
+        output.status.success().then_some(output.stdout)
+    }
+
     /// Runs a remote command with this terminal (`-t` for a login).
     async fn interactive(&self, host: &str, remote: &[&str]) -> bool {
         let mut command = self.command_with(&["-t"], host, remote);
