@@ -88,6 +88,8 @@ pub struct Target {
     pub lsp: Option<Lsp>,
     /// Code Mode: the main conversation's one tool is `REPL`, whose scripts call the others.
     pub code_mode: bool,
+    /// Routes `PushNotification`, and `SendUserFile` when `remote` says a device is paired.
+    pub notifier: Option<(Arc<dyn tmrw_tools::Notifier>, bool)>,
 }
 
 /// What Claude Code's variables give the subagents whose call and definition name no model or
@@ -286,6 +288,19 @@ pub fn registry(
     services
         .deferred()
         .add([Arc::new(Guarded::new(ReportFindings::new(), guard)) as Arc<dyn Tool>]);
+    if let Some((notifier, remote)) = target.notifier {
+        let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(Guarded::new(
+            tmrw_tools::PushNotification::new(notifier.clone()),
+            guard,
+        ))];
+        if remote {
+            tools.push(Arc::new(Guarded::new(
+                tmrw_tools::SendUserFile::new(notifier),
+                guard,
+            )));
+        }
+        services.deferred().add(tools);
+    }
     // Deferred too, and offered only when a plugin declares a language server, as in Claude
     // Code; the main conversation and the subagents share the servers.
     if let Some(lsp) = target.lsp {

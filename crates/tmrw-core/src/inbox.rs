@@ -39,6 +39,8 @@ pub enum InboxKind {
     PlanB,
     /// A stuck session that climbed the ladder: a new session on the strong model.
     Escalation,
+    /// A notice of the model (`PushNotification`, `SendUserFile`): nothing to decide.
+    Notice,
 }
 
 impl InboxKind {
@@ -50,6 +52,7 @@ impl InboxKind {
             InboxKind::Budget => "budget",
             InboxKind::PlanB => "plan_b",
             InboxKind::Escalation => "escalation",
+            InboxKind::Notice => "notice",
         }
     }
 }

@@ -61,6 +61,11 @@ impl Devices {
         }
     }
 
+    /// Whether a device is paired: a remote surface exists.
+    pub fn any(&self) -> bool {
+        !load::<Record>(&self.devices).is_empty()
+    }
+
     /// A new code, valid for [`CODE_TTL`] seconds and one use. Older codes stay valid until they
     /// expire. `qr_svg` is the QR code of `link_base` + `#` + code.
     pub fn mint(&self, link_base: &str) -> io::Result<Pairing> {

@@ -37,6 +37,7 @@ mod report_findings;
 mod request_effort;
 mod review;
 pub mod security;
+mod notify;
 mod send_message;
 mod shadow;
 mod shell;
@@ -100,6 +101,7 @@ pub use report_findings::{
 };
 pub use review::{ReviewedFile, ReviewedHunk, TurnReview};
 pub use security::{DeferredCall, SecurityEvent};
+pub use notify::{Notifier, PushNotification, SendUserFile};
 pub use send_message::SendMessage;
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
 pub use shell::{Shells, TaskStop};

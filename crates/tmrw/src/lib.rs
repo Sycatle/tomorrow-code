@@ -19,6 +19,7 @@ pub mod mcp_serve;
 pub mod model_settings;
 pub mod options;
 pub mod otel;
+mod notifier;
 pub mod peers;
 pub mod presence;
 pub mod prompt_audit;

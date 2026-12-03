@@ -352,6 +352,8 @@ impl Harness {
         );
         // The user's directories, the most specific first: tmrw's own, the shared `~/.agents`, and
         // the one of Claude Code (ADR 0019).
+        let remote_device = tmrw_config::Dirs::from_vars(&env.vars)
+            .is_ok_and(|dirs| tmrw_web::Devices::new(dirs.data()).any());
         let tmrw_dir = tmrw_config::Dirs::from_vars(&env.vars)
             .ok()
             .map(|dirs| dirs.config().to_path_buf());
@@ -1099,6 +1101,15 @@ impl Harness {
                 config_dir: config_dir.clone(),
                 lsp,
                 code_mode,
+                notifier: Some((
+                    Arc::new(crate::notifier::SessionNotifier::new(
+                        tmrw_core::Inbox::new(Arc::new(writer.clone())),
+                        SessionId(session_id.clone()),
+                        PathBuf::from(&cwd),
+                        audience == Audience::Terminal,
+                    )),
+                    remote_device,
+                )),
             },
             &guard,
             bash,
