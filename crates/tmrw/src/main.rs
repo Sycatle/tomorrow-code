@@ -205,6 +205,24 @@ async fn run() -> ExitCode {
                 &mut io::stderr(),
             ) as u8)
         }
+        Some(Command::Policy(tmrw::cli::PolicyCommand::Check {
+            rules,
+            pretty,
+            command,
+        })) => {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let home = tmrw_config::Env::from_process().into_vars().remove("HOME");
+            match tmrw::policy_check::run(&rules, &cwd, home.as_deref(), &command, pretty) {
+                Ok(out) => {
+                    println!("{out}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Acp) => acp(cli).await,
         Some(Command::Models) => {
             let Some(dirs) = dirs() else {

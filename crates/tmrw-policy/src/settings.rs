@@ -159,6 +159,8 @@ pub struct SettingLayers {
     skipped: Vec<Source>,
     /// `--settings`, its JSONC already turned into JSON.
     flag: Option<(PathBuf, String)>,
+    /// `--ignore-rules`: the `.rules` files are not read.
+    rules_ignored: bool,
 }
 
 impl SettingLayers {
@@ -222,7 +224,11 @@ impl SettingLayers {
                     .into(),
             );
         }
-        Ok(Self { skipped, flag })
+        Ok(Self {
+            skipped,
+            flag,
+            rules_ignored: false,
+        })
     }
 
     /// `--restricted`: no settings file of the user, the project or the local level is read;
@@ -230,6 +236,17 @@ impl SettingLayers {
     pub fn restricted(mut self) -> Self {
         self.skipped = vec![Source::User, Source::Project, Source::Local];
         self
+    }
+
+    /// `--ignore-rules`: the `.rules` files of execpolicy are left out.
+    pub fn ignoring_rules(mut self) -> Self {
+        self.rules_ignored = true;
+        self
+    }
+
+    /// Whether the `.rules` files are read.
+    pub fn reads_rules(&self) -> bool {
+        !self.rules_ignored
     }
 
     /// Whether the files of `source` are read.

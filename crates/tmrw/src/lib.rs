@@ -21,6 +21,7 @@ pub mod options;
 pub mod otel;
 mod notifier;
 pub mod peers;
+pub mod policy_check;
 pub mod presence;
 pub mod prompt_audit;
 pub mod queue;

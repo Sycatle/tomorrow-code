@@ -350,6 +350,10 @@ pub struct Cli {
     #[arg(long)]
     pub restricted: bool,
 
+    /// Do not read the `.rules` files of execpolicy (`~/.codex/rules`, `.codex/rules`)
+    #[arg(long)]
+    pub ignore_rules: bool,
+
     /// Disable all skills and custom commands
     #[arg(long)]
     pub disable_slash_commands: bool,
@@ -416,6 +420,21 @@ fn parse_budget(value: &str) -> Result<f64, String> {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum PolicyCommand {
+    /// Print as JSON the rules that match a command and the decision they give
+    Check {
+        /// A `.rules` file to read, repeatable; by default `~/.codex/rules` and `.codex/rules`
+        #[arg(long = "rules", short = 'r', value_name = "FILE")]
+        rules: Vec<std::path::PathBuf>,
+        /// Print the JSON indented
+        #[arg(long)]
+        pretty: bool,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum Command {
     /// Sign in with your Claude subscription, or store an API key with --api-key
     Login {
@@ -435,6 +454,9 @@ pub enum Command {
     /// Evaluate a skill
     #[command(subcommand)]
     Skill(SkillCommand),
+    /// Evaluate a command against the `.rules` files of execpolicy
+    #[command(subcommand)]
+    Policy(PolicyCommand),
     /// Configure and inspect MCP servers
     #[command(subcommand)]
     Mcp(McpCommand),

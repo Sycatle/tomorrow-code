@@ -36,7 +36,7 @@ use super::subagent_modes::SubagentModes;
 use super::injection::{self, InjectionGuard};
 use super::untrusted::{self, Exposure};
 use crate::cli::PermissionMode;
-use crate::trust::Kind;
+use crate::trust::{Key, Kind, PROJECT_RULES};
 
 mod sandbox_command;
 
@@ -252,6 +252,18 @@ impl Permissions {
             .filter(|_| layers.reads(tmrw_policy::Source::User))
         {
             policy.load_user_settings(dir);
+        }
+        if layers.reads_rules() {
+            let mut files = home
+                .iter()
+                .flat_map(|home| tmrw_policy::ExecRules::files_in(&home.join(".codex/rules")))
+                .collect::<Vec<_>>();
+            files.extend(
+                tmrw_policy::ExecRules::files_in(&policy.project_root().join(PROJECT_RULES))
+                    .into_iter()
+                    .filter(|file| Key::rules(file).is_some_and(|key| trust.keeps(&key))),
+            );
+            policy.load_exec_rules(&files);
         }
         // The output files of background commands: the model reads them with `Read`.
         policy.add_read_directory(&tmrw_tools::scratch_dir());

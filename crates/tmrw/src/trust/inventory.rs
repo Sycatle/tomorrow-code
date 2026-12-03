@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 use tmrw_policy::SettingsFiles;
 use tmrw_tools::{ExtensionRoots, Skills, load_agents};
 
+/// Where a project keeps its `.rules` files, from its root.
+pub const PROJECT_RULES: &str = ".codex/rules";
+
 /// The kinds of what a folder runs, in the order the trust screen shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -21,6 +24,7 @@ pub enum Kind {
     Allow,
     Directory,
     Plugin,
+    Rules,
 }
 
 impl Kind {
@@ -33,6 +37,7 @@ impl Kind {
             Self::Allow => "Allow rules",
             Self::Directory => "Added directories",
             Self::Plugin => "Plugins",
+            Self::Rules => "Execution rules",
         }
     }
 }
@@ -66,6 +71,11 @@ pub enum Key {
     Plugin {
         id: String,
     },
+    /// A `.rules` file of the project: its path and the digest of its content.
+    Rules {
+        file: String,
+        digest: String,
+    },
 }
 
 impl Key {
@@ -77,7 +87,20 @@ impl Key {
             Self::Allow { .. } => Kind::Allow,
             Self::Directory { .. } => Kind::Directory,
             Self::Plugin { .. } => Kind::Plugin,
+            Self::Rules { .. } => Kind::Rules,
         }
+    }
+
+    /// The `.rules` file at `file`, as it reads now.
+    pub fn rules(file: &Path) -> Option<Self> {
+        let digest = Sha256::digest(std::fs::read(file).ok()?)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Some(Self::Rules {
+            file: file.display().to_string(),
+            digest,
+        })
     }
 
     /// The `statusLine` that runs `command`.
@@ -117,6 +140,7 @@ impl Key {
             Self::Allow { rule } => rule.clone(),
             Self::Directory { path } => path.clone(),
             Self::Plugin { id } => id.clone(),
+            Self::Rules { file, .. } => file.clone(),
         }
     }
 }
@@ -137,6 +161,7 @@ impl fmt::Display for Key {
             Self::Allow { rule } => write!(f, "allow:{rule}"),
             Self::Directory { path } => write!(f, "directory:{path}"),
             Self::Plugin { id } => write!(f, "plugin:{id}"),
+            Self::Rules { file, digest } => write!(f, "rules:{file}:{digest}"),
         }
     }
 }
@@ -265,6 +290,11 @@ impl Inventory {
             }
         }
         inventory.add_servers(cwd);
+        for file in tmrw_policy::ExecRules::files_in(&root.join(PROJECT_RULES)) {
+            if let Some(key) = Key::rules(&file) {
+                inventory.push(key, &file);
+            }
+        }
         inventory.add_frontmatter(cwd);
         inventory
     }

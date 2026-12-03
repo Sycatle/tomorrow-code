@@ -14,6 +14,7 @@ mod bash;
 mod boundary;
 mod confinement;
 mod decision;
+mod execrules;
 mod inbound;
 mod irreversible;
 mod matching;
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub use execrules::{ExecRules, PrefixRule, RuleDecision};
 pub use confinement::{Confinement, SandboxPolicy};
 pub use decision::{Ask, AskKind, Decision, Deny, DenyCause};
 pub use inbound::{InboundPolicy, Verdict};
@@ -103,6 +105,8 @@ pub struct Policy {
     ignored_rules: Vec<String>,
     /// The `boundary` rules: the defaults, then those of every settings file, which only add.
     frontier: RuleSet,
+    /// The `.rules` files of Codex's execpolicy.
+    exec_rules: ExecRules,
 }
 
 /// What a person always decides, whatever the level of autonomy (web spec, « Toujours à
@@ -179,6 +183,7 @@ impl Policy {
             boundary: Boundary::default(),
             ignored_rules: Vec::new(),
             frontier: Self::default_frontier(cwd),
+            exec_rules: ExecRules::default(),
         }
     }
 
@@ -190,6 +195,21 @@ impl Policy {
             }),
         );
         rules
+    }
+
+    /// Adds the rules of the `.rules` files `files`. A file that cannot be used blocks every
+    /// call, since its forbidden rules cannot be known.
+    pub fn load_exec_rules(&mut self, files: &[PathBuf]) {
+        for file in files {
+            if let Err(error) = self.exec_rules.read(file) {
+                self.broken = Some(error);
+            }
+        }
+    }
+
+    /// The rules of the `.rules` files read, as `tmrw policy check` evaluates them.
+    pub fn exec_rules(&self) -> &ExecRules {
+        &self.exec_rules
     }
 
     /// The `boundary` rules in force, the defaults first.
@@ -947,6 +967,12 @@ impl Policy {
         }
         for behavior in [Behavior::Deny, Behavior::Ask] {
             for unit in &call.units {
+                if let Some(reason) = self.exec_rules.hit(behavior, unit, tool) {
+                    return match behavior {
+                        Behavior::Deny => Decision::Deny(Deny::new(reason, DenyCause::Policy)),
+                        _ => mode.resolve_ask(reason, AskKind::Rule),
+                    };
+                }
                 let hit = self
                     .rules
                     .hit(behavior, unit, input, workspace)
@@ -1036,6 +1062,7 @@ impl Policy {
         }
         for unit in units {
             if self.rules.allowed_by_rule(unit, input, workspace)
+                || self.exec_rules.allows(unit)
                 || turn.is_some_and(|turn| turn.allowed_by_rule(unit, input, workspace))
                 || (auto_allowed && self.sandbox.vouches_for(unit))
                 || (bash && self.reads_only(unit, &call, input, workspace))

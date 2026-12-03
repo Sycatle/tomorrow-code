@@ -134,6 +134,9 @@ impl RunOptions {
             }
             layers = layers.restricted();
         }
+        if cli.ignore_rules {
+            layers = layers.ignoring_rules();
+        }
         let fallback_models = cli.fallback_models()?;
         let models = tmrw_config::Dirs::from_env().map_or_else(
             |_| ModelSettings::default(),

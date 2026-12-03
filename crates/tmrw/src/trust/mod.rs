@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use tmrw_policy::SettingsFiles;
 use tmrw_tui::{TrustChange, TrustGroup, TrustItem, TrustPrompt};
 
-pub use inventory::{Inventory, Key, Kind, Runnable};
+pub use inventory::{Inventory, Key, Kind, PROJECT_RULES, Runnable};
 pub use store::{Record, TrustStore, claude_accepted};
 
 /// What of the folder's runnable content the session lets run.
@@ -101,6 +101,11 @@ impl FolderTrust {
         let taken = inventory::sift(&mut settings, &|key| self.grant.keeps(key));
         *hooks = settings["hooks"].take();
         !taken.is_empty()
+    }
+
+    /// Whether the session lets `key` run.
+    pub fn keeps(&self, key: &Key) -> bool {
+        self.grant.keeps(key)
     }
 
     pub fn runs_status_line(&self, command: &str) -> bool {
