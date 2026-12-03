@@ -40,6 +40,7 @@ pub use plugins::PluginHome;
 mod prompt_history;
 mod prompt_tool;
 mod reminders;
+mod router_signals;
 mod rule_secret;
 mod rules;
 mod selection;
@@ -1152,13 +1153,14 @@ impl Harness {
                 // `-p` keeps Claude Code's `--max-budget-usd` alone.
                 ticket_budget: ticket_budget
                     .map(|budget| (budget, tmrw_core::Inbox::new(Arc::new(writer.clone())))),
-                plan_b: tmrw_config::Dirs::from_vars(&env.vars).ok().map(|dirs| {
+                plan_b: tmrw_config::Dirs::from_vars(&judge_vars).ok().map(|dirs| {
                     let registry = dirs.accounts_registry();
                     tmrw_core::PlanB::new(
                         tmrw_core::Inbox::new(Arc::new(writer.clone())),
                         move || crate::accounts::plan_b_choices(&registry),
                     )
                 }),
+                signals: tmrw_jev(&judge_vars),
                 budget_usd: match (audience, &tmrw_dir) {
                     (Audience::Terminal, Some(dir)) => {
                         crate::settings::session_budget(&env.cwd, dir, None)
@@ -1537,6 +1539,14 @@ fn context_policy(
             (defaults, StagnationThresholds::default())
         }
     }
+}
+
+/// Jev as the classifier of the Router's signals, when `TYPESAFE_API_KEY` names it.
+fn tmrw_jev(
+    vars: &std::collections::HashMap<String, String>,
+) -> Option<Arc<dyn tmrw_core::RouterSignals>> {
+    let jev = crate::jev::Jev::shared(vars)?;
+    Some(Arc::new(router_signals::JevSignals::new(jev)))
 }
 
 /// `router.mode`: what the Router does with its decisions, shadow unless `tmrw.jsonc` says.

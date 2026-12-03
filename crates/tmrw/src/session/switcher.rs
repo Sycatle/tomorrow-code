@@ -308,6 +308,8 @@ pub(super) struct Template {
     pub stagnation: tmrw_core::StagnationThresholds,
     /// What the Router does with its decisions.
     pub router: tmrw_core::RouterMode,
+    /// What the Router asks at the frontiers of a session.
+    pub signals: Option<Arc<dyn tmrw_core::RouterSignals>>,
     /// What each conversation is told as its turns go on: the reminders of plan mode.
     pub reminders: ReminderFactory,
     /// The hooks of the settings files.
@@ -347,6 +349,7 @@ impl Template {
         .with_effort_table(self.framing.chosen(model).is_none())
         .with_stagnation(self.stagnation)
         .with_router(self.router)
+        .with_signals(self.signals.clone())
         .with_thinking(self.framing.reasoning.thinking())
         .with_fast(self.framing.reasoning.fast())
         .with_prompt_version(&self.framing.prompt_version(model))

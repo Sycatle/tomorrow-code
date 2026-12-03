@@ -630,7 +630,10 @@ mod tests {
             });
         }
         let upto = live.history.mask_plan().expect("a plan").upto;
-        live.edit(&ContextEdit::Mask { upto });
+        live.edit(&ContextEdit::Mask {
+            upto,
+            keep: Vec::new(),
+        });
         live.record(text(Role::Assistant, "done"));
         live.edit(&ContextEdit::Pin {
             text: "the answer is 42".into(),

@@ -3,12 +3,12 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use futures::{StreamExt, stream};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
     AccountSwitch, ClearAt, Compaction, ContentBlock, Effort, ErrorKind, ImageSource, Message,
     ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, Thinking, ToolContent,
-    ToolSpecs, Usage,
+    ToolSpec, ToolSpecs, Usage,
 };
 use tmrw_tools::{
     APPROVER, Approver, Background, CALLER, Caller, Checkpoints, EffortRequest, Failure, Findings,
@@ -24,6 +24,7 @@ use crate::context::{CachedTail, ContextBudget};
 use crate::cost::{BudgetStage, CostCounter, NOT_RUN, TicketBudget};
 use crate::desk::Desk;
 use crate::effort::EffortState;
+use crate::escalation::{Escalating, Escalation, Rung};
 use crate::executor::{self, Delegation, ExecutorFactory};
 use crate::fork::ForkBase;
 use crate::history::History;
@@ -40,9 +41,9 @@ use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
 use crate::route::{RouteCell, RouteDecision, StepEnd, StepLog};
 use crate::router::{Occupation, Router, RouterMode, Situation};
+use crate::signals::{self, DeferredBrief, RouterSignals};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
-use crate::escalation::{Escalating, Escalation, Rung};
 use crate::stagnation::{Stagnation, StagnationThresholds, Stuck};
 use crate::steering::TurnSteering;
 use crate::subagent::Spending;
@@ -138,6 +139,8 @@ pub struct Core {
     stagnation: StagnationThresholds,
     /// What the Router does with its decisions.
     router: RouterMode,
+    /// What the Router asks at the frontiers.
+    signals: Option<Arc<dyn RouterSignals>>,
     /// What the settings say of the reasoning of the sessions this opens.
     thinking: Thinking,
     /// The sessions this opens start in the fast tier of the provider (`fastMode`).
@@ -170,6 +173,7 @@ impl Core {
             effort_table: false,
             stagnation: StagnationThresholds::default(),
             router: RouterMode::default(),
+            signals: None,
             thinking: Thinking::default(),
             fast: false,
             executors: None,
@@ -325,6 +329,12 @@ impl Core {
         self
     }
 
+    /// The classifier the Router asks for its signals at the frontiers of the sessions this opens.
+    pub fn with_signals(mut self, signals: Option<Arc<dyn RouterSignals>>) -> Self {
+        self.signals = signals;
+        self
+    }
+
     /// What the Router does in the sessions this opens (`router.mode`).
     pub fn with_router(mut self, mode: RouterMode) -> Self {
         self.router = mode;
@@ -422,6 +432,10 @@ impl Core {
             told: Vec::new(),
             steps: StepLog::default(),
             router: self.router,
+            signals: self.signals.clone(),
+            prompt_text: String::new(),
+            preloaded: Vec::new(),
+            plan_hinted: false,
             occupation: None,
             decision: None,
             id,
@@ -472,12 +486,14 @@ impl Core {
                 self.inbox
                     .clone()
                     .zip(
-                        self.unattended
-                            .clone()
-                            .or_else(|| self.ticket_budget.as_ref().map(|t| t.project().to_owned())),
+                        self.unattended.clone().or_else(|| {
+                            self.ticket_budget.as_ref().map(|t| t.project().to_owned())
+                        }),
                     )
                     .map(|(inbox, project)| Escalating { inbox, project }),
-                self.ticket_budget.as_ref().map(|t| t.reference().to_owned()),
+                self.ticket_budget
+                    .as_ref()
+                    .map(|t| t.reference().to_owned()),
             )),
             thinking: self.thinking,
             fast: self.fast && config.provider.fast_mode(&config.model),
@@ -620,6 +636,14 @@ pub(crate) struct Session {
     pub(crate) steps: StepLog,
     /// What the Router does with its decisions.
     pub(crate) router: RouterMode,
+    /// What the Router asks at the frontiers; `None` for a subagent.
+    pub(crate) signals: Option<Arc<dyn RouterSignals>>,
+    /// The last prompt of the person, which the signals read.
+    pub(crate) prompt_text: String,
+    /// The deferred tools the Router listed up front.
+    pub(crate) preloaded: Vec<String>,
+    /// The model was told once that the plan is worth it.
+    pub(crate) plan_hinted: bool,
     /// How full the windows of the subscription were at the last quota the provider sent.
     pub(crate) occupation: Option<Occupation>,
     /// The decision of the Router the step in progress follows, by its number in the journal.
@@ -1396,7 +1420,27 @@ impl Session {
             self.specs_version = version;
             self.specs = self.tools.shared_specs();
             self.budget.specs_changed();
+            self.lift_preloaded();
         }
+    }
+
+    /// Lists up front the deferred tools the Router preloaded: after the cache breakpoint, like
+    /// every change of the specs.
+    fn lift_preloaded(&mut self) {
+        let lifts = |spec: &ToolSpec| spec.defer_loading && self.preloaded.contains(&spec.name);
+        if !self.specs.iter().any(lifts) {
+            return;
+        }
+        let specs: Vec<ToolSpec> = self
+            .specs
+            .iter()
+            .map(|spec| ToolSpec {
+                defer_loading: spec.defer_loading && !lifts(spec),
+                ..spec.clone()
+            })
+            .collect();
+        self.specs = specs.into();
+        self.budget.specs_changed();
     }
 
     /// The turn of a model that names an executor: the executor runs it, the conversation keeps
@@ -2042,6 +2086,7 @@ impl Session {
             self.budget
                 .frozen(self.context.as_ref().map_or(0, |text| text.len() as u64));
         }
+        self.prompt_text.clone_from(&text);
         let reminder = self
             .reminders
             .as_mut()
@@ -2674,9 +2719,67 @@ impl Session {
             quota: self.occupation,
         };
         let tallies = journal.route_cells().await;
-        if let Some(decision) = Router::default().decide(&situation, &candidates, &tallies) {
+        if let Some(mut decision) = Router::default().decide(&situation, &candidates, &tallies) {
+            if let Some(signal) = self.first_step_signal().await {
+                decision.calculation["signals"] = signal;
+            }
             self.decision = journal.route_decision(&self.id, &decision).await;
         }
+    }
+
+    /// The first step of a request is a frontier: the classifier says whether the request is
+    /// ambiguous and which deferred tools it will need. In `on` the model is told once that the
+    /// plan is worth it and the tools go up front; in `shadow` the answer is only journaled.
+    async fn first_step_signal(&mut self) -> Option<Value> {
+        let signals = self.signals.clone()?;
+        if self.prompt_text.is_empty() {
+            return None;
+        }
+        let deferred: Vec<DeferredBrief> = self
+            .specs
+            .iter()
+            .filter(|spec| spec.defer_loading)
+            .take(signals::MOST_LISTED)
+            .map(|spec| DeferredBrief {
+                name: spec.name.clone(),
+                description: spec.description.chars().take(160).collect(),
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        let answered = signals.first_step(&self.prompt_text, &deferred).await;
+        let latency = started.elapsed();
+        let signal = match answered {
+            Ok(signal) => signal,
+            Err(_) => return None,
+        };
+        let mut first = signal.value;
+        first
+            .preload
+            .retain(|name| deferred.iter().any(|tool| &tool.name == name));
+        first.preload.truncate(signals::MOST_PRELOADED);
+        let applied = self.router == RouterMode::On;
+        if applied {
+            if !first.preload.is_empty() {
+                self.preloaded.clone_from(&first.preload);
+                self.lift_preloaded();
+            }
+            let plan_at_hand = self.specs.iter().any(|spec| spec.name == "EnterPlanMode");
+            if first.ambiguous && !self.plan_hinted && plan_at_hand {
+                self.plan_hinted = true;
+                self.notice(SystemNotice::text(
+                    signals::PLAN_HINT.to_owned(),
+                    ClearAt::Never,
+                ))
+                .await;
+            }
+        }
+        Some(signals::journaled(
+            "first_step",
+            json!({ "ambiguous": first.ambiguous, "preload": first.preload }),
+            signal.cost_usd,
+            latency,
+            applied,
+        ))
     }
 
     /// The step in progress ended as `end`: the journal counts it in its cell.

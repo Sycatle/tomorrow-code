@@ -14,6 +14,7 @@ mod cost;
 mod desk;
 mod edit;
 mod effort;
+mod escalation;
 mod executor;
 mod fork;
 mod forked;
@@ -37,9 +38,9 @@ mod reminders;
 mod route;
 mod router;
 pub mod rpc;
+mod signals;
 mod snapshots;
 mod stagger;
-mod escalation;
 mod stagnation;
 mod steering;
 mod subagent;
@@ -67,6 +68,7 @@ pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TicketBudget, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
+pub use escalation::Rung;
 pub use executor::{
     Executor, ExecutorEnd, ExecutorFactory, ExecutorSpec, RESERVED as EXECUTOR_PREFIXES, TurnIo,
     executor_of,
@@ -92,8 +94,8 @@ pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
 pub use route::{CellTally, RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
 pub use router::{Beta, Occupation, Router, RouterMode, Situation};
+pub use signals::{DeferredBrief, FirstStep, MaskCandidate, RouterSignals, Signal};
 pub use snapshots::{DiffScope, SnapshotError, Undo};
-pub use escalation::Rung;
 pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
 pub use subagent::{Child, Inherited, SubagentHost, Subagents, bill_side_call};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};

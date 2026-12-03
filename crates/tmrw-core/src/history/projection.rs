@@ -13,7 +13,7 @@ use tmrw_provider::{ContentBlock, Message, Recorded, Role, SharedMessage, ToolCo
 
 use super::chapters::StaleAbandon;
 use super::{History, size};
-use crate::ContextEdit;
+use crate::{ContextEdit, MaskCandidate};
 
 /// The most recent tool results that masking leaves alone: the model is working with them.
 const KEPT_RESULTS: usize = 3;
@@ -41,8 +41,8 @@ impl History {
     /// A `ChapterAbandon` of a chapter that cannot be abandoned: the conversation is unchanged.
     pub(crate) fn apply(&mut self, edit: &ContextEdit) -> Result<(), StaleAbandon> {
         match edit {
-            ContextEdit::Mask { upto } => {
-                let masking = self.masking(*upto);
+            ContextEdit::Mask { upto, keep } => {
+                let masking = self.masking(*upto, keep);
                 self.replace_all(masking.messages);
             }
             ContextEdit::Compact { summary, kept, .. } => self.compact(summary, *kept),
@@ -108,7 +108,7 @@ impl History {
                 seen += results(message).map_or(0, |blocks| blocks.len());
                 (seen >= KEPT_RESULTS).then_some(at)
             })?;
-        let masking = masked(&messages, upto);
+        let masking = masked(&messages, upto, &[]);
         let first = masking.first_changed?;
         let tail = messages[first..].iter().map(size).sum();
         (masking.freed > 0).then_some(MaskPlan {
@@ -116,6 +116,39 @@ impl History {
             freed: masking.freed,
             tail,
         })
+    }
+
+    /// The outputs before `upto` a masking would replace, for the Router to say which are worth
+    /// keeping.
+    pub(crate) fn mask_candidates(&self, upto: usize) -> Vec<MaskCandidate> {
+        let messages = self.transcript.messages();
+        let mut found = Vec::new();
+        for (at, message) in messages.iter().enumerate().take(upto) {
+            for block in results(message).into_iter().flatten() {
+                let ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    ..
+                } = block
+                else {
+                    continue;
+                };
+                let text = content.text();
+                if text.len() < MASKABLE_BYTES {
+                    continue;
+                }
+                found.push(MaskCandidate {
+                    tool: at
+                        .checked_sub(1)
+                        .and_then(|prev| call_name(&messages[prev], &tool_use_id))
+                        .unwrap_or_default(),
+                    bytes: text.len(),
+                    head: text.chars().take(160).collect(),
+                    tool_use_id,
+                });
+            }
+        }
+        found
     }
 
     /// The bytes of what a compaction keeps whatever the summary says: the project context and
@@ -237,8 +270,8 @@ impl History {
         *self = next;
     }
 
-    fn masking(&self, upto: usize) -> Masking {
-        masked(&self.transcript.messages(), upto)
+    fn masking(&self, upto: usize, keep: &[String]) -> Masking {
+        masked(&self.transcript.messages(), upto, keep)
     }
 
     fn replace_all(&mut self, messages: Vec<SharedMessage>) {
@@ -259,7 +292,7 @@ struct Masking {
 }
 
 /// `messages` with the big text outputs before `upto` replaced by their stub.
-fn masked(messages: &[SharedMessage], upto: usize) -> Masking {
+fn masked(messages: &[SharedMessage], upto: usize, keep: &[String]) -> Masking {
     let mut out = Vec::with_capacity(messages.len());
     let mut freed = 0;
     let mut first_changed = None;
@@ -280,6 +313,9 @@ fn masked(messages: &[SharedMessage], upto: usize) -> Masking {
             else {
                 continue;
             };
+            if keep.contains(tool_use_id) {
+                continue;
+            }
             // Text that is worth a stub, or images and PDFs, which weigh in every request and
             // count against the images a request may hold.
             let bytes = match &*content {
@@ -524,7 +560,10 @@ mod tests {
         let before = history.bytes();
         let plan = history.mask_plan().expect("something to mask");
         history
-            .apply(&ContextEdit::Mask { upto: plan.upto })
+            .apply(&ContextEdit::Mask {
+                upto: plan.upto,
+                keep: Vec::new(),
+            })
             .unwrap();
 
         let outputs = outputs(&history);
@@ -545,7 +584,10 @@ mod tests {
         let mut history = session(6, 4_000);
         let plan = history.mask_plan().unwrap();
         history
-            .apply(&ContextEdit::Mask { upto: plan.upto })
+            .apply(&ContextEdit::Mask {
+                upto: plan.upto,
+                keep: Vec::new(),
+            })
             .unwrap();
         assert!(history.mask_plan().is_none());
     }
@@ -572,7 +614,10 @@ mod tests {
         assert_eq!(history.image_count(), 1);
         let plan = history.mask_plan().unwrap();
         history
-            .apply(&ContextEdit::Mask { upto: plan.upto })
+            .apply(&ContextEdit::Mask {
+                upto: plan.upto,
+                keep: Vec::new(),
+            })
             .unwrap();
         assert_eq!(history.image_count(), 0);
     }
@@ -592,7 +637,10 @@ mod tests {
         history.record(text(Role::Assistant, "ok"));
         let plan = history.mask_plan().unwrap();
         history
-            .apply(&ContextEdit::Mask { upto: plan.upto })
+            .apply(&ContextEdit::Mask {
+                upto: plan.upto,
+                keep: Vec::new(),
+            })
             .unwrap();
         assert!(
             history

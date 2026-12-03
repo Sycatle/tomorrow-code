@@ -30,6 +30,7 @@ use crate::agent::{Closed, MAX_TOKENS, Session};
 use crate::history::{Abandoned, History, MaskPlan};
 use crate::hooked::SessionStart;
 use crate::outputs::OutputRoom;
+use crate::router::RouterMode;
 use crate::{CompactTrigger, ContextEdit, Event};
 
 /// Message of the error of a compaction asked of a conversation with nothing to summarize.
@@ -694,7 +695,11 @@ impl Session {
     /// Replaces the old tool outputs by their stub, on `decision`.
     async fn mask(&mut self, plan: MaskPlan, decision: Decision) -> Result<(), Closed> {
         let id = self.log_decision(&decision).await?;
-        let edit = ContextEdit::Mask { upto: plan.upto };
+        let keep = self.spared(plan.upto).await;
+        let edit = ContextEdit::Mask {
+            upto: plan.upto,
+            keep,
+        };
         self.history
             .apply(&edit)
             .expect("a masking applies to any conversation");
@@ -702,6 +707,54 @@ impl Session {
         self.budget.masked(plan.freed, self.history.bytes());
         self.record_edit(&edit).await;
         Ok(())
+    }
+
+    /// A masking is a frontier: the classifier of the Router says which of the outputs it would
+    /// replace are worth keeping. In `on` they are kept; in `shadow` the answer is journaled
+    /// and the masking is as the cost model weighed it.
+    async fn spared(&mut self, upto: usize) -> Vec<String> {
+        let Some(signals) = self
+            .signals
+            .clone()
+            .filter(|_| self.router != RouterMode::Off)
+        else {
+            return Vec::new();
+        };
+        let mut candidates = self.history.mask_candidates(upto);
+        candidates.truncate(crate::signals::MOST_LISTED);
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let started = std::time::Instant::now();
+        let Ok(signal) = signals.spared(&self.prompt_text, &candidates).await else {
+            return Vec::new();
+        };
+        let latency = started.elapsed();
+        let mut keep = signal.value;
+        keep.retain(|id| {
+            candidates
+                .iter()
+                .any(|candidate| &candidate.tool_use_id == id)
+        });
+        let applied = self.router == RouterMode::On;
+        if let Some(journal) = self.journal.clone() {
+            let decision = crate::RouteDecision {
+                chosen: crate::RouteCell {
+                    step: self.steps.next_kind(),
+                    model: self.model.clone(),
+                    effort: self.effort.in_force(),
+                },
+                calculation: crate::signals::journaled(
+                    "mask_keep",
+                    serde_json::json!({ "asked": candidates.len(), "keep": keep }),
+                    signal.cost_usd,
+                    latency,
+                    applied,
+                ),
+            };
+            journal.route_decision(&self.id, &decision).await;
+        }
+        if applied { keep } else { Vec::new() }
     }
 
     /// Tells the journal and the host what the cost model decided. Resolves to the number the

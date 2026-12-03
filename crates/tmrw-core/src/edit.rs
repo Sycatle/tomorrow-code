@@ -22,7 +22,13 @@ pub enum CompactTrigger {
 pub enum ContextEdit {
     /// The big text outputs of the tools in the first `upto` messages are replaced by a stub that
     /// names the call, which the journal still holds whole.
-    Mask { upto: usize },
+    ///
+    /// The outputs of the calls in `keep` stay whole: the Router spared them.
+    Mask {
+        upto: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keep: Vec<String>,
+    },
     /// The conversation is replaced by the project context block if it has one, the summary, and
     /// the last `kept` messages as they were.
     Compact {

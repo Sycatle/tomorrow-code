@@ -479,7 +479,10 @@ fn context_edits_keep_the_count_of_messages_before_them_and_are_append_only() {
     let journal = open(&dir);
     journal.open_session("s1", "/work").unwrap();
     journal.open_session("s2", "/work").unwrap();
-    let mask = ContextEdit::Mask { upto: 4 };
+    let mask = ContextEdit::Mask {
+        upto: 4,
+        keep: Vec::new(),
+    };
     let compact = ContextEdit::Compact {
         summary: "so far".into(),
         kept: 2,
@@ -545,7 +548,10 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let journal = Journal::open(&path).unwrap();
     assert!(journal.context_edits("old").unwrap().is_empty());
     assert_eq!(journal.messages("old").unwrap(), [row(&before)]);
-    let mask = ContextEdit::Mask { upto: 1 };
+    let mask = ContextEdit::Mask {
+        upto: 1,
+        keep: Vec::new(),
+    };
     journal.record_edit("old", &mask).unwrap();
     journal.append("old", &user("after")).unwrap();
     let edits = journal.context_edits("old").unwrap();
@@ -907,7 +913,15 @@ async fn the_writer_counts_the_messages_committed_before_an_edit() {
     let id = SessionId("s1".into());
 
     writer.append(&id, &user("a")).await;
-    writer.edit(&id, &ContextEdit::Mask { upto: 1 }).await;
+    writer
+        .edit(
+            &id,
+            &ContextEdit::Mask {
+                upto: 1,
+                keep: Vec::new(),
+            },
+        )
+        .await;
     writer.append(&id, &user("b")).await;
 
     let edits = journal.context_edits("s1").unwrap();
@@ -927,7 +941,13 @@ async fn a_row_is_queued_when_asked_even_if_the_caller_never_waits_for_it() {
 
     // A turn dropped by an interrupt drops the wait it was in, polled or not.
     drop(writer.append(&id, &user("a")));
-    drop(writer.edit(&id, &ContextEdit::Mask { upto: 1 }));
+    drop(writer.edit(
+        &id,
+        &ContextEdit::Mask {
+            upto: 1,
+            keep: Vec::new(),
+        },
+    ));
     writer.append(&id, &user("b")).await;
 
     assert_eq!(
