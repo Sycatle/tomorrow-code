@@ -551,3 +551,11 @@
 .foot .mode.ask {
   color: var(--muted, inherit);
 }
+
+.pg-session a.path {
+  color: inherit;
+  text-decoration: none;
+}
+.pg-session a.path:hover code {
+  text-decoration: underline;
+}
