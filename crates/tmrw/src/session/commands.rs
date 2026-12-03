@@ -112,6 +112,9 @@ const PWD: &str = "pwd";
 /// The name of `/permissions`.
 const PERMISSIONS: &str = "permissions";
 
+/// The name of `/fewer-permission-prompts`.
+const FEWER_PROMPTS: &str = "fewer-permission-prompts";
+
 /// The name of `/sandbox`.
 const SANDBOX: &str = "sandbox";
 
@@ -325,6 +328,7 @@ pub struct SessionCommands {
     dir: Option<SessionDir>,
     /// What `/permissions` lists and changes.
     rules: Option<PermissionRules>,
+    fewer: Option<super::fewer_prompts::FewerPrompts>,
     /// Where `/skill-doctor` reads the uses.
     doctor: Option<SkillDoctor>,
     /// What `/doctor` checks: `None` in `-p` and under `DISABLE_DOCTOR_COMMAND`.
@@ -359,6 +363,7 @@ impl SessionCommands {
             adder: None,
             dir: None,
             rules: None,
+            fewer: None,
             doctor: None,
             checkup: None,
             importer: None,
@@ -384,6 +389,14 @@ impl SessionCommands {
     }
 
     /// The same commands, with `/permissions` acting on `rules`.
+    /// The same commands, with `/fewer-permission-prompts` proposing from `fewer`.
+    pub fn with_fewer(self, fewer: super::fewer_prompts::FewerPrompts) -> Self {
+        Self {
+            fewer: Some(fewer),
+            ..self
+        }
+    }
+
     pub fn with_rules(self, rules: PermissionRules) -> Self {
         Self {
             rules: Some(rules),
@@ -494,6 +507,17 @@ impl SessionCommands {
             && let Some((PERMISSIONS, args)) = command(prompt)
         {
             return Expansion::Local(rules.command(args));
+        }
+        if let Some(fewer) = &self.fewer
+            && let Some((FEWER_PROMPTS, args)) = command(prompt)
+        {
+            let fewer = fewer.clone();
+            let args = args.to_owned();
+            return Expansion::Local(
+                tokio::task::spawn_blocking(move || fewer.command(&args))
+                    .await
+                    .unwrap_or_else(|error| format!("The command failed: {error}")),
+            );
         }
         if let Some(rules) = &self.rules
             && let Some((SANDBOX, args)) = command(prompt)
@@ -637,6 +661,7 @@ impl SlashCommands for SessionCommands {
             || ((name == CD || name == PWD) && self.dir.is_some())
             || ((name == PERMISSIONS || name == SANDBOX) && self.rules.is_some())
             || ((name == DOCTOR || name == CHECKUP) && self.checkup.is_some())
+            || (name == FEWER_PROMPTS && self.fewer.is_some())
             || (name == IMPORT && self.importer.is_some())
             || self
                 .skills
@@ -766,6 +791,12 @@ impl SlashCommands for SessionCommands {
                 (
                     IMPORT,
                     "Import config, instructions, MCP servers, commands, agents and skills from Codex, Gemini CLI, Cursor or opencode",
+                )
+            }))
+            .chain(self.fewer.as_ref().map(|_| {
+                (
+                    FEWER_PROMPTS,
+                    "Pre-approve safe read-only commands based on your usage",
                 )
             }))
             .chain(self.rules.as_ref().into_iter().flat_map(|_| {

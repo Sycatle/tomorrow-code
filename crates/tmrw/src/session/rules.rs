@@ -178,9 +178,19 @@ enum RuleFileKind {
     Local { cwd: PathBuf },
     /// The user's `tmrw.jsonc`: a link (dotfiles) is followed, the user made it.
     User,
+    /// `.tmrw/tmrw.jsonc` of the project: the file the team shares.
+    Project,
 }
 
 impl RuleFile {
+    /// The shared file of the project rooted at `cwd`.
+    pub(super) fn project(cwd: &Path) -> Self {
+        Self {
+            path: cwd.join(".tmrw/tmrw.jsonc"),
+            kind: RuleFileKind::Project,
+        }
+    }
+
     /// The personal file of the project rooted at `cwd`.
     pub(super) fn local(cwd: &Path) -> Self {
         Self {
@@ -284,7 +294,7 @@ impl RuleFile {
     ) -> Result<(), String> {
         let target = match self.kind {
             RuleFileKind::User => std::fs::canonicalize(&self.path).unwrap_or(self.path.clone()),
-            RuleFileKind::Local { .. } => self.path.clone(),
+            RuleFileKind::Local { .. } | RuleFileKind::Project => self.path.clone(),
         };
         let shown = self.path.display();
         if let RuleFileKind::Local { cwd } = &self.kind

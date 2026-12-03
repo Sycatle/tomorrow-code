@@ -441,6 +441,23 @@ impl Permissions {
             })
     }
 
+    /// Whether the rules in force would ask about the call and it only reads.
+    pub fn asks_read_only(&self, tool: &str, input: &Value) -> bool {
+        Policy::is_read_only_call(tool, input)
+            && matches!(self.read().policy.check(tool, input), Decision::Ask(_))
+    }
+
+    /// Allows `rule` now and in the project's shared `.tmrw/tmrw.jsonc`.
+    pub fn keep_in_project(&self, rule: &str) -> Result<(), String> {
+        if !Policy::is_rule(rule) {
+            return Err(format!("{rule} is not a permission rule: nothing was saved"));
+        }
+        self.write()
+            .policy
+            .add_rules(Behavior::Allow, &[rule.to_owned()]);
+        RuleFile::project(&self.cwd).allow(rule)
+    }
+
     /// `/permissions`: the allow, ask and deny rules in force, each with the file it comes from,
     /// then the working directories.
     pub fn listing(&self) -> String {

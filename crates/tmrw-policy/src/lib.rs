@@ -640,6 +640,28 @@ impl Policy {
             .is_some()
     }
 
+    /// Whether the call only reads: a Bash command that runs one program of the read-only table,
+    /// or an MCP tool whose name starts with a reading verb.
+    pub fn is_read_only_call(tool: &str, input: &Value) -> bool {
+        const VERBS: [&str; 9] = [
+            "get", "list", "read", "search", "describe", "find", "query", "view", "show",
+        ];
+        match tool {
+            "Bash" => input
+                .get("command")
+                .and_then(Value::as_str)
+                .and_then(bash::parse)
+                .is_some_and(|parsed| match parsed.commands() {
+                    [command] => command.read_only().is_some(),
+                    _ => false,
+                }),
+            tool => tool
+                .strip_prefix("mcp__")
+                .and_then(|rest| rest.rsplit("__").next())
+                .is_some_and(|name| VERBS.iter().any(|verb| name.starts_with(verb))),
+        }
+    }
+
     pub fn check(&self, tool: &str, input: &Value) -> Decision {
         self.check_in(self.mode, tool, input, &self.workspace, None, None)
     }

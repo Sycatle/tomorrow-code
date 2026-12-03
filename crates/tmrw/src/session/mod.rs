@@ -30,6 +30,7 @@ mod memory;
 mod message_display;
 mod mode_record;
 mod output_style;
+mod fewer_prompts;
 mod permission_rules;
 mod permissions;
 mod plan;
@@ -885,6 +886,11 @@ impl Harness {
             guard.hooks().clone(),
         ))
         .with_rules(permission_rules::PermissionRules::new(permissions.clone()))
+        .with_fewer(fewer_prompts::FewerPrompts::new(
+            permissions.clone(),
+            env.journal.clone(),
+            env.cwd.clone(),
+        ))
         .with_new_init(
             judge_vars
                 .get("CLAUDE_CODE_NEW_INIT")

@@ -610,6 +610,36 @@ impl Journal {
             .collect()
     }
 
+    /// The Bash and MCP tool calls the assistant made in the sessions of the directory `cwd`:
+    /// the tool and its input.
+    pub fn shell_and_mcp_calls(&self, cwd: &str) -> Result<Vec<(String, serde_json::Value)>, Error> {
+        let mut statement = self.conn.prepare(
+            "SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id
+             WHERE s.cwd = ?1 AND m.role = 'assistant' AND m.content LIKE '%\"type\":\"tool_use\"%'",
+        )?;
+        let mut rows = statement.query([cwd])?;
+        let mut calls = Vec::new();
+        while let Some(row) = rows.next()? {
+            let content: String = row.get(0)?;
+            let Ok(serde_json::Value::Array(blocks)) = serde_json::from_str(&content) else {
+                continue;
+            };
+            for block in blocks {
+                let name = block.get("name").and_then(|name| name.as_str());
+                if block.get("type").and_then(|kind| kind.as_str()) == Some("tool_use")
+                    && let Some(name) = name
+                    && (name == "Bash" || name.starts_with("mcp__"))
+                {
+                    calls.push((
+                        name.to_owned(),
+                        block.get("input").cloned().unwrap_or_default(),
+                    ));
+                }
+            }
+        }
+        Ok(calls)
+    }
+
     /// How many answers since `since` (ms since the epoch) call a tool whose name starts with
     /// `prefix`.
     pub fn tool_calls_since(&self, prefix: &str, since: i64) -> Result<u64, Error> {
