@@ -1213,6 +1213,10 @@ impl Session {
                 self.emit(event).await?;
                 // Its summary is items nobody can read.
                 self.hooks.post_compact("auto", String::new).await;
+                let model = self.model.clone();
+                self.hooks
+                    .session_start(crate::hooked::SessionStart::Compact, &model)
+                    .await;
             }
             // A server tool (web search) that ran long: the API gives the turn back, and sending
             // the history as it is, assistant message last, resumes it.

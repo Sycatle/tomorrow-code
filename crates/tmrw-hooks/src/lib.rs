@@ -77,6 +77,8 @@ pub struct HookEnv {
     pub transcript: Option<Arc<dyn Transcripts>>,
     /// What keeps the `sessionTitle` of `UserPromptSubmit` and `SessionStart` hooks.
     pub titles: Option<Arc<dyn SessionTitles>>,
+    /// `CLAUDE_ENV_FILE`: where hooks write the variables of later Bash commands.
+    pub env_file: Option<PathBuf>,
     /// `permission_mode`; absent when nothing tells it.
     pub mode: Option<Arc<dyn ModeSource>>,
     /// How many times in a row `Stop` hooks may send the model back to work
@@ -219,10 +221,16 @@ impl Hooks {
         }
         let launch = Launch {
             cwd: env.cwd.clone(),
-            env: vec![(
+            env: std::iter::once((
                 "CLAUDE_PROJECT_DIR".into(),
                 env.project_dir.display().to_string(),
-            )],
+            ))
+            .chain(
+                env.env_file
+                    .iter()
+                    .map(|file| ("CLAUDE_ENV_FILE".into(), file.display().to_string())),
+            )
+            .collect(),
             http_urls: set.http_urls().map(<[String]>::to_vec),
             http_env: set.http_env().map(<[String]>::to_vec),
             judge: env.judge,

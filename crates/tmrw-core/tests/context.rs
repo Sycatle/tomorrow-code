@@ -1925,6 +1925,7 @@ fn hooks_of(dir: &std::path::Path, settings: serde_json::Value) -> tmrw_hooks::H
         spill_dir: dir.join("spill"),
         transcript: None,
         titles: None,
+        env_file: None,
         mode: None,
         stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
         judge: None,

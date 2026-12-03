@@ -18,6 +18,8 @@ pub enum SessionStart {
     Resume,
     /// `/clear`.
     Clear,
+    /// The conversation was just compacted.
+    Compact,
 }
 
 impl SessionStart {
@@ -26,6 +28,7 @@ impl SessionStart {
             Self::Startup => "startup",
             Self::Resume => "resume",
             Self::Clear => "clear",
+            Self::Compact => "compact",
         }
     }
 }
@@ -563,6 +566,7 @@ mod tests {
             spill_dir: dir.join("spill"),
             transcript: None,
             titles: None,
+            env_file: None,
             mode: None,
             stop_continuations: 3,
             judge: None,

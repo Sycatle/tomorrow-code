@@ -446,6 +446,17 @@ impl Harness {
         } else {
             Vec::new()
         };
+        // Made absolute once, so that no `cd` changes which file it is, and sealed: no call may
+        // write what the shell runs before each command. Without one of the person's, the
+        // session's own, which `SessionStart` and `CwdChanged` hooks write as in Claude Code.
+        let env_file = env
+            .vars
+            .get("CLAUDE_ENV_FILE")
+            .filter(|file| !file.is_empty())
+            .map(|file| env.cwd.join(file))
+            .unwrap_or_else(|| tmrw_tools::scratch_dir().join("session-env.sh"));
+        permissions.seal(&env_file);
+        let env_file = Some(env_file);
         let hooks = ToolHooks::load(
             &HookSources {
                 cwd: &env.cwd,
@@ -468,6 +479,7 @@ impl Harness {
                 },
                 mcp: Some(hook_mcp.clone()),
                 layers: options.layers(),
+                env_file: env_file.as_deref(),
             },
             &env.trust,
             Some(env.journal.clone()),
@@ -505,16 +517,6 @@ impl Harness {
                 .collect(),
             ..Surroundings::probe(&env.cwd, env.vars.get("SHELL").map(String::as_str))
         });
-        // Made absolute once, so that no `cd` changes which file it is, and sealed: no call may
-        // write what the shell runs before each command.
-        let env_file = env
-            .vars
-            .get("CLAUDE_ENV_FILE")
-            .filter(|file| !file.is_empty())
-            .map(|file| env.cwd.join(file));
-        if let Some(file) = &env_file {
-            permissions.seal(file);
-        }
         let bash_length = env.vars.get("BASH_MAX_OUTPUT_LENGTH").cloned();
         let edit_diff = env.vars.get("CLAUDE_CODE_BASH_EDIT_DIFF").cloned();
         let memory_limit = env.vars.get("CLAUDE_CODE_TOOL_MEMORY_LIMIT").cloned();

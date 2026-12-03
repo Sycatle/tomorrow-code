@@ -245,6 +245,12 @@ impl Outcome {
             HookEvent::PreToolUse => self.apply_pre_tool_use(command, &output),
             HookEvent::PreModelSwitch => self.apply_permission_decision(command, &output),
             HookEvent::SessionStart | HookEvent::CwdChanged | HookEvent::FileChanged => {
+                if let Some(title) = output.specific_str("sessionTitle")
+                    && event == HookEvent::SessionStart
+                    && !title.trim().is_empty()
+                {
+                    self.session_title = Some(title.trim().to_owned());
+                }
                 if let Some(paths) = output.specific.get("watchPaths").and_then(Value::as_array) {
                     self.watch_paths
                         .get_or_insert_with(Vec::new)

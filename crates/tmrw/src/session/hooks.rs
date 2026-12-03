@@ -47,6 +47,8 @@ pub struct HookSources<'a> {
     pub mcp: Option<Arc<dyn tmrw_hooks::McpCaller>>,
     /// The levels `--setting-sources` reads, and `--settings`.
     pub layers: &'a tmrw_policy::SettingLayers,
+    /// `CLAUDE_ENV_FILE`, which the Bash commands source.
+    pub env_file: Option<&'a Path>,
 }
 
 /// The hook runs a headless run in `stream-json` prints, kept until it prints them: all of them
@@ -194,6 +196,7 @@ impl ToolHooks {
             cwd: sources.cwd.to_path_buf(),
             project_dir: sources.cwd.to_path_buf(),
             spill_dir: tmrw_tools::scratch_dir().join("hooks"),
+            env_file: sources.env_file.map(Path::to_path_buf),
             titles: transcript.clone().map(|journal| {
                 Arc::new(super::titles::HookTitles::new(journal, sources.cwd.display().to_string()))
                     as Arc<dyn tmrw_hooks::SessionTitles>
@@ -889,6 +892,7 @@ mod tests {
             plugins: &[],
             mcp: None,
             layers: &Default::default(),
+            env_file: None,
         };
         let hooks = ToolHooks::load(
             &sources,
@@ -942,6 +946,7 @@ mod tests {
                 spill_dir: dir.path().join("spill"),
                 transcript: None,
                 titles: None,
+                env_file: None,
                 mode: None,
                 stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
                 judge: None,

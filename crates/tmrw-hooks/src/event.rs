@@ -113,8 +113,9 @@ impl HookEvent {
         match self {
             UserPromptSubmit | PreModelSwitch | PostModelSwitch => Duration::from_secs(30),
             MessageDisplay => Duration::from_secs(10),
-            // The hooks of a session that ends share a budget of 1.5 s.
-            SessionEnd => Duration::from_millis(1500),
+            // The hooks of a session that ends have 1.5 s each, or what
+            // `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` says.
+            SessionEnd => session_end_timeout(),
             _ => Duration::from_secs(600),
         }
     }
@@ -134,6 +135,18 @@ impl HookEvent {
             UserPromptSubmit | UserPromptExpansion | SessionStart | PostModelSwitch
         )
     }
+}
+
+/// `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`, read once, else 1.5 s.
+fn session_end_timeout() -> Duration {
+    static TIMEOUT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *TIMEOUT.get_or_init(|| {
+        std::env::var("CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS")
+            .ok()
+            .and_then(|ms| ms.trim().parse::<u64>().ok())
+            .filter(|ms| *ms > 0)
+            .map_or(Duration::from_millis(1500), Duration::from_millis)
+    })
 }
 
 #[cfg(test)]
