@@ -275,6 +275,11 @@ impl Inbox {
         self.store.pending(after, INBOX_PAGE).await
     }
 
+    /// What `session` leaves waiting.
+    pub async fn pending_of(&self, session: &SessionId) -> Result<Vec<InboxEntry>, String> {
+        self.store.pending_of(session).await
+    }
+
     /// The decisions due at `now`, not settled yet.
     pub async fn due(&self, now: i64) -> Result<Vec<InboxEntry>, String> {
         self.store.due(now, INBOX_PAGE).await

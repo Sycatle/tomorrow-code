@@ -934,7 +934,7 @@ impl Harness {
                     }),
                 ),
             ),
-            Audience::Headless => slash_commands,
+            Audience::Headless | Audience::Inbox => slash_commands,
         }
         .with_style(style.clone())
         .with_doctor(skill_doctor::SkillDoctor::new(
@@ -970,7 +970,7 @@ impl Harness {
                 ]);
                 Vec::new()
             }
-            Audience::Headless => vec![planning::ENTER, planning::EXIT],
+            Audience::Headless | Audience::Inbox => vec![planning::ENTER, planning::EXIT],
         };
         let (reminded_skills, reminded_cwd, reminded_permissions, reminded_style) = (
             skills.clone(),
@@ -1152,7 +1152,7 @@ impl Harness {
             Audience::Terminal => {
                 message_display::MessageDisplay::wrap(guard.hooks().clone(), events)
             }
-            Audience::Headless => events,
+            Audience::Headless | Audience::Inbox => events,
         };
         let info = SessionInfo {
             id: session_id,

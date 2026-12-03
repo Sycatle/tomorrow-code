@@ -68,9 +68,9 @@ pub use announcer::DeferredAnnouncer;
 pub use apply_patch::ApplyPatch;
 pub use approval::{
     APPROVER, Answer, ApprovedMode, Approver, Caution, Inquiry, InquiryOption, InquiryQuestion,
-    OnBehalfOf, Question, Reply, RuleScope, Topic, ask_user, current_approver,
+    OnBehalfOf, Question, Reply, RuleScope, Topic, ask_user, current_approver, park_user,
 };
-pub use ask::AskUserQuestion;
+pub use ask::{AskUserQuestion, decision_text};
 pub use bash::{Bash, MAX_OUTPUT_CHARS, MIN_OUTPUT_CHARS};
 pub use checkpoints::{Checkpointed, Checkpoints};
 pub use cron::{CronCreate, CronDelete, CronList, ScheduleWakeup, entry as cron_entry};

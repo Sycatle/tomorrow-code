@@ -21,6 +21,7 @@ mod gauge;
 mod history;
 mod hooked;
 mod inbox;
+mod parking;
 mod interruption;
 mod masking;
 mod narrative;

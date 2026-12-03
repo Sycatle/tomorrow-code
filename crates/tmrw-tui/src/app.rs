@@ -1,17 +1,22 @@
 //! The state of the screen and what the user can do to it. It knows neither the terminal nor the
 //! keyboard: the controller turns keys into [`Action`]s, the view draws what this holds.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, Scope, SettingsStore};
 use tmrw_core::{
-    Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge, PlanStep,
+    Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge, InboxKind,
+    PlanStep, Question,
     Proposal, QueuedPrompt, RuleScope, SnapshotError, Topic, TreeCost, TurnReview, WaitingSession,
     WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
+
+/// Prefix of the id of a question of the dialog that waits in the inbox.
+const DECISION: &str = "decision:";
 
 use crate::away::AwayRecap;
 use crate::cache::LineCache;
@@ -230,6 +235,8 @@ pub struct App {
     checkout: Option<Checkout>,
     /// The other sessions that wait for the user, as the core last told them.
     waiting: Vec<WaitingSession>,
+    /// The decisions parked in the inbox that wait, by id, with their due date.
+    parked: HashMap<String, Option<i64>>,
     /// The last sessions of the folder, under the welcome.
     resume_point: Option<ResumePoint>,
     /// The sessions that moved in the last day and their cost, for the intent line.
@@ -438,6 +445,7 @@ impl App {
             tree_cost: None,
             checkout: None,
             waiting: Vec::new(),
+            parked: HashMap::new(),
             resume_point: None,
             day: None,
             interrupted: None,
@@ -566,6 +574,12 @@ impl App {
             return Signal {
                 title: format!("● waits · {folder}"),
                 waits: Some(asked),
+            };
+        }
+        if !self.parked.is_empty() {
+            return Signal {
+                title: format!("● waits · {folder} · {} in the inbox", self.parked.len()),
+                waits: Some("a question waits in the inbox".to_owned()),
             };
         }
         if let Some(other) = self.waiting.first() {
@@ -2466,6 +2480,24 @@ impl App {
                 self.dialog
                     .push(id.clone(), question.clone(), call.clone(), typing);
             }
+            // A question parked in the inbox is answered in the same dialog; `a` accepts the
+            // recommendations left, and the answer goes back through `Command::Decide`.
+            Event::DecisionParked { decision, .. } if decision.kind == InboxKind::Question => {
+                if let Ok(inquiry) = serde_json::from_value(decision.question.clone()) {
+                    let question = Question {
+                        tool: "AskUserQuestion".to_owned(),
+                        agent: None,
+                        topic: Topic::Inquiry(inquiry),
+                    };
+                    let typing = !self.composer.is_empty();
+                    self.dialog
+                        .push(format!("{DECISION}{}", decision.id), question, None, typing);
+                    self.parked.insert(decision.id.clone(), decision.due_at);
+                }
+            }
+            Event::DecisionSettled { decision, .. } => {
+                self.parked.remove(&decision.id);
+            }
             // A tool may have changed the mode: `EnterPlanMode`, an approved plan.
             Event::ToolResult { .. } => {
                 if let Some(control) = &self.control {
@@ -3128,8 +3160,27 @@ impl App {
         self.dialog
             .answer_form(input)
             .into_iter()
-            .map(|Sent { id, answer }| Command::Permission { id, answer })
+            .map(|Sent { id, answer }| Self::answer_command(id, answer))
             .collect()
+    }
+
+    /// The command that carries `answer` to the question `id`: a question parked in the inbox is
+    /// settled there, any other goes to the call that waits.
+    fn answer_command(id: String, answer: Answer) -> Command {
+        match id.strip_prefix(DECISION) {
+            Some(decision) => Command::Decide {
+                id: decision.to_owned(),
+                answer: serde_json::to_value(&answer).unwrap_or_default(),
+            },
+            None => Command::Permission { id, answer },
+        }
+    }
+
+    /// The questions parked in the inbox that wait for the user, with the time their
+    /// recommendation applies by itself (milliseconds since the epoch), for the gray note of the
+    /// dialog and the count of the title.
+    pub fn parked(&self) -> impl Iterator<Item = (&str, Option<i64>)> {
+        self.parked.iter().map(|(id, due)| (id.as_str(), *due))
     }
 
     /// Turns what the user decided into the answer for the core.
@@ -3158,7 +3209,7 @@ impl App {
                 mode: ApprovedMode::Default,
             },
         };
-        Some(Command::Permission { id, answer })
+        Some(Self::answer_command(id, answer))
     }
 
     /// A plan to approve is in front.

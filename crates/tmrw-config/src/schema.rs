@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 28] = [
+static SETTINGS: [Setting; 29] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -570,6 +570,19 @@ static SETTINGS: [Setting; 28] = [
              `fork.stagger_ms` bounds the wait of the subagents of one fan-out and \
              `stagnation` (`repeats`, 3 identical calls; `idle_steps`, 8 steps without a \
              change) says when the session must replan.",
+        ),
+    ),
+    Setting::new(
+        "inbox",
+        Group::Agents,
+        Kind::Section,
+        USER_AND_PROJECT,
+        Localized::new("Inbox", "Inbox"),
+        Localized::new(
+            "Décisions en attente des sessions sans client. `delay` (secondes, 3600 par défaut) \
+             est l'attente avant que la recommandation d'une question s'applique seule.",
+            "Decisions that wait for sessions without a client. `delay` (seconds, 3600 by \
+             default) is how long a question waits before its recommendation applies by itself.",
         ),
     ),
     Setting::new(

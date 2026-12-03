@@ -170,6 +170,28 @@ impl Inquiry {
     pub fn questions(&self) -> &[InquiryQuestion] {
         &self.questions
     }
+
+    /// The answers the model recommends: the options its labels mark "(Recommended)". `None`
+    /// unless every question has one, as a question without a recommendation never applies by
+    /// itself.
+    pub fn recommended(&self) -> Option<BTreeMap<String, Reply>> {
+        self.questions
+            .iter()
+            .map(|question| {
+                let marked = question
+                    .options
+                    .iter()
+                    .filter(|option| option.label.contains(RECOMMENDED))
+                    .map(|option| option.label.clone())
+                    .collect::<Vec<_>>();
+                let picked = match question.multi_select {
+                    true => marked,
+                    false => marked.into_iter().take(1).collect(),
+                };
+                (!picked.is_empty()).then(|| (question.question.clone(), Reply::Picked(picked)))
+            })
+            .collect()
+    }
 }
 
 /// One question and the options the person picks from; they may write their own answer too.
@@ -273,13 +295,29 @@ pub enum Reply {
     Wrote(String),
 }
 
+/// The mark the model puts on the option it recommends.
+const RECOMMENDED: &str = "(Recommended)";
+
 pub trait Approver: Send + Sync {
+    /// Parks `question` in the inbox of a session nobody attends and resolves with the id of the
+    /// decision, without waiting for its answer. `None` when the session has a person to ask.
+    fn park(&self, _question: Question) -> Option<BoxFuture<'static, Result<String, String>>> {
+        None
+    }
+
     /// Resolves with the answer of the person. A question nobody can answer any more is a
     /// refusal.
     fn ask(&self, question: Question) -> BoxFuture<'static, Answer>;
 }
 
 /// Asks the approver of the running call. `None` when the call has none: nobody can be asked.
+/// Parks the question in the inbox through the approver of the running call: `None` when the
+/// session has a person to ask instead.
+pub async fn park_user(question: Question) -> Option<Result<String, String>> {
+    let approver = APPROVER.try_with(Arc::clone).ok()?;
+    Some(approver.park(question)?.await)
+}
+
 pub async fn ask_user(question: Question) -> Option<Answer> {
     let approver = APPROVER.try_with(Arc::clone).ok()?;
     Some(approver.ask(question).await)

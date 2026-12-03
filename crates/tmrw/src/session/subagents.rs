@@ -536,11 +536,13 @@ impl Host {
             ));
         }
         // Like `claude -p`, a session nobody watches does not offer it.
-        if self.guard.permissions().can_ask() {
-            tools.register(Guarded::new(
-                AskUserQuestion::for_model(&active.model),
-                &self.guard,
-            ));
+        if self.guard.permissions().offers_questions() {
+            let asking = AskUserQuestion::for_model(&active.model);
+            let asking = match self.guard.permissions().can_ask() {
+                true => asking,
+                false => asking.unattended(),
+            };
+            tools.register(Guarded::new(asking, &self.guard));
         }
         // The page reader calls the raw provider: its tokens stay out of the run's turn statistics.
         tools.register(Guarded::new(

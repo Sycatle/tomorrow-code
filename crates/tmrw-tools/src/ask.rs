@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tmrw_provider::ToolSpec;
 
-use crate::approval::{Answer, Inquiry, Question, Reply, Topic, ask_user};
+use crate::approval::{Answer, Inquiry, Question, Reply, Topic, ask_user, park_user};
 use crate::{Tool, parse_input};
 
 pub(crate) const NAME: &str = "AskUserQuestion";
@@ -24,7 +24,16 @@ const SPEC: &str = include_str!("specs/ask_user_question.json");
 pub struct AskUserQuestion {
     /// The model gets the paragraph of Claude Code for its generation (Opus and Sonnet 5.5).
     reserved: bool,
+    /// Nobody answers at once: the questions park in the inbox.
+    unattended: bool,
 }
+
+/// What the model is told when its questions park: nobody answers at once.
+const UNATTENDED: &str = "\n\nNobody is at the screen: the answers arrive later, as a system \
+    notification, and nothing waits for them. Mark the option you recommend in every question \
+    with \"(Recommended)\" at the end of its label: it is applied for you if nobody answers in \
+    time, and a question without a recommendation is never applied. Go on with what does not \
+    depend on the answers.";
 
 /// What Claude Code adds to the description for the models of generation 5.5.
 const RESERVE: &str = " Reserve this for decisions where the user's answer changes what you do \
@@ -65,16 +74,27 @@ impl AskUserQuestion {
             reserved: ["opus-5-5", "sonnet-5-5"]
                 .iter()
                 .any(|generation| model.contains(generation)),
+            unattended: false,
         }
     }
 }
 
 impl AskUserQuestion {
+    /// The questions of this one park in the inbox, and the model is told.
+    pub fn unattended(mut self) -> Self {
+        self.unattended = true;
+        self
+    }
+
     /// Claude Code's description, with the paragraph of the generation after its first sentence.
     fn description(&self, base: &str) -> String {
-        match (self.reserved, base.split_once('\n')) {
+        let described = match (self.reserved, base.split_once('\n')) {
             (true, Some((first, rest))) => format!("{first}{RESERVE}\n{rest}"),
             _ => base.to_owned(),
+        };
+        match self.unattended {
+            true => described + UNATTENDED,
+            false => described,
         }
     }
 }
@@ -115,6 +135,9 @@ impl Tool for AskUserQuestion {
                 agent: None,
                 topic: Topic::Inquiry(inquiry.clone()),
             };
+            if let Some(parked) = park_user(question.clone()).await {
+                return parked.map(|id| parked_text(&id));
+            }
             match ask_user(question).await {
                 None => Err(
                     "No one can answer questions in this session: decide with what \
@@ -133,6 +156,32 @@ impl Tool for AskUserQuestion {
                 Some(Answer::Allow) => Ok("The user did not answer the questions.".into()),
             }
         })
+    }
+}
+
+/// What the call returns when the questions went to the inbox: it names the decision, and the
+/// answer arrives later.
+fn parked_text(id: &str) -> String {
+    format!(
+        "Nobody can answer now: the questions are parked as decision {id}. The answer arrives \
+         later as a system notification. Go on with what does not depend on it, and do not ask \
+         again."
+    )
+}
+
+/// What the model is told when the decision `id` has its answer: the text of the call, had a
+/// person answered at once, after a line that says who decided.
+pub fn decision_text(inquiry: &Inquiry, answer: &Answer, by_delay: bool) -> String {
+    let said = match answer {
+        Answer::Replied { replies, notes } => result(inquiry, replies, notes),
+        Answer::Deny {
+            instruction: Some(said),
+        } if !said.trim().is_empty() => format!("{REFUSED_SAYING}{said}"),
+        _ => REFUSED.to_owned(),
+    };
+    match by_delay {
+        true => format!("No one answered in time: the recommended options were taken. {said}"),
+        false => said,
     }
 }
 

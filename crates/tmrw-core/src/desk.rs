@@ -12,6 +12,7 @@ use futures::future::BoxFuture;
 use tmrw_tools::{Answer, Approver, CALLER, Question};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::parking::Parking;
 use crate::{Event, SessionId};
 
 /// A question that waits for its answer.
@@ -23,6 +24,8 @@ struct Waiter {
 #[derive(Clone)]
 pub(crate) struct Desk {
     shared: Arc<Shared>,
+    /// Where the questions go when nobody attends the session.
+    parking: Option<Parking>,
 }
 
 struct Shared {
@@ -42,7 +45,14 @@ impl Desk {
                 pending: Mutex::default(),
                 next: AtomicU64::new(1),
             }),
+            parking: None,
         }
+    }
+
+    /// The questions of a session nobody attends go to the inbox.
+    pub(crate) fn unattended(mut self, parking: Parking) -> Self {
+        self.parking = Some(parking);
+        self
     }
 
     /// Gives `answer` to the call that waits for `id`. Nothing happens when none does. An
@@ -84,6 +94,11 @@ fn refused() -> Answer {
 }
 
 impl Approver for Desk {
+    fn park(&self, question: Question) -> Option<BoxFuture<'static, Result<String, String>>> {
+        let parking = self.parking.clone()?;
+        Some(Box::pin(async move { parking.park(question).await }))
+    }
+
     fn ask(&self, question: Question) -> BoxFuture<'static, Answer> {
         let shared = self.shared.clone();
         let call = CALLER

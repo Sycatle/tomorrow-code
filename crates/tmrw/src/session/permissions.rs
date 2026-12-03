@@ -46,6 +46,9 @@ pub enum Audience {
     Headless,
     /// The terminal client: a person answers through its dialog.
     Terminal,
+    /// A session without a client: its questions park in the inbox and are answered later,
+    /// while a call to approve is refused.
+    Inbox,
 }
 
 impl Audience {
@@ -53,12 +56,18 @@ impl Audience {
     fn cannot_ask(self) -> &'static str {
         match self {
             Self::Headless => "headless mode cannot ask",
+            Self::Inbox => "nobody attends this session",
             Self::Terminal => "tmrw cannot ask for approval yet",
         }
     }
 
     fn can_ask(self) -> bool {
         self == Self::Terminal
+    }
+
+    /// Whether `AskUserQuestion` is offered: somebody answers now, or later through the inbox.
+    fn offers_questions(self) -> bool {
+        self != Self::Headless
     }
 }
 
@@ -892,6 +901,11 @@ impl Permissions {
         {
             self.hosts.listen(approver);
         }
+    }
+
+    /// Whether the model can put questions: at a screen at once, or in the inbox for later.
+    pub fn offers_questions(&self) -> bool {
+        self.audience.offers_questions()
     }
 
     /// Whether a person can be asked: a session at a screen, not `-p`.
@@ -1867,7 +1881,7 @@ impl Tool for Guarded {
             let (admitted, mut stop) = self.pre_tool_use(&hooks, &name, input).await;
             let (verdict, input, mut reminders) = match admitted {
                 Ok((ToolVerdict::Defer, _, _))
-                    if main && self.guard.permissions.audience == Audience::Headless =>
+                    if main && self.guard.permissions.audience != Audience::Terminal =>
                 {
                     return Reported::deferred().with_stop(stop);
                 }

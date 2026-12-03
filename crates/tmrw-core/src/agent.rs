@@ -24,6 +24,7 @@ use crate::context::{CachedTail, ContextBudget};
 use crate::cost::{BudgetStage, CostCounter, NOT_RUN, TicketBudget};
 use std::sync::atomic::{AtomicBool, Ordering};
 use crate::desk::Desk;
+use crate::parking::Parking;
 use crate::effort::EffortState;
 use crate::executor::{self, Delegation, ExecutorFactory};
 use crate::fork::ForkBase;
@@ -119,6 +120,8 @@ pub struct Core {
     /// Where [`Command::Decide`] settles the decisions of the sessions this opens; `None`
     /// ignores it.
     inbox: Option<Inbox>,
+    /// The project of the sessions this opens without a client: their questions go to the inbox.
+    unattended: Option<String>,
     /// The budget, in dollars, of each session this opens with its subagents; `None` sets none.
     budget_usd: Option<f64>,
     /// The budget of the ticket the sessions this opens work on; it replaces `budget_usd`.
@@ -153,6 +156,7 @@ impl Core {
             skill_turns: None,
             forker: None,
             inbox: None,
+            unattended: None,
             budget_usd: None,
             ticket_budget: None,
             effort_table: false,
@@ -191,6 +195,14 @@ impl Core {
     /// The inbox the decisions of the sessions this opens wait in.
     pub fn with_inbox(mut self, inbox: Inbox) -> Self {
         self.inbox = Some(inbox);
+        self
+    }
+
+    /// The sessions this opens work in `project` without a client: their questions park in the
+    /// inbox, whose delay applies the recommendation, and the answers come back as messages.
+    /// Needs [`Self::with_inbox`].
+    pub fn with_unattended(mut self, project: impl Into<String>) -> Self {
+        self.unattended = Some(project.into());
         self
     }
 
@@ -323,7 +335,20 @@ impl Core {
         self.allowed.restrict(&mut tools);
         // Before the specs: a tool that joins in between is read at the first request.
         let specs_version = tools.deferred_version();
-        let desk = Desk::new(id.clone(), event_tx.clone());
+        let parking = self.inbox.clone().zip(self.unattended.clone()).map(|(inbox, project)| {
+            Parking::new(
+                inbox,
+                project,
+                id.clone(),
+                event_tx.clone(),
+                command_tx.downgrade(),
+            )
+        });
+        let mut desk = Desk::new(id.clone(), event_tx.clone());
+        if let Some(parking) = &parking {
+            parking.resume();
+            desk = desk.unattended(parking.clone());
+        }
         let snapshots = Snapshots::new(self.checkpoints.clone(), id.clone(), event_tx.clone());
         let mut effort = EffortState::new(config.effort, history.noticed());
         if self.effort_table {
@@ -437,6 +462,7 @@ impl Core {
                 snapshots,
                 background,
                 inbox: self.inbox.clone(),
+                parking,
                 events,
                 session: session_id,
                 asides,
@@ -730,6 +756,8 @@ struct Routes {
     background: Option<Arc<Background>>,
     /// Where the decisions that wait for a person are settled.
     inbox: Option<Inbox>,
+    /// Where the answer of a decision of an unattended session goes back to it.
+    parking: Option<Parking>,
     events: mpsc::Sender<Event>,
     session: SessionId,
     /// Where `/btw` and `/recap` go.
@@ -748,8 +776,11 @@ impl Routes {
         };
         let event = Event::DecisionSettled {
             session_id: self.session.clone(),
-            decision: settled,
+            decision: settled.clone(),
         };
+        if let Some(parking) = &self.parking {
+            parking.deliver(settled);
+        }
         self.events.send(event).await.map_err(|_| Closed)
     }
 
