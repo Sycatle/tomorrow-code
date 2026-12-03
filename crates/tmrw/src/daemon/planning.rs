@@ -59,6 +59,8 @@ impl<'a> Planning<'a> {
                 title: question.question.clone(),
                 ticket: Some(format!("{GATE}{id}")),
                 depends_on: vec![],
+                branch: None,
+                worktree: None,
             })?;
             self.graph.wait_for_decision(gate)?;
             gates.insert(question.key.as_str(), gate);
@@ -76,6 +78,8 @@ impl<'a> Planning<'a> {
                 title: format!("{}\n\n{}", pr.title, pr.scope),
                 ticket: Some(mission.to_owned()),
                 depends_on,
+                branch: None,
+                worktree: None,
             })?;
             nodes.insert(pr.key.as_str(), id);
             for (n, criterion) in pr.criteria.iter().enumerate() {
