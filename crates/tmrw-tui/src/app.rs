@@ -227,6 +227,8 @@ pub struct App {
     waiting: Vec<WaitingSession>,
     /// The last sessions of the folder, under the welcome.
     resume_point: Option<ResumePoint>,
+    /// The sessions that moved in the last day and their cost, for the intent line.
+    day: Option<(u64, u64)>,
     /// What the last interruption left to choose, and its keys as the footer says them, until
     /// a turn starts.
     interrupted: Option<(Choices, String)>,
@@ -424,6 +426,7 @@ impl App {
             checkout: None,
             waiting: Vec::new(),
             resume_point: None,
+            day: None,
             interrupted: None,
             steps: Vec::new(),
             details: false,
@@ -1034,6 +1037,7 @@ impl App {
             .sessions()
             .ok()
             .and_then(|sessions| ResumePoint::new(sessions, &self.header.session_id));
+        self.day = host.activity_since(crate::narration::now_ms() - 86_400_000);
         // The input left unsent in this project, by a crash or a switch, comes back.
         if self.composer.is_empty()
             && let Some(draft) = host.draft()
@@ -1081,6 +1085,11 @@ impl App {
 
     /// The last sessions of the folder while the welcome shows: Enter on an empty input resumes
     /// the one chosen.
+    /// The sessions of the folder that moved in the last day, and what they cost.
+    pub(crate) fn day(&self) -> Option<(u64, u64)> {
+        self.day
+    }
+
     pub(crate) fn resume_point(&self) -> Option<&ResumePoint> {
         self.resume_point
             .as_ref()

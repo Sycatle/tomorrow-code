@@ -27,6 +27,21 @@ const NOTES: [Localized; 2] = [
         "A value set by hand wins. `tmrw doctor` shows this profile again.",
     ),
 ];
+const INTENT_SESSIONS: Localized = Localized::new("{} session(s) en 24 h", "{} session(s) in 24 h");
+const INTENT_WAITING: Localized = Localized::new("{} attend", "{} waiting");
+
+/// The intent line: what moved in the folder in the last day, what waits for the person.
+pub(crate) fn intent(lang: Lang, sessions: u64, waiting: usize, cost_micro_usd: u64) -> String {
+    let mut parts = vec![INTENT_SESSIONS.fill(lang, &[&sessions])];
+    if waiting > 0 {
+        parts.push(INTENT_WAITING.fill(lang, &[&waiting]));
+    }
+    if cost_micro_usd > 0 {
+        parts.push(format!("${:.2}", cost_micro_usd as f64 / 1_000_000.0));
+    }
+    parts.join(" · ")
+}
+
 const RESUME: Localized = Localized::new("Reprendre", "Resume");
 const RESUME_KEYS: Localized = Localized::new(
     "entrée reprend · ↑↓ choisit · /resume toutes",

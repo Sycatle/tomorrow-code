@@ -665,6 +665,12 @@ impl SessionHost for Switcher {
         Ok(sessions.iter().map(entry).collect())
     }
 
+    fn activity_since(&self, since_ms: i64) -> Option<(u64, u64)> {
+        Journal::open(&self.inner.journal)
+            .and_then(|journal| journal.activity_since(&self.inner.cwd, since_ms))
+            .ok()
+    }
+
     fn rename(&self, id: &str, name: &str) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {

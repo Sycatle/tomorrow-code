@@ -658,6 +658,14 @@ fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
         Line::from(""),
     ];
     let now = narration::now_ms();
+    if let Some((sessions, cost)) = app.day().filter(|(sessions, _)| *sessions > 0) {
+        let waiting = app.waiting().len();
+        lines.push(dim(
+            format!("  {}", words::welcome::intent(lang, sessions, waiting, cost)),
+            theme,
+        ));
+        lines.push(Line::from(""));
+    }
     if !app.waiting().is_empty() {
         for session in app.waiting() {
             lines.push(Line::from(vec![

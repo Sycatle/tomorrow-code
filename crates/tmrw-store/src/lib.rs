@@ -902,6 +902,28 @@ impl TitleKind {
 const OPENING: i64 = 3;
 
 impl Journal {
+    /// How many sessions of `cwd` moved since `since_ms` (subagents left out), and what their
+    /// calls to the model cost since then, in millionths of a dollar.
+    pub fn activity_since(&self, cwd: &str, since_ms: i64) -> Result<(u64, u64), Error> {
+        let sessions = self.conn.query_row(
+            "SELECT COUNT(*) FROM sessions s WHERE s.cwd = ?1 AND s.parent_id IS NULL
+             AND (SELECT MAX(m.created_at) FROM messages m WHERE m.session_id = s.id) >= ?2",
+            params![cwd, since_ms],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let cost = self.conn.query_row(
+            "SELECT COALESCE(SUM(u.cost_micro_usd), 0) FROM turn_usage u
+             JOIN sessions s ON s.id = u.session_id
+             WHERE s.cwd = ?1 AND u.created_at >= ?2",
+            params![cwd, since_ms],
+            |row| row.get::<_, i64>(0),
+        )?;
+        Ok((
+            u64::try_from(sessions).unwrap_or(0),
+            u64::try_from(cost).unwrap_or(0),
+        ))
+    }
+
     /// The sessions of `cwd` that hold messages, most recently active first, at most `limit`.
     /// Subagent sessions are left out, as for [`Journal::latest_session`].
     pub fn recent_sessions(&self, cwd: &str, limit: usize) -> Result<Vec<SessionSummary>, Error> {
