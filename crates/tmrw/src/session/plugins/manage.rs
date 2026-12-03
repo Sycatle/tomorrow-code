@@ -120,10 +120,22 @@ impl PluginHome {
             PluginCommand::Install {
                 plugin,
                 scope,
+                config,
+                marketplace,
                 json,
-            } => self
-                .install(&plugin, scope)
-                .map(|report| report.print(json, out, err)),
+            } => {
+                let added = match marketplace {
+                    Some(source) => Some(self.add_market(&source, scope, &[])),
+                    None => None,
+                };
+                match added {
+                    Some(Ok(added)) if !added.succeeded() => Ok(added.print(json, out, err)),
+                    Some(Err(error)) => Err(error),
+                    _ => self
+                        .install(&plugin, scope, &config)
+                        .map(|report| report.print(json, out, err)),
+                }
+            }
             PluginCommand::Validate { path } => Ok(self.validate(&path, out, err)),
             PluginCommand::Eval(args) => crate::bench::plugin_eval::run(*args),
             PluginCommand::Marketplace(MarketplaceCommand::Add {

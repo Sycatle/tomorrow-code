@@ -1284,6 +1284,12 @@ pub enum PluginCommand {
         /// Installation scope
         #[arg(short, long, value_enum, default_value_t = PluginScope::User)]
         scope: PluginScope,
+        /// Value of a `userConfig` option, as `key=value` (repeatable)
+        #[arg(long, value_name = "KEY=VALUE")]
+        config: Vec<String>,
+        /// Marketplace to add (folder, file, `owner/repo` or git URL) before installing
+        #[arg(long, value_name = "SOURCE")]
+        marketplace: Option<String>,
         /// Print one machine-readable result line on stdout instead of the human message (same
         /// exit codes)
         #[arg(long)]

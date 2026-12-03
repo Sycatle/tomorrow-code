@@ -260,8 +260,13 @@ impl PluginHome {
 
     /// `install <plugin>[@<marketplace>]`: copies the plugin from its marketplace, records the
     /// install for `scope` and enables it there.
-    pub(super) fn install(&self, arg: &str, scope: PluginScope) -> Result<Report, String> {
-        self.install_within(arg, scope, None)
+    pub(super) fn install(
+        &self,
+        arg: &str,
+        scope: PluginScope,
+        config: &[String],
+    ) -> Result<Report, String> {
+        self.install_within(arg, scope, None, config)
     }
 
     /// `install`, for a plugin that must be in version `range` (a dependency's) when given: its
@@ -271,6 +276,7 @@ impl PluginHome {
         arg: &str,
         scope: PluginScope,
         range: Option<&str>,
+        config: &[String],
     ) -> Result<Report, String> {
         let mut report = Report::new("install", format!("Failed to install plugin \"{arg}\""));
         report.progress(format!("Installing plugin \"{arg}\"..."));
@@ -424,7 +430,15 @@ impl PluginHome {
                 Value::Number(number) => number.as_i64().map(|n| Node::Scalar(n.into())),
                 _ => None,
             };
+            let given = config
+                .iter()
+                .rev()
+                .find_map(|pair| pair.split_once('=').filter(|(name, _)| name == key));
             match default {
+                _ if given.is_some() => {
+                    let value = typed(option, given.map_or("", |(_, value)| value));
+                    settings.default_option(scope, &id, key, value)?
+                }
                 Some(default) => settings.default_option(scope, &id, key, default)?,
                 None if option["required"].as_bool() == Some(true) => {
                     match ask_option(&id, key, option) {
@@ -442,7 +456,7 @@ impl PluginHome {
                     true => dependency,
                     false => format!("{dependency}@{market_name}"),
                 };
-                let done = self.install_within(&wanted, scope, range.as_deref())?;
+                let done = self.install_within(&wanted, scope, range.as_deref(), &[])?;
                 if !done.succeeded() && required {
                     return Ok(report.failed(
                         format!(
@@ -527,19 +541,41 @@ impl Market {
                     base.join(path.trim_start_matches("./")),
                 ))
             }
+            Value::Object(source) if source.get("source").and_then(Value::as_str) == Some("npm") => {
+                let package = source
+                    .get("package")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("unsupported plugin source: {}", entry["source"]))?;
+                PluginSource::packed(
+                    package,
+                    source.get("version").and_then(Value::as_str),
+                    source.get("registry").and_then(Value::as_str),
+                )
+            }
             Value::Object(source) => {
                 let url = match source.get("source").and_then(Value::as_str) {
                     Some("github") => source
                         .get("repo")
                         .and_then(Value::as_str)
                         .map(|repo| format!("https://github.com/{repo}.git")),
-                    Some("url" | "git") => {
+                    Some("url" | "git" | "git-subdir") => {
                         source.get("url").and_then(Value::as_str).map(str::to_owned)
                     }
                     _ => None,
                 }
                 .ok_or_else(|| format!("unsupported plugin source: {}", entry["source"]))?;
-                PluginSource::cloned(&url, source.get("ref").and_then(Value::as_str))
+                let mut cloned =
+                    PluginSource::cloned(&url, source.get("ref").and_then(Value::as_str))?;
+                if let Some(path) = source.get("path").and_then(Value::as_str) {
+                    let inside = Path::new(path)
+                        .components()
+                        .all(|part| matches!(part, std::path::Component::Normal(_)));
+                    if !inside {
+                        return Err(format!("unsupported plugin source: {}", entry["source"]));
+                    }
+                    cloned.dir = cloned.dir.join(path);
+                }
+                Ok(cloned)
             }
             other => Err(format!("unsupported plugin source: {other}")),
         }
@@ -555,6 +591,52 @@ struct PluginSource {
 impl PluginSource {
     fn local(dir: PathBuf) -> Self {
         Self { dir, _clone: None }
+    }
+
+    /// The tarball of an npm package, unpacked in a folder made for the install.
+    fn packed(package: &str, version: Option<&str>, registry: Option<&str>) -> Result<Self, String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let spec = match version {
+            Some(version) => format!("{package}@{version}"),
+            None => package.to_owned(),
+        };
+        let mut pack = Command::new("npm");
+        pack.args(["pack", "--silent", "--pack-destination"])
+            .arg(temp.path())
+            .arg(&spec);
+        if let Some(registry) = registry {
+            pack.args(["--registry", registry]);
+        }
+        let output = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Plugin, pack)
+            .output()
+            .map_err(|error| format!("npm cannot run: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("Failed to download npm package {spec}"));
+        }
+        let tarball = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let dir = temp.path().join("plugin");
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+        let mut untar = Command::new("tar");
+        untar
+            .arg("-xzf")
+            .arg(temp.path().join(&tarball))
+            .args(["--strip-components=1", "-C"])
+            .arg(&dir);
+        let status = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Plugin, untar)
+            .status()
+            .map_err(|error| format!("tar cannot run: {error}"))?;
+        if !status.success() {
+            return Err(format!("Failed to unpack npm package {spec}"));
+        }
+        Ok(Self {
+            dir,
+            _clone: Some(temp),
+        })
     }
 
     fn cloned(url: &str, reference: Option<&str>) -> Result<Self, String> {
@@ -602,13 +684,18 @@ fn ask_option(id: &str, key: &str, option: &Value) -> Option<Node> {
     if answer.is_empty() {
         return None;
     }
-    Some(match option["type"].as_str() {
+    Some(typed(option, answer))
+}
+
+/// `answer` as the type `option` declares.
+fn typed(option: &Value, answer: &str) -> Node {
+    match option["type"].as_str() {
         Some("number") => answer
             .parse::<i64>()
             .map_or_else(|_| Node::Scalar(answer.into()), |n| Node::Scalar(n.into())),
         Some("boolean") => Node::Scalar(matches!(answer, "true" | "yes" | "y" | "1").into()),
         _ => Node::Scalar(answer.into()),
-    })
+    }
 }
 
 fn one_component(text: &str) -> bool {
