@@ -933,6 +933,22 @@ impl Harness {
             tasks.extend(background.in_flight());
             tasks
         });
+        // Deferred as in Claude Code: the session moves into a git worktree and back.
+        let worktrees = tmrw_worktree::Worktrees::new(
+            guard.hooks().clone(),
+            tmrw_worktree::WorktreeSettings::load(&project_root, home.as_deref()),
+        );
+        let session_worktrees = worktree::SessionWorktrees::new(
+            permissions.clone(),
+            worktrees.clone(),
+            services.background(),
+        )
+        .with_dir(cd::SessionDir::new(
+            home.clone(),
+            permissions.clone(),
+            guard.hooks().clone(),
+            judge_vars.clone(),
+        ));
         let slash_commands = SessionCommands::new(
             skills.clone(),
             Arc::new(
@@ -968,6 +984,7 @@ impl Harness {
             guard.hooks().clone(),
             judge_vars.clone(),
         ))
+        .with_worktrees(session_worktrees.clone())
         .with_suggester(judge.clone())
         .with_rules(permission_rules::PermissionRules::new(permissions.clone()))
         .with_fewer(fewer_prompts::FewerPrompts::new(
@@ -1051,16 +1068,6 @@ impl Harness {
         // Plan mode: its files beside the user's settings, as Claude Code's are in `~/.claude`.
         let plans_dir = tmrw_dir.as_ref().map(|dir| dir.join("plans"));
         let plans = Arc::new(planning::Plans::new(plans_dir, permissions.clone()));
-        // Deferred as in Claude Code: the session moves into a git worktree and back.
-        let worktrees = tmrw_worktree::Worktrees::new(
-            guard.hooks().clone(),
-            tmrw_worktree::WorktreeSettings::load(&project_root, home.as_deref()),
-        );
-        let session_worktrees = worktree::SessionWorktrees::new(
-            permissions.clone(),
-            worktrees.clone(),
-            services.background(),
-        );
         services.deferred().add([
             Arc::new(Guarded::new(session_worktrees.enter_tool(), &guard)) as Arc<dyn Tool>,
             Arc::new(Guarded::new(session_worktrees.exit_tool(), &guard)),

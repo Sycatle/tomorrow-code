@@ -60,6 +60,23 @@ impl SessionDir {
         }
     }
 
+    /// Tells the model, with its next call, that the session works in `now` since `before`: the
+    /// environment and the instruction files of the new directory.
+    pub(super) fn arrived(&self, before: &std::path::Path, now: &std::path::Path, session: &str) {
+        let shell = self.vars.get("SHELL").map(String::as_str);
+        let block =
+            tmrw_context::Environment::new(&tmrw_context::Surroundings::probe(now, shell));
+        self.hooks.hold(
+            session,
+            format!(
+                "# Environment update (was {})\n{}",
+                before.display(),
+                block.render()
+            ),
+        );
+        self.tell_instructions(now, session);
+    }
+
     /// `/cd typed` for the session `session`: what the person is told.
     pub fn cd(&self, typed: &str, session: &str) -> String {
         let typed = typed.trim();
@@ -79,18 +96,7 @@ impl SessionDir {
         match self.permissions.move_to(session, &target) {
             Ok(now) if now == before => format!("Already in {}", now.display()),
             Ok(now) => {
-                let shell = self.vars.get("SHELL").map(String::as_str);
-                let block =
-                    tmrw_context::Environment::new(&tmrw_context::Surroundings::probe(&now, shell));
-                self.hooks.hold(
-                    session,
-                    format!(
-                        "# Environment update (was {})\n{}",
-                        before.display(),
-                        block.render()
-                    ),
-                );
-                self.tell_instructions(&now, session);
+                self.arrived(&before, &now, session);
                 let moved = format!("Moved this session to {}", now.display());
                 match crate::trust::Folder::new(&now, &self.vars).known() {
                     true => moved,

@@ -112,6 +112,7 @@ const ADD_DIR: &str = "add-dir";
 
 /// The name of `/cd`, and of `/pwd`.
 const CD: &str = "cd";
+const WORKTREE: &str = "worktree";
 const PWD: &str = "pwd";
 
 /// The name of `/permissions`.
@@ -373,6 +374,8 @@ pub struct SessionCommands {
     adder: Option<DirectoryAdder>,
     /// What `/cd` moves and `/pwd` shows.
     dir: Option<SessionDir>,
+    /// What `/worktree` enters and leaves.
+    worktrees: Option<super::worktree::SessionWorktrees>,
     /// What `/permissions` lists and changes.
     rules: Option<PermissionRules>,
     fewer: Option<super::fewer_prompts::FewerPrompts>,
@@ -412,6 +415,7 @@ impl SessionCommands {
             style: None,
             adder: None,
             dir: None,
+            worktrees: None,
             rules: None,
             fewer: None,
             suggester: None,
@@ -467,6 +471,14 @@ impl SessionCommands {
     pub fn with_dir(self, dir: SessionDir) -> Self {
         Self {
             dir: Some(dir),
+            ..self
+        }
+    }
+
+    /// The same commands, with `/worktree` acting on `worktrees`.
+    pub(crate) fn with_worktrees(self, worktrees: super::worktree::SessionWorktrees) -> Self {
+        Self {
+            worktrees: Some(worktrees),
             ..self
         }
     }
@@ -575,6 +587,11 @@ impl SessionCommands {
                 Some((PWD, _)) => return Expansion::Local(dir.pwd(session)),
                 _ => {}
             }
+        }
+        if let Some(worktrees) = &self.worktrees
+            && let Some((WORKTREE, args)) = command(prompt)
+        {
+            return Expansion::Local(worktrees.command(args, session).await);
         }
         if let Some(rules) = &self.rules
             && let Some((PERMISSIONS, args)) = command(prompt)
@@ -750,6 +767,7 @@ impl SlashCommands for SessionCommands {
             || (name == OUTPUT_STYLE && self.style.is_some())
             || (name == ADD_DIR && self.adder.is_some())
             || ((name == CD || name == PWD) && self.dir.is_some())
+            || (name == WORKTREE && self.worktrees.is_some())
             || ((name == PERMISSIONS || name == SANDBOX) && self.rules.is_some())
             || ((name == DOCTOR || name == CHECKUP) && self.checkup.is_some())
             || (name == FEWER_PROMPTS && self.fewer.is_some())
@@ -894,6 +912,11 @@ impl SlashCommands for SessionCommands {
                     (PWD, "Show the current working directory"),
                 ]
             }))
+            .chain(
+                self.worktrees
+                    .as_ref()
+                    .map(|_| (WORKTREE, "Work in an isolated git worktree, or leave it")),
+            )
             .chain(self.checkup.iter().flat_map(|_| {
                 [
                     (

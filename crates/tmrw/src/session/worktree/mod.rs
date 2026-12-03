@@ -71,9 +71,25 @@ pub(crate) struct SessionWorktrees {
     shown: Arc<Mutex<Option<PathBuf>>>,
     /// Its tasks run in the worktree: they decide whether it can be removed.
     background: Arc<tmrw_tools::Background>,
+    dir: Option<super::cd::SessionDir>,
+}
+
+fn exit(action: &str, discard_changes: bool) -> ExitInput {
+    ExitInput {
+        action: action.into(),
+        discard_changes,
+    }
 }
 
 impl SessionWorktrees {
+    /// The same worktrees, telling the model of the directory it moves to as `/cd` does.
+    pub(crate) fn with_dir(self, dir: super::cd::SessionDir) -> Self {
+        Self {
+            dir: Some(dir),
+            ..self
+        }
+    }
+
     pub(crate) fn new(
         permissions: Permissions,
         service: Worktrees,
@@ -85,6 +101,7 @@ impl SessionWorktrees {
             background,
             entered: Arc::default(),
             shown: Arc::default(),
+            dir: None,
         }
     }
 
@@ -114,7 +131,10 @@ impl SessionWorktrees {
     }
 
     async fn enter(&self, input: EnterInput) -> Result<String, String> {
-        let session = caller_session();
+        self.enter_for(caller_session(), input).await
+    }
+
+    async fn enter_for(&self, session: String, input: EnterInput) -> Result<String, String> {
         if from_subagent() {
             return Err(FROM_SUBAGENT_ENTER.into());
         }
@@ -196,14 +216,15 @@ impl SessionWorktrees {
                 (root, git_dir, path, branch, None, "Entered")
             }
         };
-        let original = current.unwrap_or_else(|| self.permissions.current_dir(&session));
+        let before = self.permissions.current_dir(&session);
+        let original = current.unwrap_or_else(|| before.clone());
         if self.lock().contains_key(&session) {
             self.permissions.leave_worktree(&session);
         }
         let sandboxed = Worktree::new(&path, &git_dir).map_err(|error| error.to_string())?;
         self.permissions.enter_worktree(&session, sandboxed)?;
         self.lock().insert(
-            session,
+            session.clone(),
             Entered {
                 root,
                 path: path.clone(),
@@ -213,6 +234,7 @@ impl SessionWorktrees {
             },
         );
         self.show(Some(path.clone()));
+        self.arrived(&before, &path, &session);
         let on_branch = branch
             .map(|branch| format!(" on branch {branch}"))
             .unwrap_or_default();
@@ -223,10 +245,13 @@ impl SessionWorktrees {
     }
 
     async fn exit(&self, input: ExitInput) -> Result<String, String> {
+        self.exit_for(caller_session(), input).await
+    }
+
+    async fn exit_for(&self, session: String, input: ExitInput) -> Result<String, String> {
         if from_subagent() {
             return Err(FROM_SUBAGENT_EXIT.into());
         }
-        let session = caller_session();
         let remove = match input.action.as_str() {
             "keep" => false,
             "remove" => true,
@@ -264,6 +289,7 @@ impl SessionWorktrees {
                 ));
             }
             let back = self.leave(&session);
+            self.arrived(&path, &back, &session);
             let on_branch = branch
                 .map(|branch| format!(" on branch {branch}"))
                 .unwrap_or_default();
@@ -291,6 +317,7 @@ impl SessionWorktrees {
             ));
         }
         let back = self.leave(&session);
+        self.arrived(&path, &back, &session);
         let removed = self
             .service
             .remove(&session, &root, &path, branch.as_deref())
@@ -312,6 +339,37 @@ impl SessionWorktrees {
             path.display(),
             back.display()
         ))
+    }
+
+    /// The model hears of the environment and the instruction files of the directory it works
+    /// in from now on, as after `/cd`.
+    fn arrived(&self, before: &Path, now: &Path, session: &str) {
+        if let Some(dir) = &self.dir {
+            dir.arrived(before, now, session);
+        }
+    }
+
+    /// `/worktree`: no argument or a name enters a worktree (made when there is none of that
+    /// name), `exit` leaves it and keeps it, `remove` leaves it and removes it, `remove
+    /// discard` even when it holds work. What the person is told.
+    pub(crate) async fn command(&self, args: &str, session: &str) -> String {
+        let mut words = args.split_whitespace();
+        let result = match (words.next(), words.next()) {
+            (Some("exit"), None) => self.exit_for(session.into(), exit("keep", false)).await,
+            (Some("remove"), None) => self.exit_for(session.into(), exit("remove", false)).await,
+            (Some("remove"), Some("discard")) => {
+                self.exit_for(session.into(), exit("remove", true)).await
+            }
+            (name, None) => {
+                let input = EnterInput {
+                    name: name.map(str::to_owned),
+                    path: None,
+                };
+                self.enter_for(session.into(), input).await
+            }
+            _ => Err("Usage: /worktree [name] | /worktree exit | /worktree remove [discard]".into()),
+        };
+        result.unwrap_or_else(|error| error)
     }
 
     /// The conversation leaves its worktree; where it is back.
