@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::Client;
+use super::tls::Admission;
 use super::upstream::{OpenError, Upstream};
 
 pub(super) async fn serve(upstream: &Upstream, mut client: Client) -> io::Result<()> {
@@ -43,10 +44,15 @@ pub(super) async fn serve(upstream: &Upstream, mut client: Client) -> io::Result
     if head[1] != 1 {
         return reply(&mut client, 7).await;
     }
+    let admission = upstream.admit(&host);
+    if matches!(admission, Admission::Full) {
+        // 1 is "general SOCKS server failure".
+        return reply(&mut client, 1).await;
+    }
     match upstream.open(&host, port).await {
         Ok(stream) => {
             reply(&mut client, 0).await?;
-            upstream.tunnel(&host, client, stream).await
+            upstream.tunnel(&host, admission, client, stream).await
         }
         // 4 is "host unreachable", 2 "connection not allowed by ruleset".
         Err(OpenError::Unreachable(_)) => reply(&mut client, 4).await,

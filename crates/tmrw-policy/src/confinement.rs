@@ -45,6 +45,14 @@ impl SandboxPolicy {
         &self.settings.excluded_commands
     }
 
+    /// `sandbox.credentials`, for the sandbox.
+    pub fn credentials(&self) -> tmrw_sandbox::Credentials {
+        tmrw_sandbox::Credentials::new(
+            self.settings.credentials.clone(),
+            self.settings.allow_plaintext_inject,
+        )
+    }
+
     /// `network.tlsTerminate`, when the user's settings turn it on.
     pub fn tls_terminate(&self) -> Option<&TlsTermination> {
         self.settings.tls_terminate.as_ref()

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::Gate;
+use crate::credentials::Credentials;
 use crate::proxy::TlsTerminate;
 use crate::protected::ProtectedPaths;
 use crate::scope::{FilesystemScope, NotAbsolute, absolute_all};
@@ -17,6 +18,7 @@ pub struct Config {
     pub(crate) seccomp: SeccompOptions,
     pub(crate) gate: Arc<dyn Gate>,
     pub(crate) tls: Option<TlsTerminate>,
+    pub(crate) credentials: Credentials,
 }
 
 impl Config {
@@ -27,6 +29,7 @@ impl Config {
             seccomp: SeccompOptions::default(),
             gate,
             tls: None,
+            credentials: Credentials::default(),
         })
     }
 
@@ -40,6 +43,7 @@ impl Config {
             seccomp: SeccompOptions::default(),
             gate: Arc::new(Offline),
             tls: None,
+            credentials: Credentials::default(),
         })
     }
 
@@ -47,6 +51,12 @@ impl Config {
     /// trust.
     pub fn tls_terminate(mut self, tls: TlsTerminate) -> Self {
         self.tls = Some(tls);
+        self
+    }
+
+    /// `sandbox.credentials`: the files and variables the commands see masked or not at all.
+    pub fn credentials(mut self, credentials: Credentials) -> Self {
+        self.credentials = credentials;
         self
     }
 

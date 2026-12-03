@@ -814,7 +814,8 @@ impl Permissions {
         let config = match tls {
             Some(tls) => config.tls_terminate(tls),
             None => config,
-        };
+        }
+        .credentials(settings.credentials());
         Ok((config, ignored))
     }
 

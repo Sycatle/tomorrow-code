@@ -2,9 +2,10 @@
 
 use std::io;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
+use super::tls::Admission;
 use super::upstream::Upstream;
 use super::{Client, HEAD_LIMIT, IO_TIMEOUT};
 
@@ -26,22 +27,40 @@ pub(super) async fn serve(upstream: &Upstream, mut client: Client) -> io::Result
         )
         .await;
     };
-    let mut stream = match upstream.open(&host, port).await {
+    let connect = request.method.eq_ignore_ascii_case("CONNECT");
+    let admission = match connect {
+        true => upstream.admit(&host),
+        false => Admission::Opaque,
+    };
+    if matches!(admission, Admission::Full) {
+        return too_many_tunnels(&mut client).await;
+    }
+    let stream = match upstream.open(&host, port).await {
         Ok(stream) => stream,
         Err(error) => {
             let message = format!("tmrw sandbox: connection to {host}:{port} refused: {error}");
             return reply(&mut client, 403, &message).await;
         }
     };
-    if request.method.eq_ignore_ascii_case("CONNECT") {
+    if connect {
         client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await?;
-        return upstream.tunnel(&host, client, stream).await;
+        return upstream.tunnel(&host, admission, client, stream).await;
     }
-    stream.write_all(request.forward().as_bytes()).await?;
-    copy_bidirectional(&mut client, &mut stream).await?;
-    Ok(())
+    upstream.plain(&host, request.forward(), client, stream).await
+}
+
+/// Claude Code's answer past `maxTunnels`.
+async fn too_many_tunnels(client: &mut Client) -> io::Result<()> {
+    let message = "tmrw sandbox: too many TLS-terminated tunnels are open";
+    let response = format!(
+        "HTTP/1.1 503 Service Unavailable\r\nX-Proxy-Error: too-many-tunnels\r\n\
+         Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{message}",
+        message.len()
+    );
+    client.write_all(response.as_bytes()).await?;
+    client.shutdown().await
 }
 
 async fn reply(client: &mut Client, status: u16, message: &str) -> io::Result<()> {

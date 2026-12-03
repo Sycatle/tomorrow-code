@@ -15,10 +15,15 @@ use rcgen::{
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
-use tokio::io::{AsyncRead, AsyncWrite, copy_bidirectional};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+use super::inject::{Swaps, host_matches, relay};
+
+/// How many tunnels are terminated at once without `maxTunnels`, as in Claude Code.
+const DEFAULT_MAX_TUNNELS: usize = 256;
 
 /// What `sandbox.network.tlsTerminate` says, for [`crate::Config::tls_terminate`].
 #[derive(Debug, Clone, Default)]
@@ -60,7 +65,17 @@ pub(crate) struct Terminator {
     leaves: Mutex<HashMap<String, Arc<ServerConfig>>>,
     upstream: TlsConnector,
     exclude: Vec<String>,
-    tunnels: Option<Arc<Semaphore>>,
+    tunnels: Arc<Semaphore>,
+}
+
+/// What becomes of a tunnel to a host.
+pub(crate) enum Admission {
+    /// Terminated, holding its place under `maxTunnels`.
+    Terminated(Admitted),
+    /// An opaque byte tunnel: the host is excluded.
+    Opaque,
+    /// `maxTunnels` are already terminated: refused.
+    Full,
 }
 
 impl Terminator {
@@ -129,7 +144,9 @@ impl Terminator {
             leaves: Mutex::new(HashMap::new()),
             upstream: TlsConnector::from(Arc::new(client)),
             exclude: settings.exclude_domains.clone(),
-            tunnels: settings.max_tunnels.map(|max| Arc::new(Semaphore::new(max))),
+            tunnels: Arc::new(Semaphore::new(
+                settings.max_tunnels.unwrap_or(DEFAULT_MAX_TUNNELS),
+            )),
         })
     }
 
@@ -153,37 +170,43 @@ impl Terminator {
         vars
     }
 
-    /// The tunnel to `host` is terminated: the host is not excluded and, under `maxTunnels`, a
-    /// place is free. Beyond it, the tunnel passes through untouched.
-    pub fn admit(&self, host: &str) -> Option<Admitted> {
+    /// Whether the tunnel to `host` is terminated: the host is not excluded and a place is free
+    /// under `maxTunnels` (excluded hosts do not count). The place is taken before the first
+    /// bytes are seen, as in Claude Code.
+    pub fn admit(&self, host: &str) -> Admission {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        if self.exclude.iter().any(|domain| matches_domain(domain, &host)) {
-            return None;
+        if self.exclude.iter().any(|domain| host_matches(domain, &host)) {
+            return Admission::Opaque;
         }
-        let permit = match &self.tunnels {
-            Some(tunnels) => Some(tunnels.clone().try_acquire_owned().ok()?),
-            None => None,
-        };
-        Some(Admitted {
-            host,
-            _permit: permit,
-        })
+        match self.tunnels.clone().try_acquire_owned() {
+            Ok(permit) => Admission::Terminated(Admitted {
+                host,
+                _permit: permit,
+            }),
+            Err(_) => Admission::Full,
+        }
     }
 
     /// Ends the TLS of `client` and relays its exchange with `host` over a TLS connection of the
     /// proxy's own, which checks the host's certificate.
-    pub async fn relay<C>(&self, admitted: Admitted, client: C, upstream: TcpStream) -> io::Result<()>
+    /// `swaps` are made on what the client sends.
+    pub async fn relay<C>(
+        &self,
+        admitted: &Admitted,
+        swaps: &Swaps,
+        client: C,
+        upstream: TcpStream,
+    ) -> io::Result<()>
     where
         C: AsyncRead + AsyncWrite + Unpin,
     {
         let host = admitted.host.as_str();
         let config = self.leaf(host)?;
-        let mut client = TlsAcceptor::from(config).accept(client).await?;
+        let client = TlsAcceptor::from(config).accept(client).await?;
         let name = ServerName::try_from(host.to_owned())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let mut server = self.upstream.connect(name, upstream).await?;
-        copy_bidirectional(&mut client, &mut server).await?;
-        Ok(())
+        let server = self.upstream.connect(name, upstream).await?;
+        relay(swaps, client, server).await
     }
 
     /// The server side for `host`, its certificate signed by the CA, made once per host.
@@ -217,20 +240,11 @@ impl Terminator {
 /// A tunnel the terminator takes, holding its place under `maxTunnels`.
 pub(crate) struct Admitted {
     host: String,
-    _permit: Option<OwnedSemaphorePermit>,
+    _permit: OwnedSemaphorePermit,
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::aws_lc_rs::default_provider())
-}
-
-/// `example.com` matches itself and its subdomains, `*.example.com` its subdomains only.
-fn matches_domain(pattern: &str, host: &str) -> bool {
-    let pattern = pattern.trim().trim_end_matches('.').to_ascii_lowercase();
-    match pattern.strip_prefix("*.") {
-        Some(parent) => host.ends_with(&format!(".{parent}")),
-        None => host == pattern || host.ends_with(&format!(".{pattern}")),
-    }
 }
 
 /// The DER of the first certificate of a PEM text.
@@ -245,11 +259,11 @@ mod tests {
 
     #[test]
     fn excluded_domains_match_the_host_and_its_subdomains() {
-        assert!(matches_domain("example.com", "example.com"));
-        assert!(matches_domain("example.com", "api.example.com"));
-        assert!(!matches_domain("*.example.com", "example.com"));
-        assert!(matches_domain("*.example.com", "a.example.com"));
-        assert!(!matches_domain("example.com", "badexample.com"));
+        assert!(host_matches("example.com", "example.com"));
+        assert!(host_matches("example.com", "api.example.com"));
+        assert!(!host_matches("*.example.com", "example.com"));
+        assert!(host_matches("*.example.com", "a.example.com"));
+        assert!(!host_matches("example.com", "badexample.com"));
     }
 
     #[test]

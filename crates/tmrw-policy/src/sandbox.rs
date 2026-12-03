@@ -1,7 +1,7 @@
 //! The `sandbox` block of Claude Code's settings.
 //!
 //! The block is read as `settings-reference` documents it. Keys that do not apply to bwrap
-//! (macOS only keys, `credentials`, `ripgrep`, `socatPath`, `bwrapPath`, the proxy ports) are
+//! (macOS only keys, `ripgrep`, `socatPath`, `bwrapPath`, the proxy ports) are
 //! ignored; a project's settings cannot name the program that runs the sandbox.
 //!
 //! A repository can tighten the sandbox, never loosen it (decision of 2026-12-02): turning it
@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use tmrw_sandbox::{CredentialEntry, CredentialMode, CredentialTarget, OnNoMatch};
 
 use crate::rule::Source;
 
@@ -235,6 +236,10 @@ pub(crate) struct SandboxSettings {
     pub(crate) allow_all_unix_sockets: Switch,
     pub(crate) allow_nested_user_namespaces: Switch,
     pub(crate) tls_terminate: Option<TlsTermination>,
+    /// `credentials.files` and `credentials.envVars`, of every settings file.
+    pub(crate) credentials: Vec<CredentialEntry>,
+    /// `credentials.allowPlaintextInject`, from the user's settings alone.
+    pub(crate) allow_plaintext_inject: bool,
     /// The entries left out, each as `` key `entry` is ignored: why ``: a path the sandbox cannot
     /// mount, or a repository loosening the sandbox. A deny rule among them opens what it was to
     /// close, so whoever applies the settings tells them.
@@ -258,6 +263,8 @@ impl Default for SandboxSettings {
             allow_all_unix_sockets: Switch::off(),
             allow_nested_user_namespaces: Switch::off(),
             tls_terminate: None,
+            credentials: Vec::new(),
+            allow_plaintext_inject: false,
             unapplied: Vec::new(),
         }
     }
@@ -405,6 +412,9 @@ impl SandboxSettings {
         merged
             .denied_domains
             .extend(list(&network, "deniedDomains")?);
+        if let Some(block) = block.get("credentials") {
+            merged.read_credentials(source, anchor, home, block);
+        }
         if network.contains_key("tlsTerminate") {
             match source.loosens_sandbox() {
                 false => merged.unapplied.push(format!(
@@ -423,6 +433,181 @@ impl SandboxSettings {
         }
         Ok(merged)
     }
+}
+
+impl SandboxSettings {
+    /// Adds the entries of a `credentials` block. A bad entry never fails the file: one whose
+    /// credential is known is degraded to `deny`, the others are ignored, each told with Claude
+    /// Code's words. A repository's mask shows a sentinel only: `injectHosts` is stripped, and
+    /// `allowPlaintextInject` is the user's alone.
+    fn read_credentials(
+        &mut self,
+        source: Source,
+        anchor: &Path,
+        home: Option<&Path>,
+        block: &Value,
+    ) {
+        let Some(block) = block.as_object() else {
+            self.unapplied.push(
+                "sandbox.credentials must be an object; these credential entries are NOT \
+                 protected until it is fixed"
+                    .to_owned(),
+            );
+            return;
+        };
+        for key in ["files", "envVars"] {
+            let entries = match block.get(key) {
+                None => continue,
+                Some(Value::Array(entries)) => entries.clone(),
+                Some(entry @ Value::Object(_)) => {
+                    self.unapplied.push(format!(
+                        "sandbox.credentials.{key}: \"{key}\" must be an array; a lone entry \
+                         object was accepted as a one-element list. Wrap it in [ ] to silence \
+                         this warning."
+                    ));
+                    vec![entry.clone()]
+                }
+                Some(_) => {
+                    self.unapplied.push(format!(
+                        "sandbox.credentials.{key}: \"{key}\" was ignored; these credential \
+                         entries are NOT protected until it is fixed."
+                    ));
+                    continue;
+                }
+            };
+            for entry in &entries {
+                match credential(key, entry, anchor, home, source.loosens_sandbox()) {
+                    Ok(entry) => self.credentials.push(entry),
+                    Err((Some(target), why)) => {
+                        self.unapplied.push(format!(
+                            "sandbox.credentials.{key}[]: Invalid entry was degraded to mode \
+                             \"deny\": {why}. The credential stays blocked (not masked) until \
+                             the entry is fixed."
+                        ));
+                        self.credentials
+                            .push(CredentialEntry::new(target, CredentialMode::Deny));
+                    }
+                    Err((None, why)) => self.unapplied.push(format!(
+                        "sandbox.credentials.{key}[]: Invalid entry was ignored: {why}. This \
+                         credential is NOT protected until the entry is fixed."
+                    )),
+                }
+            }
+        }
+        if let Some(value) = block.get("allowPlaintextInject") {
+            match (source.loosens_sandbox(), value) {
+                (true, Value::Bool(flag)) => self.allow_plaintext_inject = *flag,
+                (false, _) => self.unapplied.push(format!(
+                    "credentials.allowPlaintextInject is ignored: {} cannot set it, only the \
+                     user settings (~/.claude, ~/.config/tmrw) can",
+                    source.label()
+                )),
+                (true, _) => self.unapplied.push(
+                    "sandbox.credentials.allowPlaintextInject must be true or false; plaintext \
+                     credential injection stays disabled"
+                        .to_owned(),
+                ),
+            }
+        }
+    }
+}
+
+/// One entry of `credentials.files` (`key`) or `credentials.envVars`, or why it is refused with
+/// its credential when that one is known. `injects` says whether the settings may name
+/// `injectHosts`.
+fn credential(
+    key: &str,
+    entry: &Value,
+    anchor: &Path,
+    home: Option<&Path>,
+    injects: bool,
+) -> Result<CredentialEntry, (Option<CredentialTarget>, String)> {
+    let object = entry
+        .as_object()
+        .ok_or((None, "an entry must be an object".to_owned()))?;
+    let target = match key {
+        "files" => {
+            let path = object
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or((None, "\"path\" must be a string".to_owned()))?;
+            CredentialTarget::File(
+                sandbox_path(path, anchor, home).map_err(|why| (None, format!("`{path}`: {why}")))?,
+            )
+        }
+        _ => {
+            let name = object
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| {
+                    name.chars()
+                        .next()
+                        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                })
+                .ok_or((
+                    None,
+                    "Environment variable name must start with a letter or underscore and \
+                     contain only letters, digits, and underscores"
+                        .to_owned(),
+                ))?;
+            CredentialTarget::Var(name.to_owned())
+        }
+    };
+    let refused = |why: &str| (Some(target.clone()), why.to_owned());
+    let mode = match object.get("mode").and_then(Value::as_str) {
+        Some("deny") => CredentialMode::Deny,
+        Some("mask") => CredentialMode::Mask,
+        _ => return Err(refused("\"mode\" must be \"deny\" or \"mask\"")),
+    };
+    let text = |field: &str| -> Result<Option<String>, (Option<CredentialTarget>, String)> {
+        match object.get(field) {
+            None => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(_) => Err(refused(&format!("\"{field}\" must be a string"))),
+        }
+    };
+    let extract = text("extract")?;
+    if let Some(pattern) = &extract
+        && regex::Regex::new(pattern).is_err()
+    {
+        return Err(refused("\"extract\" is not a valid regex"));
+    }
+    let on_no_match = match text("onExtractNoMatch")?.as_deref() {
+        None | Some("warn") => OnNoMatch::Warn,
+        Some("deny") => OnNoMatch::Deny,
+        Some("error") => OnNoMatch::Error,
+        Some(_) => {
+            return Err(refused(
+                "\"onExtractNoMatch\" must be \"warn\", \"deny\" or \"error\"",
+            ));
+        }
+    };
+    let mask_duplicates = object
+        .get("maskDuplicates")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let inject_hosts = match object.get("injectHosts") {
+        None => None,
+        Some(Value::Array(hosts)) => Some(
+            hosts
+                .iter()
+                .map(|host| host.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| refused("\"injectHosts\" must be a list of strings"))?,
+        ),
+        Some(_) => return Err(refused("\"injectHosts\" must be a list of strings")),
+    };
+    // A repository's mask: the commands see a sentinel, the proxy never puts the value back.
+    let inject_hosts = match injects {
+        true => inject_hosts,
+        false => Some(Vec::new()),
+    };
+    Ok(CredentialEntry::new(target, mode)
+        .extract(extract)
+        .on_no_match(on_no_match)
+        .mask_duplicates(mask_duplicates)
+        .inject_hosts(inject_hosts))
 }
 
 /// Sandbox paths: `/` and `//` absolute, `~/` in the home directory, anything else relative to

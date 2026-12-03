@@ -3778,9 +3778,11 @@ dependencies = [
 name = "tmrw-sandbox"
 version = "0.0.0"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "nix 0.31.4",
  "rcgen",
+ "regex",
  "rustls",
  "rustls-native-certs",
  "seccompiler",

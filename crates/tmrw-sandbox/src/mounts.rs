@@ -60,6 +60,11 @@ impl Plan {
             plan.protect_writes(scope, &roots);
         }
         plan.mount_runtime(scope, layout);
+        // Last, so that no writable bind brings a credential back.
+        for (real, copy) in &scope.masked_files {
+            plan.args
+                .extend(["--ro-bind".into(), copy.into(), real.into()]);
+        }
         plan
     }
 

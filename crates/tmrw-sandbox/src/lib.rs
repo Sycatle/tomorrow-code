@@ -13,6 +13,7 @@ mod env_scrub;
 mod helper;
 mod mounts;
 mod protected;
+mod credentials;
 mod proxy;
 mod scope;
 mod seccomp;
@@ -34,7 +35,11 @@ pub use protected::ProtectedPaths;
 pub use scope::{NotAbsolute, Worktree};
 
 use mounts::{Layout, Plan, Stubs};
-use proxy::{Mark, Proxy, Terminator};
+use proxy::{Injector, Mark, Proxy, Terminator};
+pub use credentials::{
+    CredentialEntry, CredentialMode, CredentialTarget, Credentials, OnNoMatch,
+};
+use credentials::Prepared;
 pub use proxy::TlsTerminate;
 use scope::FilesystemScope;
 use seccomp::SeccompOptions;
@@ -107,8 +112,13 @@ pub struct Sandbox {
     /// Holds the proxy socket and the helper mount point, and goes with the sandbox.
     runtime: tempfile::TempDir,
     proxy: Arc<Proxy>,
-    /// The variables that make the commands trust the CA of `tlsTerminate`.
-    environment: Vec<(&'static str, String)>,
+    /// The variables that make the commands trust the CA of `tlsTerminate`, and the masked
+    /// credentials of `sandbox.credentials`.
+    environment: Vec<(String, String)>,
+    /// The variables of `sandbox.credentials` the commands do not get.
+    removed_vars: Vec<String>,
+    /// Why no command can run: a credential entry that must match and does not.
+    failure: Option<String>,
     /// What the person is told about the settings the sandbox could not apply.
     notes: Vec<String>,
     serving: OnceCell<JoinHandle<()>>,
@@ -167,10 +177,11 @@ impl Sandbox {
             Unavailable(format!("cannot create the sandbox directory: {error}"))
         })?;
         let Config {
-            fs,
+            mut fs,
             seccomp,
             gate,
             tls,
+            credentials,
         } = config;
         // A CA that cannot be used leaves the tunnels untouched, not the commands unsandboxed.
         let mut notes = Vec::new();
@@ -182,13 +193,27 @@ impl Sandbox {
             }
             None => None,
         };
-        let environment = terminator
+        let mut environment: Vec<(String, String)> = terminator
             .as_ref()
             .map(|terminator| terminator.environment())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect();
+        let prepared = Prepared::new(&credentials, runtime.path(), terminator.is_some());
+        notes.extend(prepared.notes);
+        fs.masked_files = prepared.masked_files;
+        fs.deny_read.extend(prepared.denied_files);
+        environment.extend(prepared.set_vars);
         let sandbox = Self {
-            proxy: Proxy::new(gate, terminator),
+            proxy: Proxy::new(
+                gate,
+                terminator,
+                Injector::new(prepared.secrets, prepared.plaintext),
+            ),
             environment,
+            removed_vars: prepared.removed_vars,
+            failure: prepared.failure,
             notes,
             fs,
             seccomp,
@@ -275,8 +300,17 @@ impl Sandbox {
         // `bwrap` creates an empty file where a protected path does not exist yet.
         let mut command = Command::new(&self.bwrap);
         command.args(plan.args).kill_on_drop(true);
-        for (name, value) in proxy_environment().into_iter().chain(self.environment.clone()) {
+        if let Some(failure) = &self.failure {
+            return Err(std::io::Error::other(failure.clone()));
+        }
+        for (name, value) in proxy_environment() {
             command.env(name, value);
+        }
+        for (name, value) in &self.environment {
+            command.env(name, value);
+        }
+        for name in &self.removed_vars {
+            command.env_remove(name);
         }
         let run = Run {
             mark: self.proxy.mark(),
