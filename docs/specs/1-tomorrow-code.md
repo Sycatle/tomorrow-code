@@ -161,7 +161,8 @@ matrice. La bascule n'a lieu qu'à 100 %.
 - Étant donné une erreur d'auth typée « client non autorisé » sur l'OAuth, quand elle survient, alors
   les travaux en cours se garent et une décision part dans l'inbox (exécutant Claude Code, clé API ou
   autre provider). Rien n'est perdu.
-- Étant donné des objectifs, epics et tickets locaux, quand j'ouvre le cockpit, alors je vois À
+- Étant donné des objectifs et des tickets lus de la source du projet (un epic étant un ticket parent),
+  quand j'ouvre le cockpit, alors je vois À
   décider, En cours et Livré, avec le coût, l'avancée par objectif et le taux de hit du cache. Le
   digest résume la même chose.
 - Étant donné l'adaptateur GitHub activé, quand un ticket change d'un côté, alors l'autre côté est mis

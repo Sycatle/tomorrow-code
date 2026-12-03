@@ -3,7 +3,7 @@ id: 0009
 title: Les objectifs, tickets, décisions et mesures vivent d'abord dans tmrw, synchronisés avec GitHub puis GitLab
 status: accepted
 spec: 1
-paths: ["crates/tmrw-store/**", "crates/tmrw-core/**", "crates/tmrw-tui/**"]
+paths: ["crates/tmrw-store/**", "crates/tmrw-core/**", "crates/tmrw-tui/**", "crates/tmrw-work/**"]
 ---
 
 ## Context
@@ -15,8 +15,13 @@ pour l'important, sans bloquer le reste du travail.
 
 ## Decision
 
-- **Hiérarchie :** objectif, epic, ticket, session, stockés localement dans le journal `tmrw`.
-- **Synchronisation :** des adaptateurs GitHub, puis GitLab, synchronisent dans les deux sens.
+- **Hiérarchie :** objectif, epic, ticket, session. L'epic est un ticket parent, sans entité propre
+  (amendement du 2026-12-03).
+- **Source et observations :** la source de tickets fait foi (amendement du 2026-12-03). tmrw ne copie
+  pas les tickets : il garde au journal des observations en ajout seul et une surcouche (enveloppe,
+  pilote, prévision, liens session-ticket).
+- **Synchronisation :** des adaptateurs synchronisent dans les deux sens : le fichier de backlog et
+  GitHub Issues d'abord, GitHub Projects v2, Linear et GitLab ensuite (amendement du 2026-12-03).
 - **Inbox de décisions asynchrone :**
   - chaque décision arrive avec une recommandation ;
   - l'agent continue ses branches indépendantes en attendant ;
@@ -48,3 +53,19 @@ pour l'important, sans bloquer le reste du travail.
 - Les conflits de synchronisation doivent être résolus. Le journal garde les deux versions et une
   décision remonte en cas de doute.
 - La frontière de décision devient une règle explicite et auditable, plutôt qu'une consigne de prompt.
+
+## Amendement du 2026-12-03 (cadrage des phases 3 à 6, chantier P3-3)
+
+- **Epic (D1) :** un epic est un ticket parent, sans entité propre : sur GitHub, une issue qui a des
+  sous-issues ; dans le fichier de backlog, un item qui a une sous-liste. Son avancée vient de ses enfants
+  livrés.
+- **Stockage (D2) :** la source fait foi, comme le veut la décision du 2026-11-30 (« tmrw ne copie pas les
+  tickets »). Le journal garde une ligne d'observation par changement vu à la synchronisation, en ajout
+  seul (ADR 0003). La vue du dernier état sert au cockpit hors ligne ; l'historique donne le rythme sur
+  14 jours, le digest depuis un instant et les deux versions d'un conflit. La surcouche de tmrw (liens
+  session-ticket, enveloppe, pilote) est journalisée à part.
+- **Sources (D7) :** ce chantier livre le fichier de backlog et GitHub Issues (jalons, sous-issues), en
+  tranche 4. GitHub Projects v2, Linear et GitLab passent en tranche 7 (« Intégrations retenues ») ; le web
+  les affiche « bientôt » à la connexion.
+- **Écritures dans GitHub (D6) :** des états seulement (label `tmrw:working`, responsable, fermeture,
+  réouverture) ; une issue n'est créée que sur demande explicite, jamais de commentaire automatique.

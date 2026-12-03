@@ -1134,6 +1134,18 @@ moteur d'autonomie, tâches planifiées, preuves et worktrees, workflows, ACP, c
 intégrations) sont arrêtées (toutes les recommandations de `web/mockups/cadrage-phases-3-6.html`) et consignées, avec
 le travail en PR de chaque chantier, dans `docs/cadrage/phases-3-6.md`, qui fait foi au même titre que ce fichier.
 
+### Travaux : objectifs, epics et tickets (2026-12-03)
+
+Amende l'ADR 0009 (décisions D1, D2 et D7 du chantier P3-3, `docs/cadrage/phases-3-6.md`) :
+- l'epic est un ticket parent, sans entité propre (issue à sous-issues, item de backlog à sous-liste) ;
+- la source de tickets fait foi ; tmrw garde des observations en ajout seul au journal et une surcouche, jamais
+  une copie des tickets ;
+- le fichier de backlog et GitHub Issues sont livrés en tranche 4 ; GitHub Projects v2, Linear et GitLab passent
+  en tranche 7 (« Intégrations retenues ») et s'affichent « bientôt » dans le web. La ligne des adaptateurs de
+  synchronisation de `docs/parity.md` est réécrite dans ce sens à la synchronisation de la matrice.
+
+Le domaine des travaux vit dans la crate `tmrw-work`, dont dépend `tmrw`.
+
 ### Livraison rapide de la phase 2 (2026-12-03)
 
 Pour finir la phase 2 vite, la cérémonie est suspendue jusqu'à sa clôture :

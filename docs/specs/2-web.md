@@ -159,10 +159,15 @@ L'utilisateur manipule **projet, travail, décision**. Le reste reste visible au
 ### 3.3 Objectifs et tickets : tmrw n'est pas un tracker
 
 - **Tickets :** ils restent là où vit le projet. Les adaptateurs lisent et écrivent :
-  - un fichier du dépôt par défaut (`docs/backlog.md`, specs) ;
-  - GitHub Issues/Projects d'abord, Linear ensuite.
+  - un fichier du dépôt par défaut (`docs/backlog.md`, ou le chemin `tickets.source` de `.tmrw/tmrw.jsonc`) ;
+  - GitHub Issues (jalons, sous-issues) ;
+  - GitHub Projects v2, Linear et GitLab plus tard (tranche 7) : affichés « bientôt » à la connexion.
 
-  tmrw ne copie pas les tickets. Une modification faite dans le tracker apparaît à la synchronisation.
+  tmrw ne copie pas les tickets : la source fait foi. Il garde au journal une observation par changement vu à la
+  synchronisation, en ajout seul, d'où le cockpit hors ligne, le rythme et le digest. Une modification faite dans
+  le tracker apparaît à la synchronisation.
+- **Epic :** un ticket parent, sans entité propre : une issue GitHub qui a des sous-issues, un item du backlog qui a
+  une sous-liste. Son avancée vient de ses enfants livrés.
 - **Objectif :** c'est un jalon qui existe déjà (milestone, itération, projet Linear, section du
   backlog). tmrw y ajoute seulement une surcouche : enveloppe, pilote automatique, prévision.
 - **Avancement :** il se compte en tickets livrés avec preuves (PR fusionnée, critères vérifiés).
@@ -344,6 +349,8 @@ Environ 90 % des visites passent par elle.
 - **Périodes :**
   - Aujourd'hui (défaut), Depuis ta visite (proposée après une absence), 7 derniers jours, 30 derniers
     jours ;
+  - Depuis ta visite est le digest : proposée après au moins 2 h sans saisie sur aucun client (seuil réglable),
+    rédigée sans LLM, avec le même contenu que le digest du TUI et `tmrw digest --since` ;
   - chaque option affiche sa plage et le nombre de livrés ;
   - la période n'est pas mémorisée : chaque visite revient à Aujourd'hui ;
   - clavier : ↓ ouvre le menu, 1-4 choisit, Échap ferme.
@@ -436,12 +443,17 @@ La page répond à : où en est-il, pourquoi il dérive, que dois-je décider, q
 La page répond à : qu'y a-t-il à faire, et qui s'en occupe ?
 
 - **Sources :** chacune affiche son état de synchronisation, par exemple « GitHub Issues · synchronisé
-  il y a 2 min » ou « docs/backlog.md · lu à l'instant ».
+  il y a 2 min » ou « docs/backlog.md · lu à l'instant ». GitHub Projects, Linear et GitLab sont proposés à la
+  connexion avec la mention « bientôt ».
 - **Filtres :** texte (titre, #numéro, label), objectif, et qui (Tous, Agents, Toi).
 - **Groupes :** T'attendent, En cours, En pause, À faire, Livrés.
 - **Ligne :** objectif, responsable (toi ou le compte de l'agent), action. L'action est « Confier à un
   agent » (en file, il démarre dès qu'une place se libère) ou « Session ».
-- **Écriture :** « Nouveau ticket » écrit dans la source du projet (issue GitHub ou ligne du backlog).
+- **Epics :** un ticket parent montre l'avancée de ses enfants et se déplie sur eux.
+- **Écriture :** « Nouveau ticket » écrit dans la source du projet (issue GitHub ou ligne du backlog). Sinon tmrw
+  n'écrit que des états : à la prise, label `tmrw:working` et responsable ; à la livraison, case cochée ou issue
+  fermée (`Closes #n` de la PR fusionnée) ; réouverture si la livraison est annulée. Jamais de commentaire
+  automatique.
 
 ### 5.5 Sessions
 
