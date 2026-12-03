@@ -15,6 +15,7 @@ use crate::narration;
 use crate::pager::Pager;
 use crate::picker::{Choice, Item, Picker};
 use crate::snapshots::FilesRequest;
+use crate::skills::Origin;
 use crate::suggest::CommandInfo;
 
 pub(crate) trait SlashCommand: Sync {
@@ -50,15 +51,18 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Exit,
 ];
 
-/// The commands, for the list under the input.
-pub(crate) fn catalog() -> Vec<CommandInfo> {
-    COMMANDS
-        .iter()
-        .map(|command| CommandInfo {
-            name: command.name(),
-            summary: command.summary(),
-        })
-        .collect()
+/// The commands, for the list under the input: those of the screen, then those of the host
+/// (`hosted`) whose name none of the screen's takes, as Claude Code lets a built-in command win.
+pub(crate) fn catalog(hosted: Vec<CommandInfo>) -> Vec<CommandInfo> {
+    let own = COMMANDS.iter().map(|command| CommandInfo {
+        name: command.name().to_owned(),
+        summary: command.summary().to_owned(),
+        origin: Origin::BuiltIn,
+    });
+    let hosted = hosted
+        .into_iter()
+        .filter(|info| COMMANDS.iter().all(|command| command.name() != info.name));
+    own.chain(hosted).collect()
 }
 
 /// What became of a line the user sent.

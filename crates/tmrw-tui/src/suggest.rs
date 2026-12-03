@@ -5,6 +5,7 @@ use crate::composer::Composer;
 use crate::files::FileIndex;
 use crate::fuzzy::Query;
 use crate::mentions;
+use crate::skills::{MenuCommand, Origin};
 
 /// Rows the list shows at most.
 pub(crate) const SHOWN: usize = 8;
@@ -15,6 +16,8 @@ pub(crate) struct Suggestion {
     pub label: String,
     /// What is said beside it.
     pub detail: String,
+    /// Where a command comes from; `None` for a file.
+    pub origin: Option<Origin>,
     /// What goes in the input in place of what was typed.
     insert: String,
 }
@@ -30,11 +33,7 @@ pub(crate) struct Suggestions {
 }
 
 /// A command the list can offer.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CommandInfo {
-    pub name: &'static str,
-    pub summary: &'static str,
-}
+pub(crate) type CommandInfo = MenuCommand;
 
 impl Suggestions {
     /// What fits the word before the cursor: a command on the first line, a file anywhere. `None`
@@ -52,7 +51,9 @@ impl Suggestions {
             && ends_word
             && let Some(typed) = before.strip_prefix('/')
         {
-            let name = |ch: char| ch.is_ascii_lowercase() || ch == '-';
+            let name = |ch: char| {
+                ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '-' | '_' | ':')
+            };
             return typed
                 .chars()
                 .all(name)
@@ -75,7 +76,7 @@ impl Suggestions {
         let query = Query::new(name);
         let mut fits: Vec<(i32, &CommandInfo)> = commands
             .iter()
-            .filter_map(|info| query.score(info.name).map(|score| (score, info)))
+            .filter_map(|info| query.score(&info.name).map(|score| (score, info)))
             .collect();
         fits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         let items: Vec<Suggestion> = fits
@@ -83,7 +84,8 @@ impl Suggestions {
             .take(SHOWN)
             .map(|(_, info)| Suggestion {
                 label: format!("/{}", info.name),
-                detail: info.summary.to_owned(),
+                detail: info.summary.clone(),
+                origin: Some(info.origin),
                 insert: format!("/{} ", info.name),
             })
             .collect();
@@ -98,6 +100,7 @@ impl Suggestions {
                 insert: format!("{} ", mentions::token(&path)),
                 label: path,
                 detail: String::new(),
+                origin: None,
             })
             .collect();
         Self::of(items, typed)
@@ -150,20 +153,21 @@ impl Suggestions {
 mod tests {
     use super::*;
 
-    const COMMANDS: &[CommandInfo] = &[
+    fn command(name: &str, summary: &str) -> CommandInfo {
         CommandInfo {
-            name: "model",
-            summary: "choose the model",
-        },
-        CommandInfo {
-            name: "resume",
-            summary: "reopen a session",
-        },
-        CommandInfo {
-            name: "help",
-            summary: "list the commands",
-        },
-    ];
+            name: name.into(),
+            summary: summary.into(),
+            origin: Origin::BuiltIn,
+        }
+    }
+
+    fn commands() -> Vec<CommandInfo> {
+        vec![
+            command("model", "choose the model"),
+            command("resume", "reopen a session"),
+            command("help", "list the commands"),
+        ]
+    }
 
     fn typed(text: &str) -> Composer {
         let mut composer = Composer::default();
@@ -185,37 +189,37 @@ mod tests {
 
     #[test]
     fn a_slash_lists_every_command_and_each_letter_narrows_the_list() {
-        let all = Suggestions::compute(&typed("/"), COMMANDS, None).unwrap();
+        let all = Suggestions::compute(&typed("/"), &commands(), None).unwrap();
         assert_eq!(labels(&all), ["/model", "/resume", "/help"]);
 
-        let narrowed = Suggestions::compute(&typed("/re"), COMMANDS, None).unwrap();
+        let narrowed = Suggestions::compute(&typed("/re"), &commands(), None).unwrap();
         assert_eq!(labels(&narrowed), ["/resume"]);
         assert_eq!(narrowed.items()[0].detail, "reopen a session");
 
-        assert_eq!(Suggestions::compute(&typed("/zzz"), COMMANDS, None), None);
-        assert_eq!(Suggestions::compute(&typed("/Mo"), COMMANDS, None), None);
+        assert_eq!(Suggestions::compute(&typed("/zzz"), &commands(), None), None);
+        assert_eq!(Suggestions::compute(&typed("/Mo"), &commands(), None), None);
     }
 
     #[test]
     fn a_command_is_only_suggested_while_its_name_is_typed_on_the_first_line() {
         assert_eq!(
-            Suggestions::compute(&typed("/model x"), COMMANDS, None),
+            Suggestions::compute(&typed("/model x"), &commands(), None),
             None
         );
-        assert_eq!(Suggestions::compute(&typed("a\n/mo"), COMMANDS, None), None);
+        assert_eq!(Suggestions::compute(&typed("a\n/mo"), &commands(), None), None);
         assert_eq!(
-            Suggestions::compute(&typed("path /mo"), COMMANDS, None),
+            Suggestions::compute(&typed("path /mo"), &commands(), None),
             None
         );
         assert_eq!(
-            Suggestions::compute(&typed("/usr/bin"), COMMANDS, None),
+            Suggestions::compute(&typed("/usr/bin"), &commands(), None),
             None
         );
 
         let mut inside = typed("/mo");
         inside.left();
         assert_eq!(
-            Suggestions::compute(&inside, COMMANDS, None),
+            Suggestions::compute(&inside, &commands(), None),
             None,
             "the cursor is inside the word"
         );
@@ -224,14 +228,14 @@ mod tests {
     #[test]
     fn accepting_a_command_completes_it_and_leaves_room_for_arguments() {
         let mut composer = typed("/mo");
-        let suggestions = Suggestions::compute(&composer, COMMANDS, None).unwrap();
+        let suggestions = Suggestions::compute(&composer, &commands(), None).unwrap();
         assert!(!suggestions.is_typed_in_full());
 
         suggestions.accept(&mut composer);
 
         assert_eq!(composer.text(), "/model ");
-        assert_eq!(Suggestions::compute(&composer, COMMANDS, None), None);
-        let full = Suggestions::compute(&typed("/model"), COMMANDS, None).unwrap();
+        assert_eq!(Suggestions::compute(&composer, &commands(), None), None);
+        let full = Suggestions::compute(&typed("/model"), &commands(), None).unwrap();
         assert!(full.is_typed_in_full());
     }
 
@@ -240,23 +244,23 @@ mod tests {
         let files = index();
         let composer = typed("explain @ma");
 
-        let suggestions = Suggestions::compute(&composer, COMMANDS, Some(&files)).unwrap();
+        let suggestions = Suggestions::compute(&composer, &commands(), Some(&files)).unwrap();
 
         assert_eq!(labels(&suggestions)[0], "src/main.rs");
         assert_eq!(
-            labels(&Suggestions::compute(&typed("@"), COMMANDS, Some(&files)).unwrap()).len(),
+            labels(&Suggestions::compute(&typed("@"), &commands(), Some(&files)).unwrap()).len(),
             4
         );
         assert_eq!(
-            Suggestions::compute(&typed("@zzz"), COMMANDS, Some(&files)),
+            Suggestions::compute(&typed("@zzz"), &commands(), Some(&files)),
             None
         );
         assert_eq!(
-            Suggestions::compute(&typed("me@ma"), COMMANDS, Some(&files)),
+            Suggestions::compute(&typed("me@ma"), &commands(), Some(&files)),
             None
         );
         assert_eq!(
-            Suggestions::compute(&typed("@ma"), COMMANDS, None),
+            Suggestions::compute(&typed("@ma"), &commands(), None),
             None,
             "no index"
         );
@@ -269,7 +273,7 @@ mod tests {
         for _ in 0..9 {
             composer.left();
         }
-        let mut suggestions = Suggestions::compute(&composer, COMMANDS, Some(&files)).unwrap();
+        let mut suggestions = Suggestions::compute(&composer, &commands(), Some(&files)).unwrap();
         assert!(!suggestions.is_typed_in_full());
 
         suggestions.accept(&mut composer);
@@ -278,7 +282,7 @@ mod tests {
         assert_eq!(composer.before_cursor(), "explain @src/main.rs");
 
         let mut quoted = typed("@my");
-        suggestions = Suggestions::compute(&quoted, COMMANDS, Some(&files)).unwrap();
+        suggestions = Suggestions::compute(&quoted, &commands(), Some(&files)).unwrap();
         suggestions.accept(&mut quoted);
         assert_eq!(quoted.text(), "@\"docs/my file.md\" ");
     }
@@ -286,7 +290,7 @@ mod tests {
     #[test]
     fn the_cursor_moves_in_the_list_and_stays_in_it() {
         let files = index();
-        let mut suggestions = Suggestions::compute(&typed("@s"), COMMANDS, Some(&files)).unwrap();
+        let mut suggestions = Suggestions::compute(&typed("@s"), &commands(), Some(&files)).unwrap();
         assert_eq!(suggestions.selected(), 0);
 
         suggestions.down();

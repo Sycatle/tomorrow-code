@@ -18,10 +18,50 @@ pub enum Expanded {
     Fork(ForkedSkill),
 }
 
+/// Where a command of the `/` menu comes from: its label in the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// A command of tmrw itself.
+    BuiltIn,
+    /// A skill or custom command of the user or of the project.
+    Skill,
+    /// A skill or command a plugin brings.
+    Plugin,
+    /// A prompt of an MCP server, `/mcp__server__prompt`.
+    Mcp,
+}
+
+impl Origin {
+    /// The label the menu shows beside the command.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BuiltIn => "built-in",
+            Self::Skill => "skill",
+            Self::Plugin => "plugin",
+            Self::Mcp => "MCP",
+        }
+    }
+}
+
+/// A command the `/` menu offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuCommand {
+    /// What follows the slash.
+    pub name: String,
+    /// What the menu says of it: its `argument-hint`, then its description.
+    pub summary: String,
+    pub origin: Origin,
+}
+
 /// What the screen asks of the host for the skills and commands of the session.
 pub trait SlashCommands: Send + Sync + fmt::Debug {
     /// Whether `name` is a skill or command the user may invoke.
     fn knows(&self, name: &str) -> bool;
+
+    /// The skills, commands and MCP prompts the person may invoke now, for the `/` menu.
+    fn menu(&self) -> Vec<MenuCommand> {
+        Vec::new()
+    }
 
     /// `text`, a prompt that names one, as the model gets it in the session `session`.
     fn expand(&self, text: &str, session: &str) -> BoxFuture<'static, Expanded>;

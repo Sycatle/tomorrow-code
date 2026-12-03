@@ -56,6 +56,8 @@ pub struct SkillDef {
     user_invocable: bool,
     /// `arguments`: the names `$name` stands for, in the order of the arguments.
     arguments: Vec<String>,
+    /// `argument-hint`: what the `/` menu shows after the name.
+    argument_hint: Option<String>,
     /// `allowed-tools`: the permission rules a call of the skill grants, its `!` commands and
     /// the rest of the turn.
     allowed_tools: Vec<String>,
@@ -124,6 +126,7 @@ impl SkillDef {
             model_invocable: !flag("disable-model-invocation").unwrap_or(false),
             user_invocable: flag("user-invocable").unwrap_or(true),
             arguments: list_of("arguments"),
+            argument_hint: text_of("argument-hint"),
             allowed_tools: list_of("allowed-tools"),
             disallowed_tools: match fields.contains_key("disallowed-tools") {
                 true => list_of("disallowed-tools"),
@@ -197,6 +200,11 @@ impl SkillDef {
 
     pub fn description(&self) -> &str {
         &self.description
+    }
+
+    /// Its `argument-hint`, which the `/` menu shows after the name.
+    pub fn argument_hint(&self) -> Option<&str> {
+        self.argument_hint.as_deref()
     }
 
     /// Whether a plugin brings it.

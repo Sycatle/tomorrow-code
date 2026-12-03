@@ -61,7 +61,7 @@ pub use permission::{
 };
 pub use run::run;
 pub use shell::{Shell, ShellOutput};
-pub use skills::{Expanded, SlashCommands};
+pub use skills::{Expanded, MenuCommand, Origin, SlashCommands};
 pub use statusline::StatusCommand;
 pub use theme::Theme;
 pub use trust::{TrustAnswer, TrustChange, TrustGroup, TrustItem, TrustPrompt, ask_trust};

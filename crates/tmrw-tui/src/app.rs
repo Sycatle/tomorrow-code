@@ -1980,8 +1980,16 @@ impl App {
             return;
         }
         self.dismissed = None;
-        self.suggestions =
-            Suggestions::compute(&self.composer, &slash::catalog(), self.files.as_ref());
+        let hosted = self
+            .commands
+            .as_ref()
+            .map(|commands| commands.menu())
+            .unwrap_or_default();
+        self.suggestions = Suggestions::compute(
+            &self.composer,
+            &slash::catalog(hosted),
+            self.files.as_ref(),
+        );
     }
 
     /// Enter, or Ctrl+Q (`after_turn`): during a turn, the input waits for its end instead of

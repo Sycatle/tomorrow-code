@@ -319,6 +319,9 @@ fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(rows), area);
 }
 
+/// The width of the longest label of origin in the `/` menu, `built-in`.
+const ORIGIN_WIDTH: usize = 8;
+
 /// The suggestions over the bottom of the conversation, right above the input.
 /// Returns where the list is, over the conversation.
 fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) -> Option<Rect> {
@@ -341,12 +344,18 @@ fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) -> Option<Rect> {
         .enumerate()
         .map(|(at, item)| {
             let padding = " ".repeat(label_width - item.label.width());
+            let origin = item.origin.map_or(String::new(), |origin| {
+                format!("  {:<width$}", origin.label(), width = ORIGIN_WIDTH)
+            });
             let detail = if item.detail.is_empty() {
                 String::new()
             } else {
                 format!("  {}", clean(&item.detail))
             };
-            let text = wrap::truncate(&format!("  {}{padding}{detail}", clean(&item.label)), width);
+            let text = wrap::truncate(
+                &format!("  {}{padding}{origin}{detail}", clean(&item.label)),
+                width,
+            );
             let style = if at == suggestions.selected() {
                 Style::new().add_modifier(Modifier::REVERSED)
             } else {

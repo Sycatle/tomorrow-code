@@ -8,7 +8,7 @@ use futures::future::BoxFuture;
 use tmrw_hooks::{HookEvent, Hooks};
 use tmrw_mcp::Roster;
 use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
-use tmrw_tui::{Expanded, SlashCommands};
+use tmrw_tui::{Expanded, MenuCommand, Origin, SlashCommands};
 
 use super::add_dir::DirectoryAdder;
 use super::hooks::PromptExpansion;
@@ -36,6 +36,15 @@ impl Own {
             Self::List => "skills",
             Self::Reload => "reload-skills",
             Self::Init => "init",
+        }
+    }
+
+    /// What the `/` menu says of it, in Claude Code's words.
+    fn summary(self) -> &'static str {
+        match self {
+            Self::List => "List available skills",
+            Self::Reload => "Reload skills from disk",
+            Self::Init => "Initialize a new CLAUDE.md file with codebase documentation",
         }
     }
 
@@ -318,6 +327,58 @@ impl SlashCommands for SessionCommands {
                 .find(name)
                 .is_some_and(|def| def.is_user_invocable())
             || self.mcp.knows_prompt(name)
+    }
+
+    fn menu(&self) -> Vec<MenuCommand> {
+        let own = Own::ALL
+            .into_iter()
+            .map(|own| (own.name(), own.summary()))
+            .chain(self.memory.as_ref().map(|_| (MEMORY, "Edit Claude memory files")))
+            .chain(self.style.as_ref().map(|_| {
+                (
+                    OUTPUT_STYLE,
+                    "Set the output style directly or from a selection menu",
+                )
+            }))
+            .chain(
+                self.adder
+                    .as_ref()
+                    .map(|_| (ADD_DIR, "Add a new working directory")),
+            )
+            .map(|(name, summary)| MenuCommand {
+                name: name.to_owned(),
+                summary: summary.to_owned(),
+                origin: Origin::BuiltIn,
+            });
+        let skills = self
+            .skills
+            .now()
+            .into_iter()
+            .filter(|(def, visibility)| def.is_user_invocable() && visibility.for_user())
+            .map(|(def, _)| MenuCommand {
+                summary: match def.argument_hint() {
+                    Some(hint) => format!("{hint} · {}", def.description()),
+                    None => def.description().to_owned(),
+                },
+                name: def.name().to_owned(),
+                origin: match def.is_plugin() {
+                    true => Origin::Plugin,
+                    false => Origin::Skill,
+                },
+            });
+        let prompts = self
+            .mcp
+            .prompt_commands()
+            .into_iter()
+            .map(|prompt| MenuCommand {
+                summary: match prompt.arguments.is_empty() {
+                    true => prompt.description,
+                    false => format!("{} · {}", prompt.arguments.join(" "), prompt.description),
+                },
+                name: prompt.name,
+                origin: Origin::Mcp,
+            });
+        own.chain(skills).chain(prompts).collect()
     }
 
     fn expand(&self, text: &str, session: &str) -> BoxFuture<'static, Expanded> {
