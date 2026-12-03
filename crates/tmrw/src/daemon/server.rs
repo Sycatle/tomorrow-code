@@ -454,6 +454,7 @@ impl Connection {
                 Ok(json!({}))
             }
             protocol::WORK_WATCH => Self::watch(state, params),
+            protocol::TRIGGER_FIRE => Self::fire(state, params),
             protocol::WORK_SYNC => {
                 state
                     .work
@@ -474,6 +475,28 @@ impl Connection {
             Err(error) => Response::error(id, error),
         };
         (response, false)
+    }
+
+    /// A local POST for a webhook trigger: `root`, `id`, `token`, and an optional `payload`.
+    fn fire(state: &State, params: &Value) -> Result<Value, RpcError> {
+        let text = |key: &str| params[key].as_str();
+        let (Some(root), Some(id), Some(token)) = (text("root"), text("id"), text("token")) else {
+            return Err(RpcError::new(
+                INVALID_REQUEST,
+                "trigger.fire needs a root, an id and a token",
+            ));
+        };
+        state
+            .routines
+            .webhook(
+                std::path::Path::new(root),
+                id,
+                token,
+                text("payload"),
+                params["api"] == true,
+            )
+            .map_err(|message| RpcError::new(REFUSED, message))?;
+        Ok(json!({}))
     }
 
     fn watch(state: &State, params: &Value) -> Result<Value, RpcError> {

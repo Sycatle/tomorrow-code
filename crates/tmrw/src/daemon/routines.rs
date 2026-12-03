@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use super::jobs::{JobState, Jobs, Launch};
+use super::triggers::Triggers;
 
 /// What an idle project waits at most before it reads its tasks file again.
 const IDLE_POLL: Duration = Duration::from_secs(300);
@@ -29,7 +30,14 @@ const WAKE_GAP_MS: i64 = 5_000;
 pub(super) struct Routines {
     journal: Option<PathBuf>,
     jobs: Arc<Jobs>,
-    projects: Mutex<HashMap<PathBuf, JoinHandle<()>>>,
+    projects: Mutex<HashMap<PathBuf, Project>>,
+}
+
+/// What hosts a project: its task, and the triggers it answers a webhook with.
+#[derive(Debug)]
+struct Project {
+    task: JoinHandle<()>,
+    triggers: Triggers,
 }
 
 impl Routines {
@@ -50,8 +58,43 @@ impl Routines {
         if projects.contains_key(&root) {
             return;
         }
-        let task = tokio::spawn(Self::host(self.jobs.clone(), journal, root.clone()));
-        projects.insert(root, task);
+        let (triggers, mut firings) = Triggers::new(root.clone());
+        let jobs = self.jobs.clone();
+        let (host, events) = (jobs.clone(), triggers.clone());
+        let at = root.clone();
+        let task = tokio::spawn(async move {
+            let consume = async {
+                let mut ticks = LoopTicks::default();
+                while let Some(firing) = firings.recv().await {
+                    let fire = Fire {
+                        id: firing.id,
+                        prompt: firing.prompt,
+                        last: false,
+                        wakeup: false,
+                    };
+                    let _ = Self::run(&jobs, &journal, &at, &mut ticks, fire, firing.reason);
+                }
+            };
+            tokio::join!(Self::host(host, journal.clone(), at.clone()), events.run(), consume);
+        });
+        projects.insert(root, Project { task, triggers });
+    }
+
+    /// A POST on the socket for a webhook trigger of the project at `root`.
+    pub(super) fn webhook(
+        &self,
+        root: &Path,
+        id: &str,
+        token: &str,
+        payload: Option<&str>,
+        api: bool,
+    ) -> Result<(), String> {
+        let triggers = self
+            .lock()
+            .get(root)
+            .map(|project| project.triggers.clone())
+            .ok_or_else(|| "project not watched".to_owned())?;
+        triggers.webhook(id, token, payload, api)
     }
 
     /// Looks again at the runs a cut left running: the session was resumed by the jobs.
@@ -74,12 +117,12 @@ impl Routines {
     }
 
     pub(super) fn shutdown(&self) {
-        for (_, task) in self.lock().drain() {
-            task.abort();
+        for (_, project) in self.lock().drain() {
+            project.task.abort();
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, JoinHandle<()>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Project>> {
         self.projects.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

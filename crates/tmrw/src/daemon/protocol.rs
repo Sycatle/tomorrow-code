@@ -24,6 +24,7 @@ pub(crate) const JOB_STATE: &str = "job.state";
 pub(crate) const JOB_BEAT: &str = "job.beat";
 pub(crate) const WORK_WATCH: &str = "work.watch";
 pub(crate) const WORK_SYNC: &str = "work.sync";
+pub(crate) const TRIGGER_FIRE: &str = "trigger.fire";
 pub(crate) const WORK_VISIT: &str = "work.visit";
 
 /// JSON-RPC's codes, and the one of the daemon's own refusals.

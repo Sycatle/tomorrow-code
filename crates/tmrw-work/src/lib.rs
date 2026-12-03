@@ -13,7 +13,7 @@ mod source;
 mod sync;
 
 pub use backlog::{BacklogFile, DeliveryDates};
-pub use github::GithubSource;
+pub use github::{GithubEvent, GithubEvents, GithubSource};
 pub use model::{Epic, Objective, Snapshot, Ticket, TicketRef, TicketState};
 pub use source::{NewTicket, TicketSource};
 pub use sync::{Changes, Conflict, Sync};

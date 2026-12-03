@@ -139,6 +139,7 @@ impl Client {
             .map_err(|e| Error::Github(e.to_string()))?;
         let items = match serde_json::from_str::<Value>(&body) {
             Ok(Value::Array(items)) => items,
+            Ok(object @ Value::Object(_)) => vec![object],
             _ => return Err(Error::Github(format!("{url}: not a list"))),
         };
         if let Some(etag) = etag {

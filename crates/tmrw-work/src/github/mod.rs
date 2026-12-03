@@ -8,6 +8,7 @@
 //! `updated_at` against what the last snapshot saw and refuses a changed issue ([`Error::Conflict`]):
 //! the synchronisation then reports the conflict. The policy ([`tracker_write`]) may ask first.
 
+mod events;
 mod wire;
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use crate::{Error, NewTicket, Snapshot, TicketRef, TicketSource, TicketState};
 use reqwest::Method;
 use serde_json::{Value, json};
 use tmrw_policy::{Decision, TrackerWrite, tracker_write};
+pub use events::{GithubEvent, GithubEvents};
 use wire::{Client, Issue, WORKING_LABEL};
 
 /// The issues of one repository.

@@ -25,7 +25,9 @@ fancy-regex.workspace = true
 fs4.workspace = true
 futures.workspace = true
 getrandom.workspace = true
+globset.workspace = true
 jiff.workspace = true
+notify.workspace = true
 mimalloc.workspace = true
 nix = { workspace = true, features = ["user", "term", "ioctl", "fs"] }
 opentelemetry.workspace = true

@@ -11,6 +11,7 @@ mod log;
 pub(crate) mod protocol;
 mod pty;
 mod routines;
+mod triggers;
 mod server;
 mod service;
 pub mod sessions;
