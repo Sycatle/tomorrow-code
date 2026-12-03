@@ -30,6 +30,21 @@ impl SandboxPolicy {
         self.settings.fail_if_unavailable.on()
     }
 
+    /// `autoAllowBashIfSandboxed`: a sandboxed Bash command needs no approval.
+    pub fn auto_allow_bash(&self) -> bool {
+        self.settings.auto_allow_bash_if_sandboxed.on()
+    }
+
+    /// `allowUnsandboxedCommands`: a call may ask to run outside the sandbox.
+    pub fn allow_unsandboxed_commands(&self) -> bool {
+        self.settings.allow_unsandboxed_commands
+    }
+
+    /// `excludedCommands`, the patterns of the commands that run outside the sandbox.
+    pub fn excluded_commands(&self) -> &[String] {
+        &self.settings.excluded_commands
+    }
+
     pub fn filesystem(&self) -> &FilesystemRules {
         &self.settings.filesystem
     }

@@ -276,6 +276,11 @@ fn proxy_environment() -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Where `bwrap` is, if the `PATH` has it.
+pub fn bwrap_path() -> Option<PathBuf> {
+    find_in_path("bwrap")
+}
+
 fn find_in_path(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(program))

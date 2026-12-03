@@ -243,6 +243,43 @@ impl RuleFile {
     /// Changes the list `key` of `permissions` with `change`, which says whether it changed it;
     /// writes the file only then.
     fn edit(&self, key: &str, change: impl FnOnce(&mut Vec<Value>) -> bool) -> Result<(), String> {
+        self.edit_list(["permissions", key], change)
+    }
+
+    /// Sets `section.key` to `value`.
+    pub(super) fn set(&self, path: [&str; 2], value: Value) -> Result<(), String> {
+        self.edit_at(path, |current| Ok((current != Some(&value)).then_some(value)))
+    }
+
+    /// Changes the list at `path` with `change`, which says whether it changed it.
+    pub(super) fn edit_list(
+        &self,
+        path: [&str; 2],
+        change: impl FnOnce(&mut Vec<Value>) -> bool,
+    ) -> Result<(), String> {
+        let shown = self.path.display().to_string();
+        self.edit_at(path, |current| {
+            let mut list = match current {
+                None => Vec::new(),
+                Some(Value::Array(list)) => list.clone(),
+                Some(_) => {
+                    return Err(format!(
+                        "{shown} does not hold `{}.{}` as a list",
+                        path[0], path[1]
+                    ));
+                }
+            };
+            Ok(change(&mut list).then_some(Value::Array(list)))
+        })
+    }
+
+    /// Replaces the value at `path` with what `change` gives for the one there, if it gives one;
+    /// writes the file only then.
+    fn edit_at(
+        &self,
+        path: [&str; 2],
+        change: impl FnOnce(Option<&Value>) -> Result<Option<Value>, String>,
+    ) -> Result<(), String> {
         let target = match self.kind {
             RuleFileKind::User => std::fs::canonicalize(&self.path).unwrap_or(self.path.clone()),
             RuleFileKind::Local { .. } => self.path.clone(),
@@ -275,19 +312,13 @@ impl RuleFile {
             json => serde_json::from_str::<Value>(json)
                 .map_err(|error| format!("{shown} is not valid JSONC ({error}); left as it is"))?,
         };
-        let not_a_list = || format!("{shown} does not hold `permissions.{key}` as a list");
-        let mut allow = match settings.pointer(&format!("/permissions/{key}")) {
-            None => Vec::new(),
-            Some(Value::Array(allow)) => allow.clone(),
-            Some(_) => return Err(not_a_list()),
-        };
-        if !settings.is_object() || settings.get("permissions").is_some_and(|p| !p.is_object()) {
-            return Err(not_a_list());
+        if !settings.is_object() || settings.get(path[0]).is_some_and(|p| !p.is_object()) {
+            return Err(format!("{shown} does not hold `{}` as an object", path[0]));
         }
-        if change(&mut allow) {
+        if let Some(value) = change(settings.pointer(&format!("/{}/{}", path[0], path[1])))? {
             let mut document = Document::new(text);
             document
-                .set(&["permissions", key], &Value::Array(allow))
+                .set(&path, &value)
                 .map_err(|error| format!("cannot update {shown}: {error}"))?;
             replace(&target, document.text())
                 .map_err(|error| format!("cannot write {shown}: {error}"))?;

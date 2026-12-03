@@ -94,6 +94,9 @@ const PWD: &str = "pwd";
 /// The name of `/permissions`.
 const PERMISSIONS: &str = "permissions";
 
+/// The name of `/sandbox`.
+const SANDBOX: &str = "sandbox";
+
 /// The prompt of `/debug`, `{log}` the debug log and `{issue}` what the person describes.
 const DEBUG_PROMPT: &str = include_str!("debug.md");
 
@@ -391,6 +394,11 @@ impl SessionCommands {
         {
             return Expansion::Local(rules.command(args));
         }
+        if let Some(rules) = &self.rules
+            && let Some((SANDBOX, args)) = command(prompt)
+        {
+            return Expansion::Local(rules.sandbox(args));
+        }
         if let Some((own, args)) = Own::invoked(prompt) {
             return match own {
                 Own::List => Expansion::Local(listing(&self.skills, &self.root)),
@@ -494,7 +502,7 @@ impl SlashCommands for SessionCommands {
             || (name == OUTPUT_STYLE && self.style.is_some())
             || (name == ADD_DIR && self.adder.is_some())
             || ((name == CD || name == PWD) && self.dir.is_some())
-            || (name == PERMISSIONS && self.rules.is_some())
+            || ((name == PERMISSIONS || name == SANDBOX) && self.rules.is_some())
             || self
                 .skills
                 .find(name)
@@ -554,11 +562,12 @@ impl SlashCommands for SessionCommands {
                     (PWD, "Show the current working directory"),
                 ]
             }))
-            .chain(
-                self.rules
-                    .as_ref()
-                    .map(|_| (PERMISSIONS, "Manage allow & deny tool permission rules")),
-            )
+            .chain(self.rules.as_ref().into_iter().flat_map(|_| {
+                [
+                    (PERMISSIONS, "Manage allow & deny tool permission rules"),
+                    (SANDBOX, "Configure sandbox settings"),
+                ]
+            }))
             .map(|(name, summary)| MenuCommand {
                 name: name.to_owned(),
                 summary: summary.to_owned(),

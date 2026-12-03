@@ -45,6 +45,11 @@ impl PermissionRules {
         }
         self.permissions.add_rule(behavior, rule, scope)
     }
+
+    /// `/sandbox args`: what the person is told.
+    pub fn sandbox(&self, args: &str) -> String {
+        self.permissions.sandbox_command(args)
+    }
 }
 
 const USAGE: &str = "Usage: /permissions [allow|ask|deny <rule> [session|local|user] | remove <rule>]";

@@ -36,6 +36,8 @@ use super::subagent_modes::SubagentModes;
 use crate::cli::PermissionMode;
 use crate::trust::Kind;
 
+mod sandbox_command;
+
 /// Who a call that would ask can turn to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Audience {
