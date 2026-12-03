@@ -10,6 +10,7 @@
 //! again next time.
 
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -51,14 +52,15 @@ impl FileTree {
     /// Calls `visit` with the path of every file in the folder `below` of `root` (symlinks are
     /// not followed, as ripgrep does not), dotfiles and dot-folders included unless `hidden` is
     /// false. `root` is an existing folder, absolute, and is followed if it is a symlink; nothing
-    /// is visited when `below` is not a folder in it.
+    /// is visited when `below` is not a folder in it. `visit` breaks to stop the walk, which then
+    /// breaks too.
     pub(crate) fn files(
         &mut self,
         root: &Path,
         below: &Path,
         hidden: bool,
-        visit: &mut impl FnMut(&Path),
-    ) {
+        visit: &mut impl FnMut(&Path) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         let mut index = self.root_of(root).unwrap_or_else(|| self.add(root));
         let mut path = PathBuf::new();
         let listing = &mut self.listing;
@@ -72,10 +74,11 @@ impl FileTree {
         }
         let listing = &mut self.listing;
         let Some(dir) = self.roots[index].descend(&mut path, root, listing) else {
-            return;
+            return ControlFlow::Continue(());
         };
-        if let Some(dir) = dir.descend(&mut path, below, listing) {
-            dir.walk(&mut path, hidden, listing, visit);
+        match dir.descend(&mut path, below, listing) {
+            Some(dir) => dir.walk(&mut path, hidden, listing, visit),
+            None => ControlFlow::Continue(()),
         }
     }
 
@@ -186,8 +189,8 @@ impl Dir {
         path: &mut PathBuf,
         hidden: bool,
         listing: &mut Listing,
-        visit: &mut impl FnMut(&Path),
-    ) {
+        visit: &mut impl FnMut(&Path) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         self.refresh(path, listing);
         for index in 0..self.entries.len() {
             let entry = self.entries[index];
@@ -196,15 +199,15 @@ impl Dir {
                 continue;
             }
             path.push(name);
-            match entry.kind {
+            let flow = match entry.kind {
                 Kind::File => visit(path),
-                Kind::Dir => {
-                    self.subdirs[entry.child as usize].walk(path, hidden, listing, visit);
-                }
-                Kind::Other => {}
-            }
+                Kind::Dir => self.subdirs[entry.child as usize].walk(path, hidden, listing, visit),
+                Kind::Other => ControlFlow::Continue(()),
+            };
             path.pop();
+            flow?;
         }
+        ControlFlow::Continue(())
     }
 
     /// Lists the folder again when it changed since it was listed. A folder that is gone lists
@@ -272,8 +275,9 @@ mod tests {
 
     fn files(tree: &mut FileTree, start: &Path, hidden: bool) -> Vec<String> {
         let mut found = Vec::new();
-        tree.files(start, Path::new(""), hidden, &mut |path| {
+        let _ = tree.files(start, Path::new(""), hidden, &mut |path| {
             found.push(path.strip_prefix(start).unwrap().display().to_string());
+            ControlFlow::Continue(())
         });
         found.sort();
         found
@@ -333,14 +337,36 @@ mod tests {
         assert_eq!(tree.roots.len(), 2);
 
         let mut found = Vec::new();
-        tree.files(root, Path::new("a/b"), true, &mut |path| {
+        let _ = tree.files(root, Path::new("a/b"), true, &mut |path| {
             found.push(path.to_path_buf());
+            ControlFlow::Continue(())
         });
         assert_eq!(found, [root.join("a/b/one")]);
-        tree.files(root, Path::new("link/b"), true, &mut |_| {
+        let _ = tree.files(root, Path::new("link/b"), true, &mut |_| {
             panic!("not followed")
         });
-        tree.files(root, Path::new("none"), true, &mut |_| panic!("not there"));
+        let _ = tree.files(root, Path::new("none"), true, &mut |_| panic!("not there"));
         assert_eq!(tree.roots.len(), 2);
+    }
+
+    #[test]
+    fn a_visit_that_breaks_stops_the_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a")).unwrap();
+        for name in ["a/one", "a/two", "b", "c"] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        let mut tree = FileTree::default();
+        let mut seen = 0;
+        let flow = tree.files(root, Path::new(""), true, &mut |_| {
+            seen += 1;
+            match seen {
+                2 => ControlFlow::Break(()),
+                _ => ControlFlow::Continue(()),
+            }
+        });
+        assert_eq!((flow, seen), (ControlFlow::Break(()), 2));
+        assert_eq!(files(&mut tree, root, true), ["a/one", "a/two", "b", "c"]);
     }
 }

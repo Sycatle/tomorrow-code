@@ -485,8 +485,8 @@ async fn glob_shows_the_oldest_hundred_and_sees_what_changed_since_the_last_call
     assert_eq!((lines[0], lines[99]), ("f000.txt", "f099.txt"));
     assert_eq!(
         lines[100],
-        "(Showing the first 100 files; there are more than 100 matches. Narrow the pattern or \
-         path to see the rest.)"
+        "(Showing 100 of 101 matching files; 1 more are not listed. Narrow the pattern or path \
+         to see the rest.)"
     );
 
     std::fs::remove_file(dir.path().join("f000.txt")).unwrap();
