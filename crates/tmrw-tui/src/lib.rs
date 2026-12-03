@@ -65,7 +65,7 @@ mod words;
 mod wrap;
 
 pub use agents_panel::{AgentDraft, AgentRow, AgentSource};
-pub use agents_view::{AgentCard, AgentsAction, AgentsHost, AgentsView, run_agents};
+pub use agents_view::{AgentCard, AgentsAction, AgentsHost, AgentsView, PlannedCard, run_agents};
 pub use app::{Action, App, Header, Hint, Update};
 pub use attention::NotifChannel;
 pub use code_mode::{CodeModeAnswer, ask_code_mode};

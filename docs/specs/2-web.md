@@ -346,6 +346,11 @@ lire. L'espace projet et la session utilisent toute la largeur.
 Elle répond à trois questions : qu'est-ce qui m'attend, qu'est-ce qui avance, qu'est-ce qui a été livré ?
 Environ 90 % des visites passent par elle.
 
+- **Bloc « Planifié » :** colonne latérale, au-dessus des comptes, absent sans routine :
+  - les 3 prochains tirs (quand, tâche, horaire en clair) ;
+  - puis les routines dont le dernier run a échoué, chacune ouvrant la session en échec ;
+  - « Tout voir » ouvre Sessions filtrée sur Planifiées. Au TUI, `tmrw agents` montre le même bloc sous la liste
+    (Tab y passe le curseur : Entrée lance, d supprime).
 - **En-tête :**
   - le titre est la période ;
   - le sélecteur de période est un menu déroulant, pas des boutons ;
@@ -484,7 +489,10 @@ La page répond à : qui travaille où, qui attend, et qu'est-ce qui part ensuit
   - plus la charge de l'hôte (places totales, processeur).
 - **Groupes :** T'attendent, Au travail, En file (dans l'ordre de départ), En pause, À relancer (avec le
   diagnostic de l'agent), Finies aujourd'hui.
-- **Filtres :** par état et par compte.
+- **Filtres :** par état et par compte, plus « Planifiées » (visible dès qu'une routine existe, `?f=planned`) :
+  - chaque routine y est une carte : son horaire, son prochain tir, ses 5 derniers runs (heure, issue, coût),
+    chaque run ouvrant sa session ;
+  - actions : Lancer (une session en arrière-plan), Suspendre / Reprendre, Supprimer.
 - **Ligne :** worktree, compte, durée. Les actions apparaissent au survol :
   - Pause ;
   - Terminal ;

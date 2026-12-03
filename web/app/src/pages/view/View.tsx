@@ -4,6 +4,7 @@ import { loadStrings, t } from "../../i18n";
 import { Lazy } from "../../lazy";
 import { navigate, project } from "../../router";
 import { Icon } from "../../shell/Icon";
+import { Planned } from "../shared/Routines";
 import { Composer } from "./Composer";
 
 import { Kpis } from "./Kpis";
@@ -65,6 +66,7 @@ export default function View() {
             </Lazy>
           </div>
           <aside>
+            <Planned />
             <Lazy height={260}>
               <Accounts />
             </Lazy>

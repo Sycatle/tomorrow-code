@@ -10,6 +10,7 @@ import { Lazy } from "../../lazy";
 import { href, navigate, param, project } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import { toast } from "../../ui";
+import { RoutineList } from "../shared/Routines";
 import "./sessions.css";
 
 const ST: Record<SessionState, string> = {
@@ -221,7 +222,9 @@ function Row(props: { s: Session; index: number }) {
 }
 
 export default function Sessions() {
-  const [filter, setFilter] = createSignal<SessionState | "all">("all");
+  const [filter, setFilter] = createSignal<SessionState | "all" | "planned">(
+    param("f") === "planned" ? "planned" : "all",
+  );
   const [account, setAccount] = createSignal("");
   const goal = () => state.objectives.find((o) => o.id === param("o"));
   const scoped = createMemo(() =>
@@ -286,6 +289,16 @@ export default function Sessions() {
               </button>
             )}
           </For>
+          <Show when={state.routines.length > 0}>
+            <button
+              class="chip"
+              type="button"
+              aria-pressed={filter() === "planned"}
+              onClick={() => setFilter("planned")}
+            >
+              {t("plan.filter")} <span class="muted">{state.routines.length}</span>
+            </button>
+          </Show>
         </div>
         <span class="sp" />
         <select
@@ -300,45 +313,47 @@ export default function Sessions() {
         </select>
       </div>
 
-      <div>
-        <For each={GROUPS} fallback={null}>
-          {(g, gi) => {
-            const xs = () => list().filter((s) => s.state === g.state);
-            const [shown, setShown] = createSignal(PAGE);
-            const group = (
-              <>
-                <div class="grp-h">
-                  <b>{t(g.label)}</b>
-                  <span class="muted">{xs().length}</span>
-                  <small>{t(g.hint)}</small>
-                </div>
-                <div class="list">
-                  <For each={xs().slice(0, shown())}>{(s, i) => <Row s={s} index={i()} />}</For>
-                  <Show when={xs().length > shown()}>
-                    <button class="more-rows" type="button" onClick={() => setShown(shown() + PAGE)}>
-                      {t("sessions.more", { n: xs().length - shown() })}
-                    </button>
+      <Show when={filter() !== "planned"} fallback={<RoutineList />}>
+        <div>
+          <For each={GROUPS} fallback={null}>
+            {(g, gi) => {
+              const xs = () => list().filter((s) => s.state === g.state);
+              const [shown, setShown] = createSignal(PAGE);
+              const group = (
+                <>
+                  <div class="grp-h">
+                    <b>{t(g.label)}</b>
+                    <span class="muted">{xs().length}</span>
+                    <small>{t(g.hint)}</small>
+                  </div>
+                  <div class="list">
+                    <For each={xs().slice(0, shown())}>{(s, i) => <Row s={s} index={i()} />}</For>
+                    <Show when={xs().length > shown()}>
+                      <button class="more-rows" type="button" onClick={() => setShown(shown() + PAGE)}>
+                        {t("sessions.more", { n: xs().length - shown() })}
+                      </button>
+                    </Show>
+                  </div>
+                </>
+              );
+              // The first two groups are built at once; the others only when they near the screen.
+              return (
+                <Show when={xs().length > 0}>
+                  <Show when={gi() >= 2} fallback={group}>
+                    <Lazy height={Math.min(xs().length, PAGE) * 58 + 60}>{group}</Lazy>
                   </Show>
-                </div>
-              </>
-            );
-            // The first two groups are built at once; the others only when they near the screen.
-            return (
-              <Show when={xs().length > 0}>
-                <Show when={gi() >= 2} fallback={group}>
-                  <Lazy height={Math.min(xs().length, PAGE) * 58 + 60}>{group}</Lazy>
                 </Show>
-              </Show>
-            );
-          }}
-        </For>
-        <Show when={list().length === 0}>
-          <div class="card empty">
-            <b>{t("sessions.none")}</b>
-            {t("sessions.none_hint")}
-          </div>
-        </Show>
-      </div>
+              );
+            }}
+          </For>
+          <Show when={list().length === 0 && filter() !== "planned"}>
+            <div class="card empty">
+              <b>{t("sessions.none")}</b>
+              {t("sessions.none_hint")}
+            </div>
+          </Show>
+        </div>
+      </Show>
     </main>
   );
 }

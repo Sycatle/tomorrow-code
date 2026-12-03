@@ -139,6 +139,43 @@ pub struct Session {
     pub segments: Vec<Segment>,
 }
 
+/// How a run of a routine ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RunOutcome {
+    Running,
+    Done,
+    Failed,
+}
+
+/// One run of a routine: a background session of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoutineRun {
+    pub session: String,
+    pub at: Timestamp,
+    pub outcome: RunOutcome,
+    pub cost_cents: u32,
+}
+
+/// A scheduled task of a project: when it fires next, and how its last runs ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Routine {
+    pub id: String,
+    pub project: String,
+    /// The schedule in words.
+    pub cron: String,
+    pub prompt: String,
+    pub recurring: bool,
+    pub paused: bool,
+    /// `None` when paused or when nothing is left to fire.
+    pub next_fire: Option<Timestamp>,
+    /// Most recent first.
+    pub runs: Vec<RoutineRun>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -438,6 +475,7 @@ pub struct Snapshot {
     pub delivered: Vec<Delivered>,
     pub periods: Vec<PeriodSummary>,
     pub capacity: Vec<CapacityDay>,
+    pub routines: Vec<Routine>,
     pub settings: Settings,
 }
 
@@ -455,6 +493,8 @@ pub enum Change {
     DeliveredAdd { value: Delivered },
     SettingsSet { value: Settings },
     ProjectUpsert { value: Project },
+    RoutineUpsert { value: Routine },
+    RoutineRemove { id: String },
 }
 
 /// One server-sent event: numbered, so a client resumes with `since=seq` or `Last-Event-ID`.
@@ -523,6 +563,17 @@ pub enum StarterKind {
 #[serde(tag = "cmd", rename_all = "snake_case")]
 #[ts(export)]
 pub enum Command {
+    /// Fires a routine now, as a background session.
+    RunRoutine {
+        id: String,
+    },
+    PauseRoutine {
+        id: String,
+        paused: bool,
+    },
+    DeleteRoutine {
+        id: String,
+    },
     ResolveDecision {
         id: String,
         choice: Option<String>,

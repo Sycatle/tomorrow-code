@@ -2,8 +2,10 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
-use tmrw_tui::{AgentCard, AgentsAction, AgentsHost};
+use tmrw_schedule::{Jitter, Scheduler};
+use tmrw_tui::{AgentCard, AgentsAction, AgentsHost, PlannedCard};
 
 use super::jobs::{Launch, short};
 use super::sessions::{AgentsArgs, TargetArgs, call, collect, ensure};
@@ -16,6 +18,16 @@ struct Host<'a> {
 }
 
 impl Host<'_> {
+    fn scheduler(&self) -> Scheduler {
+        let project = self
+            .args
+            .cwd
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        Scheduler::new("agents", &project, TimeZone::system(), Jitter::default())
+    }
+
     async fn start(&self, prompt: String) -> Result<String, String> {
         if self.paths.host().is_some() {
             return Err("Starting a session on a remote host is not available here".to_owned());
@@ -70,6 +82,24 @@ impl AgentsHost for Host<'_> {
             .collect()
     }
 
+    async fn planned(&mut self) -> Vec<PlannedCard> {
+        let scheduler = self.scheduler();
+        let Ok(jobs) = scheduler.list() else {
+            return Vec::new();
+        };
+        let zone = TimeZone::system();
+        jobs.iter()
+            .map(|job| PlannedCard {
+                id: job.id().to_owned(),
+                label: job.prompt().lines().next().unwrap_or_default().to_owned(),
+                cron: job.cron().human(),
+                next: job
+                    .next_fire(&zone, scheduler.jitter())
+                    .and_then(|ms| u64::try_from(ms / 1000).ok()),
+            })
+            .collect()
+    }
+
     async fn preview(&mut self, id: &str) -> String {
         call(self.paths, protocol::JOB_LOGS, json!({ "target": id }))
             .await
@@ -115,6 +145,22 @@ impl AgentsHost for Host<'_> {
                 call(self.paths, protocol::JOB_STOP, json!({ "target": id })).await,
                 format!("Stopped {}", short(&id)),
             ),
+            AgentsAction::RunRoutine(id) => {
+                let prompt = self
+                    .scheduler()
+                    .list()
+                    .ok()
+                    .and_then(|jobs| jobs.into_iter().find(|job| job.id() == id))
+                    .map(|job| job.prompt().to_owned());
+                match prompt {
+                    Some(prompt) => self.start(prompt).await.unwrap_or_else(|message| message),
+                    None => format!("No routine {id}"),
+                }
+            }
+            AgentsAction::RemoveRoutine(id) => match self.scheduler().delete(&id) {
+                Ok(()) => format!("Removed routine {id}"),
+                Err(refusal) => refusal.message(),
+            },
             AgentsAction::Remove(id) => done(
                 call(self.paths, protocol::JOB_RM, json!({ "target": id })).await,
                 format!("Removed {}", short(&id)),

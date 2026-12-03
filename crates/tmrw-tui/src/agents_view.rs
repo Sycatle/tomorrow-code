@@ -36,6 +36,16 @@ pub struct AgentCard {
     pub updated: u64,
 }
 
+/// A routine of the project, with its next fire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedCard {
+    pub id: String,
+    pub label: String,
+    pub cron: String,
+    /// Seconds since the epoch of its next fire; `None` when nothing is left to fire.
+    pub next: Option<u64>,
+}
+
 /// The group a session is shown under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Group {
@@ -74,6 +84,9 @@ pub enum AgentsAction {
     New(String),
     Stop(String),
     Remove(String),
+    /// Fires a routine now.
+    RunRoutine(String),
+    RemoveRoutine(String),
 }
 
 /// What the person is typing, if anything.
@@ -88,6 +101,8 @@ enum Typing {
 pub trait AgentsHost {
     /// The sessions, read again at every refresh.
     fn list(&mut self) -> impl std::future::Future<Output = Vec<AgentCard>>;
+    /// The routines of the project, read again at every refresh.
+    fn planned(&mut self) -> impl std::future::Future<Output = Vec<PlannedCard>>;
     /// The end of the output of a session, as plain text.
     fn preview(&mut self, id: &str) -> impl std::future::Future<Output = String>;
     /// Carries out an action; the answer is a line for the footer. An attach gives the terminal
@@ -103,6 +118,10 @@ pub trait AgentsHost {
 #[derive(Debug)]
 pub struct AgentsView {
     cards: Vec<AgentCard>,
+    planned: Vec<PlannedCard>,
+    /// The cursor is on the planned block, not on the sessions.
+    on_planned: bool,
+    planned_selected: usize,
     now: u64,
     selected: usize,
     folded: bool,
@@ -123,6 +142,9 @@ impl AgentsView {
     pub fn new(now: u64) -> Self {
         Self {
             cards: Vec::new(),
+            planned: Vec::new(),
+            on_planned: false,
+            planned_selected: 0,
             now,
             selected: 0,
             folded: true,
@@ -153,6 +175,21 @@ impl AgentsView {
         self.shown().get(self.selected).map(|(_, card)| *card)
     }
 
+    /// The routines in the order of the screen: the next fire first, those with none last.
+    fn planned_sorted(&self) -> Vec<&PlannedCard> {
+        let mut rows: Vec<&PlannedCard> = self.planned.iter().collect();
+        rows.sort_by_key(|card| card.next.unwrap_or(u64::MAX));
+        rows
+    }
+
+    pub fn set_planned(&mut self, planned: Vec<PlannedCard>) {
+        self.planned = planned;
+        self.planned_selected = self
+            .planned_selected
+            .min(self.planned.len().saturating_sub(1));
+        self.on_planned &= !self.planned.is_empty();
+    }
+
     pub fn set_cards(&mut self, cards: Vec<AgentCard>, now: u64) {
         self.cards = cards;
         self.now = now;
@@ -170,6 +207,13 @@ impl AgentsView {
         }
         if self.typing != Typing::No {
             return self.type_key(key.code);
+        }
+        if key.code == KeyCode::Tab && !self.planned.is_empty() {
+            self.on_planned = !self.on_planned;
+            return Step::Stay;
+        }
+        if self.on_planned {
+            return self.planned_key(key.code);
         }
         let count = self.shown().len();
         let id = self.current().map(|card| card.id.clone());
@@ -194,6 +238,31 @@ impl AgentsView {
             }
             KeyCode::Char('d') => {
                 return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::Remove(id)));
+            }
+            _ => {}
+        }
+        Step::Stay
+    }
+
+    fn planned_key(&mut self, code: KeyCode) -> Step {
+        let id = self
+            .planned_sorted()
+            .get(self.planned_selected)
+            .map(|card| card.id.clone());
+        match code {
+            KeyCode::Char('q') | KeyCode::Esc => return Step::Quit,
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.planned_selected = self.planned_selected.saturating_sub(1)
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.planned_selected =
+                    (self.planned_selected + 1).min(self.planned.len().saturating_sub(1))
+            }
+            KeyCode::Enter => {
+                return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::RunRoutine(id)));
+            }
+            KeyCode::Char('d') => {
+                return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::RemoveRoutine(id)));
             }
             _ => {}
         }
@@ -227,12 +296,15 @@ impl AgentsView {
     }
 
     fn draw(&self, frame: &mut Frame<'_>, theme: &Theme) {
-        let [head, body, foot] = Layout::vertical([
+        let planned = self.planned_lines(theme);
+        let [head, body, plan, foot] = Layout::vertical([
             Constraint::Length(2),
             Constraint::Fill(1),
+            Constraint::Length(planned.len() as u16),
             Constraint::Length(2),
         ])
         .areas(frame.area());
+        frame.render_widget(Paragraph::new(planned), plan);
         let dim = Style::new().fg(theme.dim);
         frame.render_widget(
             Paragraph::new(vec![
@@ -270,6 +342,10 @@ impl AgentsView {
             preview,
         );
         let line = match &self.typing {
+            Typing::No if self.notice.is_empty() && self.on_planned => Line::from(Span::styled(
+                "enter run now · d remove · tab sessions · q quit",
+                dim,
+            )),
             Typing::No if self.notice.is_empty() => Line::from(Span::styled(
                 "enter attach · r reply · n new · s stop · d remove · c finished · q quit",
                 dim,
@@ -279,6 +355,36 @@ impl AgentsView {
             Typing::New => Line::from(format!("New session (in a git worktree): {}", self.input)),
         };
         frame.render_widget(Paragraph::new(line), foot);
+    }
+
+    /// The block under the list: the next three fires of the routines of the project.
+    fn planned_lines(&self, theme: &Theme) -> Vec<Line<'static>> {
+        if self.planned.is_empty() {
+            return Vec::new();
+        }
+        let mut lines = vec![Line::from(Span::styled(
+            "Scheduled (tab)",
+            Style::new().fg(theme.dim).add_modifier(Modifier::BOLD),
+        ))];
+        for (index, card) in self.planned_sorted().into_iter().take(3).enumerate() {
+            let when = card.next.map_or("never".to_owned(), |at| {
+                let left = at.saturating_sub(self.now);
+                match left {
+                    0..=3_599 => format!("in {} min", left / 60),
+                    3_600..=86_399 => format!("in {} h", left / 3_600),
+                    _ => format!("in {} d", left / DAY),
+                }
+            });
+            let mut style = Style::new();
+            if self.on_planned && index == self.planned_selected {
+                style = style.bg(theme.selection);
+            }
+            lines.push(Line::from(Span::styled(
+                format!("  {when}  {}  ({})", card.label, card.cron),
+                style,
+            )));
+        }
+        lines
     }
 
     fn list_lines(&self, theme: &Theme) -> Vec<Line<'static>> {
@@ -336,6 +442,7 @@ pub async fn run_agents(
         let step = tokio::select! {
             _ = refresh.tick() => {
                 view.set_cards(host.list().await, now());
+                view.set_planned(host.planned().await);
                 view.preview = match view.current().map(|card| card.id.clone()) {
                     Some(id) => host.preview(&id).await,
                     None => String::new(),

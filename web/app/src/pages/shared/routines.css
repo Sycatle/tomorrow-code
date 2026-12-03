@@ -1,0 +1,36 @@
+.routines .rt {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.routines .rt:first-child {
+  border-top: 0;
+}
+.routines .rt-when {
+  min-width: 96px;
+  font: 500 var(--fs-sm) var(--mono);
+  color: var(--muted);
+}
+.routines .rt-what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.routines .rt small {
+  color: var(--muted);
+}
+.routines .rt.bad .rt-when {
+  color: var(--bad);
+}
+.routines .rt-act {
+  display: flex;
+  gap: 4px;
+}
+.routines + .routines {
+  margin-top: 12px;
+}

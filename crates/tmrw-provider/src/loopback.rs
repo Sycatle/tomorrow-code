@@ -336,7 +336,12 @@ pub(crate) async fn login_device(
     let interval = started
         .interval
         .as_u64()
-        .or_else(|| started.interval.as_str().and_then(|text| text.trim().parse().ok()))
+        .or_else(|| {
+            started
+                .interval
+                .as_str()
+                .and_then(|text| text.trim().parse().ok())
+        })
         .unwrap_or(5)
         .max(1);
     announce(DEVICE_PAGE, &started.user_code);

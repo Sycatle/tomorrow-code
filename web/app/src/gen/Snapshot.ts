@@ -8,10 +8,11 @@ import type { Host } from "./Host";
 import type { Objective } from "./Objective";
 import type { PeriodSummary } from "./PeriodSummary";
 import type { Project } from "./Project";
+import type { Routine } from "./Routine";
 import type { Session } from "./Session";
 import type { Settings } from "./Settings";
 
 /**
  * State of the Vue at `seq`; deltas then continue from `seq + 1`.
  */
-export type Snapshot = { seq: number, hosts: Array<Host>, projects: Array<Project>, decisions: Array<Decision>, sessions: Array<Session>, objectives: Array<Objective>, accounts: Array<Account>, feed: Array<FeedItem>, delivered: Array<Delivered>, periods: Array<PeriodSummary>, capacity: Array<CapacityDay>, settings: Settings, };
+export type Snapshot = { seq: number, hosts: Array<Host>, projects: Array<Project>, decisions: Array<Decision>, sessions: Array<Session>, objectives: Array<Objective>, accounts: Array<Account>, feed: Array<FeedItem>, delivered: Array<Delivered>, periods: Array<PeriodSummary>, capacity: Array<CapacityDay>, routines: Array<Routine>, settings: Settings, };
