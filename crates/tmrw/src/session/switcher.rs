@@ -128,6 +128,8 @@ pub(super) struct SystemPrompt {
     appended: Vec<String>,
     /// `--append-subagent-system-prompt[-file]`: after the prompt of every subagent.
     subagent_addition: Option<String>,
+    /// What Code Mode adds after the prompt of the main conversation; it marks the version.
+    code_mode: Option<String>,
 }
 
 impl SystemPrompt {
@@ -140,7 +142,14 @@ impl SystemPrompt {
             addition: None,
             appended,
             subagent_addition: None,
+            code_mode: None,
         }
+    }
+
+    /// The session is in Code Mode: `prompt` follows the prompt, and the version says so.
+    pub fn with_code_mode(mut self, prompt: Option<String>) -> Self {
+        self.code_mode = prompt;
+        self
     }
 
     /// What the user adds after the prompt, before `appended`; a version of its own.
@@ -179,6 +188,16 @@ impl SystemPrompt {
         system
     }
 
+    /// [`Self::render`] for the main conversation, with what Code Mode adds.
+    pub fn render_main(&self, layer: &str, opening: Opening) -> String {
+        let mut system = self.render(layer, opening);
+        if let Some(code_mode) = &self.code_mode {
+            system.push_str("\n\n");
+            system.push_str(code_mode);
+        }
+        system
+    }
+
     /// [`Self::render`] for a subagent, with what the user adds to every subagent's prompt.
     pub fn render_subagent(&self, layer: &str, opening: Opening) -> String {
         let mut system = self.render(layer, opening);
@@ -204,9 +223,13 @@ impl SystemPrompt {
                 fingerprint(layer)
             ),
         };
-        match &self.addition {
+        let version = match &self.addition {
             Some(addition) => format!("{base}+append-{}", fingerprint(addition)),
             None => base,
+        };
+        match &self.code_mode {
+            Some(_) => format!("{version}{}", super::code_mode::VERSION_MARK),
+            None => version,
         }
     }
 }
@@ -232,7 +255,7 @@ pub(super) struct Framing {
 impl Framing {
     pub fn system(&self, model: &str, opening: Opening) -> String {
         self.system
-            .render(self.profiles.of(model).system_layer(), opening)
+            .render_main(self.profiles.of(model).system_layer(), opening)
     }
 
     /// The system prompt of a subagent on `model`.

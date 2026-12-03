@@ -18,11 +18,14 @@ use std::time::Duration;
 
 use tmrw_config::{FirstRun, Probe, Report, Schema, SettingsStore};
 use tmrw_provider::{AuthStore, Message, Provider};
-use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, TrustAnswer, Update};
+use tmrw_tui::{
+    App, CodeModeAnswer, FileIndex, Header, Level, PermissionControl, TrustAnswer, Update,
+};
 use tokio::sync::{mpsc, watch};
 
 use crate::login::{LoginSettings, ScreenLogin};
 use crate::options::RunOptions;
+use crate::session::code_mode;
 use crate::session::{
     Audience, Connection, Ending, Env, Harness, Interface, Permissions, Preflight, Progress,
     SessionInfo, SessionPlan, Started, Startup,
@@ -84,6 +87,30 @@ pub async fn run(
             }
         }
     };
+    // Code Mode asked for and its caveats never accepted: the person is asked once, as in Claude
+    // Code; a No starts the session without it.
+    if code_mode::requested(&env.vars) {
+        let caveats = tmrw_config::Dirs::from_env()
+            .ok()
+            .map(|dirs| code_mode::Caveats::new(dirs.data()));
+        if !caveats.as_ref().is_some_and(code_mode::Caveats::accepted) {
+            match tmrw_tui::ask_code_mode(tmrw_tui::Theme::default()).await {
+                Ok(CodeModeAnswer::Quit) => return 1,
+                Ok(CodeModeAnswer::TurnOn) => {
+                    if let Some(Err(error)) = caveats.as_ref().map(code_mode::Caveats::accept) {
+                        eprintln!("Warning: Code Mode: the choice was not saved: {error}");
+                    }
+                }
+                Ok(CodeModeAnswer::StartWithout) => {
+                    env.vars.remove(code_mode::VAR);
+                }
+                Err(error) => {
+                    eprintln!("Error: the terminal failed: {error}");
+                    return 1;
+                }
+            }
+        }
+    }
     // `-r` without a session of the journal opens the list to pick one from.
     let (plan, search) = match SessionPlan::resolve_or_pick(options, &env) {
         Ok(planned) => planned,

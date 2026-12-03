@@ -233,6 +233,17 @@ impl DeferredTools {
             .collect()
     }
 
+    /// The tools `keep` lets through, by name.
+    pub(crate) fn tools(&self, keep: impl Fn(&str) -> bool) -> Vec<Arc<dyn Tool>> {
+        self.read(|tools| {
+            tools
+                .iter()
+                .filter(|(name, _)| keep(name))
+                .map(|(_, tool)| tool.clone())
+                .collect()
+        })
+    }
+
     pub(crate) fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         let withdrawn = self
             .0

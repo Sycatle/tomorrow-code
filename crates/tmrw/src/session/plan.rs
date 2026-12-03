@@ -221,6 +221,16 @@ impl SessionPlan {
         self.left_mode
     }
 
+    /// Whether the session goes on from a past, and whether that past was in Code Mode, as the
+    /// versions of its prompt say. `None` for a new session.
+    pub fn past_code_mode(&self) -> Result<Option<bool>, String> {
+        if self.rows.is_empty() {
+            return Ok(None);
+        }
+        let versions = self.journal.prompt_versions(&self.id).map_err(store_error)?;
+        Ok(Some(super::code_mode::was_on(&versions)))
+    }
+
     /// The messages of the resumed session without the context message and the notices the
     /// host gave the model, which the user never wrote; empty for a new session. A row that
     /// cannot be read stops the resume right after, in [`ResumedHistory::replay`], so it is

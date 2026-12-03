@@ -12,14 +12,14 @@ use serde_json::{Value, json};
 use tmrw_provider::ToolSpec;
 use tmrw_repl::{CallOutcome, EvalOutput, Script, StopSignal, ToolHost};
 
-use crate::{Refusal, Tool, parse_input};
+use crate::{Refusal, Tool, ToolRegistry, parse_input};
 
 pub const NAME: &str = "REPL";
 
 const SHELL: &str = include_str!("shell.js");
 /// About how many characters of each part of the output (what was logged, the result, the error)
 /// the model reads: the head and the tail, the middle elided.
-const PART_CHARS: usize = 10_000;
+pub const PART_CHARS: usize = 10_000;
 
 const DESCRIPTION: &str = "Execute JavaScript code with access to Claude Code tools
 
@@ -58,19 +58,23 @@ To keep a long output out of your context, return `preview(out)` or `preview(out
 A call's result is a `<repl-output>` element: `<log>` lines, then the `<result>` (or `<error>`).
 `&`, `<` and `>` are shown to you as `&amp;`, `&lt;` and `&gt;`. That's only how output is shown: your files and values aren't changed, so write the plain characters in your code.";
 
-/// The tools a script may call: the session's, as registered, set once the registry is built.
+/// The tools a script may call: the session's, as registered, read at each script so that a
+/// deferred tool that joined since is there.
 #[derive(Clone, Default)]
-pub struct ReplTools(Arc<RwLock<Vec<Arc<dyn Tool>>>>);
+pub struct ReplTools(Arc<RwLock<Option<Arc<ToolRegistry>>>>);
 
 impl ReplTools {
-    /// `REPL` itself is left out: a script does not start another.
-    pub fn set(&self, tools: impl IntoIterator<Item = Arc<dyn Tool>>) {
-        let tools = tools.into_iter().filter(|tool| tool.spec().name != NAME).collect();
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = tools;
+    /// The registry whose tools the scripts call, once it is built.
+    pub fn serve(&self, registry: ToolRegistry) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(registry));
     }
 
+    /// `REPL` itself is left out: a script does not start another.
     fn snapshot(&self) -> Vec<Arc<dyn Tool>> {
-        self.0.read().unwrap_or_else(PoisonError::into_inner).clone()
+        let registry = self.0.read().unwrap_or_else(PoisonError::into_inner).clone();
+        registry.map_or_else(Vec::new, |registry| {
+            registry.callable().into_iter().filter(|tool| tool.spec().name != NAME).collect()
+        })
     }
 }
 

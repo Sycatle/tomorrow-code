@@ -87,7 +87,7 @@ pub use plugin::{PluginFolders, PluginParts, PluginVars};
 pub use progress::{PROGRESS, ProgressSink, TAIL_LINES};
 pub use read::Read;
 pub use refusal::Refusal;
-pub use repl::{Repl, ReplTools};
+pub use repl::{PART_CHARS as REPL_PART_CHARS, Repl, ReplTools};
 pub use review::{ReviewedFile, ReviewedHunk, TurnReview};
 pub use security::SecurityEvent;
 pub use shadow::{ShadowError, ShadowRepo, ShadowTree};
@@ -628,6 +628,17 @@ impl ToolRegistry {
                 .get_mut()
                 .unwrap_or_else(PoisonError::into_inner) = Some(SharedSpecs { version, specs });
         }
+    }
+
+    /// Every tool a call may reach by name now: those registered, then the deferred ones this
+    /// registry keeps, as a `REPL` script calls them.
+    pub fn callable(&self) -> Vec<Arc<dyn Tool>> {
+        let view = self.deferred_view();
+        self.tools
+            .iter()
+            .map(|entry| entry.tool.clone())
+            .chain(view.set.tools(|name| view.allows(name)))
+            .collect()
     }
 
     /// Whether a tool that is not deferred ends the turn when it succeeds.

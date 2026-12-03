@@ -82,7 +82,8 @@ pub(crate) enum ToolKind {
     /// A tool that only manages the session (`TodoWrite`, the task list, `TaskStop`), asks the
     /// person by itself (`EnterPlanMode`, `ExitPlanMode`, `AskUserQuestion`), or reads what the
     /// MCP servers offer, as Claude Code allows it without asking (`ListMcpResourcesTool`,
-    /// `ReadMcpResourceTool`, `WaitForMcpServers`).
+    /// `ReadMcpResourceTool`, `WaitForMcpServers`), or runs a script whose tool calls are each
+    /// checked on their own (`REPL`).
     Passive,
     Mcp,
     Other,
@@ -115,7 +116,8 @@ impl ToolKind {
             | "AskUserQuestion"
             | "ListMcpResourcesTool"
             | "ReadMcpResourceTool"
-            | "WaitForMcpServers" => Self::Passive,
+            | "WaitForMcpServers"
+            | "REPL" => Self::Passive,
             _ if name.starts_with("mcp__") => Self::Mcp,
             _ => Self::Other,
         }

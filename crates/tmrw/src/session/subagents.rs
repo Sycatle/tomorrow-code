@@ -18,7 +18,7 @@ use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
     DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation,
-    KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit, Preloaded, Read,
+    KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit, Preloaded, Read, Repl, ReplTools,
     SendMessage, Shells, Skill, Skills, SubagentRun, SubagentRunner, Task, TaskBoards, TaskCreate,
     TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch,
     WebSearch, agents_of_json, load_agents,
@@ -76,6 +76,8 @@ pub struct Target {
     pub config_dir: Option<PathBuf>,
     /// `LSP` over the language servers of the plugins; `None` when they declare none.
     pub lsp: Option<Lsp>,
+    /// Code Mode: the main conversation's one tool is `REPL`, whose scripts call the others.
+    pub code_mode: bool,
 }
 
 /// What Claude Code's variables give the subagents whose call and definition name no model or
@@ -354,6 +356,7 @@ pub fn registry(
     let specs: Mutex<HashMap<String, ToolSpecs>> = Mutex::default();
     let output = target.output;
     let main_agent = target.main_agent;
+    let code_mode = target.code_mode;
     let factory: ToolFactory = Arc::new(move || {
         // The factory lives as long as the session: it keeps the forker its skills reach.
         let _ = &forker;
@@ -372,6 +375,9 @@ pub fn registry(
         tools.enable_tool_search(capabilities.deferred_tools);
         host.selection.apply(&mut tools);
         tools.set_background(background.clone());
+        if code_mode {
+            return host.code_mode(tools, background.clone());
+        }
         let shared = specs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -449,6 +455,16 @@ impl Host {
     /// servers.
     fn editing(&self, tool: impl Tool + 'static) -> Guarded {
         self.changing(LspShown::new(tool, self.lsp.clone()))
+    }
+
+    /// The registry of Code Mode: `REPL` alone, whose scripts call the tools of `tools`.
+    fn code_mode(&self, tools: ToolRegistry, background: Arc<Background>) -> ToolRegistry {
+        let callable = ReplTools::default();
+        callable.serve(tools);
+        let mut only = ToolRegistry::new();
+        only.register(Guarded::new(Repl::new(callable), &self.guard));
+        only.set_background(background);
+        only
     }
 
     /// The tools of the model `active` names: the edit format and the tool set of its profile.

@@ -13,6 +13,7 @@ mod agent_worktree;
 mod cache_ttl;
 mod cd;
 mod checkout;
+pub(crate) mod code_mode;
 mod commands;
 mod elicitation_hooks;
 mod file_watch;
@@ -260,6 +261,16 @@ impl Harness {
         let boards = TaskBoards::default();
         let left_mode = plan.left_mode();
         let resumed = !matches!(options.session(), crate::options::SessionChoice::New(_));
+        // A session started in Code Mode goes on only in it; one started without stays without.
+        let code_mode = match plan.past_code_mode()? {
+            Some(was) => code_mode::resume(
+                plan.id(),
+                was,
+                code_mode::requested(&env.vars),
+                warnings,
+            )?,
+            None => code_mode::requested(&env.vars),
+        };
         let opened = plan.open(&env, &boards)?;
         let session_id = opened.id;
         if let Some(log) = crate::debug_log::DebugLog::get() {
@@ -643,6 +654,9 @@ impl Harness {
         settings.connect_on_use = true;
         settings.plugins = plugins.mcp_servers(warnings);
         settings.withheld = env.trust.withheld_servers();
+        if code_mode {
+            settings.unused = code_mode::unused_servers();
+        }
         settings.elicitation_hooks = Some(Arc::new(
             elicitation_hooks::SessionElicitationHooks::new(session_hooks, session_id.clone()),
         ));
@@ -654,6 +668,17 @@ impl Harness {
             services.reap_under_pressure();
         }
         warnings.extend(mcp_warnings);
+        if code_mode {
+            let unused = code_mode::unused_servers();
+            warnings.extend(
+                services
+                    .mcp_servers()
+                    .iter()
+                    .filter_map(|server| server["name"].as_str())
+                    .filter(|name| unused.contains(*name))
+                    .map(code_mode::unused_server_warning),
+            );
+        }
         // Only a client without a person at the screen hands the questions to a tool.
         if let Some(name) = options.permission_prompt_tool()
             && name != STDIO
@@ -909,7 +934,8 @@ impl Harness {
                 services.note().into_iter().collect(),
             )
             .with_addition(options.append_system_prompt().map(str::to_owned))
-            .with_subagent_addition(options.append_subagent_system_prompt().map(str::to_owned)),
+            .with_subagent_addition(options.append_subagent_system_prompt().map(str::to_owned))
+            .with_code_mode(code_mode.then(|| code_mode::prompt(tmrw_tools::REPL_PART_CHARS))),
             effort: options.effort(),
         });
         let tools = subagents::registry(
@@ -940,6 +966,7 @@ impl Harness {
                 glob,
                 config_dir: config_dir.clone(),
                 lsp,
+                code_mode,
             },
             &guard,
             bash,

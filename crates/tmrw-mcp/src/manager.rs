@@ -50,6 +50,9 @@ pub struct Settings {
     /// The `.mcp.json` servers that stay off: the person did not trust the folder that brings
     /// them.
     pub withheld: std::collections::BTreeSet<String>,
+    /// The servers, whatever their scope, that this session does not use: Code Mode leaves out
+    /// those of Claude in Chrome and computer use.
+    pub unused: std::collections::BTreeSet<String>,
 }
 
 impl Settings {
@@ -70,6 +73,7 @@ impl Settings {
             browser: Arc::new(SystemBrowser),
             elicitation_hooks: None,
             withheld: std::collections::BTreeSet::new(),
+            unused: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -228,7 +232,8 @@ impl Manager {
                     Ok(Arc::from(transport))
                 }
             };
-            let withheld = scope == Scope::Project && settings.withheld.contains(&name);
+            let withheld = scope == Scope::Project && settings.withheld.contains(&name)
+                || settings.unused.contains(&name);
             let server = if withheld || choices.keeps_off(&name, scope) {
                 Server::disabled_at_start(name.clone(), scope, changes.clone())
             } else if let Err(why) = &entry {
