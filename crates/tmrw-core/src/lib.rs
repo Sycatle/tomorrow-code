@@ -410,13 +410,15 @@ pub trait Journal: Send + Sync {
     fn stagnation(&self, _session: &SessionId, _stuck: &Stuck) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
-    /// Records the tokens and the list-price cost of one call to the model, at the end of its
-    /// step. A journal that keeps none is the default.
+    /// Records the tokens and the list-price cost of one call to the model, with how its request
+    /// divided (`/context`), the step it belongs to being the one in progress. A journal that
+    /// keeps none is the default.
     fn turn_usage(
         &self,
         _session: &SessionId,
         _model: &str,
         _usage: &Usage,
+        _parts: &ContextParts,
     ) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }

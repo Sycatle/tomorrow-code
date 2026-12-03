@@ -7,6 +7,7 @@
 //! conflict. Every read is paged and bounded.
 
 use rusqlite::{Row, params, params_from_iter};
+use tmrw_core::ContextParts;
 use tmrw_provider::Usage;
 
 use crate::{Error, Journal, now_ms};
@@ -58,7 +59,13 @@ CREATE TABLE IF NOT EXISTS turn_usage (
     cache_read_tokens INTEGER NOT NULL,
     cache_written_tokens INTEGER NOT NULL,
     cost_micro_usd INTEGER,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    step INTEGER NOT NULL DEFAULT 0,
+    system_tokens INTEGER NOT NULL DEFAULT 0,
+    instructions_tokens INTEGER NOT NULL DEFAULT 0,
+    tools_tokens INTEGER NOT NULL DEFAULT 0,
+    history_tokens INTEGER NOT NULL DEFAULT 0,
+    tool_output_tokens INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS turn_usage_by_session ON turn_usage(session_id, seq);
 CREATE TRIGGER IF NOT EXISTS turn_usage_no_update BEFORE UPDATE ON turn_usage
@@ -285,7 +292,13 @@ impl Journal {
         model: &str,
         usage: &Usage,
     ) -> Result<(), Error> {
-        insert_turn_usage(&self.conn, session_id, model, usage)
+        insert_turn_usage(
+            &self.conn,
+            session_id,
+            model,
+            usage,
+            &ContextParts::default(),
+        )
     }
 
     /// The cost and the cache of `sessions`, the first 500 of them.
@@ -371,6 +384,7 @@ pub(crate) fn insert_turn_usage(
     session_id: &str,
     model: &str,
     usage: &Usage,
+    parts: &ContextParts,
 ) -> Result<(), Error> {
     let count = |tokens: u64| i64::try_from(tokens).unwrap_or(i64::MAX);
     let micro = usage
@@ -378,8 +392,12 @@ pub(crate) fn insert_turn_usage(
         .map(|usd| (usd * 1_000_000.0).round() as i64);
     conn.prepare_cached(
         "INSERT INTO turn_usage (session_id, model, input_tokens, output_tokens,
-                     cache_read_tokens, cache_written_tokens, cost_micro_usd, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                     cache_read_tokens, cache_written_tokens, cost_micro_usd, created_at, step,
+                     system_tokens, instructions_tokens, tools_tokens, history_tokens,
+                     tool_output_tokens)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                     (SELECT COUNT(*) FROM step_outcomes WHERE session_id = ?1),
+                     ?9, ?10, ?11, ?12, ?13)",
     )?
     .execute(params![
         session_id,
@@ -389,7 +407,12 @@ pub(crate) fn insert_turn_usage(
         count(usage.cache_read_input_tokens),
         count(usage.cache_creation_input_tokens),
         micro,
-        now_ms()
+        now_ms(),
+        count(parts.system),
+        count(parts.instructions),
+        count(parts.tools),
+        count(parts.history),
+        count(parts.tool_outputs),
     ])?;
     Ok(())
 }

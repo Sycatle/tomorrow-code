@@ -366,7 +366,10 @@ impl Session {
     /// Records the call that just ended: the journal has its cache turn, and so has the host.
     pub(crate) async fn cache_call(&mut self, usage: &Usage) -> Result<(), Closed> {
         if let Some(journal) = &self.journal {
-            journal.turn_usage(&self.id, &self.model, usage).await;
+            let parts = self.context_report().parts;
+            journal
+                .turn_usage(&self.id, &self.model, usage, &parts)
+                .await;
         }
         let Some(turn) = self.cache.finish(usage) else {
             return Ok(());

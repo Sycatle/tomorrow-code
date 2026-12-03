@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use rusqlite::{Connection, params};
 use tmrw_core::{
-    CellTally, ContextEdit, Decision, InboxEntry, InboxPage, InboxStore, JournaledEdit,
-    JournaledMessage, RouteDecision, SecurityEvent, SessionId, StepOutcome, Stuck, SubagentEnd,
-    chapter_text,
+    CellTally, ContextEdit, ContextParts, Decision, InboxEntry, InboxPage, InboxStore,
+    JournaledEdit, JournaledMessage, RouteDecision, SecurityEvent, SessionId, StepOutcome, Stuck,
+    SubagentEnd, chapter_text,
 };
 use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage, Usage};
 use tokio::sync::{mpsc, oneshot};
@@ -73,6 +73,7 @@ enum Op {
         session: String,
         model: String,
         usage: Usage,
+        parts: ContextParts,
     },
     CacheTurn {
         session: String,
@@ -263,7 +264,8 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
                 session,
                 model,
                 usage,
-            } => insert_turn_usage(&tx, session, model, usage)?,
+                parts,
+            } => insert_turn_usage(&tx, session, model, usage, parts)?,
             Op::CacheTurn { session, turn } => insert_cache_turn(&tx, session, turn)?,
             Op::PromptVersion { session, version } => {
                 insert_prompt_version(&tx, session, version)?;
@@ -451,11 +453,13 @@ impl tmrw_core::Journal for Writer {
         session: &SessionId,
         model: &str,
         usage: &Usage,
+        parts: &ContextParts,
     ) -> BoxFuture<'static, ()> {
         self.send(Op::TurnUsage {
             session: session.0.clone(),
             model: model.to_owned(),
             usage: *usage,
+            parts: *parts,
         })
     }
 

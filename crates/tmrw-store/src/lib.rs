@@ -5,8 +5,8 @@
 //! retention come later.
 
 mod graph;
-mod mission;
 mod inbox;
+mod mission;
 mod route;
 mod stagnation;
 mod transfer;
@@ -19,12 +19,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 use tmrw_provider::{AccountSwitch, CacheTurn, MissCause, Role, SharedMessage};
 
+pub use graph::{NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
+pub use mission::{Criterion, LedgerEntry, LedgerKind, MissionLedger, MissionReport};
 pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
 };
-pub use mission::{Criterion, LedgerEntry, LedgerKind, MissionLedger, MissionReport};
-pub use graph::{NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
 pub use transfer::{EXPORT_VERSION, SessionFile};
 pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
 pub use writer::Writer;
@@ -74,6 +74,10 @@ pub enum Error {
 /// of the Router with their calculation, and `route_cells`, the count of each cell, kept for good.
 /// Version 18 adds `stagnations` (`stagnation.rs`), the thresholds of stagnation a session reached.
 /// Version 19 adds the durable graph of tasks (`graph.rs`): `task_node_events`, `task_edges`, `task_runs`.
+/// Version 21 adds to `turn_usage` the step of each call (the steps that ended before it) and how
+/// its request divided: system, instructions, tools, history and tool outputs, in tokens.
+/// An event row is stored whole up to `MAX_EVENT_BYTES`; a larger one is replaced by a stub that
+/// keeps its head (`capped`).
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -614,7 +618,10 @@ impl Journal {
 
     /// The Bash and MCP tool calls the assistant made in the sessions of the directory `cwd`:
     /// the tool and its input.
-    pub fn shell_and_mcp_calls(&self, cwd: &str) -> Result<Vec<(String, serde_json::Value)>, Error> {
+    pub fn shell_and_mcp_calls(
+        &self,
+        cwd: &str,
+    ) -> Result<Vec<(String, serde_json::Value)>, Error> {
         let mut statement = self.conn.prepare(
             "SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id
              WHERE s.cwd = ?1 AND m.role = 'assistant' AND m.content LIKE '%\"type\":\"tool_use\"%'",
@@ -1337,6 +1344,29 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // The tables of the mission registry and ledger are created with the schema.
         conn.pragma_update(None, "user_version", 20)?;
     }
+    if version < 21 {
+        for column in [
+            "step",
+            "system_tokens",
+            "instructions_tokens",
+            "tools_tokens",
+            "history_tokens",
+            "tool_output_tokens",
+        ] {
+            let has = conn
+                .prepare("SELECT 1 FROM pragma_table_info('turn_usage') WHERE name = ?1")?
+                .exists([column])?;
+            if !has {
+                conn.execute(
+                    &format!(
+                        "ALTER TABLE turn_usage ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                    ),
+                    [],
+                )?;
+            }
+        }
+        conn.pragma_update(None, "user_version", 21)?;
+    }
     // `session_prs` is created with the schema.
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
@@ -1444,7 +1474,7 @@ fn insert_decision(conn: &Connection, session_id: &str, decision: &Decision) -> 
     )?
     .execute(params![
         session_id,
-        serde_json::to_string(decision).expect("a decision is plain data"),
+        capped(serde_json::to_string(decision).expect("a decision is plain data")),
         now_ms()
     ])?;
     Ok(())
@@ -1464,7 +1494,7 @@ fn insert_subagent_end(
     .execute(params![
         session_id,
         end.status(),
-        serde_json::to_string(end).expect("the end of a subagent is plain data"),
+        capped(serde_json::to_string(end).expect("the end of a subagent is plain data")),
         now_ms()
     ])?;
     Ok(())
@@ -1533,10 +1563,27 @@ fn insert_security(
     .execute(params![
         session_id,
         event["kind"].as_str().unwrap_or_default(),
-        event.to_string(),
+        capped(event.to_string()),
         now_ms()
     ])?;
     Ok(())
+}
+
+/// The most bytes of the JSON of one event row (decisions, security events, ends of subagents).
+const MAX_EVENT_BYTES: usize = 64 * 1024;
+/// How much of an event over the cap its stub keeps.
+const STUB_HEAD_BYTES: usize = 2048;
+
+/// `json` as it is, or, over `MAX_EVENT_BYTES`, a JSON stub with its size and its head.
+pub(crate) fn capped(json: String) -> String {
+    if json.len() <= MAX_EVENT_BYTES {
+        return json;
+    }
+    let mut end = STUB_HEAD_BYTES;
+    while !json.is_char_boundary(end) {
+        end -= 1;
+    }
+    serde_json::json!({ "truncated": true, "bytes": json.len(), "head": &json[..end] }).to_string()
 }
 
 /// The JSON an edit is stored as.

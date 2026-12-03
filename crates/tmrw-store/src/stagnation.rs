@@ -61,7 +61,7 @@ pub(crate) fn insert_stagnation(
         session_id,
         value["signal"].as_str().unwrap_or_default(),
         stuck.steps,
-        value.to_string(),
+        crate::capped(value.to_string()),
         now_ms()
     ])?;
     Ok(())

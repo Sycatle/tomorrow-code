@@ -227,7 +227,9 @@ pub(crate) fn insert_route_decision(
     )?
     .execute(params![
         session_id,
-        serde_json::to_string(decision).expect("a decision of the Router is plain data"),
+        crate::capped(
+            serde_json::to_string(decision).expect("a decision of the Router is plain data"),
+        ),
         now_ms()
     ])?;
     Ok(())
