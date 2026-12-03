@@ -242,6 +242,15 @@ pub struct Cli {
     #[arg(long, num_args = 1.., value_name = "CONFIGS")]
     pub mcp_config: Vec<String>,
 
+    /// MCP servers whose channel notifications reach the session (`server:<name>` or
+    /// `plugin:<name>@<marketplace>`)
+    #[arg(long, num_args = 1.., value_name = "SERVERS")]
+    pub channels: Vec<String>,
+
+    /// Same as --channels, for channels that are not on an approved list
+    #[arg(long, num_args = 1.., value_name = "SERVERS")]
+    pub dangerously_load_development_channels: Vec<String>,
+
     /// Load additional settings from a JSON file or a JSON string, over the settings files
     #[arg(long, value_name = "FILE-OR-JSON")]
     pub settings: Option<String>,

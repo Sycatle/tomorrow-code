@@ -54,6 +54,8 @@ pub struct Settings {
     /// The servers, whatever their scope, that this session does not use: Code Mode leaves out
     /// those of Claude in Chrome and computer use.
     pub unused: std::collections::BTreeSet<String>,
+    /// The servers `--channels` lets push messages into the session.
+    pub channels: crate::Channels,
 }
 
 impl Settings {
@@ -75,6 +77,7 @@ impl Settings {
             elicitation_hooks: None,
             withheld: std::collections::BTreeSet::new(),
             unused: std::collections::BTreeSet::new(),
+            channels: crate::Channels::default(),
         }
     }
 }
@@ -185,6 +188,7 @@ struct Connections {
     browser: Arc<dyn Browser>,
     elicitation_hooks: Option<Arc<dyn ElicitationHooks>>,
     roots: Roots,
+    channels: crate::Channels,
     /// Where what the servers list is kept for the next sessions.
     listings: Option<ListingCache>,
 }
@@ -290,6 +294,7 @@ impl Manager {
                 browser: settings.browser,
                 elicitation_hooks: settings.elicitation_hooks,
                 roots: settings.roots.clone(),
+                channels: settings.channels.clone(),
                 listings,
             }),
         };
@@ -526,6 +531,7 @@ impl Control {
                 remembered,
                 inner.browser.clone(),
                 inner.elicitation_hooks.clone(),
+                inner.channels.clone(),
             )),
             roots: inner.roots.clone(),
             server,

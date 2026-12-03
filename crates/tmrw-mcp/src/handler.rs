@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use rmcp::model::{
-    ClientCapabilities, ClientConfig, ElicitRequestParams, ElicitResult, ElicitationAction,
+    ClientCapabilities, ClientConfig, CustomNotification, ElicitRequestParams, ElicitResult, ElicitationAction,
     ElicitationCapability, ErrorData, FormElicitationCapability, Implementation, ListRootsResult,
     Root, RootsCapabilities, UrlElicitationCapability,
 };
@@ -15,6 +15,7 @@ use rmcp::{ClientHandler, RoleClient};
 use tokio::sync::watch;
 
 use crate::cache::Remembered;
+use crate::channel::Channels;
 use crate::connect::{Connected, list_prompts};
 use crate::elicit::{ElicitationHooks, elicit};
 use crate::manager::{Limits, Roster};
@@ -83,6 +84,7 @@ pub(crate) struct Sink {
     /// Where a page the server asks the user to open goes.
     browser: Arc<dyn Browser>,
     hooks: Option<Arc<dyn ElicitationHooks>>,
+    channels: Channels,
 }
 
 impl Sink {
@@ -93,6 +95,7 @@ impl Sink {
         remembered: Option<Remembered>,
         browser: Arc<dyn Browser>,
         hooks: Option<Arc<dyn ElicitationHooks>>,
+        channels: Channels,
     ) -> Self {
         Self {
             roster,
@@ -101,6 +104,7 @@ impl Sink {
             remembered,
             browser,
             hooks,
+            channels,
         }
     }
 
@@ -110,6 +114,13 @@ impl Sink {
         self.roster
             .relist_skills(&self.server, connected.client.peer().clone());
         self.server.set_prompts(connected.prompts.clone());
+        if let Some(info) = connected.client.peer_info() {
+            self.channels.connected(
+                self.server.name(),
+                &info.capabilities,
+                connected.client.peer().clone(),
+            );
+        }
         if let Some(remembered) = &self.remembered {
             let resources = connected
                 .client
@@ -209,6 +220,16 @@ impl ClientHandler for Handler {
         tokio::select! {
             answer = elicit(sink.server.name(), asker, &*sink.browser, sink.hooks.as_deref(), request) => Ok(answer),
             () = context.ct.cancelled() => Ok(ElicitResult::new(ElicitationAction::Cancel)),
+        }
+    }
+
+    async fn on_custom_notification(
+        &self,
+        notification: CustomNotification,
+        _context: NotificationContext<RoleClient>,
+    ) {
+        if let Some(sink) = &self.sink {
+            sink.channels.notified(sink.server.name(), &notification);
         }
     }
 

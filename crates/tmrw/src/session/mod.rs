@@ -14,6 +14,7 @@ mod cache_ttl;
 mod cd;
 mod checkout;
 pub(crate) mod code_mode;
+mod channel_inbox;
 mod commands;
 mod effort_settings;
 mod elicitation_hooks;
@@ -683,6 +684,15 @@ impl Harness {
         if code_mode {
             settings.unused = code_mode::unused_servers();
         }
+        let channels = tmrw_mcp::Channels::new(
+            options.channels().to_vec(),
+            std::fs::read_to_string(managed_dir().join("managed-settings.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .map(|managed| tmrw_mcp::ChannelPolicy::from_settings(&managed))
+                .unwrap_or_default(),
+        );
+        settings.channels = channels.clone();
         settings.elicitation_hooks = Some(Arc::new(
             elicitation_hooks::SessionElicitationHooks::new(session_hooks, session_id.clone()),
         ));
@@ -1119,6 +1129,7 @@ impl Harness {
             .with_session_start(start)
             .open(SessionId(session_id.clone()), opened.history);
         let events = switcher.watch(events);
+        channel_inbox::forward(&channels, commands.clone());
         // Only the screen shows the lines of a message as they come.
         let events = match audience {
             Audience::Terminal => {

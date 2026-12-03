@@ -89,6 +89,7 @@ pub struct RunOptions {
     permission_prompts: PermissionPrompts,
     mcp_config: Vec<String>,
     strict_mcp_config: bool,
+    channels: Vec<String>,
     disable_slash_commands: bool,
     agent: Option<String>,
     agents: Option<String>,
@@ -179,6 +180,11 @@ impl RunOptions {
             permission_prompts: cli.permission_prompts,
             mcp_config: cli.mcp_config,
             strict_mcp_config: cli.strict_mcp_config,
+            channels: cli
+                .channels
+                .into_iter()
+                .chain(cli.dangerously_load_development_channels)
+                .collect(),
             disable_slash_commands: cli.disable_slash_commands,
             agent: cli.agent,
             agents: cli.agents,
@@ -428,6 +434,11 @@ impl RunOptions {
 
     pub fn mcp_config(&self) -> &[String] {
         &self.mcp_config
+    }
+
+    /// The values of `--channels` and `--dangerously-load-development-channels`.
+    pub fn channels(&self) -> &[String] {
+        &self.channels
     }
 
     pub fn strict_mcp_config(&self) -> bool {
