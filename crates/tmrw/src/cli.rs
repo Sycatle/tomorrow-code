@@ -1321,6 +1321,9 @@ pub enum PluginCommand {
         /// Preserve the plugin's persistent data directory (~/.claude/plugins/data/{id}/)
         #[arg(long)]
         keep_data: bool,
+        /// Also uninstall the dependencies no other installed plugin needs
+        #[arg(long)]
+        prune: bool,
         /// Print one machine-readable result line on stdout instead of the human message (same
         /// exit codes)
         #[arg(long)]

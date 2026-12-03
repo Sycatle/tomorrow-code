@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::catalog::from_folder_market;
 use super::ordered::{self, Ending, Node};
+use super::range::dependencies;
 use super::{data_folder, read_json};
 use crate::cli::{MarketplaceCommand, PluginCommand, PluginScope};
 
@@ -111,9 +112,10 @@ impl PluginHome {
                 plugin,
                 scope,
                 keep_data,
+                prune,
                 json,
             } => self
-                .uninstall(&plugin, scope, keep_data)
+                .uninstall(&plugin, scope, keep_data, prune)
                 .map(|report| report.print(json, out, err)),
             PluginCommand::Install {
                 plugin,
@@ -297,7 +299,13 @@ impl PluginHome {
             .and_then(PluginScope::parse)
     }
 
-    fn uninstall(&self, arg: &str, scope: PluginScope, keep_data: bool) -> Result<Report, String> {
+    fn uninstall(
+        &self,
+        arg: &str,
+        scope: PluginScope,
+        keep_data: bool,
+        prune: bool,
+    ) -> Result<Report, String> {
         let mut report = Report::new("uninstall", format!("Failed to uninstall plugin \"{arg}\""));
         report.field("plugin", arg);
         let path = self.installed_file();
@@ -353,6 +361,10 @@ impl PluginHome {
                 "not_installed_at_scope",
             ));
         };
+        let freed = entries[at]
+            .get("installPath")
+            .and_then(Node::as_str)
+            .map(PathBuf::from);
         entries.remove(at);
         let last = entries.is_empty();
         if last && let Some(all) = installed.entry("plugins") {
@@ -365,6 +377,9 @@ impl PluginHome {
         if last && !keep_data {
             remove_dir(&self.data_dir(&id))?;
         }
+        if prune && let Some(freed) = freed {
+            self.prune_dependencies(&id, &freed, scope, keep_data)?;
+        }
         report.field("pluginId", id.as_str());
         report.field("scope", scope.name());
         if keep_data {
@@ -375,6 +390,54 @@ impl PluginHome {
             name_of(&id),
             scope.name()
         )))
+    }
+
+    /// `uninstall --prune`: the dependencies of the plugin just removed (its manifest is at
+    /// `freed`) that no plugin still installed in `scope` lists are uninstalled in turn.
+    fn prune_dependencies(
+        &self,
+        id: &str,
+        freed: &Path,
+        scope: PluginScope,
+        keep_data: bool,
+    ) -> Result<(), String> {
+        let manifest_of = |dir: &Path| {
+            read_json(&dir.join(".claude-plugin/plugin.json"))
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        };
+        let listed = |manifest: &serde_json::Value, owner: &str| {
+            let market = owner.split_once('@').map_or("", |(_, market)| market);
+            ["dependencies", "optionalDependencies"]
+                .into_iter()
+                .flat_map(|key| dependencies(manifest, key))
+                .map(|(name, _)| match name.contains('@') {
+                    true => name,
+                    false => format!("{name}@{market}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let candidates = listed(&manifest_of(freed), id);
+        let installed = ordered::read(&self.installed_file())?;
+        let mut kept = Vec::new();
+        for other in installed.get("plugins").map(Node::keys).unwrap_or_default() {
+            let Some(Node::Array(entries)) = installed.get("plugins").and_then(|all| all.get(other))
+            else {
+                continue;
+            };
+            for entry in entries.iter().filter(|entry| {
+                entry.get("scope").and_then(Node::as_str) == Some(scope.name())
+            }) {
+                if let Some(dir) = entry.get("installPath").and_then(Node::as_str) {
+                    kept.extend(listed(&manifest_of(Path::new(dir)), other));
+                }
+            }
+        }
+        for dependency in candidates.into_iter().filter(|name| !kept.contains(name)) {
+            self.uninstall(&dependency, scope, keep_data, true)?;
+        }
+        Ok(())
     }
 
     fn list_markets(&self, json: bool, out: &mut dyn Write) -> Result<i32, String> {
