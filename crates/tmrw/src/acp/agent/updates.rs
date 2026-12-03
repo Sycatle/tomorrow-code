@@ -40,9 +40,7 @@ impl Updates {
     }
 
     fn call(&mut self, id: &str, name: &str, input: &Value) -> Vec<Value> {
-        let path = ["file_path", "path", "notebook_path"]
-            .iter()
-            .find_map(|key| input[key].as_str());
+        let path = path_of(input);
         let locations: Vec<Value> = path
             .map(|path| json!({ "path": path }))
             .into_iter()
@@ -162,4 +160,16 @@ fn plan(tool: &str, input: &Value) -> Option<Value> {
         })
         .collect();
     Some(json!({ "sessionUpdate": "plan", "entries": entries }))
+}
+
+/// Whether the tool edits a file the client may hold open.
+pub fn edits(tool: &str) -> bool {
+    kind(tool) == "edit"
+}
+
+/// The file a call names.
+pub fn path_of(input: &Value) -> Option<&str> {
+    ["file_path", "path", "notebook_path"]
+        .iter()
+        .find_map(|key| input[key].as_str())
 }

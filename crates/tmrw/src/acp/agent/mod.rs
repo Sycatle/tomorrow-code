@@ -2,24 +2,26 @@
 //! opens sessions (`session/new`), each a session of the core in this process as `-p` runs one;
 //! a `session/prompt` is a turn, whose events go out as `session/update` notifications.
 
+mod controls;
+mod permission;
 mod prompt;
 pub(crate) mod rpc;
 mod updates;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tmrw_core::{Command, Event};
 use tmrw_provider::Provider;
-use tmrw_tools::{Answer, Topic};
 use tokio::sync::mpsc;
 
 use crate::options::RunOptions;
 use crate::session::{Audience, Connection, Ending, Env, Harness, SessionPlan, Started, Startup};
+use controls::Controls;
 use prompt::ClientPrompt;
 pub use rpc::Error;
 use rpc::{Connection as Rpc, Incoming, Peer};
@@ -90,11 +92,21 @@ struct Live {
     /// `session/cancel` came while the turn ran: it ends as `cancelled`.
     cancelled: AtomicBool,
     harness: Mutex<Option<Harness>>,
+    controls: Controls,
+    cwd: PathBuf,
+    /// The window of the model in tokens, once the core told it.
+    window: AtomicU64,
+    /// What the last call held of the context.
+    used: AtomicU64,
+    /// The commands the client may type, told after `session/new`.
+    slash: Vec<String>,
 }
 
 struct State {
     launch: Arc<dyn Launch>,
     sessions: Mutex<HashMap<String, Arc<Live>>>,
+    /// The client announced `fs.writeTextFile`.
+    writes_files: AtomicBool,
 }
 
 impl State {
@@ -118,8 +130,21 @@ impl State {
             info,
             ..
         } = started;
+        let controls = Controls::new(harness.permissions(), &info);
+        let reply = json!({
+            "sessionId": info.id,
+            "modes": controls.modes(),
+            "models": controls.models(),
+            "configOptions": controls.options(),
+        });
+        let _ = commands.send(Command::Context).await;
         let live = Live {
             id: info.id.clone(),
+            controls,
+            cwd: PathBuf::from(&info.cwd),
+            window: AtomicU64::new(0),
+            used: AtomicU64::new(0),
+            slash: info.slash_commands.clone(),
             commands,
             events: tokio::sync::Mutex::new(events),
             cancelled: AtomicBool::new(false),
@@ -129,7 +154,74 @@ impl State {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(info.id.clone(), Arc::new(live));
-        Ok(json!({ "sessionId": info.id }))
+        Ok(reply)
+    }
+
+    /// Tells the commands of the session `id` to the client.
+    fn announce(&self, client: &Peer, id: &str) {
+        let Ok(live) = self.session(id) else { return };
+        let commands: Vec<Value> = live
+            .slash
+            .iter()
+            .map(|name| json!({ "name": name.trim_start_matches('/'), "description": name }))
+            .collect();
+        let _ = notify(
+            client,
+            id,
+            json!({ "sessionUpdate": "available_commands_update", "availableCommands": commands }),
+        );
+    }
+
+    fn set_mode(&self, request: &Value, client: &Peer) -> Result<Value, Error> {
+        let live = self.session(request["sessionId"].as_str().unwrap_or_default())?;
+        live.controls
+            .set_mode(request["modeId"].as_str().unwrap_or_default())?;
+        if let Some(update) = live.controls.mode_change() {
+            notify(client, &live.id, update)?;
+        }
+        Ok(json!({}))
+    }
+
+    async fn set_option(&self, request: &Value, client: &Peer) -> Result<Value, Error> {
+        let live = self.session(request["sessionId"].as_str().unwrap_or_default())?;
+        let option = request["configId"].as_str().unwrap_or_default();
+        let value = request["value"].as_str().unwrap_or_default();
+        if let Some(effort) = live.controls.set_option(option, value)? {
+            let _ = live.commands.send(Command::Effort { effort }).await;
+        }
+        let options = live.controls.options();
+        notify(
+            client,
+            &live.id,
+            json!({ "sessionUpdate": "config_option_update", "configOptions": options }),
+        )?;
+        Ok(json!({ "configOptions": options }))
+    }
+
+    fn set_model(&self, request: &Value) -> Result<Value, Error> {
+        let live = self.session(request["sessionId"].as_str().unwrap_or_default())?;
+        live.controls
+            .keep_model(request["modelId"].as_str().unwrap_or_default())?;
+        Ok(json!({}))
+    }
+
+    /// After an edit the core ran: the file as it is now, for the client that holds it open.
+    fn push_file(&self, live: &Live, client: &Peer, path: &str) {
+        if !self.writes_files.load(Ordering::SeqCst) {
+            return;
+        }
+        let path = live.cwd.join(path);
+        let (client, session) = (client.clone(), live.id.clone());
+        tokio::spawn(async move {
+            if let Ok(content) = tokio::fs::read_to_string(&path).await {
+                let _ = client
+                    .request(
+                        "fs/write_text_file",
+                        json!({ "sessionId": session, "path": path, "content": content }),
+                    )
+                    .await;
+            }
+        });
     }
 
     /// Runs one turn of `live` for the prompt `request`, telling it to the client as it goes.
@@ -143,9 +235,55 @@ impl State {
             .await
             .map_err(|_| Error::internal("the session has ended"))?;
         let mut updates = Updates::default();
+        let mut edits: HashMap<String, String> = HashMap::new();
         while let Some(event) = events.recv().await {
             for update in updates.of(&event) {
                 notify(client, &live.id, update)?;
+            }
+            if let Some(update) = live.controls.mode_change() {
+                notify(client, &live.id, update)?;
+            }
+            match &event {
+                Event::Context { report, .. } => live.window.store(report.window, Ordering::SeqCst),
+                Event::ToolCall {
+                    id, name, input, ..
+                } if updates::edits(name) => {
+                    if let Some(path) = updates::path_of(input) {
+                        edits.insert(id.clone(), path.to_owned());
+                    }
+                }
+                Event::ToolResult {
+                    id,
+                    is_error: false,
+                    ..
+                } => {
+                    if let Some(path) = edits.remove(id) {
+                        self.push_file(&live, client, &path);
+                    }
+                }
+                Event::AssistantMessage {
+                    session_id, usage, ..
+                } if session_id.0 == live.id => {
+                    let used = usage.context_tokens();
+                    live.used.store(used, Ordering::SeqCst);
+                    let size = live.window.load(Ordering::SeqCst).max(used).max(1);
+                    notify(
+                        client,
+                        &live.id,
+                        json!({ "sessionUpdate": "usage_update", "used": used, "size": size }),
+                    )?;
+                }
+                Event::Cost { session_id, cost } if session_id.0 == live.id => notify(
+                    client,
+                    &live.id,
+                    json!({
+                        "sessionUpdate": "usage_update",
+                        "used": live.used.load(Ordering::SeqCst),
+                        "size": live.window.load(Ordering::SeqCst).max(1),
+                        "cost": { "amount": cost.spent_usd(), "currency": "USD" },
+                    }),
+                )?,
+                _ => {}
             }
             match &event {
                 Event::TurnEnd {
@@ -179,11 +317,15 @@ impl State {
                 Event::PermissionRequest {
                     id, question, call, ..
                 } => {
-                    let allowed = ask(client, &live.id, id, call.as_deref(), question).await?;
-                    let answer = match allowed && question.accepts(&Answer::Allow) {
-                        true => Answer::Allow,
-                        false => Answer::Deny { instruction: None },
-                    };
+                    let answer = permission::answer(
+                        client,
+                        live.controls.permissions(),
+                        &live.id,
+                        id,
+                        call.as_deref(),
+                        question,
+                    )
+                    .await;
                     let _ = live
                         .commands
                         .send(Command::Permission {
@@ -227,33 +369,7 @@ fn notify(client: &Peer, session: &str, update: Value) -> Result<(), Error> {
     )
 }
 
-/// Asks the client whether the call may run.
-async fn ask(
-    client: &Peer,
-    session: &str,
-    id: &str,
-    call: Option<&str>,
-    question: &tmrw_tools::Question,
-) -> Result<bool, Error> {
-    let title = match &question.topic {
-        Topic::Call { summary, .. } => format!("{} {summary}", question.tool),
-        _ => question.tool.clone(),
-    };
-    let request = json!({
-        "sessionId": session,
-        "toolCall": { "toolCallId": call.unwrap_or(id), "title": title },
-        "options": [
-            { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
-            { "optionId": "reject", "name": "Reject", "kind": "reject_once" },
-        ],
-    });
-    let outcome = client
-        .request("session/request_permission", request)
-        .await?;
-    Ok(outcome["outcome"]["outcome"] == "selected" && outcome["outcome"]["optionId"] == "allow")
-}
-
-fn initialize() -> Value {
+fn initialize(params: &Value) -> Value {
     json!({
         "protocolVersion": 1,
         "agentInfo": { "name": "tmrw", "title": "Tomorrow Code", "version": env!("CARGO_PKG_VERSION") },
@@ -280,6 +396,7 @@ pub async fn serve(launch: Arc<dyn Launch>) -> Result<(), Error> {
     let state = Arc::new(State {
         launch,
         sessions: Mutex::new(HashMap::new()),
+        writes_files: AtomicBool::new(false),
     });
     let mut rpc = Rpc::new(
         tokio::io::BufReader::new(tokio::io::stdin()),
@@ -289,11 +406,32 @@ pub async fn serve(launch: Arc<dyn Launch>) -> Result<(), Error> {
     while let Some(incoming) = rpc.next().await {
         match incoming {
             Incoming::Request { id, method, params } => match method.as_str() {
-                "initialize" => peer.respond(id, Ok(initialize())),
+                "initialize" => {
+                    state.writes_files.store(
+                        params["clientCapabilities"]["fs"]["writeTextFile"] == true,
+                        Ordering::SeqCst,
+                    );
+                    peer.respond(id, Ok(initialize(&params)))
+                }
                 "authenticate" => peer.respond(id, Ok(json!({}))),
                 "session/new" => {
                     let (state, peer) = (state.clone(), peer.clone());
-                    tokio::spawn(async move { peer.respond(id, state.open(&params).await) });
+                    tokio::spawn(async move {
+                        let opened = state.open(&params).await;
+                        let session = opened.as_ref().ok().map(|r| r["sessionId"].clone());
+                        peer.respond(id, opened);
+                        if let Some(session) = session.as_ref().and_then(Value::as_str) {
+                            state.announce(&peer, session);
+                        }
+                    });
+                }
+                "session/set_mode" => peer.respond(id, state.set_mode(&params, &peer)),
+                "session/set_model" => peer.respond(id, state.set_model(&params)),
+                "session/set_config_option" => {
+                    let (state, peer) = (state.clone(), peer.clone());
+                    tokio::spawn(async move {
+                        peer.respond(id, state.set_option(&params, &peer).await)
+                    });
                 }
                 // The turn runs beside the connection, which must go on reading `session/cancel`.
                 "session/prompt" => {
