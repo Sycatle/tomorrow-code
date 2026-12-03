@@ -16,6 +16,7 @@ import { branchSession } from "./branch";
 import { exitSession } from "./exit";
 import { Foot, UsageCard } from "./Foot";
 import { panelAsk, setDiffOpen, setPanelAsk } from "./previewState";
+import { renameSession } from "./rename";
 import { parseSlash } from "./slash";
 
 const ST: Record<SessionState, string> = {
@@ -192,6 +193,7 @@ export function SessionComposer(props: { d: SessionDetail }) {
       } else if ("config" in slash) navigate(href("/reglages", h.project));
       else if ("exit" in slash) exitSession(props.d);
       else if ("branch" in slash) void branchSession(id());
+      else if ("rename" in slash) void renameSession(id(), slash.rename);
       else if ("find" in slash) {
         const q = slash.find.toLowerCase();
         const found = state.sessions

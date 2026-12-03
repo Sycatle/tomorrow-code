@@ -672,6 +672,11 @@ pub enum Command {
     BranchSession {
         id: String,
     },
+    /// Names the session (`/rename`): the name the journal keeps for `/resume` and `-r`.
+    RenameSession {
+        id: String,
+        name: String,
+    },
     PauseSession {
         id: String,
     },

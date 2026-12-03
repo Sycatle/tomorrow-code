@@ -26,6 +26,7 @@ import { type Overlay, Overlays } from "./Inspect";
 import { Panel } from "./Panel";
 import { PermissionCard } from "./PermissionCard";
 import { diffOpen, panelAsk, previewPath, setDiffOpen, setPreviewPath } from "./previewState";
+import { askRename } from "./rename";
 import { createSessionDetail } from "./store";
 import "./session.css";
 
@@ -157,7 +158,12 @@ export default function SessionPage() {
                       <Icon name="left" />
                     </a>
                     <span class={`st ${ST[detail().head.state]}`} />
-                    <h1>{detail().head.title}</h1>
+                    <h1
+                      title={t("session.rename_title")}
+                      onDblClick={() => askRename(detail().head.id, detail().head.title)}
+                    >
+                      {detail().head.title}
+                    </h1>
                     <button class="btn" type="button" title={t("session.undo_title")} onClick={undoTurn}>
                       <Icon name="undo" />
                       <span class="txt-sm">{t("session.undo")}</span>

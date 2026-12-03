@@ -9,6 +9,7 @@ export type SlashResult =
   | { fresh: true }
   | { find: string }
   | { branch: true }
+  | { rename: string }
   | { command: CoreCommand; diff?: boolean }
   | { panel: true }
   | { config: true }
@@ -30,6 +31,8 @@ export const SLASH_COMMANDS = [
   "resume",
   "branch",
   "fork",
+  "rename",
+  "name",
   "undo",
   "diff",
   "clear",
@@ -77,6 +80,9 @@ export function parseSlash(text: string, say: { cost: string; help: string; usag
     case "branch":
     case "fork":
       return { branch: true };
+    case "rename":
+    case "name":
+      return arg ? { rename: arg } : { say: say.usage };
     case "undo":
       return { command: { type: "undo" } };
     case "diff":

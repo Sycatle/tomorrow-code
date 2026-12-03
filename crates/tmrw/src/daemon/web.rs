@@ -212,6 +212,23 @@ impl Backend for DaemonBackend {
                 self.jobs.spawn(launch).map_err(refused)?;
                 Ok(Some(Reply::Started { session: branch }))
             }
+            Command::RenameSession { id, name } => {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err(Rejected::new("the name is empty"));
+                }
+                let card = self
+                    .card(&id)
+                    .ok_or_else(|| Rejected::new("no such session"))?;
+                let journal = tmrw_store::Journal::open(&self.data.join("journal.db"))
+                    .map_err(|error| Rejected::new(error.to_string()))?;
+                journal
+                    .open_session(&id, &card.cwd.display().to_string())
+                    .and_then(|()| journal.record_title(&id, tmrw_store::TitleKind::Custom, name))
+                    .map_err(|error| Rejected::new(error.to_string()))?;
+                self.jobs.rename(&id, name).map_err(refused)?;
+                Ok(None)
+            }
             Command::PauseSession { id } => {
                 self.jobs.stop(&id).map_err(refused)?;
                 Ok(None)

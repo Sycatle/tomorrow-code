@@ -536,6 +536,23 @@ impl Jobs {
         Ok(job.view())
     }
 
+    /// Gives the session another name on its card.
+    ///
+    /// # Errors
+    /// No such session.
+    pub fn rename(&self, id: &str, name: &str) -> Result<(), RpcError> {
+        let mut inner = self.lock();
+        let job = inner
+            .jobs
+            .get_mut(id)
+            .ok_or_else(|| refusal("no such session"))?;
+        job.card.name = name.to_owned();
+        let card = job.card.clone();
+        self.write_card(&card);
+        self.broadcast(&mut inner);
+        Ok(())
+    }
+
     /// Removes an exited session from the list.
     ///
     /// # Errors
