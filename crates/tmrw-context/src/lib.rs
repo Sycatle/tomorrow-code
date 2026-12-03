@@ -194,10 +194,25 @@ pub struct Profile {
 impl Profile {
     /// The profile of a model, by name.
     pub fn of(model: &str) -> Self {
-        let profile = Family::of(model).profile();
+        let profile = Family::of(model).profile().tuned_for(model);
         match split_endpoint(model) {
             Some(_) => profile.behind_endpoint(),
             None => profile,
+        }
+    }
+
+    /// The profile with the layer the table of models gives `model`, when it has a line there.
+    pub fn tuned_for(self, model: &str) -> Self {
+        let name = model.to_ascii_lowercase();
+        match MODEL_LAYERS
+            .iter()
+            .find(|(family, part, _)| *family == self.family && name.contains(part))
+        {
+            Some((_, _, layer)) => Self {
+                system_layer: layer,
+                ..self
+            },
+            None => self,
         }
     }
 
@@ -243,6 +258,28 @@ before acting when you can find the answer in the code. Read before you edit. Ed
 apply_patch tool, not with shell commands that rewrite them. Search with the Grep and Glob tools \
 and read only what you need. Do not repeat a command that already gave you the answer. When you \
 are done, say what changed in a few lines.";
+
+/// The layers of single models, over their family's: the first line whose part the name holds
+/// wins. A line is a whole layer, so that its fingerprint in the journal changes with it.
+const MODEL_LAYERS: &[(Family, &str, &str)] = &[
+    (
+        Family::Gpt,
+        "codex",
+        "Keep going until the task is done: do not stop at a plan, and do not ask before acting \
+when you can find the answer in the code. Read before you edit. Edit files with the apply_patch \
+tool, not with shell commands that rewrite them. Search with the Grep and Glob tools and read \
+only what you need. Do not repeat a command that already gave you the answer. Do not narrate \
+each step: report once, in a few lines, when you are done.",
+    ),
+    (
+        Family::Gemini,
+        "flash",
+        "Read a file before you edit it, and edit it with the Edit tool. Call independent tools \
+in the same turn instead of one after the other. Search with the Grep and Glob tools and read \
+only what you need. Keep going until the task is done, then say what changed in a few lines. \
+Answer briefly: no preamble, no recap of what the tools showed.",
+    ),
+];
 
 const GEMINI_LAYER: &str = "Read a file before you edit it, and edit it with the Edit tool. Call \
 independent tools in the same turn instead of one after the other. Search with the Grep and Glob \
