@@ -211,7 +211,57 @@ async fn run() -> ExitCode {
             let code = doctor::run(&cwd, &dirs, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
-        Some(Command::Import { sources, dry_run }) => {
+        Some(Command::Export { session, format, output }) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let exported = tmrw_store::Journal::open(dirs.journal())
+                .map_err(|error| error.to_string())
+                .and_then(|journal| journal.export_session(&session).map_err(|error| error.to_string()))
+                .and_then(|file| file.ok_or_else(|| format!("no session {session}")))
+                .map(|file| match format {
+                    tmrw::cli::ExportFormat::Jsonl => file.to_jsonl(),
+                    tmrw::cli::ExportFormat::Md => file.to_markdown(),
+                })
+                .and_then(|text| match output {
+                    Some(path) => std::fs::write(path, text).map_err(|error| error.to_string()),
+                    None => {
+                        print!("{text}");
+                        Ok(())
+                    }
+                });
+            match exported {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(Command::Import { session: Some(path), .. }) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let imported = std::fs::read_to_string(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|text| tmrw_store::SessionFile::from_jsonl(&text))
+                .and_then(|file| {
+                    let journal = tmrw_store::Journal::open(dirs.journal()).map_err(|error| error.to_string())?;
+                    let new = journal.import_session(&file).map_err(|error| error.to_string())?;
+                    Ok((file.id, new))
+                });
+            match imported {
+                Ok((id, new)) => {
+                    println!("{} {id}", if new { "Imported as" } else { "Already imported as" });
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(Command::Import { sources, dry_run, .. }) => {
             let cwd = std::env::current_dir().unwrap_or_default();
             let vars = tmrw_config::Env::from_process().into_vars();
             let Some(importer) = tmrw::import::Importer::new(&cwd, &vars) else {

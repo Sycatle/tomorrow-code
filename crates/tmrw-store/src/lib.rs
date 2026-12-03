@@ -7,6 +7,7 @@
 mod inbox;
 mod route;
 mod stagnation;
+mod transfer;
 mod work;
 mod writer;
 
@@ -21,6 +22,7 @@ use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
 };
 pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
+pub use transfer::{EXPORT_VERSION, SessionFile};
 pub use writer::Writer;
 
 /// Messages read per query when a session is loaded: memory stays bounded by the page.

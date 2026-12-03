@@ -387,6 +387,20 @@ pub enum Command {
         /// Show what would be imported without writing anything
         #[arg(long)]
         dry_run: bool,
+        /// Read a session file written by `tmrw export` into the journal, as a new session
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["sources", "dry_run"])]
+        session: Option<std::path::PathBuf>,
+    },
+    /// Write a session of the journal to a file: JSON lines, or Markdown with `--format md`
+    Export {
+        /// The id of the session
+        session: String,
+        /// The format of the file
+        #[arg(long, value_enum, default_value = "jsonl")]
+        format: ExportFormat,
+        /// Where to write; the standard output when not given
+        #[arg(long, short, value_name = "FILE")]
+        output: Option<std::path::PathBuf>,
     },
     /// List the security decisions of the sessions: rules, sandbox, judge, accords, masked
     /// secrets, content from outside
@@ -1250,4 +1264,11 @@ fn effort_or_ultracode(text: &str) -> Result<Effort, String> {
         true => Ok(Effort::Max),
         false => text.parse(),
     }
+}
+
+/// The formats `tmrw export` writes.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum ExportFormat {
+    Jsonl,
+    Md,
 }
