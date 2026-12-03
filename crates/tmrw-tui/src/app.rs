@@ -353,6 +353,8 @@ pub struct App {
     vim: Option<Vim>,
     /// `hideVimModeIndicator`: no `-- INSERT --` under the input.
     hide_vim_indicator: bool,
+    /// The goal of `/goal` in force, as the core last told it.
+    goal: Option<tmrw_core::ActiveGoal>,
     /// How full the model's window is, as of the last request.
     context: Context,
     /// When the session began, for the status line's payload.
@@ -490,6 +492,7 @@ impl App {
             theme_dirs: Vec::new(),
             vim: None,
             hide_vim_indicator: false,
+            goal: None,
             context: Context::default(),
             since: Instant::now(),
             attachments: Attachments::default(),
@@ -807,6 +810,11 @@ impl App {
         self.vim = on.then(Vim::default);
         self.hide_vim_indicator = hide_indicator;
         self
+    }
+
+    /// The goal of `/goal` in force.
+    pub(crate) fn goal(&self) -> Option<&tmrw_core::ActiveGoal> {
+        self.goal.as_ref()
     }
 
     /// The mode of the input, when the vim mode is on.
@@ -2202,6 +2210,16 @@ impl App {
                 ),
                 (None, true) => {}
             },
+            Event::ActiveGoal { goal, .. } => self.goal = goal.clone(),
+            Event::Goal { notice, .. } => {
+                let level = match notice {
+                    tmrw_core::GoalNotice::Refused { .. }
+                    | tmrw_core::GoalNotice::Failed { .. }
+                    | tmrw_core::GoalNotice::Paused { .. } => Level::Warning,
+                    _ => Level::Info,
+                };
+                self.notice(level, notice.text());
+            }
             Event::Subtask {
                 message, is_error, ..
             } => {

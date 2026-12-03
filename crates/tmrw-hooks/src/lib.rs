@@ -8,6 +8,7 @@
 mod command;
 mod config;
 mod event;
+mod goal;
 mod handler;
 mod http;
 mod inbox;
@@ -31,6 +32,7 @@ use tmrw_policy::Policy;
 
 pub use config::{HookSet, Origin, Plugin};
 pub use event::HookEvent;
+pub use goal::{GoalCheck, GoalVerdict};
 pub use judge::{Judge, Judgement};
 pub use mcp::McpCaller;
 pub use observe::{HookLine, HookObserver, RunOutcome};

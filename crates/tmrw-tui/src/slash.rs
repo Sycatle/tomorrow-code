@@ -57,6 +57,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Copy,
     &Btw,
     &Subtask,
+    &Goal,
     &Focus,
     &Tui,
     &VimToggle,
@@ -452,6 +453,36 @@ impl SlashCommand for Subtask {
         app.ask(Command::Subtask {
             task: args.to_owned(),
         });
+    }
+}
+
+/// `/goal [condition | clear]`: a goal Claude keeps working toward until a check of the small
+/// model finds it met, as Claude Code 2.1.330. Alone, it says the goal in force.
+struct Goal;
+
+impl SlashCommand for Goal {
+    fn name(&self) -> &'static str {
+        "goal"
+    }
+
+    fn summary(&self) -> &'static str {
+        "set a goal Claude keeps working toward until it is met"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        if args.is_empty() {
+            let status = app
+                .goal()
+                .map_or_else(|| tmrw_core::NO_GOAL.to_owned(), tmrw_core::ActiveGoal::status);
+            app.notice(Level::Info, status);
+            return;
+        }
+        match tmrw_core::clears_goal(args) {
+            true => app.ask(Command::ClearGoal),
+            false => app.ask(Command::SetGoal {
+                condition: args.to_owned(),
+            }),
+        }
     }
 }
 

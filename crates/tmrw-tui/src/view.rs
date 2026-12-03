@@ -2366,6 +2366,17 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         ));
         left.push(Span::styled(format!(" {}", ModeBadge::cycle(lang)), dim));
     }
+    // `/goal active` or `/goal paused`, as in Claude Code.
+    if let Some(goal) = app.goal() {
+        if !left.is_empty() {
+            left.push(Span::styled(" · ", dim));
+        }
+        let label = match goal.paused {
+            Some(_) => "/goal paused",
+            None => "/goal active",
+        };
+        left.push(Span::styled(label, Style::new().fg(theme.working)));
+    }
     let hint = match app.hint() {
         Some(Hint::QuitArmed) => Some(words::footer::quit_armed(lang)),
         Some(Hint::TurnRunning) => Some(words::footer::turn_running(lang)),

@@ -19,6 +19,7 @@ mod fork;
 mod forked;
 mod subtask;
 mod gauge;
+mod goal;
 mod history;
 mod hooked;
 mod inbox;
@@ -58,6 +59,10 @@ pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TreeCost};
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
+pub use goal::{
+    ActiveGoal, GOAL_LIMIT, GoalNotice, NO_GOAL, PAUSE_REASON_LIMIT, PROPOSED_GOAL_LIMIT,
+    SessionGoal, clears_goal, goal_directive,
+};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
@@ -157,6 +162,15 @@ pub enum Command {
     Subtask {
         task: String,
     },
+    /// Sets the session goal (`/goal <condition>`), as Claude Code 2.1.330 does: the condition
+    /// is checked each time the main conversation stops, and the model goes back to work while
+    /// it does not hold. Answered at once with [`Event::Goal`] and [`Event::ActiveGoal`]; once
+    /// set, a turn opens on what the model is told of the goal.
+    SetGoal {
+        condition: String,
+    },
+    /// Ends the session goal (`/goal clear`). Answered at once with [`Event::Goal`].
+    ClearGoal,
     /// Stops every task that runs in the background, at the person's request: the subagents,
     /// the commands and the monitors of the session and of its subagents. Answered at once with
     /// [`Event::BackgroundStopped`]; each task tells the model it was stopped with the next turn,
@@ -623,6 +637,18 @@ pub enum Event {
         session_id: SessionId,
         message: String,
         is_error: bool,
+    },
+    /// The session goal changed: its condition, how many checks found it unmet and the last
+    /// reason; `None` once there is none.
+    ActiveGoal {
+        session_id: SessionId,
+        goal: Option<ActiveGoal>,
+    },
+    /// What happened to the session goal, for the person: set, cleared, refused, achieved,
+    /// impossible or paused.
+    Goal {
+        session_id: SessionId,
+        notice: GoalNotice,
     },
     /// A warning about hooks for the person, such as `Stop` hooks overridden after sending the
     /// model back too many times in a row.

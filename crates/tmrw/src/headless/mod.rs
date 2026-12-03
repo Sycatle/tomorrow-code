@@ -779,7 +779,9 @@ impl Turns {
                 | Event::BackgroundStopped { .. }
                 | Event::Subtask { .. }
                 | Event::AsideAnswer { .. }
-                | Event::Recap { .. } => {}
+                | Event::Recap { .. }
+                | Event::ActiveGoal { .. }
+                | Event::Goal { .. } => {}
                 // What the `anthropic-ratelimit-unified-*` headers said, as Claude Code prints it.
                 Event::Quota { quota, .. } => {
                     if stream {

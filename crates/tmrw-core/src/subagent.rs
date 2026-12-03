@@ -499,6 +499,8 @@ impl Subagents {
             reported: 0,
             turn_results: 0,
             stagnation: None,
+            goal: None,
+            goal_seen: 0,
         };
         let parent = SessionId(run.parent.session.to_string());
         let prompt = run.prompt;

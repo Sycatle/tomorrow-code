@@ -24,6 +24,7 @@ use crate::cost::{BudgetStage, CostCounter, NOT_RUN};
 use crate::desk::Desk;
 use crate::effort::EffortState;
 use crate::fork::ForkBase;
+use crate::goal::{GOAL_LIMIT, GoalNotice, GoalStep, SessionGoal, goal_directive};
 use crate::history::History;
 use crate::hooked::{
     ModelSwitch, Opening, SessionHooks, SessionStart, StopVerdict, reminder_block, text_blocks,
@@ -127,6 +128,9 @@ pub struct Core {
     thinking: Thinking,
     /// The sessions this opens start in the fast tier of the provider (`fastMode`).
     fast: bool,
+    /// The goal of `/goal`, which the main conversation of each session this opens checks when
+    /// it stops; `None` keeps none.
+    goal: Option<SessionGoal>,
 }
 
 impl Core {
@@ -151,7 +155,15 @@ impl Core {
             stagnation: StagnationThresholds::default(),
             thinking: Thinking::default(),
             fast: false,
+            goal: None,
         }
+    }
+
+    /// The session goal (`/goal`) the sessions this opens check when their main conversation
+    /// stops, and that [`Command::SetGoal`] and [`Command::ClearGoal`] change.
+    pub fn with_goal(mut self, goal: SessionGoal) -> Self {
+        self.goal = Some(goal);
+        self
     }
 
     /// With `on`, no level is chosen for the sessions this opens: the effort of each call comes
@@ -382,6 +394,8 @@ impl Core {
             stagnation: Some(Stagnation::new(self.stagnation)),
             thinking: self.thinking,
             fast: self.fast && config.provider.fast_mode(&config.model),
+            goal_seen: self.goal.as_ref().map_or(0, SessionGoal::revision),
+            goal: self.goal.clone(),
         };
         if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
             tokio::spawn(journal.prompt_version(&session.id, version));
@@ -406,6 +420,7 @@ impl Core {
                 events,
                 session: session_id,
                 asides,
+                goal: self.goal.clone(),
             },
             self.start.clone(),
             checkout,
@@ -500,6 +515,10 @@ pub(crate) struct Session {
     pub(crate) asides: Option<Asides>,
     /// How its steps end, for the Router.
     pub(crate) steps: StepLog,
+    /// The goal of `/goal`; `None` for a subagent.
+    pub(crate) goal: Option<SessionGoal>,
+    /// The change of the goal the hosts were last told of.
+    pub(crate) goal_seen: u64,
 }
 
 /// The turns that reports of monitors may start with no prompt in between; past them the
@@ -591,7 +610,9 @@ impl Queued {
             | Command::Enqueue { .. }
             | Command::Unqueue { .. }
             | Command::Diff { .. }
-            | Command::Review { .. } => None,
+            | Command::Review { .. }
+            | Command::SetGoal { .. }
+            | Command::ClearGoal => None,
         }
     }
 
@@ -645,6 +666,11 @@ impl Queued {
                 routes.decide(&id, answer).await?;
                 Ok(None)
             }
+            Command::SetGoal { condition } => routes.set_goal(&condition).await,
+            Command::ClearGoal => {
+                routes.clear_goal().await?;
+                Ok(None)
+            }
             command => Ok(Queued::of(command)),
         }
     }
@@ -689,6 +715,8 @@ struct Routes {
     session: SessionId,
     /// Where `/btw` and `/recap` go.
     asides: Asides,
+    /// What `/goal` sets and clears.
+    goal: Option<SessionGoal>,
 }
 
 impl Routes {
@@ -709,6 +737,49 @@ impl Routes {
     }
 
     /// Stops every task of the tree that runs in the background, and says how many ran.
+    /// `/goal <condition>`: the goal set, and the turn that opens on it; or why not.
+    async fn set_goal(&self, condition: &str) -> Result<Option<Queued>, Closed> {
+        let Some(goal) = &self.goal else {
+            return Ok(None);
+        };
+        let (notice, queued) = match goal.set(condition, GOAL_LIMIT) {
+            Ok(condition) => (
+                GoalNotice::Set {
+                    condition: condition.clone(),
+                },
+                Some(Queued::Prompt(Prompt::Sent(
+                    goal_directive(&condition),
+                    Vec::new(),
+                ))),
+            ),
+            Err(message) => (GoalNotice::Refused { message }, None),
+        };
+        self.tell_goal(goal, notice).await?;
+        Ok(queued)
+    }
+
+    /// `/goal clear`.
+    async fn clear_goal(&self) -> Result<(), Closed> {
+        let Some(goal) = &self.goal else {
+            return Ok(());
+        };
+        let condition = goal.clear();
+        self.tell_goal(goal, GoalNotice::Cleared { condition }).await
+    }
+
+    async fn tell_goal(&self, goal: &SessionGoal, notice: GoalNotice) -> Result<(), Closed> {
+        let told = Event::Goal {
+            session_id: self.session.clone(),
+            notice,
+        };
+        self.events.send(told).await.map_err(|_| Closed)?;
+        let active = Event::ActiveGoal {
+            session_id: self.session.clone(),
+            goal: goal.active(),
+        };
+        self.events.send(active).await.map_err(|_| Closed)
+    }
+
     async fn stop_background(&self) -> Result<(), Closed> {
         let count = self
             .background
@@ -917,7 +988,9 @@ async fn run_session(
                                 stop,
                             })),
                             Some(Ok(())) => {
-                                if session.on_prompt().await.is_err() {
+                                if session.on_prompt().await.is_err()
+                                    || session.goal_prompted().await.is_err()
+                                {
                                     return;
                                 }
                                 turn = true;
@@ -1634,6 +1707,62 @@ impl Session {
         }
     }
 
+    /// The check of the goal at a stop of the main conversation: what sends the model back to
+    /// work, if anything. The hosts hear of every change of the goal.
+    async fn check_goal(&mut self, after_tools: bool) -> Result<Option<String>, Closed> {
+        let Some(goal) = self.goal.clone().filter(|_| self.depth == 0) else {
+            return Ok(None);
+        };
+        let step = goal
+            .check(
+                &self.id.0,
+                || self.history.transcript_text(),
+                after_tools,
+                self.hooks.stop_continuations(),
+            )
+            .await;
+        let feedback = match step {
+            GoalStep::Quiet => None,
+            GoalStep::Continue(feedback) => Some(feedback),
+            GoalStep::Notice(notice) => {
+                self.emit(Event::Goal {
+                    session_id: self.id.clone(),
+                    notice,
+                })
+                .await?;
+                None
+            }
+        };
+        self.tell_goal().await?;
+        Ok(feedback)
+    }
+
+    /// Tells the hosts the goal, when it changed since they were last told.
+    pub(crate) async fn tell_goal(&mut self) -> Result<(), Closed> {
+        let Some(goal) = &self.goal else {
+            return Ok(());
+        };
+        let revision = goal.revision();
+        if revision == self.goal_seen {
+            return Ok(());
+        }
+        self.goal_seen = revision;
+        let goal = goal.active();
+        self.emit(Event::ActiveGoal {
+            session_id: self.id.clone(),
+            goal,
+        })
+        .await
+    }
+
+    /// The person sent a message: a paused goal goes on.
+    async fn goal_prompted(&mut self) -> Result<(), Closed> {
+        if let Some(goal) = &self.goal {
+            goal.prompted();
+        }
+        self.tell_goal().await
+    }
+
     /// Shows the person what hook runs told them since, as warnings.
     async fn tell_hook_notices(&self) -> Result<(), Closed> {
         for message in self.hooks.take_notices() {
@@ -1688,6 +1817,16 @@ impl Session {
                     })
                     .await?;
                 }
+            }
+            // The goal of `/goal` sends the model back while it does not hold.
+            if let Some(feedback) = self.check_goal(*tools_since_stop).await? {
+                *tools_since_stop = false;
+                self.record(Message {
+                    role: Role::User,
+                    content: vec![reminder_block(&feedback)],
+                })
+                .await;
+                return Ok(None);
             }
             return Ok(Some(Event::TurnEnd {
                 session_id: self.id.clone(),

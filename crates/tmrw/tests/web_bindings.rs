@@ -19,6 +19,8 @@ fn tag(command: &Command) -> &'static str {
         Command::StopBackground => "stop_background",
         Command::Aside { .. } => "aside",
         Command::Recap { .. } => "recap",
+        Command::SetGoal { .. } => "set_goal",
+        Command::ClearGoal => "clear_goal",
         Command::Enqueue { .. } => "enqueue",
         Command::Unqueue { .. } => "unqueue",
         Command::Autocompact { .. } => "autocompact",
@@ -66,6 +68,10 @@ fn every() -> Vec<Command> {
             question: "why?".into(),
         },
         Command::Recap { away: false },
+        Command::SetGoal {
+            condition: "tests pass".into(),
+        },
+        Command::ClearGoal,
         Command::Enqueue {
             text: "hi".into(),
             images: Vec::new(),

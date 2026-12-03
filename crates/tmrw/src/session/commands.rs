@@ -320,6 +320,8 @@ pub struct SessionCommands {
     adder: Option<DirectoryAdder>,
     /// What `/cd` moves and `/pwd` shows.
     dir: Option<SessionDir>,
+    /// What `/goal` sets, shows and clears.
+    goal: Option<tmrw_core::SessionGoal>,
     /// What `/permissions` lists and changes.
     rules: Option<PermissionRules>,
     /// Where `/skill-doctor` reads the uses.
@@ -355,6 +357,7 @@ impl SessionCommands {
             style: None,
             adder: None,
             dir: None,
+            goal: None,
             rules: None,
             doctor: None,
             checkup: None,
@@ -384,6 +387,14 @@ impl SessionCommands {
     pub fn with_rules(self, rules: PermissionRules) -> Self {
         Self {
             rules: Some(rules),
+            ..self
+        }
+    }
+
+    /// The same commands, with `/goal` acting on `goal`.
+    pub fn with_goal(self, goal: tmrw_core::SessionGoal) -> Self {
+        Self {
+            goal: Some(goal),
             ..self
         }
     }
@@ -476,6 +487,9 @@ impl SessionCommands {
             && let Some((ADD_DIR, args)) = command(prompt)
         {
             return Expansion::Local(adder.add(args, session).await);
+        }
+        if let (Some(goal), Some((super::goal::COMMAND, args))) = (&self.goal, command(prompt)) {
+            return super::goal::command(goal, args);
         }
         if let Some(dir) = &self.dir {
             match command(prompt) {
@@ -621,6 +635,7 @@ impl SlashCommands for SessionCommands {
             || (name == OUTPUT_STYLE && self.style.is_some())
             || (name == ADD_DIR && self.adder.is_some())
             || ((name == CD || name == PWD) && self.dir.is_some())
+            || (name == super::goal::COMMAND && self.goal.is_some())
             || ((name == PERMISSIONS || name == SANDBOX) && self.rules.is_some())
             || ((name == DOCTOR || name == CHECKUP) && self.checkup.is_some())
             || (name == IMPORT && self.importer.is_some())
@@ -717,6 +732,12 @@ impl SlashCommands for SessionCommands {
                     .as_ref()
                     .map(|_| (ADD_DIR, "Add a new working directory")),
             )
+            .chain(self.goal.as_ref().map(|_| {
+                (
+                    super::goal::COMMAND,
+                    "Set a goal Claude keeps working toward until it is met",
+                )
+            }))
             .chain(self.dir.iter().flat_map(|_| {
                 [
                     (CD, "Move this session to a new working directory"),
