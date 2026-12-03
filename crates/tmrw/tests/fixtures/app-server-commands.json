@@ -1,0 +1,124 @@
+[
+  {
+    "type": "prompt",
+    "text": "hi"
+  },
+  {
+    "type": "compact",
+    "instructions": null
+  },
+  {
+    "type": "interrupt"
+  },
+  {
+    "type": "resume"
+  },
+  {
+    "type": "run_deferred",
+    "id": "t1"
+  },
+  {
+    "type": "fork",
+    "skill": {
+      "typed": "/review",
+      "agent": "general-purpose",
+      "prompt": "review",
+      "steering": {}
+    }
+  },
+  {
+    "type": "subtask",
+    "task": "find the callers"
+  },
+  {
+    "type": "stop_background"
+  },
+  {
+    "type": "aside",
+    "question": "why?"
+  },
+  {
+    "type": "recap"
+  },
+  {
+    "type": "enqueue",
+    "text": "hi"
+  },
+  {
+    "type": "unqueue",
+    "id": 1
+  },
+  {
+    "type": "autocompact",
+    "setting": "on"
+  },
+  {
+    "type": "pin",
+    "text": "fact"
+  },
+  {
+    "type": "effort",
+    "effort": "high"
+  },
+  {
+    "type": "auto_effort"
+  },
+  {
+    "type": "compact_preview"
+  },
+  {
+    "type": "fast",
+    "on": true
+  },
+  {
+    "type": "context"
+  },
+  {
+    "type": "full"
+  },
+  {
+    "type": "permission",
+    "id": "p1",
+    "answer": {
+      "type": "allow"
+    }
+  },
+  {
+    "type": "undo"
+  },
+  {
+    "type": "rewind",
+    "back": 1,
+    "conversation": true,
+    "code_since": null
+  },
+  {
+    "type": "diff",
+    "scope": "session"
+  },
+  {
+    "type": "review"
+  },
+  {
+    "type": "revert",
+    "path": "a.rs"
+  },
+  {
+    "type": "decide",
+    "id": "d1",
+    "answer": "A"
+  },
+  {
+    "type": "mission_view"
+  },
+  {
+    "type": "task_pause"
+  },
+  {
+    "type": "task_resume",
+    "node": 1
+  },
+  {
+    "type": "task_stop"
+  }
+]

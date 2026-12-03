@@ -144,3 +144,17 @@ fn every_core_command_has_a_web_gesture() {
         "no web gesture in bindings.ts for {missing:?}"
     );
 }
+
+/// The wire form of every `Command`, as `tmrw app-server` receives it in `session/command`.
+/// A changed shape fails here; `UPDATE_SNAPSHOT=1` rewrites `fixtures/app-server-commands.json`.
+#[test]
+fn app_server_command_schema_matches_its_snapshot() {
+    let wire = serde_json::to_string_pretty(&every()).expect("commands serialize") + "\n";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/app-server-commands.json");
+    if std::env::var_os("UPDATE_SNAPSHOT").is_some() {
+        std::fs::write(&path, &wire).expect("snapshot written");
+    }
+    let snapshot = std::fs::read_to_string(&path).expect("snapshot present");
+    assert_eq!(wire, snapshot, "the Command wire shape changed");
+}
