@@ -227,7 +227,7 @@ impl Prompts {
                         {
                             *hooks = Some(declared.clone());
                         }
-                        initialize(&request, out)
+                        initialize(&request, None, out)
                             .map_err(|error| format!("cannot write stdout: {error}"))?;
                     }
                     Incoming::Control(request) => early.push_back(request),
@@ -344,8 +344,12 @@ impl Prompts {
 
 /// Answers the `initialize` request of an SDK client with what tmrw has to tell (no slash
 /// commands, agents or model list yet).
-pub fn initialize(request: &Value, out: &mut impl Write) -> io::Result<()> {
-    let response = json!({
+pub fn initialize(
+    request: &Value,
+    style: Option<Value>,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let mut response = json!({
         "commands": [],
         "agents": [],
         "output_style": "default",
@@ -353,6 +357,9 @@ pub fn initialize(request: &Value, out: &mut impl Write) -> io::Result<()> {
         "models": [],
         "pid": std::process::id(),
     });
+    if let (Some(Value::Object(style)), Some(fields)) = (style, response.as_object_mut()) {
+        fields.extend(style);
+    }
     respond(out, &request["request_id"], Ok(Some(response)))
 }
 

@@ -460,6 +460,11 @@ impl SessionCommands {
         doctor.report(session, &loaded, &self.skills, &self.mcp)
     }
 
+    /// What `initialize` tells of the output styles, when the session has them.
+    pub fn style_told(&self) -> Option<serde_json::Value> {
+        self.style.as_ref().map(StyleChoice::told)
+    }
+
     pub fn with_style(self, style: StyleChoice) -> Self {
         Self {
             style: Some(style),

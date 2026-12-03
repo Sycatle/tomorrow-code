@@ -68,7 +68,7 @@ impl<'a> Host<'a> {
         let subtype = request["subtype"].as_str().unwrap_or("none");
         let mut reply = Reply::Continue;
         let answer = match subtype {
-            "initialize" => return input::initialize(line, out).map(|()| Reply::Continue),
+            "initialize" => return input::initialize(line, self.harness.style_told(), out).map(|()| Reply::Continue),
             // Between two turns there is nothing to interrupt.
             "interrupt" => {
                 if running {

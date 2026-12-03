@@ -1312,6 +1312,11 @@ impl Harness {
             .stop(id)
     }
 
+    /// The output style in force and the available ones, for the `initialize` answer.
+    pub fn style_told(&self) -> Option<serde_json::Value> {
+        self.commands.style_told()
+    }
+
     /// What reconnects, enables and disables the MCP servers of the session.
     pub fn mcp_control(&self) -> tmrw_mcp::Control {
         self.services.mcp_control()

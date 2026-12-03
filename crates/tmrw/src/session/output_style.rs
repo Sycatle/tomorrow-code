@@ -61,6 +61,14 @@ impl StyleChoice {
             .clone()
     }
 
+    /// The style in force and the names a client may choose, as `initialize` tells them.
+    pub fn told(&self) -> Value {
+        serde_json::json!({
+            "output_style": self.chosen(),
+            "available_output_styles": self.styles.names().collect::<Vec<_>>(),
+        })
+    }
+
     /// `/output-style args`: the styles listed, or the one named chosen and saved.
     pub fn command(&self, args: &str) -> String {
         let current = self.chosen();
