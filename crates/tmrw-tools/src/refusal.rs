@@ -28,6 +28,8 @@ pub enum Refusal {
     Mode,
     /// The call needs an answer and nobody can give it: `-p` without a prompt tool.
     Unanswered,
+    /// The judge of the gray zone, in mode `on`, refused it, for this reason (#73).
+    Judge { reason: String },
     /// The rest of the policy: settings it cannot read, a file no call may change, the working
     /// directories as a wall.
     Policy,

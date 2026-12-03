@@ -3415,6 +3415,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "mimalloc",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",

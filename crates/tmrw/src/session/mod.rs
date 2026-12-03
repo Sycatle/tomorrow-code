@@ -12,6 +12,7 @@ mod cache_ttl;
 mod checkout;
 mod commands;
 mod file_watch;
+mod gray_zone;
 mod hooks;
 mod hosts;
 mod interface;
@@ -422,6 +423,8 @@ impl Harness {
         let tasks = subagents::TaskTools::from_vars(&env.vars);
         let glob = tmrw_tools::Glob::from_vars(env.cwd.clone(), &env.vars);
         let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
+        // The judge reads its mode and its key once `env.vars` has gone to the MCP settings.
+        let judge_vars = env.vars.clone();
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         settings.config = cli.mcp_config.clone();
         settings.strict = cli.strict_mcp_config;
@@ -447,6 +450,24 @@ impl Harness {
         // What `/model` changes beside the core: the profile of the model in use.
         let profiles = ProfileRule::new(cli.provider.map(LoginProvider::name), env.local);
         let active = ActiveModel::new(profiles, model.clone());
+        // The judge of the gray zone: only the user's own `tmrw.jsonc` sets it (#73).
+        let small = gray_zone::SmallModel::new(
+            provider.clone(),
+            profiles
+                .of(&model)
+                .fetch_model()
+                .unwrap_or(&model)
+                .to_owned(),
+        );
+        let user_settings = tmrw_dir.as_deref().and_then(|dir| {
+            let found = tmrw_policy::SettingsFiles::read_user_tmrw(dir);
+            let file = found.files().first()?;
+            serde_json::from_str::<serde_json::Value>(file.json()).ok()
+        });
+        let (zone, judge_warnings) =
+            gray_zone::GrayZone::configured(user_settings.as_ref(), &judge_vars, Arc::new(small));
+        warnings.extend(judge_warnings);
+        permissions.judge_with(zone);
         let context = instructions.render();
         // Snapshots are for `/undo` and `/diff`, which only the terminal client has. They live
         // beside the journal, one shadow git per project.

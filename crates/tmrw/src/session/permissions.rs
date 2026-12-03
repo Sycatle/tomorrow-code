@@ -23,6 +23,7 @@ use tmrw_tools::{
 };
 
 use super::Env;
+use super::gray_zone::{Call as JudgedCall, Consulted, GrayZone, Ruling, Verdict as Answered};
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::hosts::{HostAnswer, HostQuestions};
 use super::prompt_tool::PromptTool;
@@ -118,6 +119,8 @@ pub struct Permissions {
     skill_turns: SkillTurns,
     /// Who answers for the hosts the sandboxed commands reach, and what was answered.
     hosts: Arc<HostQuestions>,
+    /// The judge of the calls no rule settles, once the provider is known (#73).
+    judge: Arc<OnceLock<Arc<GrayZone>>>,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -281,6 +284,7 @@ impl Permissions {
             roots: Arc::default(),
             skill_turns: SkillTurns::default(),
             hosts: Arc::default(),
+            judge: Arc::default(),
         }
     }
 
@@ -386,6 +390,11 @@ impl Permissions {
     /// there to answer them (`--permission-prompt-tool`). Only the first one set counts.
     pub fn delegate(&self, prompter: PromptTool) {
         let _ = self.prompter.set(prompter);
+    }
+
+    /// Puts the calls no rule settles to `zone` before the person (#73).
+    pub(super) fn judge_with(&self, zone: GrayZone) {
+        let _ = self.judge.set(Arc::new(zone));
     }
 
     /// Moves to the next mode of Shift+Tab: `default`, `acceptEdits`, `plan`, `bypassPermissions`
@@ -758,7 +767,7 @@ impl Permissions {
     ) -> Result<Value, Failure> {
         if ask.kind() == AskKind::SandboxEscape {
             return match self.audience.can_ask() {
-                true => self.ask_person(tool, input, ask, None).await,
+                true => self.ask_person(tool, input, ask, None, None).await,
                 false => Err(self.unanswered(ask)),
             };
         }
@@ -796,6 +805,46 @@ impl Permissions {
                 None => {}
             }
         }
+        // What no rule settles goes to the judge first: in mode `on` it decides or refers, in
+        // `shadow` it runs beside the question.
+        let mut opinion = None;
+        let mut shadow = None;
+        if ask.kind() == AskKind::Mode
+            && let Some(zone) = self.judge.get()
+        {
+            let call = JudgedCall::new(tool, input.clone(), ask.reason(), current);
+            match zone.consult(call, self.audience.can_ask()).await {
+                Consulted::Ruled(Ruling::Allow) => return Ok(input),
+                Consulted::Ruled(Ruling::Deny(reason)) => {
+                    let text =
+                        format!("{DENIED_PREFIX} the judge refused this {tool} call: {reason}");
+                    return Err(Failure::denied(text, Refusal::Judge { reason }));
+                }
+                Consulted::Ruled(Ruling::Ask(said)) => opinion = said,
+                Consulted::Shadowed(running) => shadow = Some(running),
+                Consulted::Nothing => {}
+            }
+        }
+        let answered = self.answer(tool, input, ask, rule, opinion).await;
+        if let Some(shadow) = shadow {
+            shadow.beside(match answered.is_ok() {
+                true => Answered::Allow,
+                false => Answered::Deny,
+            });
+        }
+        answered
+    }
+
+    /// The answer of the prompt tool, or of the person, told the judge's `opinion` when it
+    /// referred the call.
+    async fn answer(
+        &self,
+        tool: &str,
+        input: Value,
+        ask: &Ask,
+        rule: Option<String>,
+        opinion: Option<String>,
+    ) -> Result<Value, Failure> {
         if !self.audience.can_ask() {
             // No answer of the prompt tool settles a protected path, nor a change in plan mode.
             return match self.prompter.get() {
@@ -811,23 +860,29 @@ impl Permissions {
         }
         // An allow rule would not stop the question for a protected path, nor in plan mode: none
         // is offered.
-        self.ask_person(tool, input, ask, rule).await
+        self.ask_person(tool, input, ask, rule, opinion).await
     }
 
-    /// Puts the call to the person, offering `rule` to allow its kind from now on.
+    /// Puts the call to the person, offering `rule` to allow its kind from now on, with the
+    /// judge's `opinion` beside the reason.
     async fn ask_person(
         &self,
         tool: &str,
         input: Value,
         ask: &Ask,
         rule: Option<String>,
+        opinion: Option<String>,
     ) -> Result<Value, Failure> {
+        let reason = match opinion {
+            Some(opinion) => format!("{} · judge: {opinion}", ask.reason()),
+            None => ask.reason().to_owned(),
+        };
         let question = Question {
             tool: tool.to_owned(),
             agent: None,
             topic: Topic::Call {
                 summary: summarize(tool, &input),
-                reason: ask.reason().to_owned(),
+                reason,
                 rule,
             },
         };
@@ -1654,6 +1709,72 @@ mod tests {
         let refusal = admit_with(&no, &p, "Bash", input).await.unwrap_err();
         assert!(refusal.starts_with(DENIED_PREFIX), "{refusal}");
         assert!(refusal.contains("use git show"), "{refusal}");
+    }
+
+    /// A judge of the gray zone that always gives `opinion`.
+    struct Judging(super::super::gray_zone::Opinion);
+
+    impl super::super::gray_zone::CallJudge for Judging {
+        fn name(&self) -> &'static str {
+            "test"
+        }
+
+        fn weigh<'a>(
+            &'a self,
+            _call: &'a JudgedCall,
+        ) -> BoxFuture<'a, Result<super::super::gray_zone::Answered, String>> {
+            let answered = super::super::gray_zone::Answered::new(self.0.clone(), None);
+            Box::pin(async move { Ok(answered) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_judge_on_decides_what_no_rule_settles_and_refers_the_rest_to_the_person() {
+        use super::super::gray_zone::{JudgeMode, Opinion};
+        let dir = tempfile::tempdir().unwrap();
+        let judged = |opinion: Opinion| {
+            let p = at_terminal(dir.path(), PermissionMode::Default);
+            p.judge_with(GrayZone::with(
+                JudgeMode::On,
+                Arc::new(Judging(opinion)),
+                std::time::Duration::from_secs(5),
+            ));
+            p
+        };
+        let input = bash("git fetch --all");
+        let nobody = Person::new(Answer::Deny { instruction: None });
+        let p = judged(Opinion::Allow("plain work".into()));
+        assert_eq!(
+            admit_with(&nobody, &p, "Bash", input.clone()).await,
+            Ok(input.clone())
+        );
+        assert!(nobody.asked.lock().unwrap().is_empty());
+
+        let p = judged(Opinion::Deny("sends a secret".into()));
+        let failure = p
+            .admit(
+                "Bash",
+                input.clone(),
+                &ToolVerdict::None,
+                &ToolHooks::default().for_call(Default::default(), None),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            failure.refusal(),
+            Some(&Refusal::Judge {
+                reason: "sends a secret".into()
+            })
+        );
+
+        let yes = Person::new(Answer::Allow);
+        let p = judged(Opinion::Ask("pushes to a remote".into()));
+        assert_eq!(admit_with(&yes, &p, "Bash", input.clone()).await, Ok(input));
+        let asked = yes.asked.lock().unwrap().remove(0);
+        let Topic::Call { reason, .. } = &asked.topic else {
+            panic!("{asked:?}");
+        };
+        assert!(reason.ends_with(" · judge: pushes to a remote"), "{reason}");
     }
 
     #[tokio::test]

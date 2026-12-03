@@ -106,6 +106,7 @@ const TRANSCRIPT_KEYS: Localized = Localized::new(
 const BLOCKED: Localized = Localized::new("Bloqué", "Blocked");
 const BY_RULE: Localized = Localized::new(" par la règle ", " by rule ");
 const BY_HOOK: Localized = Localized::new(" par un hook", " by hook");
+const BY_JUDGE: Localized = Localized::new(" par le juge", " by judge");
 const BY_SANDBOX: Localized = Localized::new(" par le sandbox", " by the sandbox");
 const BY_MODE: Localized = Localized::new(" par le mode de permission", " by the permission mode");
 const BY_PROMPT_TOOL: Localized =
@@ -400,6 +401,7 @@ pub fn blocked(lang: Lang, refusal: &Refusal) -> Option<(&'static str, &'static 
         Refusal::PromptTool => BY_PROMPT_TOOL,
         Refusal::Unanswered => UNANSWERED,
         Refusal::Policy => BY_POLICY,
+        Refusal::Judge { .. } => BY_JUDGE,
     };
     Some((BLOCKED.get(lang), by.get(lang)))
 }

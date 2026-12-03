@@ -160,7 +160,11 @@ impl Sandbox {
     ) -> Result<Live, String> {
         let cli = Cli::try_parse_from(["tmrw"].into_iter().chain(args.iter().copied()))
             .expect("the test arguments parse");
-        let mut env_vars = HashMap::from([("HOME".to_string(), self.home().display().to_string())]);
+        // The judge of the gray zone would ask the scripted model too.
+        let mut env_vars = HashMap::from([
+            ("HOME".to_string(), self.home().display().to_string()),
+            ("TMRW_JUDGE".to_string(), "off".to_string()),
+        ]);
         env_vars.extend(vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
         let env = Env {
             cwd: self.work(),
@@ -426,7 +430,10 @@ async fn the_plan_gives_the_id_and_the_past_before_anything_starts() {
         cwd: sandbox.work(),
         journal: sandbox.journal(),
         stdin: None,
-        vars: HashMap::from([("HOME".to_string(), sandbox.home().display().to_string())]),
+        vars: HashMap::from([
+            ("HOME".to_string(), sandbox.home().display().to_string()),
+            ("TMRW_JUDGE".to_string(), "off".to_string()),
+        ]),
         account: None,
         local: false,
         trust: Default::default(),

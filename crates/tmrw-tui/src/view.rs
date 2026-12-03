@@ -899,6 +899,7 @@ fn blocked_line(
             file.as_ref()
                 .map(|file| format!(" · {}", clean(&file.to_string_lossy()))),
         ),
+        Refusal::Judge { reason } => (String::new(), Some(format!(" · {}", clean(reason)))),
         _ => {
             let first = denial
                 .reason()
