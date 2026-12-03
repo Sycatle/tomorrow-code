@@ -117,6 +117,18 @@ impl Snapshots {
         }
     }
 
+    /// Puts the files back as they were before the first snapshot taken at `since_ms` or later
+    /// (`/rewind`), and forgets the snapshots from there on.
+    pub(crate) async fn restore_since(&self, since_ms: i64) -> Result<Undo, SnapshotError> {
+        let since = u128::try_from(since_ms).unwrap_or_default();
+        self.blocking(move |checkpoints| match checkpoints.restore_since(since) {
+            Ok(Some(paths)) => Ok(Undo::Restored { paths }),
+            Ok(None) => Ok(Undo::Nothing),
+            Err(error) => Err(error.to_string()),
+        })
+        .await
+    }
+
     /// Tells the changes of `scope` with an [`Event::Diff`], without waiting: a turn that runs
     /// goes on meanwhile.
     pub(crate) fn diff(&self, scope: DiffScope) {

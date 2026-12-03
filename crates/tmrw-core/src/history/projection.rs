@@ -50,8 +50,43 @@ impl History {
                 summary, blocks, ..
             } => self.open_chapter(summary, blocks),
             ContextEdit::ChapterAbandon { chapter } => return self.restore_chapter(*chapter),
+            ContextEdit::Rewind { keep } => {
+                let mut messages = self.transcript.messages();
+                messages.truncate(*keep);
+                self.replace_all(messages);
+            }
         }
         Ok(())
+    }
+
+    /// The prompts of the person in the conversation as it stands, with their position: the user
+    /// messages that carry text and no tool result, the project context left out.
+    pub(crate) fn prompts(&self) -> Vec<(usize, String)> {
+        let messages = self.transcript.messages();
+        messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| message.role() == Role::User && !has_results(message))
+            .filter_map(|(at, message)| {
+                let opening = if at == 0 { opening_blocks(message).len() } else { 0 };
+                let text = message
+                    .message()
+                    .content
+                    .into_iter()
+                    .skip(opening)
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text, .. }
+                            if !text.starts_with("<system-reminder>") =>
+                        {
+                            Some(text)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (!text.trim().is_empty()).then_some((at, text))
+            })
+            .collect()
     }
 
     /// The masking of the outputs before the last [`KEPT_RESULTS`] results, when there is

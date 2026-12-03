@@ -67,6 +67,9 @@ pub enum ContextEdit {
     /// goes back to what it was before chapter number `chapter` opened. The messages of the
     /// chapter stay in the journal.
     ChapterAbandon { chapter: u32 },
+    /// The person took the conversation back to before a prompt (`/rewind`): the projection keeps
+    /// its first `keep` messages. The ones after stay in the journal.
+    Rewind { keep: usize },
 }
 
 impl ContextEdit {

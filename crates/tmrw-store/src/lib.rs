@@ -382,6 +382,30 @@ impl Journal {
         Ok(messages)
     }
 
+    /// When each prompt of the person was sent, in milliseconds since the epoch, oldest first: the
+    /// user messages with a text that is no reminder and no tool result, through the sessions a
+    /// branch came from. `/rewind` puts the files back as they were at that time.
+    pub fn prompt_times(&self, session_id: &str) -> Result<Vec<i64>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT m.created_at FROM messages m
+             WHERE m.session_id = ?1 AND m.seq <= ?2 AND m.role = 'user' AND json_valid(m.content)
+               AND EXISTS (SELECT 1 FROM json_each(m.content) b
+                           WHERE json_extract(b.value, '$.type') = 'text'
+                             AND json_extract(b.value, '$.text') NOT LIKE '<system-reminder>%')
+               AND NOT EXISTS (SELECT 1 FROM json_each(m.content) b
+                               WHERE json_extract(b.value, '$.type') = 'tool_result')
+             ORDER BY m.seq",
+        )?;
+        let mut times = Vec::new();
+        for (segment, bound) in lineage(&self.conn, session_id)? {
+            let rows = statement.query_map(params![segment, bound], |row| row.get(0))?;
+            for row in rows {
+                times.push(row?);
+            }
+        }
+        Ok(times)
+    }
+
     /// Opens `id` as a branch of `from` at its last message: it reads the conversation of `from`
     /// so far, then its own (`/branch`, `--fork-session`). `from` stays as it is, resumable.
     pub fn open_fork(

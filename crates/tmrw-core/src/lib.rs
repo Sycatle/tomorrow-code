@@ -195,6 +195,16 @@ pub enum Command {
     /// forgets that snapshot: the next one goes a turn further back. Queued like a prompt, so a
     /// turn that runs ends first; answered with [`Event::Undone`].
     Undo,
+    /// Takes the conversation and the files back to before a prompt (`/rewind`): `back` counts the
+    /// prompts of the current context from the last one (1 is the last prompt). `conversation`
+    /// cuts the conversation before that prompt; `code_since`, the time the prompt was sent in
+    /// milliseconds since the epoch, puts the files back as they were before the first snapshot
+    /// taken since. Queued like a prompt; answered with [`Event::Rewound`].
+    Rewind {
+        back: usize,
+        conversation: bool,
+        code_since: Option<i64>,
+    },
     /// Asks what changed since a snapshot (`/diff`): answered with [`Event::Diff`] at once, even
     /// while a turn runs.
     Diff {
@@ -556,6 +566,13 @@ pub enum Event {
     Undone {
         session_id: SessionId,
         undo: Result<Undo, SnapshotError>,
+    },
+    /// What [`Command::Rewind`] came to: the prompt the conversation was cut before, which the
+    /// input takes back, when it was cut; what became of the files, when they were asked for.
+    Rewound {
+        session_id: SessionId,
+        conversation: Result<Option<String>, String>,
+        code: Option<Result<Undo, SnapshotError>>,
     },
     /// The changes [`Command::Diff`] asked for, as a unified diff; empty when there are none.
     Diff {

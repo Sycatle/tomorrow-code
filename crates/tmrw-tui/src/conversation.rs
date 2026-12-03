@@ -872,7 +872,10 @@ impl Conversation {
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. } => {}
             // The screen tells them, as the answers of `/undo` and `/diff`.
-            Event::Undone { .. } | Event::Diff { .. } | Event::Review { .. } => {}
+            Event::Undone { .. }
+            | Event::Rewound { .. }
+            | Event::Diff { .. }
+            | Event::Review { .. } => {}
             Event::TurnSnapshot { snapshot, .. } => {
                 if let Some(turn) = self.turns.last_mut() {
                     turn.snapshot = Some(snapshot.clone());

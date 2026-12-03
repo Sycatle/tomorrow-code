@@ -171,6 +171,9 @@ pub struct Header {
     pub effort: Option<Effort>,
 }
 
+/// Two presses of Esc within this open `/rewind`.
+const DOUBLE_ESCAPE: Duration = Duration::from_millis(800);
+
 #[derive(Debug)]
 pub struct App {
     header: Header,
@@ -266,6 +269,8 @@ pub struct App {
     titled: Option<String>,
     /// The name `/clear <name>` gives the session it opens.
     next_name: Option<String>,
+    /// When Esc was last pressed on an empty input.
+    last_escape: Option<Instant>,
     /// The command a slash command asks of the core, taken by the submission that ran it.
     asked: Option<Command>,
     theme: Theme,
@@ -383,6 +388,7 @@ impl App {
             switch: None,
             titled: None,
             next_name: None,
+            last_escape: None,
             asked: None,
             theme: Theme::default(),
             lang: Lang::En,
@@ -675,6 +681,14 @@ impl App {
     /// Asks to go to another session; the loop of the screen does it.
     pub(crate) fn request(&mut self, switch: Switch) {
         self.switch = Some(switch);
+    }
+
+    /// `/rewind` cut the conversation before `prompt`: it comes back to the input, unless the
+    /// person typed something meanwhile.
+    pub(crate) fn take_back_prompt(&mut self, prompt: &str) {
+        if self.composer.is_empty() {
+            self.composer.paste(prompt);
+        }
     }
 
     /// The session `/clear` opens next gets `name`, unless it is empty.
@@ -1460,6 +1474,9 @@ impl App {
                 self.busy = None;
                 slash::finish_undo(self, undo.clone());
             }
+            Event::Rewound {
+                conversation, code, ..
+            } => slash::finish_rewind(self, conversation.clone(), code.clone()),
             Event::Diff { scope, patch, .. } => {
                 self.busy = None;
                 slash::finish_diff(self, *scope, patch.clone());
@@ -1677,6 +1694,16 @@ impl App {
             Action::LineEnd => self.composer.line_end(),
             Action::Interrupt if self.is_running() => return Some(Command::Interrupt),
             Action::Interrupt if self.shell_run.is_busy() => self.interrupt_shell(),
+            // Esc twice on an empty input opens `/rewind`, as in Claude Code.
+            Action::Interrupt if self.composer.is_empty() => {
+                let twice = self
+                    .last_escape
+                    .is_some_and(|at| at.elapsed() < DOUBLE_ESCAPE);
+                self.last_escape = (!twice).then(Instant::now);
+                if twice {
+                    slash::open_rewind(self);
+                }
+            }
             Action::Interrupt | Action::Complete => {}
             Action::CycleMode => {
                 if let Some(control) = &self.control {
@@ -2064,7 +2091,13 @@ impl App {
                     Some(Picked::Unfold { palette: false }) => {
                         slash::pick_sessions(self, "", true);
                     }
-                    None => {}
+                    Some(Picked::RewindPoint(back)) => slash::rewind_choices(self, back),
+                    Some(Picked::Rewind {
+                        back,
+                        conversation,
+                        code,
+                    }) => slash::rewind(self, back, conversation, code),
+                    Some(Picked::NeverMind) | None => {}
                 }
             }
             _ => {}

@@ -8,7 +8,7 @@ use tmrw_provider::Effort as Reasoning;
 
 
 use crate::app::App;
-use crate::conversation::Level;
+use crate::conversation::{Entry, Level};
 use crate::host::Switch;
 use crate::pager::Pager;
 use crate::picker::{Choice, Item, Picker};
@@ -48,7 +48,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Context,
     &Autocompact,
     &Pin,
-    &Undo,
+    &Rewind,
     &Diff,
     &Full,
     &Mcp,
@@ -178,27 +178,166 @@ fn parse(line: &str) -> Option<(&str, &str)> {
 /// How many paths `/undo` names.
 const LISTED: usize = 5;
 
-/// `/undo`: the files go back to their state before the last turn that changed them.
-struct Undo;
+/// `/rewind` (Claude Code's aliases `/checkpoint` and `/undo`): the prompts of the conversation to
+/// go back before, the last one first chosen; then what to restore of before it.
+struct Rewind;
 
-impl SlashCommand for Undo {
+impl SlashCommand for Rewind {
     fn name(&self) -> &'static str {
-        "undo"
+        "rewind"
     }
 
     fn summary(&self) -> &'static str {
-        "put the files back as before the last turn that changed them"
+        "restore the code and/or the conversation to a previous point"
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["checkpoint", "undo"]
     }
 
     fn run(&self, app: &mut App, _args: &str) {
-        if app.is_running() {
-            app.notice(
-                Level::Warning,
-                "A turn is running: wait for it, or press Esc, before /undo.",
-            );
-            return;
+        open_rewind(app);
+    }
+}
+
+/// Opens the list of the prompts to rewind to (`/rewind`, Esc twice).
+pub(crate) fn open_rewind(app: &mut App) {
+    if app.is_running() {
+        app.notice(
+            Level::Warning,
+            "A turn is running: wait for it, or press Esc, before /rewind.",
+        );
+        return;
+    }
+    let prompts: Vec<String> = app
+        .conversation()
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::User(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    if prompts.is_empty() {
+        app.notice(Level::Info, "Nothing to rewind to: no prompt was sent yet.");
+        return;
+    }
+    let count = prompts.len();
+    let items = prompts
+        .iter()
+        .enumerate()
+        .map(|(at, text)| {
+            let line = text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default();
+            let item = Item::new(Choice::RewindPoint(count - at), line, "");
+            if at + 1 == count { item.current() } else { item }
+        })
+        .collect();
+    app.pick(Picker::new("Rewind to before a prompt", items));
+}
+
+/// The choices of what to restore from before the prompt `back` (counted from the last one).
+pub(crate) fn rewind_choices(app: &mut App, back: usize) {
+    let restore = |conversation, code| Choice::Rewind {
+        back,
+        conversation,
+        code,
+    };
+    let items = vec![
+        Item::new(restore(true, true), "Restore code and conversation", ""),
+        Item::new(restore(true, false), "Restore conversation", ""),
+        Item::new(restore(false, true), "Restore code", ""),
+        Item::new(Choice::NeverMind, "Never mind", ""),
+    ];
+    app.pick(Picker::new("Rewind", items));
+}
+
+/// Asks the core to restore what was chosen from before the prompt `back`.
+pub(crate) fn rewind(app: &mut App, back: usize, conversation: bool, code: bool) {
+    let code_since = match code {
+        false => None,
+        true => {
+            let times = app
+                .host()
+                .map(|host| host.prompt_times(&app.header().session_id))
+                .unwrap_or_default();
+            let since = times.len().checked_sub(back).map(|at| times[at]);
+            if since.is_none() {
+                app.notice(
+                    Level::Error,
+                    "Couldn't restore the code: the time of that prompt is not in the journal.",
+                );
+                if !conversation {
+                    return;
+                }
+            }
+            since
         }
-        app.ask_files(FilesRequest::Undo);
+    };
+    app.ask(Command::Rewind {
+        back,
+        conversation,
+        code_since,
+    });
+}
+
+/// Shows what [`Command::Rewind`] came to.
+pub(crate) fn finish_rewind(
+    app: &mut App,
+    conversation: Result<Option<String>, String>,
+    code: Option<Result<Undone, SnapshotError>>,
+) {
+    let restored_conversation = match conversation {
+        Ok(Some(prompt)) => {
+            app.notice(Level::Info, "Conversation restored to before that prompt.");
+            app.take_back_prompt(&prompt);
+            true
+        }
+        Ok(None) => false,
+        Err(message) => {
+            app.notice(
+                Level::Error,
+                format!("Failed to restore the conversation: {message}"),
+            );
+            false
+        }
+    };
+    match code {
+        None => {}
+        Some(Ok(Undone::Nothing)) => {
+            app.notice(Level::Info, "No file changed since that prompt: nothing to restore.")
+        }
+        Some(Ok(Undone::Restored { paths })) => {
+            let mut shown = paths.iter().take(LISTED).cloned().collect::<Vec<_>>();
+            if paths.len() > LISTED {
+                shown.push(format!("and {} more", paths.len() - LISTED));
+            }
+            let shown = shown.join(", ");
+            app.notice(
+                Level::Info,
+                format!("Restored {} file(s) to their state before that prompt: {shown}.", paths.len()),
+            );
+            if !restored_conversation {
+                app.tell_model(format!(
+                    "The user ran /rewind: files were restored to their state before an earlier \
+                     prompt ({shown}). What the tool results since said about them is out of date."
+                ));
+            }
+        }
+        Some(Err(SnapshotError::Unavailable)) => app.notice(
+            Level::Warning,
+            "Couldn't restore the code: this session keeps no snapshots.",
+        ),
+        Some(Err(SnapshotError::Failed { message })) => app.notice(
+            Level::Error,
+            format!(
+                "Couldn't restore the code: the backup is missing or the file can't be written. \
+                 ({message})"
+            ),
+        ),
     }
 }
 
@@ -905,7 +1044,6 @@ mod tests {
 
     use super::*;
     use crate::app::{Action, Header, Hint};
-    use crate::conversation::Entry;
     use crate::host::{Opened, SessionEntry, SessionHost};
     use crate::narration;
     use tmrw_config::Lang;
@@ -957,6 +1095,12 @@ mod tests {
         })
     }
 
+    /// The undo of the last turn that changed files, as the interruption dialog asks it.
+    fn undo(app: &mut App) -> Option<tmrw_core::Command> {
+        app.ask_files(FilesRequest::Undo);
+        app.take_asked()
+    }
+
     fn submit(app: &mut App, text: &str) -> Option<tmrw_core::Command> {
         app.apply(Action::Paste(text.into()));
         app.apply(Action::Submit)
@@ -996,7 +1140,7 @@ mod tests {
         }));
         let mut app = app(&fake);
 
-        let asked = submit(&mut app, "/undo");
+        let asked = undo(&mut app);
         assert_eq!(asked, Some(Command::Undo));
         settle(&mut app, &fake, asked);
 
@@ -1034,18 +1178,18 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let mut app = app(&fake);
 
-        let asked = submit(&mut app, "/undo");
+        let asked = undo(&mut app);
         settle(&mut app, &fake, asked);
 
         assert!(last_notice(&app).contains("Nothing to undo"));
         *fake.undo.lock().unwrap() = Some(Err(SnapshotError::Failed {
             message: "git is missing".into(),
         }));
-        let asked = submit(&mut app, "/undo");
+        let asked = undo(&mut app);
         settle(&mut app, &fake, asked);
         assert!(last_notice(&app).contains("/undo failed: git is missing"));
         *fake.undo.lock().unwrap() = Some(Err(SnapshotError::Unavailable));
-        let asked = submit(&mut app, "/undo");
+        let asked = undo(&mut app);
         settle(&mut app, &fake, asked);
         assert_eq!(last_notice(&app), "/undo is not available in this session.");
     }
@@ -1054,12 +1198,12 @@ mod tests {
     fn one_job_at_a_time_and_no_prompt_while_it_runs() {
         let fake = Arc::new(Fake::default());
         let mut app = app(&fake);
-        let asked = submit(&mut app, "/undo");
+        let asked = undo(&mut app);
         assert_eq!(asked, Some(Command::Undo));
 
         assert_eq!(submit(&mut app, "/diff session"), None);
         assert!(last_notice(&app).contains("/undo is still running"));
-        assert_eq!(submit(&mut app, "/undo"), None);
+        assert_eq!(undo(&mut app), None);
         assert_eq!(submit(&mut app, "go on"), None);
         assert_eq!(app.hint(), Some(Hint::FilesBusy));
         assert_eq!(app.composer().text(), "go on", "the prompt is kept");
@@ -1077,7 +1221,7 @@ mod tests {
     fn a_switch_waits_for_the_job() {
         let fake = Arc::new(Fake::default());
         let mut app = app(&fake).with_host(Arc::new(FakeHost::default()));
-        submit(&mut app, "/undo");
+        undo(&mut app);
 
         submit(&mut app, "/clear");
 
@@ -1091,8 +1235,9 @@ mod tests {
         let mut app = app(&fake);
         submit(&mut app, "work");
 
-        assert_eq!(submit(&mut app, "/undo"), None, "no undo asked");
+        assert_eq!(submit(&mut app, "/undo"), None, "no rewind asked");
         assert!(last_notice(&app).contains("A turn is running"));
+        assert!(app.picker().is_none());
     }
 
     #[test]

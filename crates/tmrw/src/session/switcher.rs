@@ -614,6 +614,12 @@ impl SessionHost for Switcher {
             .find_map(|kind| journal.title(id, *kind).ok().flatten())
     }
 
+    fn prompt_times(&self, id: &str) -> Vec<i64> {
+        Journal::open(&self.inner.journal)
+            .and_then(|journal| journal.prompt_times(id))
+            .unwrap_or_default()
+    }
+
     fn first_prompt(&self, id: &str, text: &str) {
         self.inner.titler.title_from(id, text);
     }

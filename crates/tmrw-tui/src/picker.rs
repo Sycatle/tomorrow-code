@@ -16,6 +16,16 @@ pub(crate) enum Choice {
     /// The folded row of the sessions finished today: the list opens again with them, in the
     /// palette or in `/resume`.
     Unfold { palette: bool },
+    /// `/rewind`: the prompt to go back before, counted from the last one (1).
+    RewindPoint(usize),
+    /// `/rewind`: what to restore from before that prompt.
+    Rewind {
+        back: usize,
+        conversation: bool,
+        code: bool,
+    },
+    /// Leave things as they are.
+    NeverMind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,7 +211,7 @@ mod tests {
                 Some(name.clone())
             }
             Choice::Effort(effort) => Some(effort.as_str().to_owned()),
-            Choice::Unfold { .. } => None,
+            _ => None,
         }
     }
 

@@ -79,6 +79,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         None
     }
 
+    /// When each prompt of the session `id` was sent, in milliseconds since the epoch, oldest
+    /// first: `/rewind` puts the files back as they were then.
+    fn prompt_times(&self, _id: &str) -> Vec<i64> {
+        Vec::new()
+    }
+
     /// The first prompt of the session `id` went: the host may title the session from it.
     fn first_prompt(&self, _id: &str, _text: &str) {}
 

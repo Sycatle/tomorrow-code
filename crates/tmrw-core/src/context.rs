@@ -1200,6 +1200,28 @@ impl Session {
         self.record_edit(&edit).await;
     }
 
+    /// `/rewind`: the conversation goes back to before the `back`-th prompt from the end, and the
+    /// journal keeps a marker of it. Returns the text of that prompt.
+    pub(crate) async fn rewind(&mut self, back: usize) -> Result<String, String> {
+        let prompts = self.history.prompts();
+        let Some((keep, text)) = back
+            .checked_sub(1)
+            .and_then(|from_end| prompts.len().checked_sub(from_end + 1))
+            .map(|at| prompts[at].clone())
+        else {
+            return Err(format!(
+                "the conversation has {} prompt(s) to go back to",
+                prompts.len()
+            ));
+        };
+        let edit = ContextEdit::Rewind { keep };
+        self.history
+            .apply(&edit)
+            .map_err(|_| "the conversation cannot be cut there".to_owned())?;
+        self.record_edit(&edit).await;
+        Ok(text)
+    }
+
     /// `/autocompact`.
     pub(crate) fn set_autocompact(&mut self, setting: Autocompact) {
         self.budget.set_autocompact(setting);

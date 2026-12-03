@@ -162,6 +162,35 @@ impl Checkpoints {
         Ok(Some(touched))
     }
 
+    /// Puts the files back as they were at the first snapshot taken at `since_ms` or later (the
+    /// time a prompt was sent: `/rewind`), and forgets that snapshot and the ones after. The files
+    /// as they were are kept for [`Self::redo`]. `None` when no turn changed files since.
+    ///
+    /// # Errors
+    /// The shadow git cannot restore, or no snapshot could be taken.
+    pub fn restore_since(&self, since_ms: u128) -> Result<Option<Vec<String>>, ShadowError> {
+        let prefix = Self::prefix(&self.state());
+        let later: Vec<String> = self
+            .references()?
+            .into_iter()
+            .filter(|reference| {
+                reference
+                    .strip_prefix(&prefix)
+                    .and_then(|millis| millis.parse::<u128>().ok())
+                    .is_some_and(|millis| millis >= since_ms)
+            })
+            .collect();
+        let Some(first) = later.first() else {
+            return Ok(None);
+        };
+        let touched = self.repo.restore(first, &self.undone_reference())?;
+        for reference in &later {
+            self.repo.forget(reference)?;
+        }
+        self.state().undone.clear();
+        Ok(Some(touched))
+    }
+
     /// Takes back the last [`Self::undo`] (or the last redo): the files go back as they were
     /// before it, and what they are now is kept in their place. `None` when nothing was undone.
     ///

@@ -426,6 +426,12 @@ enum Queued {
     Resume,
     /// Runs a skill the person typed in its agent; `.1`: it was sent while a turn ran.
     Fork(ForkedSkill, bool),
+    /// Takes the conversation and the files back to before a prompt.
+    Rewind {
+        back: usize,
+        conversation: bool,
+        code_since: Option<i64>,
+    },
     /// Takes a hunk of a file back, or the whole file.
     Revert(String, Option<u32>, Option<String>),
     /// An `asyncRewake` hook woke the idle session: a turn on what it said.
@@ -448,6 +454,15 @@ impl Queued {
             Command::Effort { effort } => Some(Queued::Effort(effort)),
             Command::Full => Some(Queued::Full { cut: false }),
             Command::Undo => Some(Queued::Undo),
+            Command::Rewind {
+                back,
+                conversation,
+                code_since,
+            } => Some(Queued::Rewind {
+                back,
+                conversation,
+                code_since,
+            }),
             Command::Resume => Some(Queued::Resume),
             Command::Fork { skill, queued } => Some(Queued::Fork(skill, queued)),
             Command::Revert {
@@ -814,6 +829,28 @@ async fn run_session(
             }
             Queued::Context => Some(Ok(session.context_event())),
             Queued::Undo => Some(Ok(routes.snapshots.undo().await)),
+            Queued::Rewind {
+                back,
+                conversation,
+                code_since,
+            } => {
+                let code = match code_since {
+                    Some(since) => Some(routes.snapshots.restore_since(since).await),
+                    None => None,
+                };
+                let conversation = match conversation {
+                    true => {
+                        session.relay_invalidated();
+                        session.rewind(back).await.map(Some)
+                    }
+                    false => Ok(None),
+                };
+                Some(Ok(Event::Rewound {
+                    session_id: session.id.clone(),
+                    conversation,
+                    code,
+                }))
+            }
             // The turn goes on where it was cut: its snapshot stays the one it took.
             Queued::Resume => {
                 if session.on_prompt().await.is_err() {

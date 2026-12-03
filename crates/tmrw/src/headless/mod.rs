@@ -531,6 +531,7 @@ impl Turns {
                 | Event::Plan { .. } => {}
                 // A headless run keeps no snapshots and asks for none.
                 Event::Undone { .. }
+                | Event::Rewound { .. }
                 | Event::Diff { .. }
                 | Event::Review { .. }
                 | Event::TurnSnapshot { .. }
