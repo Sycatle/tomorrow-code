@@ -114,7 +114,8 @@ pub struct Cooldown {
 impl Cooldown {
     pub fn fail(&mut self, model: &str) {
         self.failed.retain(|(name, _)| name != model);
-        self.failed.push((model.to_owned(), std::time::Instant::now()));
+        self.failed
+            .push((model.to_owned(), std::time::Instant::now()));
     }
 
     /// The models still cooling.

@@ -144,7 +144,7 @@ impl Installed {
             {
                 continue;
             }
-            for mut plugin in self.plugin(&installed, &known, id, warnings, errors) {
+            if let Some(mut plugin) = self.plugin(&installed, &known, id, warnings, errors) {
                 plugin.plugin.set_options(choices.options(id));
                 loaded.push(plugin);
             }

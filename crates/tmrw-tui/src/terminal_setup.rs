@@ -153,7 +153,10 @@ fn apple_terminal_meta() -> Result<String, String> {
             false => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
         }
     };
-    let profile = output("defaults", &["read", "com.apple.Terminal", "Default Window Settings"])?;
+    let profile = output(
+        "defaults",
+        &["read", "com.apple.Terminal", "Default Window Settings"],
+    )?;
     let plist = std::env::var("HOME")
         .map(|home| format!("{home}/Library/Preferences/com.apple.Terminal.plist"))
         .map_err(|error| error.to_string())?;

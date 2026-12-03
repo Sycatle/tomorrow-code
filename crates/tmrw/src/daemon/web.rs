@@ -228,7 +228,7 @@ impl Backend for DaemonBackend {
                 let card = self
                     .card(&id)
                     .ok_or_else(|| Rejected::new("no such session"))?;
-                let journal = tmrw_store::Journal::open(&self.data.join("journal.db"))
+                let journal = tmrw_store::Journal::open(self.data.join("journal.db"))
                     .map_err(|error| Rejected::new(error.to_string()))?;
                 journal
                     .open_session(&id, &card.cwd.display().to_string())

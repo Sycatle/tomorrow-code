@@ -3,8 +3,8 @@
 //! new command is a type that implements [`SlashCommand`], listed in [`COMMANDS`]; the list
 //! under the input and `/help` read it from there.
 
-use tmrw_core::{Refusal, Severity};
 use tmrw_core::{Autocompact as Setting, Command, DiffScope, SnapshotError, Undo as Undone};
+use tmrw_core::{Refusal, Severity};
 use tmrw_provider::Effort as Reasoning;
 
 use crate::app::App;
@@ -55,7 +55,6 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Usage,
     &RateLimitOptions,
     &Insights,
-    &StatsTotals,
     &Share,
     &Status,
     &Config,
@@ -2042,8 +2041,8 @@ impl SlashCommand for Cost {
     }
 }
 
-/// `/stats` sums up the activity of the session: turns, time, tokens and the share read from
-/// the cache.
+/// `/stats` sums up the activity of the session (turns, time, tokens, share read from the cache), then
+/// the sessions of the last days from the journal.
 struct Stats;
 
 impl SlashCommand for Stats {
@@ -2052,10 +2051,10 @@ impl SlashCommand for Stats {
     }
 
     fn summary(&self) -> &'static str {
-        "usage statistics of the session: turns, time, tokens, cache hit rate"
+        "the session (turns, time, tokens, cache hit rate), then the last 30 days from the journal"
     }
 
-    fn run(&self, app: &mut App, _args: &str) {
+    fn run(&self, app: &mut App, args: &str) {
         let (usage, cost) = app.totals();
         let read = usage.cache_read_input_tokens;
         let sent = usage.input_tokens + usage.cache_creation_input_tokens + read;
@@ -2078,6 +2077,14 @@ impl SlashCommand for Stats {
                 usage.output_tokens
             ),
         );
+        let Some(host) = app.host() else {
+            return;
+        };
+        let days = args.trim().parse().unwrap_or(30);
+        match host.stats(days) {
+            Ok(text) => app.notice(Level::Info, text),
+            Err(message) => app.notice(Level::Error, format!("/stats failed: {message}")),
+        }
     }
 }
 
@@ -2108,30 +2115,6 @@ impl SlashCommand for Insights {
             }
             Ok(None) => app.notice(Level::Info, "No session qualified"),
             Err(message) => app.notice(Level::Error, format!("/insights failed: {message}")),
-        }
-    }
-}
-
-/// `/stats` sums the sessions of the last days: prompts, tokens, cache and cost.
-struct StatsTotals;
-
-impl SlashCommand for StatsTotals {
-    fn name(&self) -> &'static str {
-        "stats"
-    }
-
-    fn summary(&self) -> &'static str {
-        "usage totals of the last 30 days: sessions, prompts, tokens, cache, cost"
-    }
-
-    fn run(&self, app: &mut App, args: &str) {
-        let Some(host) = app.host() else {
-            return;
-        };
-        let days = args.trim().parse().unwrap_or(30);
-        match host.stats(days) {
-            Ok(text) => app.notice(Level::Info, text),
-            Err(message) => app.notice(Level::Error, format!("/stats failed: {message}")),
         }
     }
 }
@@ -2176,8 +2159,13 @@ impl SlashCommand for Usage {
         let budget = app.tree_cost().and_then(|cost| {
             let limit = cost.limit_usd()?;
             let spent = cost.spent_usd();
-            let percent = cost.percent().map_or_else(String::new, |p| format!(" ({p}%)"));
-            Some((format!("budget ${spent:.2}/${limit:.2}{percent}"), cost.severity()))
+            let percent = cost
+                .percent()
+                .map_or_else(String::new, |p| format!(" ({p}%)"));
+            Some((
+                format!("budget ${spent:.2}/${limit:.2}{percent}"),
+                cost.severity(),
+            ))
         });
         if app.quota().is_empty() && budget.is_none() {
             app.notice(Level::Info, crate::narration::no_quota(lang));

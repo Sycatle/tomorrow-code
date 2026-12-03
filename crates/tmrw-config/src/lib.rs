@@ -12,10 +12,10 @@ mod schema;
 mod store;
 mod tuning;
 
-pub use config::{managed_dir, 
+pub use config::{
     AutocompactSetting, ChannelSettings, Config, ConfigError, ContextSettings, KeepaliveSettings,
     NotifyMode, PriceSettings, RelaySettings, StagnationSettings, ToolOutputSettings, WebSettings,
-    WebhookSettings, project_root,
+    WebhookSettings, managed_dir, project_root,
 };
 pub use dirs::{Dirs, NoHome};
 pub use env::Env;

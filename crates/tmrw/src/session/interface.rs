@@ -251,13 +251,7 @@ impl Interface {
         files
             .into_iter()
             .flatten()
-            .find_map(|file| {
-                read_json(&file)
-                    .ok()
-                    .flatten()?
-                    .get(key)?
-                    .as_bool()
-            })
+            .find_map(|file| read_json(&file).ok().flatten()?.get(key)?.as_bool())
             .unwrap_or(true)
     }
 

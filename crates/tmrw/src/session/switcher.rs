@@ -819,7 +819,7 @@ impl SessionHost for Switcher {
             sessions.iter().map(field).sum()
         };
         let (input, read) = (sum(|s| s.input_tokens), sum(|s| s.cache_read_tokens));
-        let cache = if input + read == 0 { 0 } else { read * 100 / (input + read) };
+        let cache = (read * 100).checked_div(input + read).unwrap_or(0);
         let cost = sum(|s| s.cost_micro_usd) as f64 / 1_000_000.0;
         Ok(format!(
             "Last {days} days: {} sessions, {} prompts, {input} in, {} out, cache {cache}%, ${cost:.2}",

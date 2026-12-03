@@ -2488,7 +2488,14 @@ impl App {
             Entry::User(text) => Some(text.as_str()),
             _ => None,
         })?;
-        let tail: String = answer.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+        let tail: String = answer
+            .chars()
+            .rev()
+            .take(2000)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         Some(commands.suggest_prompt(format!("User: {prompt}\n\nAssistant: {tail}")))
     }
 
@@ -2505,7 +2512,9 @@ impl App {
 
     /// The guess to show dim in the empty input.
     pub(crate) fn suggestion(&self) -> Option<&str> {
-        self.suggestion.as_deref().filter(|_| self.composer.is_empty())
+        self.suggestion
+            .as_deref()
+            .filter(|_| self.composer.is_empty())
     }
 
     /// The `/name` prompt to load, once, with what loads it and the session it is for.

@@ -27,7 +27,11 @@ impl AutoModeSettings {
     ///
     /// # Errors
     /// The output cannot be written, or the settings cannot be read or rewritten.
-    pub fn run(&self, command: &AutoModeCommand, out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn run(
+        &self,
+        command: &AutoModeCommand,
+        out: &mut impl Write,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         match command {
             AutoModeCommand::Defaults => {
                 writeln!(out, "{}", serde_json::to_string_pretty(&Self::defaults())?)?;

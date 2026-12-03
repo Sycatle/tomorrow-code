@@ -2841,7 +2841,9 @@ impl Session {
         };
         let tallies = journal.route_cells().await;
         let cooling = self.cooldown.cooling();
-        if let Some(mut decision) = Router::default().decide(&situation, &candidates, &tallies, &cooling) {
+        if let Some(mut decision) =
+            Router::default().decide(&situation, &candidates, &tallies, &cooling)
+        {
             if let Some(signal) = self.first_step_signal().await {
                 decision.calculation["signals"] = signal;
             }

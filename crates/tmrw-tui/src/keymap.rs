@@ -442,7 +442,9 @@ impl Keymap {
         };
         for block in blocks {
             let context = block.get("context").and_then(Value::as_str);
-            if !matches!(context, Some(
+            if !matches!(
+                context,
+                Some(
                     "Chat"
                         | "Global"
                         | "Scroll"
@@ -451,7 +453,8 @@ impl Keymap {
                         | "Footer"
                         | "Attachments"
                         | "HistorySearch"
-                )) {
+                )
+            ) {
                 continue;
             }
             if let Some(table) = block.get("bindings").and_then(Value::as_object) {

@@ -1246,11 +1246,9 @@ impl Harness {
                 }),
                 signals: tmrw_jev(&judge_vars),
                 budget_usd: match (audience, &tmrw_dir) {
-                    (Audience::Terminal, Some(dir)) => {
-                        options
-                            .max_budget_usd()
-                            .or_else(|| crate::settings::session_budget(&env.cwd, dir, None))
-                    }
+                    (Audience::Terminal, Some(dir)) => options
+                        .max_budget_usd()
+                        .or_else(|| crate::settings::session_budget(&env.cwd, dir, None)),
                     _ => None,
                 },
             },
@@ -1819,7 +1817,11 @@ fn link_ticket(env: &Env, session_id: &str, ticket: &str) -> Option<tmrw_core::T
 /// The read-only folders of the other tools, below every folder of tmrw's and Claude Code's:
 /// `$CODEX_HOME` (else `~/.codex`) and opencode's `$XDG_CONFIG_HOME/opencode` (else `~/.config/opencode`).
 fn foreign_dirs(vars: &HashMap<String, String>, home: Option<&Path>) -> Vec<PathBuf> {
-    let set = |name: &str| vars.get(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
+    let set = |name: &str| {
+        vars.get(name)
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+    };
     let codex = set("CODEX_HOME").or_else(|| home.map(|home| home.join(".codex")));
     let opencode = set("XDG_CONFIG_HOME")
         .or_else(|| home.map(|home| home.join(".config")))

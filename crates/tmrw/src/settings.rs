@@ -100,7 +100,10 @@ pub fn codex_sandbox(config_dir: Option<&Path>) -> (bool, Vec<std::path::PathBuf
         .and_then(|block| block.get("network_access"))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    let read_only = settings.get("sandbox_mode").and_then(serde_json::Value::as_str) == Some("read-only");
+    let read_only = settings
+        .get("sandbox_mode")
+        .and_then(serde_json::Value::as_str)
+        == Some("read-only");
     (read_only, roots, network)
 }
 

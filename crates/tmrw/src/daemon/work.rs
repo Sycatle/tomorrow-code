@@ -115,7 +115,10 @@ impl Work {
     /// What happened since `since` (ms since the epoch): the tickets by their last state (to
     /// decide, in progress, delivered) and what the sessions linked to them cost.
     pub(super) fn digest(&self, since: i64) -> serde_json::Value {
-        let Some(journal) = self.journal.as_deref().and_then(|path| Journal::open(path).ok())
+        let Some(journal) = self
+            .journal
+            .as_deref()
+            .and_then(|path| Journal::open(path).ok())
         else {
             return json!({});
         };

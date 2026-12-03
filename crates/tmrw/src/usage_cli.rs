@@ -22,7 +22,8 @@ impl UsageReport {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(0));
-        let journal = Journal::open(journal).map_err(|error| format!("cannot open the journal: {error}"))?;
+        let journal =
+            Journal::open(journal).map_err(|error| format!("cannot open the journal: {error}"))?;
         let sessions = journal
             .insights(now - i64::from(days) * 86_400_000, 100_000, 0)
             .map_err(|error| format!("cannot read the journal: {error}"))?;
@@ -63,8 +64,15 @@ impl UsageReport {
     /// # Errors
     /// The output cannot be written.
     pub fn stats(&self, out: &mut impl Write) -> std::io::Result<()> {
-        let (input, read) = (self.sum(|s| s.input_tokens), self.sum(|s| s.cache_read_tokens));
-        let cache = if input + read == 0 { 0 } else { read * 100 / (input + read) };
+        let (input, read) = (
+            self.sum(|s| s.input_tokens),
+            self.sum(|s| s.cache_read_tokens),
+        );
+        let cache = if input + read == 0 {
+            0
+        } else {
+            read * 100 / (input + read)
+        };
         writeln!(
             out,
             "Last {} days: {} sessions, {} prompts, {input} in, {} out, cache {cache}%, {} routed, ${:.2}",
@@ -82,7 +90,12 @@ impl UsageReport {
 ///
 /// # Errors
 /// The journal cannot be read or the output written.
-pub fn run(args: &UsageArgs, stats_only: bool, journal: &Path, out: &mut impl Write) -> Result<(), String> {
+pub fn run(
+    args: &UsageArgs,
+    stats_only: bool,
+    journal: &Path,
+    out: &mut impl Write,
+) -> Result<(), String> {
     let report = UsageReport::read(journal, args.days)?;
     if stats_only {
         report.stats(out)
