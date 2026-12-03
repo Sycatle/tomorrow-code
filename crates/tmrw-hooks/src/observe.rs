@@ -14,6 +14,8 @@ pub enum HookLine {
         /// `PreToolUse:Bash`, `SessionStart:startup`.
         name: String,
         event: HookEvent,
+        /// `statusMessage` of the hook.
+        status: Option<String>,
     },
     Response {
         id: String,
@@ -95,5 +97,34 @@ pub(crate) fn response(
         stderr,
         exit_code,
         outcome,
+    }
+}
+
+/// The `statusMessage` of the hooks that run now, for the line that waits.
+#[derive(Debug, Default)]
+pub struct HookStatus {
+    running: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl HookStatus {
+    /// The message of the hook that started last and still runs.
+    pub fn current(&self) -> Option<String> {
+        let running = self.running.lock().unwrap_or_else(|p| p.into_inner());
+        running.last().map(|(_, text)| text.clone())
+    }
+}
+
+impl HookObserver for HookStatus {
+    fn observe(&self, line: HookLine) {
+        let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
+        match line {
+            HookLine::Started {
+                id,
+                status: Some(text),
+                ..
+            } => running.push((id, text)),
+            HookLine::Response { id, .. } => running.retain(|(run, _)| *run != id),
+            HookLine::Started { .. } => {}
+        }
     }
 }

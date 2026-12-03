@@ -96,6 +96,9 @@ fn command(prompt: &str) -> Option<(&str, &str)> {
 /// The name of `/memory`, which the terminal alone has, as in Claude Code.
 const MEMORY: &str = "memory";
 
+/// The name of `/hooks`, which the terminal alone has.
+const HOOKS: &str = "hooks";
+
 /// The name of `/output-style`, in the terminal and in `-p` as in Claude Code.
 const OUTPUT_STYLE: &str = "output-style";
 
@@ -467,6 +470,9 @@ impl SessionCommands {
         {
             return Expansion::Local(files.render());
         }
+        if self.memory.is_some() && command(prompt).is_some_and(|(name, _)| name == HOOKS) {
+            return Expansion::Local(self.hooks.describe());
+        }
         if let Some(style) = &self.style
             && let Some((OUTPUT_STYLE, args)) = command(prompt)
         {
@@ -618,6 +624,7 @@ impl SlashCommands for SessionCommands {
     fn knows(&self, name: &str) -> bool {
         Own::named(name).is_some()
             || (name == MEMORY && self.memory.is_some())
+            || (name == HOOKS && self.memory.is_some())
             || (name == OUTPUT_STYLE && self.style.is_some())
             || (name == ADD_DIR && self.adder.is_some())
             || ((name == CD || name == PWD) && self.dir.is_some())
@@ -716,6 +723,11 @@ impl SlashCommands for SessionCommands {
                 self.memory
                     .as_ref()
                     .map(|_| (MEMORY, "Edit Claude memory files")),
+            )
+            .chain(
+                self.memory
+                    .as_ref()
+                    .map(|_| (HOOKS, "View hook configurations for tool events")),
             )
             .chain(self.style.as_ref().map(|_| {
                 (

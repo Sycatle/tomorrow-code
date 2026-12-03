@@ -113,6 +113,8 @@ pub(crate) struct Hook {
     pub(crate) origin: Origin,
     /// `once: true` of a skill's hook: removed after its first run that succeeds.
     pub(crate) once: bool,
+    /// `statusMessage`: what the wait line says while the hook runs.
+    pub(crate) status: Option<String>,
 }
 
 /// A matcher group of one event.
@@ -360,6 +362,11 @@ fn parse_hook(
         mode,
         origin,
         once,
+        status: hook
+            .get("statusMessage")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned),
     })
 }
 

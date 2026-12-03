@@ -33,7 +33,7 @@ pub use config::{HookSet, Origin, Plugin};
 pub use event::HookEvent;
 pub use judge::{Judge, Judgement};
 pub use mcp::McpCaller;
-pub use observe::{HookLine, HookObserver, RunOutcome};
+pub use observe::{HookLine, HookObserver, HookStatus, RunOutcome};
 pub use outcome::{Outcome, RequestVerdict, SwitchVerdict, ToolVerdict};
 pub use update::{PermissionUpdate, RuleBehavior};
 
@@ -346,6 +346,51 @@ impl Hooks {
             .map_or_else(Vec::new, |engine| engine.inbox.take(session))
     }
 
+    /// `/hooks`: the hooks by event and matcher, each with its source, as text.
+    pub fn describe(&self) -> String {
+        let Some(engine) = &self.0 else {
+            return "No hooks configured.".to_owned();
+        };
+        let mut lines = Vec::new();
+        for group in engine.set.groups() {
+            for hook in &group.hooks {
+                let source = match &hook.origin {
+                    Origin::Settings(source) => match source {
+                        tmrw_policy::Source::User => "user".to_owned(),
+                        tmrw_policy::Source::Project => "project".to_owned(),
+                        tmrw_policy::Source::Local => "local".to_owned(),
+                        tmrw_policy::Source::Cli => "session".to_owned(),
+                    },
+                    Origin::Plugin(id) => format!("plugin {id}"),
+                    Origin::Skill(name) => format!("skill {name}"),
+                    Origin::Agent(name) => format!("agent {name}"),
+                };
+                lines.push((
+                    group.event.name(),
+                    format!(
+                        "  {} [{source}] {}",
+                        group.matcher.describe(),
+                        hook.handler.label()
+                    ),
+                ));
+            }
+        }
+        if lines.is_empty() {
+            return "No hooks configured.".to_owned();
+        }
+        lines.sort_by_key(|(event, _)| *event);
+        let mut text = String::from("Hooks");
+        let mut last = "";
+        for (event, line) in &lines {
+            if *event != last {
+                text.push_str(&format!("\n\n{event}"));
+                last = event;
+            }
+            text.push_str(&format!("\n{line}"));
+        }
+        text
+    }
+
     /// What hook runs told the person since the last time (`systemMessage`, non-blocking errors,
     /// a tool event's `continue: false`), taken: the host shows them.
     pub fn take_notices(&self) -> Vec<String> {
@@ -517,11 +562,13 @@ impl Hooks {
             .map(|_| engine.observer.as_ref().map(|_| observe::run_id()))
             .collect::<Vec<_>>();
         if let Some(observer) = &engine.observer {
-            for id in ids.iter().flatten() {
+            for (id, hook) in ids.iter().zip(&blocking) {
+                let Some(id) = id else { continue };
                 observer.observe(HookLine::Started {
                     id: id.clone(),
                     name: name.clone(),
                     event,
+                    status: hook.status.clone(),
                 });
             }
         }
@@ -673,6 +720,7 @@ impl Engine {
                 id: id.clone(),
                 name: name.clone(),
                 event,
+                status: hook.status.clone(),
             });
             id
         });

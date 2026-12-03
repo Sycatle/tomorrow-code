@@ -144,7 +144,9 @@ pub fn informational(session_id: &str, content: &str, stop: Option<&PromptStop>)
 /// hooks.
 pub fn hook(session_id: &str, line: &HookLine) -> Value {
     match line {
-        HookLine::Started { id, name, event } => json!({
+        HookLine::Started {
+            id, name, event, ..
+        } => json!({
             "type": "system",
             "subtype": "hook_started",
             "hook_id": id,

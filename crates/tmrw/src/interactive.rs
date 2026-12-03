@@ -192,6 +192,10 @@ pub async fn run(
         .with_scroll_speed(interface.scroll_speed)
         .with_keymap(interface.keymap)
         .with_away_recap(interface.away_recap)
+        .with_waiting_on({
+            let status = harness.hook_status();
+            Arc::new(move || status.current())
+        })
         .with_shell(harness.shell())
         .with_commands(harness.commands())
         .with_agent_colors(&info.agent_colors);

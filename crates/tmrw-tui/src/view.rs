@@ -2438,6 +2438,7 @@ fn wait_line(app: &App, width: usize) -> Line<'static> {
         _ => None,
     };
     let doing = match verb {
+        _ if app.hook_status().is_some() => app.hook_status().unwrap_or_default(),
         Some(verb) => format!("{verb}…"),
         None => narration::doing(lang, known, app.dialog().is_open()),
     };

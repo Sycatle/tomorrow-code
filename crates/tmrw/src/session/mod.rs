@@ -212,6 +212,8 @@ pub struct Harness {
     commands: SessionCommands,
     /// The hook runs a headless `stream-json` run prints.
     hook_log: Option<Arc<HookLog>>,
+    /// What the hooks that run say on the line that waits.
+    hook_status: Arc<tmrw_hooks::HookStatus>,
     /// The files `FileChanged` hooks watch, until the session ends.
     _watch: Option<file_watch::FileWatch>,
     /// The language servers of the plugins, stopped with the session.
@@ -545,6 +547,7 @@ impl Harness {
         let hook_log = (audience == Audience::Headless
             && options.output_format() == crate::cli::OutputFormat::StreamJson)
             .then(|| Arc::new(HookLog::new(options.include_hook_events())));
+        let hook_status = Arc::new(tmrw_hooks::HookStatus::default());
         let judge = judge::HookJudge::new(provider.clone(), model.clone());
         let hook_mcp = hook_mcp::HookMcp::new();
         // The hooks of the project's skills and agents run once the person trusts the folder.
@@ -576,9 +579,10 @@ impl Harness {
                     .get("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP")
                     .and_then(|cap| cap.parse().ok())
                     .unwrap_or(tmrw_hooks::STOP_CONTINUATIONS),
-                observer: hook_log
-                    .clone()
-                    .map(|log| log as Arc<dyn tmrw_hooks::HookObserver>),
+                observer: Some(match hook_log.clone() {
+                    Some(log) => log as Arc<dyn tmrw_hooks::HookObserver>,
+                    None => hook_status.clone(),
+                }),
                 held_back: &held_back,
                 plugins: &match discovery.discovers() {
                     true => plugins.hooks(warnings),
@@ -1160,6 +1164,7 @@ impl Harness {
                 shell,
                 commands: slash_commands,
                 hook_log,
+                hook_status,
                 _watch: watch,
                 language_servers,
                 schedule,
@@ -1219,6 +1224,11 @@ impl Harness {
     /// them: `/undo` takes back what the model did, not what the user did.
     pub fn shell(&self) -> Arc<dyn Shell> {
         Arc::new(self.shell.clone())
+    }
+
+    /// What the `statusMessage` of the hook that runs says, for the line that waits.
+    pub fn hook_status(&self) -> Arc<tmrw_hooks::HookStatus> {
+        self.hook_status.clone()
     }
 
     /// The hook runs heard since the last call, for a run that prints them.

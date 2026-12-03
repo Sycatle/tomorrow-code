@@ -348,6 +348,8 @@ pub struct App {
     status_line: StatusLine,
     /// The sign of the wait, its verbs and its tips.
     spinner: Spinner,
+    /// What a hook that runs says it does (`statusMessage`), for the line that waits.
+    waiting_on: Option<WaitingOn>,
     /// Lines a notch of the wheel scrolls (`scrollSpeed`, `/scroll-speed`).
     scroll_speed: usize,
     /// The theme's name, and where the custom themes are, the first one tmrw's own.
@@ -491,6 +493,7 @@ impl App {
             shell_run: ShellRun::default(),
             status_line: StatusLine::default(),
             spinner: Spinner::default(),
+            waiting_on: None,
             scroll_speed: crate::controller::WHEEL_LINES,
             theme_name: "dark".to_owned(),
             theme_dirs: Vec::new(),
@@ -650,6 +653,19 @@ impl App {
     pub fn with_spinner(mut self, spinner: Spinner) -> Self {
         self.spinner = spinner;
         self
+    }
+
+    /// Where the line that waits reads the `statusMessage` of the hook that runs.
+    pub fn with_waiting_on(
+        mut self,
+        waiting_on: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    ) -> Self {
+        self.waiting_on = Some(WaitingOn(waiting_on));
+        self
+    }
+
+    pub(crate) fn hook_status(&self) -> Option<String> {
+        self.waiting_on.as_ref().and_then(|read| (read.0)())
     }
 
     pub(crate) fn spinner(&self) -> &Spinner {
@@ -3616,6 +3632,16 @@ fn generation_prompt(dir: &Path, description: &str) -> String {
          its work and what it returns. Then say in one line what you created.",
         dir = dir.display()
     )
+}
+
+/// What reads the `statusMessage` of the hook that runs.
+#[derive(Clone)]
+struct WaitingOn(Arc<dyn Fn() -> Option<String> + Send + Sync>);
+
+impl std::fmt::Debug for WaitingOn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WaitingOn")
+    }
 }
 
 #[cfg(test)]

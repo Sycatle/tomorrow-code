@@ -49,6 +49,16 @@ impl Matcher {
         }
     }
 
+    /// The matcher as `/hooks` shows it.
+    pub(crate) fn describe(&self) -> String {
+        match self {
+            Self::All => "*".to_owned(),
+            Self::Names(names) => names.join("|"),
+            Self::Pattern(regex) => regex.as_str().to_owned(),
+            Self::Nothing => "(invalid pattern)".to_owned(),
+        }
+    }
+
     /// Whether `other` takes the same occurrences, read from the same text.
     pub(crate) fn same(&self, other: &Self) -> bool {
         match (self, other) {
