@@ -19,8 +19,8 @@ const PREPARING: Localized = Localized::new(
 const SESSION_WAITS: Localized = Localized::new("{} t'attend", "{} waits");
 const SESSIONS_WAIT: Localized = Localized::new("{} sessions t'attendent", "{} sessions wait");
 const TRANSCRIPT_KEYS: Localized = Localized::new(
-    "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · d revue · ctrl+o ferme",
-    "↑↓ j/k item · [ ] turns · n/N failures · enter folds · e edits · y copies · r reruns · d reviews · ctrl+o closes",
+    "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · o sortie · d revue · ctrl+o ferme",
+    "↑↓ j/k item · [ ] turns · n/N failures · enter folds · e edits · y copies · r reruns · o output · d reviews · ctrl+o closes",
 );
 const QUIT_ARMED: Localized = Localized::new(
     "Appuie encore sur Ctrl-C pour quitter",

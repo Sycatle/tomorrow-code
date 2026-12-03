@@ -112,6 +112,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     /// Keeps `text` as the unsent input of this project; an empty one forgets it.
     fn save_draft(&self, _text: &str) {}
 
+    /// The result of the call `call` of the session `id` as the journal keeps it, whole: what
+    /// `o` shows in Ctrl+O.
+    fn tool_output(&self, _id: &str, _call: &str) -> Option<String> {
+        None
+    }
+
     /// The first prompt of the session `id` went: the host may title the session from it.
     fn first_prompt(&self, _id: &str, _text: &str) {}
 

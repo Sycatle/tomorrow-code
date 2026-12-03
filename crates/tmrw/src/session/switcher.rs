@@ -622,6 +622,21 @@ impl SessionHost for Switcher {
             .find_map(|kind| journal.title(id, *kind).ok().flatten())
     }
 
+    fn tool_output(&self, id: &str, call: &str) -> Option<String> {
+        let journal = Journal::open(&self.inner.journal).ok()?;
+        journal.messages(id).ok()?.iter().rev().find_map(|row| {
+            let message = serde_json::from_str::<tmrw_provider::Message>(&row.json).ok()?;
+            message.content.into_iter().find_map(|block| match block {
+                tmrw_provider::ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    ..
+                } if tool_use_id == call => Some(content.text()),
+                _ => None,
+            })
+        })
+    }
+
     fn prompt_times(&self, id: &str) -> Vec<i64> {
         Journal::open(&self.inner.journal)
             .and_then(|journal| journal.prompt_times(id))

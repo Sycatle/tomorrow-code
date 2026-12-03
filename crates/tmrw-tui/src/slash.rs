@@ -54,6 +54,8 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Export,
     &Copy,
     &Btw,
+    &Focus,
+    &Tui,
     &Recap,
     &Full,
     &Tasks,
@@ -420,6 +422,68 @@ impl SlashCommand for Btw {
         app.ask(Command::Aside {
             question: args.to_owned(),
         });
+    }
+}
+
+/// `/focus [on|off]`: the prompts, the answers and the recaps of the turns, nothing of the work
+/// in between, as Claude Code 2.1.330. Ctrl+O still shows everything.
+struct Focus;
+
+impl SlashCommand for Focus {
+    fn name(&self) -> &'static str {
+        "focus"
+    }
+
+    fn summary(&self) -> &'static str {
+        "toggle focus view: just your prompt, summary, and response"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let on = match args {
+            "" => !app.conversation().focused(),
+            "on" => true,
+            "off" => false,
+            _ => {
+                app.notice(Level::Error, "Usage: /focus [on|off]");
+                return;
+            }
+        };
+        app.set_focus(on);
+        app.notice(
+            Level::Info,
+            match on {
+                true => "Focus view on: your prompts, the responses and the summaries of the turns.",
+                false => "Focus view off.",
+            },
+        );
+    }
+}
+
+/// `/tui [classic|fullscreen]`: tmrw draws only in fullscreen (decision L10-4).
+struct Tui;
+
+impl SlashCommand for Tui {
+    fn name(&self) -> &'static str {
+        "tui"
+    }
+
+    fn summary(&self) -> &'static str {
+        "show the rendering of the terminal (fullscreen)"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        match args {
+            "" | "fullscreen" => app.notice(
+                Level::Info,
+                "Rendering: fullscreen, the only one of tmrw. Ctrl+O opens the whole transcript.",
+            ),
+            "classic" => app.notice(
+                Level::Info,
+                "tmrw has only the fullscreen rendering: Ctrl+O opens the whole transcript to \
+                 scroll through and copy from.",
+            ),
+            _ => app.notice(Level::Error, "Usage: /tui [classic|fullscreen]"),
+        }
     }
 }
 

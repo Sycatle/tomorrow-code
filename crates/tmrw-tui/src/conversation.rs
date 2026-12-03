@@ -401,6 +401,8 @@ pub struct Conversation {
     streamed: bool,
     /// Ctrl+O is open: what only it shows is shown.
     detailed: bool,
+    /// `/focus`: the prompts, the answers and the recaps of the turns, nothing of the work.
+    focus: bool,
     /// The colours the agents' definitions name, by agent.
     colors: std::collections::HashMap<String, ratatui::style::Color>,
 }
@@ -422,6 +424,7 @@ impl Conversation {
             open: Open::Nothing,
             streamed: false,
             detailed: false,
+            focus: false,
             colors: std::collections::HashMap::new(),
         }
     }
@@ -443,6 +446,13 @@ impl Conversation {
     pub fn shown(&self, at: usize) -> Shown<'_> {
         let entry = &self.entries[at];
         if self.hidden[at] {
+            return Shown::Hidden;
+        }
+        let work = matches!(
+            entry,
+            Entry::Tool(_) | Entry::Thinking { .. } | Entry::Command { .. }
+        );
+        if self.focus && !self.detailed && work {
             return Shown::Hidden;
         }
         match (self.places[at], entry) {
@@ -591,6 +601,29 @@ impl Conversation {
             self.toggle_turn(at);
         }
         folded
+    }
+
+    /// `/focus`: shows only the prompts, the answers and the recaps, or everything again.
+    pub(crate) fn set_focus(&mut self, focus: bool) {
+        if self.focus == focus {
+            return;
+        }
+        self.focus = focus;
+        for at in 0..self.entries.len() {
+            self.touch(at);
+        }
+    }
+
+    pub(crate) fn focused(&self) -> bool {
+        self.focus
+    }
+
+    /// The call entry `at` shows: its id and the line that names it.
+    pub(crate) fn call_at(&self, at: usize) -> Option<(&str, String)> {
+        match self.entries.get(at)? {
+            Entry::Tool(call) => Some((&call.id, format!("{} {}", call.name, call.summary))),
+            _ => None,
+        }
     }
 
     /// Shows what only Ctrl+O shows (the accords of the judge), or hides it again.

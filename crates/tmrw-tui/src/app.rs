@@ -709,6 +709,12 @@ impl App {
         self
     }
 
+    /// `/focus`: only the prompts, the answers and the recaps show, or everything again.
+    pub(crate) fn set_focus(&mut self, on: bool) {
+        self.conversation.set_focus(on);
+        self.lines = LineCache::default();
+    }
+
     /// `/recap`: asks the core for the recap of the session now.
     pub(crate) fn ask_recap(&mut self) {
         self.away.recapped(self.conversation.turn_count());
@@ -2616,6 +2622,17 @@ impl App {
             }
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
             Action::Insert('e') => self.editing = conversation.place(transcript.cursor()),
+            Action::Insert('o') => {
+                let Some((call, title)) = conversation.call_at(transcript.cursor()) else {
+                    return Read::Taken(None);
+                };
+                let output = self
+                    .host
+                    .as_ref()
+                    .and_then(|host| host.tool_output(&self.header.session_id, call));
+                let text = output.unwrap_or_else(|| "(The journal holds no output of this call yet.)".to_owned());
+                self.pager = Some(Pager::new(title, &text));
+            }
             Action::Insert('d') => {
                 let snapshot = match conversation.changes_of(transcript.cursor()) {
                     TurnChanges::Nothing => {
