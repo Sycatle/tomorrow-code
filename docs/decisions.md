@@ -1133,3 +1133,16 @@ Les 90 décisions ouvertes des chantiers des phases 3 à 6 (daemon, web, tickets
 moteur d'autonomie, tâches planifiées, preuves et worktrees, workflows, ACP, canaux et remote, client web, API et SDK,
 intégrations) sont arrêtées (toutes les recommandations de `web/mockups/cadrage-phases-3-6.html`) et consignées, avec
 le travail en PR de chaque chantier, dans `docs/cadrage/phases-3-6.md`, qui fait foi au même titre que ce fichier.
+
+### Livraison rapide de la phase 2 (2026-12-03)
+
+Pour finir la phase 2 vite, la cérémonie est suspendue jusqu'à sa clôture :
+- push direct sur `main`, sans PR, un commit par élément ;
+- garde par commit réduite à `cargo check -p <crates> --all-targets`, sans fmt, sans clippy, sans tests ni relecture ;
+- `docs/parity.md` et les issues ne sont plus touchés par commit : le message cite les lignes livrées (`parity: …`), une
+  synchronisation unique les met à jour d'après `git log` en fin de phase ;
+- 8 pistes en parallèle, un agent par lot entier ou par sous-partie de 6 éléments au plus ;
+- le lot 15 (lignes propres à Codex et au fork, cosmétique de la TUI) passe après la phase 3.
+
+La clôture de la phase 2 refait la garde complète une fois : fmt, clippy du workspace, suite complète, `bench/perf.sh`,
+corrections, puis synchronisation de la matrice. La garde par PR de `CLAUDE.md` reprend ensuite.

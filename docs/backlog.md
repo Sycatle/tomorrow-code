@@ -45,6 +45,8 @@ Règles :
 Reste à faire : `docs/parity-totals.sh`. Un lot = une section de `docs/parity.md`, lignes T1 à T3, en commençant par
 ce qui sert au quotidien (décision du 2026-12-02 : tout garder, prioriser). 4 lots à la fois, pris dans l'ordre.
 Dans chaque section, les lignes propres à Codex ou au fork, et le cosmétique, attendent le balayage final (P2).
+Livraison rapide (décision du 2026-12-03) : push direct, garde `cargo check`, matrice synchronisée en fin de phase ;
+le lot 15 du cadrage passe après la phase 3.
 
 ### Remise à plat
 
