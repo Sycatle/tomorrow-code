@@ -3,11 +3,12 @@ import { send, state } from "../../data";
 import type { CoreCommand } from "../../gen/CoreCommand";
 import type { Effort } from "../../gen/Effort";
 import type { Extensions } from "../../gen/Extensions";
+import type { ImageSource } from "../../gen/ImageSource";
 import type { Mate } from "../../gen/Mate";
 import type { PermissionMode } from "../../gen/PermissionMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
-import { t } from "../../i18n";
+import { loadStrings, t } from "../../i18n";
 import { NEW_SESSION } from "../../nav";
 import { href, navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
@@ -143,6 +144,53 @@ export function SessionComposer(props: { d: SessionDetail }) {
   const [mode, setMode] = createSignal<SendMode>("steer");
   const [usage, setUsage] = createSignal(false);
   let field: HTMLTextAreaElement | undefined;
+  let fileInput: HTMLInputElement | undefined;
+  const [images, setImages] = createSignal<{ n: number; image: ImageSource }[]>([]);
+  let imageCount = 0;
+  const [mentions, setMentions] = createSignal<{ label: string; ins: string }[]>([]);
+  let mentionSeq = 0;
+  /** `@` word under the cursor: the files of the project, from the host. */
+  const mention = () => {
+    const f = field;
+    const mine = ++mentionSeq;
+    if (!f) return;
+    if (!/(^|\s)@[^\s]*$/.test(f.value.slice(0, f.selectionStart))) return setMentions([]);
+    void Promise.all([loadStrings("composer"), import("../view/assist")]).then(async ([, a]) => {
+      const found = await a.complete(f, props.d.head.project ?? "");
+      if (mine === mentionSeq) setMentions(found.map((x) => ({ label: x.label, ins: x.ins })));
+    });
+  };
+  const pickMention = (ins: string) => {
+    const f = field;
+    setMentions([]);
+    if (!f) return;
+    void import("../view/assist").then((a) => {
+      const next = a.insert(f, ins);
+      if (!next) return;
+      setText(next.text);
+      queueMicrotask(() => {
+        f.focus();
+        f.setSelectionRange(next.pos, next.pos);
+      });
+    });
+  };
+  /** An image pasted, dropped or picked: its `[Image #n]` chip goes in the input and the data goes with the prompt. */
+  const addImages = (list: Iterable<File>) => {
+    for (const file of list) {
+      if (!file.type.startsWith("image/")) continue;
+      const n = ++imageCount;
+      void file.arrayBuffer().then((buf) => {
+        let bin = "";
+        for (const b of new Uint8Array(buf)) bin += String.fromCharCode(b);
+        setImages((all) => [
+          ...all,
+          { n, image: { type: "base64", media_type: file.type, data: btoa(bin) } },
+        ]);
+        setText((v) => `${v}${v && !v.endsWith(" ") ? " " : ""}[Image #${n}] `);
+        field?.focus();
+      });
+    }
+  };
   const [extensions] = createResource(
     () => props.d.head.project,
     async (p) => {
@@ -244,11 +292,15 @@ export function SessionComposer(props: { d: SessionDetail }) {
       return;
     }
     const queue = strict || mode() === "queue";
+    const sent = images()
+      .filter((x) => value.includes(`[Image #${x.n}]`))
+      .map((x) => x.image);
     void send({
       cmd: "session",
       session: id(),
-      command: { type: "enqueue", text: value, after_turn: queue },
+      command: { type: "enqueue", text: value, after_turn: queue, ...(sent.length ? { images: sent } : {}) },
     });
+    setImages([]);
     setText("");
     if (field) field.style.height = "";
     toast(queue ? t("session.sent_queue") : t("session.sent_steer"));
@@ -261,6 +313,11 @@ export function SessionComposer(props: { d: SessionDetail }) {
       onSubmit={(e) => {
         e.preventDefault();
         submit();
+      }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        addImages(e.dataTransfer?.files ?? []);
       }}
     >
       <Show when={usage()}>
@@ -289,6 +346,25 @@ export function SessionComposer(props: { d: SessionDetail }) {
           </For>
         </div>
       </Show>
+      <Show when={mentions().length > 0}>
+        <div class="cmp-pop" role="listbox" style="left:0;bottom:calc(100% + 6px);top:auto">
+          <For each={mentions()}>
+            {(m) => (
+              <div
+                class="opt"
+                role="option"
+                aria-selected="false"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pickMention(m.ins);
+                }}
+              >
+                <span class="l">{m.label}</span>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
       <textarea
         ref={field}
         rows="2"
@@ -297,10 +373,27 @@ export function SessionComposer(props: { d: SessionDetail }) {
         value={text()}
         onInput={(e) => {
           setText(e.currentTarget.value);
+          mention();
           e.currentTarget.style.height = "auto";
           e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 240)}px`;
         }}
+        onPaste={(e) => {
+          const pasted = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+          if (pasted.length) {
+            e.preventDefault();
+            addImages(pasted);
+          }
+        }}
         onKeyDown={(e) => {
+          const first = mentions()[0];
+          if (first && (e.key === "Tab" || e.key === "Enter") && !e.shiftKey) {
+            e.preventDefault();
+            return pickMention(first.ins);
+          }
+          if (e.key === "Escape" && first) {
+            e.stopPropagation();
+            return setMentions([]);
+          }
           if (e.key === "Tab" && e.shiftKey) {
             e.preventDefault();
             cyclePermission();
@@ -313,9 +406,20 @@ export function SessionComposer(props: { d: SessionDetail }) {
         }}
       />
       <div class="cmp-bar">
-        <button class="ib" type="button" title={t("cmp.attach")} disabled>
+        <button class="ib" type="button" title={t("cmp.attach")} onClick={() => fileInput?.click()}>
           <Icon name="clip" />
         </button>
+        <input
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          ref={fileInput}
+          onChange={(e) => {
+            addImages(e.currentTarget.files ?? []);
+            e.currentTarget.value = "";
+          }}
+        />
         <Pill
           icon="bot"
           title={t("session.pill.model")}
