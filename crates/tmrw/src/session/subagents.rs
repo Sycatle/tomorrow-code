@@ -543,7 +543,8 @@ impl Host {
                     PermissionMode::Auto | PermissionMode::BypassPermissions
                 )
             }),
-        );
+        )
+        .with_late_output(Arc::new(self.guard.clone()));
         let mut only = ToolRegistry::new();
         only.register(repl.poll());
         only.register(Guarded::new(repl, &self.guard));

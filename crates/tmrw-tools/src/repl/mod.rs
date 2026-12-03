@@ -16,7 +16,7 @@ use tmrw_provider::ToolSpec;
 use tmrw_repl::{CallOutcome, EvalOutput, Script, StopSignal, ToolHost};
 
 use crate::shell::Shells;
-use crate::task::{CALLER, Finished};
+use crate::task::{CALLER, Caller, Finished};
 use crate::{APPROVER, PROGRESS, Refusal, SHELF, Tool, ToolRegistry, parse_input};
 
 pub const NAME: &str = "REPL";
@@ -119,6 +119,14 @@ struct Lane {
     after: Duration,
     /// Whether the lane is open now: in a mode that asks, every call waits for its script.
     open: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Told the output of a dispatched script when it ends, for the `PostToolUse` hooks.
+    late: Option<Arc<dyn LateOutput>>,
+}
+
+/// What a dispatched script's late output goes to: the `PostToolUse` hooks of Claude Code, which
+/// read the output of the `REPL` call when the script ends, not the `(dispatched #N)` it returned.
+pub trait LateOutput: Send + Sync {
+    fn ended(&self, caller: Caller, input: Value, output: String) -> BoxFuture<'static, ()>;
 }
 
 #[derive(Deserialize)]
@@ -159,7 +167,16 @@ impl Repl {
             shells,
             after: DISPATCH_AFTER,
             open,
+            late: None,
         });
+        self
+    }
+
+    /// Tells `late` the output of each script the async lane dispatched, when it ends.
+    pub fn with_late_output(mut self, late: Arc<dyn LateOutput>) -> Self {
+        if let Some(lane) = &mut self.lane {
+            lane.late = Some(late);
+        }
         self
     }
 
@@ -186,7 +203,7 @@ impl Repl {
         }
     }
 
-    async fn dispatch(&self, lane: &Lane, input: Input) -> Result<String, String> {
+    async fn dispatch(&self, lane: &Lane, input: Input, raw: Value) -> Result<String, String> {
         if self.inner.pending.load(Ordering::SeqCst) >= MAX_PENDING {
             return Err(format!(
                 "{MAX_PENDING} REPL scripts are still running. Wait for one of them to end, or \
@@ -209,9 +226,14 @@ impl Repl {
         }
         let pending = Pending::hold(self.inner.pending.clone());
         let live = Listing::enter(self.inner.live.clone(), eval, label.clone());
+        let gate = lane.late.clone();
+        let caller = CALLER.try_with(Clone::clone).unwrap_or_default();
         let late: BoxFuture<'static, Result<String, String>> = Box::pin(async move {
             let (_, children) = work.await;
             drop((pending, live));
+            if let Some(gate) = gate {
+                gate.ended(caller, raw, wrap(Some(eval), &children)).await;
+            }
             Ok(children)
         });
         let tell: Tell = Box::new(move |id, label, outcome, output| {
@@ -413,9 +435,10 @@ impl Tool for Repl {
 
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
+            let raw = input.clone();
             let input = parse_input::<Input>(NAME, input)?;
             match self.lane.as_ref().filter(|lane| (lane.open)()) {
-                Some(lane) => self.dispatch(lane, input).await,
+                Some(lane) => self.dispatch(lane, input, raw).await,
                 None => self.run_here(input).await,
             }
         })
@@ -511,6 +534,73 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Failure, FileState, Grep, Read};
+
+    /// A tool as the session registers it: each call is logged, and the policy refuses a path.
+    struct Judged {
+        inner: Box<dyn Tool>,
+        log: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Tool for Judged {
+        fn spec(&self) -> ToolSpec {
+            self.inner.spec()
+        }
+
+        fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+            self.inner.call(input)
+        }
+
+        fn call_content(
+            &self,
+            input: Value,
+        ) -> BoxFuture<'_, Result<tmrw_provider::ToolContent, Failure>> {
+            let name = self.inner.spec().name;
+            self.log.lock().unwrap().push(name.clone());
+            if input.to_string().contains("secret") {
+                let text = "Permission to use Read has been denied.";
+                return Box::pin(async move { Err(Failure::denied(text, Refusal::Policy)) });
+            }
+            self.inner.call_content(input)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_grep_and_read_script_is_logged_call_by_call_refused_by_the_policy_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "needle\n".repeat(5_000)).unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "needle").unwrap();
+        let log = Arc::new(Mutex::default());
+        let mut registry = ToolRegistry::new();
+        registry.register(Judged {
+            inner: Box::new(Grep::new(dir.path().to_path_buf())),
+            log: log.clone(),
+        });
+        registry.register(Judged {
+            inner: Box::new(Read::new(FileState::default())),
+            log: log.clone(),
+        });
+        let tools = ReplTools::default();
+        tools.serve(registry);
+        let (a, secret) = (dir.path().join("a.txt"), dir.path().join("secret.txt"));
+        let code = format!(
+            "await Grep({{ pattern: 'needle', path: {:?}, output_mode: 'files_with_matches' }});\n\
+             const {{ file }} = await Read({{ file_path: {:?} }});\n\
+             try {{ await Read({{ file_path: {:?} }}) }} catch (e) {{}}\n\
+             file.content",
+            dir.path(),
+            a,
+            secret
+        );
+        let out = Repl::new(tools)
+            .call(json!({ "code": code, "description": "t2" }))
+            .await
+            .unwrap();
+        assert_eq!(*log.lock().unwrap(), ["Grep", "Read", "Read"]);
+        assert!(out.contains("Calls refused while the script ran:"), "{out}");
+        assert!(out.contains("chars elided"), "{out}");
+        assert!(out.len() < 3 * PART_CHARS, "{}", out.len());
+    }
 
     #[test]
     fn cuts_the_middle_of_a_long_part() {

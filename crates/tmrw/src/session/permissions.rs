@@ -1823,6 +1823,27 @@ impl tmrw_hooks::ModeSource for Permissions {
     }
 }
 
+impl tmrw_tools::LateOutput for Guard {
+    /// The `PostToolUse` hooks on a `REPL` script that ended after it was dispatched; their
+    /// answer has no call left to change.
+    fn ended(
+        &self,
+        caller: tmrw_tools::Caller,
+        input: Value,
+        output: String,
+    ) -> BoxFuture<'static, ()> {
+        let hooks = self.hooks.clone();
+        Box::pin(async move {
+            let call = hooks.for_call(caller, None);
+            if call.listens(HookEvent::PostToolUse) {
+                let started = Instant::now();
+                call.post_tool_use("REPL", &input, &output.into(), None, started.elapsed())
+                    .await;
+            }
+        })
+    }
+}
+
 /// What every tool call goes through: the permissions and the hooks of the session.
 #[derive(Debug, Clone)]
 pub struct Guard {
