@@ -121,6 +121,7 @@ async fn drive<W: Write>(
         terminal.draw(|frame| view::render(app, frame))?;
         app.links()
             .write(terminal.backend_mut(), &app.header().cwd)?;
+        app.write_attention(terminal.backend_mut())?;
         if app.should_quit() {
             return Ok(());
         }

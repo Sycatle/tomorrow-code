@@ -7,6 +7,7 @@
 mod agents_panel;
 mod app;
 mod away;
+mod attention;
 mod cache;
 mod composer;
 mod config_panel;
@@ -46,6 +47,7 @@ mod statusline;
 mod suggest;
 mod tasks;
 mod terminal;
+mod terminal_setup;
 mod theme;
 mod transcript;
 mod trust;
@@ -57,6 +59,7 @@ mod wrap;
 
 pub use agents_panel::{AgentDraft, AgentRow, AgentSource};
 pub use app::{Action, App, Header, Hint, Update};
+pub use attention::NotifChannel;
 pub use conversation::Level;
 pub use files::FileIndex;
 pub use host::{Opened, PastPrompt, SessionEntry, SessionHost, Switch};

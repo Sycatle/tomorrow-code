@@ -28,6 +28,11 @@ pub fn action(keymap: &mut Keymap, event: &Event) -> Option<Action> {
 
 /// Lets `app` act on `event` and returns the command for the core, if there is one.
 pub fn handle(app: &mut App, event: &Event) -> Vec<Command> {
+    match event {
+        Event::FocusGained => app.focus(true),
+        Event::FocusLost => app.focus(false),
+        _ => {}
+    }
     let Some(action) = action(app.keymap_mut(), event) else {
         return Vec::new();
     };

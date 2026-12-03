@@ -25,6 +25,7 @@ use ratatui::layout::Rect;
 use crate::editor::Place;
 use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
+use crate::attention::{Attention, NotifChannel, Signal};
 use crate::images::{self, Attachments};
 use crate::inquiry::{Input, Sent};
 use crate::interrupted::{Choice as AfterInterrupt, Choices};
@@ -331,6 +332,8 @@ pub struct App {
     since: Instant,
     /// The images of the prompt being written.
     attachments: Attachments,
+    /// The title of the tab and the notifications that call the person back.
+    attention: Attention,
     /// The prompt whose mentioned files the loop of the screen has to read.
     mentions: Option<mentions::Job>,
 }
@@ -453,7 +456,71 @@ impl App {
             context: Context::default(),
             since: Instant::now(),
             attachments: Attachments::default(),
+            attention: Attention::default(),
             mentions: None,
+        }
+    }
+
+    /// How a notification reaches the person: Claude Code's `preferredNotifChannel`.
+    #[must_use]
+    pub fn with_notif_channel(mut self, channel: NotifChannel) -> Self {
+        self.attention = Attention::new(channel, |name| std::env::var(name).ok());
+        self
+    }
+
+    /// The terminal gained or lost the focus.
+    pub(crate) fn focus(&mut self, focused: bool) {
+        self.attention.focus(focused);
+    }
+
+    /// Gives the terminal the title of the tab and tells it what waits, when that changed.
+    ///
+    /// # Errors
+    /// The terminal takes no more output.
+    pub(crate) fn write_attention(&mut self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        let signal = self.attention_signal();
+        self.attention.write(out, signal)
+    }
+
+    /// The title of the tab (`● waits · tmrw`, `◒ tmrw`) and what waits for the person: a
+    /// question of this session, another session, or the end of a turn.
+    fn attention_signal(&self) -> Signal {
+        let folder = Path::new(&self.header.cwd)
+            .file_name()
+            .map_or_else(|| self.header.cwd.clone(), |name| name.to_string_lossy().into_owned());
+        let asked = self
+            .dialog
+            .question()
+            .or_else(|| self.dialog.waiting().next())
+            .map(|question| match question.topic {
+                tmrw_core::Topic::Call { .. } => {
+                    format!("tmrw needs your permission to use {}", question.tool)
+                }
+                _ => "tmrw has a question for you".to_owned(),
+            })
+            .or_else(|| self.dialog.has_announced().then(|| "tmrw has a question for you".to_owned()));
+        if let Some(asked) = asked {
+            return Signal {
+                title: format!("● waits · {folder}"),
+                waits: Some(asked),
+            };
+        }
+        if let Some(other) = self.waiting.first() {
+            return Signal {
+                title: format!("● waits · {}", other.title()),
+                waits: Some(format!("{} waits for you", other.title())),
+            };
+        }
+        if self.is_running() {
+            return Signal {
+                title: format!("◒ {folder}"),
+                waits: None,
+            };
+        }
+        Signal {
+            title: format!("tmrw · {folder}"),
+            waits: (!self.conversation.is_empty())
+                .then(|| "tmrw is waiting for your input".to_owned()),
         }
     }
 

@@ -45,6 +45,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Status,
     &Config,
     &Keybindings,
+    &TerminalSetup,
     &Context,
     &Autocompact,
     &Pin,
@@ -249,6 +250,29 @@ pub(crate) fn show_task(app: &mut App, at: usize) {
 
 /// `/keybindings` opens the `keybindings.json` of Claude Code in the user's editor, written with
 /// the default keys first when it does not exist, as Claude Code does.
+struct TerminalSetup;
+
+impl SlashCommand for TerminalSetup {
+    fn name(&self) -> &'static str {
+        "terminal-setup"
+    }
+
+    fn summary(&self) -> &'static str {
+        "Install Shift+Enter key binding for newlines"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+            app.notice(Level::Warning, "/terminal-setup: no home folder.");
+            return;
+        };
+        match crate::terminal_setup::run(|name| std::env::var(name).ok(), &home) {
+            Ok(said) => app.notice(Level::Info, said),
+            Err(said) => app.notice(Level::Warning, said),
+        }
+    }
+}
+
 struct Keybindings;
 
 impl SlashCommand for Keybindings {

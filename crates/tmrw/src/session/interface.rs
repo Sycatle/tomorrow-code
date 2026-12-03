@@ -11,7 +11,7 @@ use serde_json::Value;
 use tmrw_config::{Lang, Origin, Scope, SettingsStore};
 
 use crate::trust::FolderTrust;
-use tmrw_tui::{Keymap, StatusCommand, Theme};
+use tmrw_tui::{Keymap, NotifChannel, StatusCommand, Theme};
 
 /// What the screen is given at the start.
 pub struct Interface {
@@ -24,6 +24,8 @@ pub struct Interface {
     pub verbose: bool,
     /// `awaySummaryEnabled` of Claude Code's settings: a recap greets the person who comes back.
     pub away_recap: bool,
+    /// `preferredNotifChannel` of `~/.claude.json`: how a notification reaches the person.
+    pub notif_channel: NotifChannel,
     /// What could not be read: a file that is not JSON, a key that is not one, an unknown theme.
     pub warnings: Vec<String>,
 }
@@ -108,13 +110,20 @@ impl Interface {
             trust,
             &mut warnings,
         );
-        let verbose = claude
+        let global = claude
             .global
             .as_deref()
-            .and_then(|global| read_json(global).ok().flatten())
+            .and_then(|global| read_json(global).ok().flatten());
+        let verbose = global
+            .as_ref()
             .and_then(|file| file.get("verbose")?.as_bool())
             .unwrap_or(false);
         let away_recap = Self::away_recap(cwd, &claude);
+        let notif_channel = global
+            .as_ref()
+            .and_then(|file| file.get("preferredNotifChannel")?.as_str())
+            .and_then(NotifChannel::named)
+            .unwrap_or_default();
         Self {
             lang,
             theme,
@@ -122,6 +131,7 @@ impl Interface {
             status_command,
             verbose,
             away_recap,
+            notif_channel,
             warnings,
         }
     }
@@ -157,6 +167,7 @@ impl Interface {
             status_command: None,
             verbose: false,
             away_recap: true,
+            notif_channel: NotifChannel::default(),
             warnings: Vec::new(),
         }
     }

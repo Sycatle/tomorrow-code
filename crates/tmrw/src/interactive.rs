@@ -144,6 +144,7 @@ pub async fn run(
         .with_lang(interface.lang)
         .with_theme(interface.theme)
         .with_verbose(options.verbose() || interface.verbose)
+        .with_notif_channel(interface.notif_channel)
         .with_keymap(interface.keymap)
         .with_away_recap(interface.away_recap)
         .with_shell(harness.shell())

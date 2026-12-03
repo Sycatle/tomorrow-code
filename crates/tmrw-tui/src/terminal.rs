@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 
 use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -80,9 +81,14 @@ fn take() -> io::Result<()> {
     ACTIVE.store(true, Ordering::Release);
     execute!(
         io::stdout(),
+        // The title of the tab as it was, given back on leaving (XTWINOPS 22 and 23).
+        crossterm::style::Print("\x1b[22;0t"),
         EnterAlternateScreen,
         EnableMouseCapture,
         EnableBracketedPaste,
+        // The terminal says when it gains or loses the focus: a notification goes out only
+        // while it has not.
+        EnableFocusChange,
         // Shift+Enter reaches the program only when the terminal reports keys apart. The
         // terminals that do not know the protocol ignore the sequence, so there is no need to
         // ask them first: the answer takes up to two seconds to give up.
@@ -112,9 +118,11 @@ fn restore() {
     let _ = execute!(
         out,
         PopKeyboardEnhancementFlags,
+        DisableFocusChange,
         DisableBracketedPaste,
         DisableMouseCapture,
-        LeaveAlternateScreen
+        LeaveAlternateScreen,
+        crossterm::style::Print("\x1b[23;0t")
     );
     let _ = disable_raw_mode();
 }
