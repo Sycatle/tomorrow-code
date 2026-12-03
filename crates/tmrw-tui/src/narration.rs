@@ -96,6 +96,10 @@ const NO_QUOTA: Localized = Localized::new(
     "Aucun quota rapporté pour l'instant : il vient avec la réponse d'un abonnement.",
     "No quota reported yet: it comes with an answer of a subscription.",
 );
+const RATE_LIMIT_OPTIONS: Localized = Localized::new(
+    "Quand la limite est atteinte :\n  1. attendre la remise à zéro (CLAUDE_CODE_RETRY_WATCHDOG=1 relance seul)\n  2. changer de compte : tmrw auth login\n  3. changer de modèle : /model",
+    "When the limit is reached:\n  1. wait for the reset (CLAUDE_CODE_RETRY_WATCHDOG=1 resumes by itself)\n  2. switch account: tmrw auth login\n  3. switch model: /model",
+);
 /// The cells of the bar of a window of quota.
 const BAR: usize = 12;
 const MORE_FAILURES: Localized = Localized::new("… {} autres", "… {} more");
@@ -371,6 +375,11 @@ pub fn no_plan(lang: Lang) -> &'static str {
 /// `/usage` before any answer told the quota.
 pub fn no_quota(lang: Lang) -> &'static str {
     NO_QUOTA.get(lang)
+}
+
+/// What `/rate-limit-options` offers once a window is spent.
+pub fn rate_limit_options(lang: Lang) -> &'static str {
+    RATE_LIMIT_OPTIONS.get(lang)
 }
 
 /// `at this pace: limit at 16:40, 50m before the reset`.

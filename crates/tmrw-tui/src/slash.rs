@@ -53,8 +53,9 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Cost,
     &Stats,
     &Usage,
+    &RateLimitOptions,
     &Insights,
-    &Stats,
+    &StatsTotals,
     &Share,
     &Status,
     &Config,
@@ -2112,9 +2113,9 @@ impl SlashCommand for Insights {
 }
 
 /// `/stats` sums the sessions of the last days: prompts, tokens, cache and cost.
-struct Stats;
+struct StatsTotals;
 
-impl SlashCommand for Stats {
+impl SlashCommand for StatsTotals {
     fn name(&self) -> &'static str {
         "stats"
     }
@@ -2199,6 +2200,30 @@ impl SlashCommand for Usage {
             }
         }
         app.notice(level, lines.join("\n"));
+    }
+}
+
+/// `/rate-limit-options` lists the windows and what to do when one is spent.
+struct RateLimitOptions;
+
+impl SlashCommand for RateLimitOptions {
+    fn name(&self) -> &'static str {
+        "rate-limit-options"
+    }
+
+    fn summary(&self) -> &'static str {
+        "what to do when a window of the subscription is spent"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let lang = app.lang();
+        let mut lines = app
+            .quota()
+            .iter()
+            .map(|pace| crate::narration::window(lang, pace))
+            .collect::<Vec<_>>();
+        lines.push(crate::narration::rate_limit_options(lang).to_owned());
+        app.notice(Level::Info, lines.join("\n"));
     }
 }
 
