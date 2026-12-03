@@ -406,7 +406,22 @@ Environ 90 % des visites passent par elle.
   - écran « Bienvenue » en 4 étapes ;
   - le compte Claude Code et ses habitudes (CLAUDE.md, skills, agents, MCP, permissions) sont repris
     avant de demander un projet ;
-  - ensuite : ajouter un projet, puis première session.
+  - ensuite : ajouter un projet, puis première session ;
+  - la première étape reprend l'écran du terminal (L13-4) : une liste par outil trouvé (Codex, Gemini
+    CLI, Cursor, opencode) de ce qui sera importé, tout coché, puis la connexion à l'abonnement si
+    aucun compte n'est trouvé ; « Importer et se connecter » fait les deux, « Passer » ferme :
+
+    ```
+    Bienvenue dans tmrw · Entrée importe et connecte · Espace coche · Échap passe
+    À importer
+      [x] Codex
+          MCP server ~/.codex/config.toml -> github in user config
+          command ~/.codex/prompts/review.md -> ~/.claude/commands/review.md
+      [x] Cursor
+          rule .cursor/rules/style.mdc -> .claude/rules/style.md
+
+      [x] Se connecter avec l'abonnement Claude
+    ```
 
 ### 5.2 Objectifs
 

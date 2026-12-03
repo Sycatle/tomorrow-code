@@ -211,11 +211,18 @@ pub async fn run(
         app = app.with_settings(Arc::new(store), lang);
         if let Some(machine) = &machine {
             let tuning = settings::tuning_for(&cwd, dirs.config(), machine);
-            app = welcome(
-                app,
-                &Report::new(machine, &tuning, lang),
-                &FirstRun::new(dirs.data()),
-            );
+            let first = FirstRun::new(dirs.data());
+            let due = first.is_due();
+            app = welcome(app, &Report::new(machine, &tuning, lang), &first);
+            // The first launch also offers the setups of the other agents and the login.
+            let vars = std::env::vars().collect();
+            if due && let Some(importer) = crate::import::Importer::new(&cwd, &vars) {
+                let login =
+                    !crate::accounts::anthropic_found(&crate::accounts::Paths::from_env(dirs))
+                        && std::env::var_os("ANTHROPIC_API_KEY").is_none();
+                app =
+                    app.with_onboarding(Arc::new(crate::import::FirstLaunch::new(importer, login)));
+            }
         }
     }
     let reporter = tokio::spawn(report(progress, preflight, updates));

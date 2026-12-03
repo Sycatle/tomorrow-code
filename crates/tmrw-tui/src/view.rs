@@ -466,7 +466,10 @@ fn draw_agents(app: &App, frame: &mut Frame, area: Rect) {
                     width,
                 );
                 match selected {
-                    true => Line::from(Span::styled(text, Style::new().add_modifier(Modifier::BOLD))),
+                    true => Line::from(Span::styled(
+                        text,
+                        Style::new().add_modifier(Modifier::BOLD),
+                    )),
                     false => Line::from(text),
                 }
             }
@@ -1075,7 +1078,9 @@ fn tool_lines(
         first.push(Span::styled(agent.clone(), Style::new().fg(tint).bold()));
         first.push(Span::raw(wrap::truncate(
             &format!(" · {text}"),
-            width.saturating_sub(5 + agent.width() + counts_width).max(1),
+            width
+                .saturating_sub(5 + agent.width() + counts_width)
+                .max(1),
         )));
     }
     // The path of a read or an edit, when it shows whole, after ` Update(` in the last span.
@@ -1093,7 +1098,10 @@ fn tool_lines(
     for (at, printed) in call.tail().iter().enumerate() {
         let lead = if at == 0 { "    ⎿ " } else { "      " };
         let text = wrap::truncate(&clean(printed), width.saturating_sub(lead.width()).max(1));
-        lines.push(Line::styled(format!("{lead}{text}"), Style::new().fg(theme.dim)));
+        lines.push(Line::styled(
+            format!("{lead}{text}"),
+            Style::new().fg(theme.dim),
+        ));
     }
     if let ToolState::Denied(denial) = call.state() {
         match narration::blocked(lang, denial.by()) {
@@ -1373,7 +1381,11 @@ fn dialog_rows(
     let irreversible = caution.is_some_and(|caution| caution.irreversible);
     let title = Line::from(Span::styled(
         wrap::truncate(&clean(&title), full),
-        bold.fg(if irreversible { theme.error } else { theme.warn }),
+        bold.fg(if irreversible {
+            theme.error
+        } else {
+            theme.warn
+        }),
     ));
     // What follows the body: the choices, then what to type or the keys.
     let mut tail = Vec::new();
@@ -1752,7 +1764,12 @@ fn form_rows(
 
 /// `←  tests: Bash   lint: Edit  →`: the calls waiting, each prefixed by its agent, the one in
 /// front in the tint of the selection.
-fn call_tabs(tabs: &[(Option<&str>, &str)], width: usize, theme: Theme, lang: Lang) -> Line<'static> {
+fn call_tabs(
+    tabs: &[(Option<&str>, &str)],
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+) -> Line<'static> {
     let dim_style = Style::new().fg(theme.dim);
     let mut spans = vec![Span::styled("←  ", dim_style)];
     for (at, (agent, tool)) in tabs.iter().enumerate() {
@@ -2049,7 +2066,11 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
     let asker = dialog
         .asker()
         .or_else(|| dialog.announced().and_then(Form::asker))
-        .or_else(|| dialog.waiting().find_map(|question| question.agent.as_deref()));
+        .or_else(|| {
+            dialog
+                .waiting()
+                .find_map(|question| question.agent.as_deref())
+        });
     let dim = Style::new().fg(theme.dim);
     // What waits for the user stays detailed, on a short terminal too.
     let mut rows = dialog
@@ -2148,10 +2169,7 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
             rows.push(Line::from(vec![
                 Span::styled("●", Style::new().fg(tint.unwrap_or(theme.working))),
                 Span::raw(" "),
-                Span::styled(
-                    clean(agent),
-                    tint.map_or(style, |tint| style.fg(tint)),
-                ),
+                Span::styled(clean(agent), tint.map_or(style, |tint| style.fg(tint))),
                 Span::styled(format!("{pad}  {task}{gap}"), style),
                 Span::styled(state, if asks { style } else { dim }),
             ]));
@@ -4023,10 +4041,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         let second = screen(&mut app, 80, 16);
 
         assert!(first.contains("Bash · 1 of 2"), "{first}");
-        assert!(
-            second.contains("Asked by ● Explore (subagent)"),
-            "{second}"
-        );
+        assert!(second.contains("Asked by ● Explore (subagent)"), "{second}");
         assert!(!second.contains(" of "), "{second}");
     }
 

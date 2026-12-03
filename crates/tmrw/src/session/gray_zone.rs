@@ -496,13 +496,7 @@ impl GrayZone {
             ),
         }
         Some(JudgeOpinion::new(
-            &call.tool,
-            &call.id,
-            mode,
-            backend,
-            decision,
-            ms,
-            cost_usd,
+            &call.tool, &call.id, mode, backend, decision, ms, cost_usd,
         ))
     }
 

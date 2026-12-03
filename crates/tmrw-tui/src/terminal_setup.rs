@@ -219,9 +219,15 @@ mod tests {
 
     #[test]
     fn the_terminal_is_told_by_its_variables() {
-        assert_eq!(detect(&vars(&[("TERM", "xterm-kitty")])), Host::Native("kitty"));
         assert_eq!(
-            detect(&vars(&[("TERM_PROGRAM", "vscode"), ("CURSOR_TRACE_ID", "x")])),
+            detect(&vars(&[("TERM", "xterm-kitty")])),
+            Host::Native("kitty")
+        );
+        assert_eq!(
+            detect(&vars(&[
+                ("TERM_PROGRAM", "vscode"),
+                ("CURSOR_TRACE_ID", "x")
+            ])),
             Host::Editor("Cursor", "Cursor")
         );
         assert_eq!(

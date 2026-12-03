@@ -97,7 +97,10 @@ pub(crate) enum AgentsOutcome {
     Delete(String),
     Create(AgentDraft),
     /// The model writes the agent that `description` describes, in the folder `personal` names.
-    Generate { personal: bool, description: String },
+    Generate {
+        personal: bool,
+        description: String,
+    },
 }
 
 /// A key of the dialog, as the screen reads it.
@@ -117,10 +120,22 @@ enum Step {
     Actions(usize),
     ConfirmDelete(usize),
     Location,
-    Method { personal: bool },
-    Describe { personal: bool, text: String },
-    Name { personal: bool, text: String },
-    Description { personal: bool, name: String, text: String },
+    Method {
+        personal: bool,
+    },
+    Describe {
+        personal: bool,
+        text: String,
+    },
+    Name {
+        personal: bool,
+        text: String,
+    },
+    Description {
+        personal: bool,
+        name: String,
+        text: String,
+    },
 }
 
 /// A row of the dialog as it draws.
@@ -208,9 +223,9 @@ impl AgentsPanel {
 
     fn field(&mut self) -> Option<&mut String> {
         match &mut self.step {
-            Step::Describe { text, .. } | Step::Name { text, .. } | Step::Description { text, .. } => {
-                Some(text)
-            }
+            Step::Describe { text, .. }
+            | Step::Name { text, .. }
+            | Step::Description { text, .. } => Some(text),
             _ => None,
         }
     }
@@ -386,7 +401,9 @@ impl AgentsPanel {
                 )));
             }
             Step::Location => {
-                out.push(Drawn::Title("Create new agent · Choose location".to_owned()));
+                out.push(Drawn::Title(
+                    "Create new agent · Choose location".to_owned(),
+                ));
                 for (index, text) in ["Project (.claude/agents/)", "Personal (~/.claude/agents/)"]
                     .iter()
                     .enumerate()
@@ -398,7 +415,9 @@ impl AgentsPanel {
                 }
             }
             Step::Method { .. } => {
-                out.push(Drawn::Title("Create new agent · Creation method".to_owned()));
+                out.push(Drawn::Title(
+                    "Create new agent · Creation method".to_owned(),
+                ));
                 for (index, text) in ["Generate with Claude (recommended)", "Manual configuration"]
                     .iter()
                     .enumerate()
@@ -415,14 +434,19 @@ impl AgentsPanel {
                 out.push(Drawn::Note("Enter submits · Esc goes back".to_owned()));
             }
             Step::Name { text, .. } => {
-                out.push(Drawn::Title("Create new agent · Agent type (identifier)".to_owned()));
+                out.push(Drawn::Title(
+                    "Create new agent · Agent type (identifier)".to_owned(),
+                ));
                 out.push(Drawn::Field(text.clone()));
                 out.push(Drawn::Note(
                     "A unique identifier, such as code-reviewer or test-runner".to_owned(),
                 ));
             }
             Step::Description { text, .. } => {
-                out.push(Drawn::Title("Create new agent · Description (tell Claude when to use this agent)".to_owned()));
+                out.push(Drawn::Title(
+                    "Create new agent · Description (tell Claude when to use this agent)"
+                        .to_owned(),
+                ));
                 out.push(Drawn::Field(text.clone()));
                 out.push(Drawn::Note(
                     "Enter writes the file and opens it in your editor for the system prompt"
@@ -456,7 +480,9 @@ mod tests {
             name: name.into(),
             description: "d".into(),
             source,
-            file: source.editable().then(|| PathBuf::from(format!("{name}.md"))),
+            file: source
+                .editable()
+                .then(|| PathBuf::from(format!("{name}.md"))),
             tools: None,
             model: None,
             color: None,

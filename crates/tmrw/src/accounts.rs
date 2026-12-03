@@ -235,6 +235,13 @@ pub fn checkup(paths: &Paths, api_key: bool) -> (Vec<String>, Vec<String>) {
     (lines, problems)
 }
 
+/// Whether an Anthropic account is registered or a login of a known store is found.
+pub fn anthropic_found(paths: &Paths) -> bool {
+    AccountRegistry::new(&paths.registry)
+        .load()
+        .is_ok_and(|state| list_provider(&state, paths, ANTHROPIC).1)
+}
+
 /// The lines of one provider, and whether it has an account or a login to import.
 fn list_provider(state: &Registry, paths: &Paths, provider: &str) -> (Vec<String>, bool) {
     let accounts = state.of(provider);

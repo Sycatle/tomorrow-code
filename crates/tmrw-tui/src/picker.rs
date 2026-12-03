@@ -42,7 +42,10 @@ pub(crate) enum Choice {
     Prompt(String),
     /// `/add-dir <path>`: the directory added for this session, or remembered in the local
     /// settings too.
-    AddDir { path: String, remember: bool },
+    AddDir {
+        path: String,
+        remember: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

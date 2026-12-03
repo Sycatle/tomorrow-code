@@ -185,7 +185,8 @@ impl Installed {
             Some(root) => root,
             None => {
                 let Some(path) = install["installPath"].as_str() else {
-                    let message = format!("plugin {id} has no installPath in installed_plugins.json");
+                    let message =
+                        format!("plugin {id} has no installPath in installed_plugins.json");
                     warnings.push(message.clone());
                     errors.push(PluginError::new(id, "generic-error", message));
                     return None;

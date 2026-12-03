@@ -253,7 +253,12 @@ impl Dialog {
             Some(_) => self
                 .queue
                 .iter()
-                .map(|pending| (pending.question.agent.as_deref(), pending.question.tool.as_str()))
+                .map(|pending| {
+                    (
+                        pending.question.agent.as_deref(),
+                        pending.question.tool.as_str(),
+                    )
+                })
                 .collect(),
             None => Vec::new(),
         }
@@ -513,7 +518,8 @@ impl Dialog {
             .queue
             .front()
             .is_some_and(|pending| pending.question.agent.is_some());
-        self.queue.retain(|pending| pending.question.agent.is_some());
+        self.queue
+            .retain(|pending| pending.question.agent.is_some());
         if !kept {
             self.selected = 0;
             self.instruction = None;

@@ -22,10 +22,11 @@ use crate::conversation::{Conversation, Level, TurnChanges};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+use crate::agents_panel::{AgentsKey, AgentsOutcome, AgentsPanel};
+use crate::attention::{Attention, NotifChannel, Signal};
 use crate::editor::Place;
 use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
-use crate::attention::{Attention, NotifChannel, Signal};
 use crate::images::{self, Attachments};
 use crate::inquiry::{Input, Sent};
 use crate::interrupted::{Choice as AfterInterrupt, Choices};
@@ -45,7 +46,6 @@ use crate::rewrite::Rewrite;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
 use crate::skills_panel::SkillsPanel;
-use crate::agents_panel::{AgentsKey, AgentsOutcome, AgentsPanel};
 use crate::slash::{self, Dispatch};
 use crate::snapshots::FilesRequest;
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
@@ -485,9 +485,10 @@ impl App {
     /// The title of the tab (`● waits · tmrw`, `◒ tmrw`) and what waits for the person: a
     /// question of this session, another session, or the end of a turn.
     fn attention_signal(&self) -> Signal {
-        let folder = Path::new(&self.header.cwd)
-            .file_name()
-            .map_or_else(|| self.header.cwd.clone(), |name| name.to_string_lossy().into_owned());
+        let folder = Path::new(&self.header.cwd).file_name().map_or_else(
+            || self.header.cwd.clone(),
+            |name| name.to_string_lossy().into_owned(),
+        );
         let asked = self
             .dialog
             .question()
@@ -498,7 +499,11 @@ impl App {
                 }
                 _ => "tmrw has a question for you".to_owned(),
             })
-            .or_else(|| self.dialog.has_announced().then(|| "tmrw has a question for you".to_owned()));
+            .or_else(|| {
+                self.dialog
+                    .has_announced()
+                    .then(|| "tmrw has a question for you".to_owned())
+            });
         if let Some(asked) = asked {
             return Signal {
                 title: format!("● waits · {folder}"),
@@ -633,6 +638,27 @@ impl App {
         self.login.clone()
     }
 
+    /// Starts a login as `/login` does: the URL, then the code is awaited.
+    pub(crate) fn begin_login(&mut self) {
+        let Some(login) = self.login() else {
+            self.notice(Level::Warning, "/login is not available in this session.");
+            return;
+        };
+        match login.begin() {
+            Ok(url) => {
+                self.notice(
+                    Level::Info,
+                    format!(
+                        "Open this URL in your browser and authorize access, then paste the code \
+                         here:\n{url}"
+                    ),
+                );
+                self.await_login_code();
+            }
+            Err(message) => self.notice(Level::Error, format!("/login failed: {message}")),
+        }
+    }
+
     /// The next line that is no command is the code of the login `/login` began.
     pub(crate) fn await_login_code(&mut self) {
         self.awaiting_code = true;
@@ -753,6 +779,14 @@ impl App {
     #[must_use]
     pub fn with_welcome(mut self, report: &Report<'_>) -> Self {
         self.welcome = Some(WelcomePanel::new(report));
+        self
+    }
+
+    /// The screen of the first launch also offers what `host` finds to import, and the login
+    /// when no account is found (decision L13-4): one screen, all checked, Enter.
+    #[must_use]
+    pub fn with_onboarding(mut self, host: Arc<dyn crate::onboarding::Onboarding>) -> Self {
+        self.welcome = self.welcome.take().map(|panel| panel.with_onboarding(host));
         self
     }
 
@@ -1938,14 +1972,15 @@ impl App {
             .away
             .key(self.conversation.turn_count(), self.is_running())
             .then_some(Command::Recap { away: true });
-        let mut commands: Vec<Command> =
-            if self.dialog.form().is_some() && !self.shows_transcript() && !passes_dialog(&action)
-            {
-                self.hint = None;
-                self.fill(action)
-            } else {
-                self.step(action).into_iter().collect()
-            };
+        let mut commands: Vec<Command> = if self.dialog.form().is_some()
+            && !self.shows_transcript()
+            && !passes_dialog(&action)
+        {
+            self.hint = None;
+            self.fill(action)
+        } else {
+            self.step(action).into_iter().collect()
+        };
         commands.extend(back);
         commands
     }
@@ -2354,12 +2389,22 @@ impl App {
         ) {
             return false;
         }
-        let Some(panel) = self.welcome.as_ref() else {
+        let Some(panel) = self.welcome.as_mut() else {
             return false;
         };
         match panel.handle(action) {
             WelcomeChoice::Stay => {}
-            WelcomeChoice::Accept => self.welcome = None,
+            WelcomeChoice::Skip => self.welcome = None,
+            WelcomeChoice::Accept => {
+                let (imported, login) = panel.run();
+                self.welcome = None;
+                if let Some(text) = imported {
+                    self.notice(Level::Info, text);
+                }
+                if login {
+                    self.begin_login();
+                }
+            }
             WelcomeChoice::Adjust => {
                 self.welcome = None;
                 self.open_config();
@@ -2607,7 +2652,9 @@ impl App {
                 self.picker = None;
                 match choice {
                     Some(Picked::Model(name)) if name == self.header.model => {
-                        if let Some(effort) = effort.filter(|effort| Some(*effort) != self.header.effort) {
+                        if let Some(effort) =
+                            effort.filter(|effort| Some(*effort) != self.header.effort)
+                        {
                             self.set_effort(effort);
                         }
                     }
@@ -2685,7 +2732,9 @@ impl App {
                     .host
                     .as_ref()
                     .and_then(|host| host.tool_output(&self.header.session_id, call));
-                let text = output.unwrap_or_else(|| "(The journal holds no output of this call yet.)".to_owned());
+                let text = output.unwrap_or_else(|| {
+                    "(The journal holds no output of this call yet.)".to_owned()
+                });
                 self.pager = Some(Pager::new(title, &text));
             }
             Action::Insert('d') => {
@@ -3271,7 +3320,10 @@ mod tests {
         app.apply(Action::Submit);
         app.on_event(&queue_of(&["two", "three"]));
 
-        assert_eq!(app.apply(Action::Up), Some(Command::Unqueue { id: 1, to: None }));
+        assert_eq!(
+            app.apply(Action::Up),
+            Some(Command::Unqueue { id: 1, to: None })
+        );
 
         assert_eq!(app.composer().text(), "three");
         assert_eq!(app.queued().len(), 1);

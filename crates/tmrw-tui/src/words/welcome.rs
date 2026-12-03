@@ -8,6 +8,15 @@ const PANEL_KEYS: Localized = Localized::new(
     "Entrée accepte · c ajuste dans /config · Échap ferme",
     "Enter accepts · c adjusts in /config · Esc closes",
 );
+const ONBOARDING_KEYS: Localized = Localized::new(
+    "Entrée importe et connecte · Espace coche · ↑↓ choisit · c ajuste · Échap passe",
+    "Enter imports and logs in · Space checks · ↑↓ choose · c adjusts · Esc skips",
+);
+const IMPORT: Localized = Localized::new("À importer", "To import");
+const LOGIN: Localized = Localized::new(
+    "Se connecter avec l'abonnement Claude",
+    "Log in with your Claude subscription",
+);
 const NOTES: [Localized; 2] = [
     Localized::new(
         "Les valeurs « auto » sont recalculées à chaque démarrage.",
@@ -48,6 +57,21 @@ pub(crate) fn title(lang: Lang) -> &'static str {
 /// The keys of the panel of the first launch.
 pub(crate) fn panel_keys(lang: Lang) -> &'static str {
     PANEL_KEYS.get(lang)
+}
+
+/// The keys of the panel of the first launch when it offers imports or the login.
+pub(crate) fn onboarding_keys(lang: Lang) -> &'static str {
+    ONBOARDING_KEYS.get(lang)
+}
+
+/// The heading of what the other tools have to import.
+pub(crate) fn import(lang: Lang) -> &'static str {
+    IMPORT.get(lang)
+}
+
+/// The row of the login, when no account is found.
+pub(crate) fn login(lang: Lang) -> &'static str {
+    LOGIN.get(lang)
 }
 
 /// What the panel of the first launch says under the profile.

@@ -6,8 +6,8 @@
 
 mod agents_panel;
 mod app;
-mod away;
 mod attention;
+mod away;
 mod cache;
 mod code_mode;
 mod composer;
@@ -30,6 +30,7 @@ mod mcp;
 mod mentions;
 mod mode;
 mod narration;
+mod onboarding;
 mod pager;
 mod palette;
 mod permission;
@@ -68,6 +69,7 @@ pub use inquiry::{Form, Input, Page, Reviewed, Sent, TabLabel};
 pub use keymap::Keymap;
 pub use login::Login;
 pub use mcp::McpServers;
+pub use onboarding::{Detected, Onboarding};
 pub use permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };

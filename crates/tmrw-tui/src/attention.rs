@@ -142,7 +142,8 @@ impl Attention {
             written = true;
         }
         if signal.waits != self.told {
-            if let (Some(message), Some(channel), false) = (&signal.waits, self.channel, self.focused)
+            if let (Some(message), Some(channel), false) =
+                (&signal.waits, self.channel, self.focused)
             {
                 let message: String = message.chars().filter(|ch| !ch.is_control()).collect();
                 for sequence in channel.sequences("tmrw", &message) {
@@ -178,14 +179,27 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out), "\x1b]0;tmrw\x07");
 
         out.clear();
-        attention.write(&mut out, signal("● waits · tmrw", Some("needs you"))).unwrap();
-        assert_eq!(String::from_utf8_lossy(&out), "\x1b]0;● waits · tmrw\x07", "focused");
+        attention
+            .write(&mut out, signal("● waits · tmrw", Some("needs you")))
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            "\x1b]0;● waits · tmrw\x07",
+            "focused"
+        );
 
         attention.focus(false);
         out.clear();
-        attention.write(&mut out, signal("● waits · tmrw", Some("asks"))).unwrap();
-        attention.write(&mut out, signal("● waits · tmrw", Some("asks"))).unwrap();
-        assert_eq!(String::from_utf8_lossy(&out), "\x1b]777;notify;tmrw;asks\x07");
+        attention
+            .write(&mut out, signal("● waits · tmrw", Some("asks")))
+            .unwrap();
+        attention
+            .write(&mut out, signal("● waits · tmrw", Some("asks")))
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            "\x1b]777;notify;tmrw;asks\x07"
+        );
     }
 
     #[test]
@@ -193,7 +207,10 @@ mod tests {
         let kitty = |name: &str| (name == "TERM").then(|| "xterm-kitty".to_owned());
         assert_eq!(NotifChannel::Auto.resolve(kitty), Some(NotifChannel::Kitty));
         assert_eq!(NotifChannel::Auto.resolve(|_| None), None);
-        assert_eq!(NotifChannel::named("terminal_bell"), Some(NotifChannel::TerminalBell));
+        assert_eq!(
+            NotifChannel::named("terminal_bell"),
+            Some(NotifChannel::TerminalBell)
+        );
         assert_eq!(
             through_tmux("\x1b]9;x\x07", true),
             "\x1bPtmux;\x1b\x1b]9;x\x07\x1b\\"

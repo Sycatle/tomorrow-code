@@ -452,7 +452,9 @@ impl SlashCommand for Focus {
         app.notice(
             Level::Info,
             match on {
-                true => "Focus view on: your prompts, the responses and the summaries of the turns.",
+                true => {
+                    "Focus view on: your prompts, the responses and the summaries of the turns."
+                }
                 false => "Focus view off.",
             },
         );
@@ -1110,23 +1112,7 @@ impl SlashCommand for Login {
     }
 
     fn run(&self, app: &mut App, _args: &str) {
-        let Some(login) = app.login() else {
-            app.notice(Level::Warning, "/login is not available in this session.");
-            return;
-        };
-        match login.begin() {
-            Ok(url) => {
-                app.notice(
-                    Level::Info,
-                    format!(
-                        "Open this URL in your browser and authorize access, then paste the code \
-                         here:\n{url}"
-                    ),
-                );
-                app.await_login_code();
-            }
-            Err(message) => app.notice(Level::Error, format!("/login failed: {message}")),
-        }
+        app.begin_login();
     }
 }
 

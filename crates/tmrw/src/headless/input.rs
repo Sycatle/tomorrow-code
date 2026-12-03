@@ -218,9 +218,7 @@ impl Prompts {
             let first = loop {
                 match prompts.next().await?.ok_or(NO_INPUT)? {
                     Incoming::Prompt(first) => break first,
-                    Incoming::Control(request)
-                        if request["request"]["subtype"] == "initialize" =>
-                    {
+                    Incoming::Control(request) if request["request"]["subtype"] == "initialize" => {
                         initialize(&request, out)
                             .map_err(|error| format!("cannot write stdout: {error}"))?;
                     }

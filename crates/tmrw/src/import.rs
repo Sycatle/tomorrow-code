@@ -474,6 +474,59 @@ impl Importer {
     }
 }
 
+/// What the screen of the first launch offers: the tools found, what they bring, and the login
+/// when no account is found.
+pub struct FirstLaunch {
+    importer: Importer,
+    found: Vec<(Source, Vec<Item>)>,
+    login: bool,
+}
+
+impl FirstLaunch {
+    pub fn new(importer: Importer, login: bool) -> Self {
+        let found = Source::ALL
+            .into_iter()
+            .map(|source| (source, importer.plan(&[source])))
+            .filter(|(_, items)| !items.is_empty())
+            .collect();
+        Self {
+            importer,
+            found,
+            login,
+        }
+    }
+}
+
+impl tmrw_tui::Onboarding for FirstLaunch {
+    fn detected(&self) -> Vec<tmrw_tui::Detected> {
+        self.found
+            .iter()
+            .map(|(source, items)| tmrw_tui::Detected {
+                name: source.label().to_owned(),
+                items: items.iter().map(Item::describe).collect(),
+            })
+            .collect()
+    }
+
+    fn needs_login(&self) -> bool {
+        self.login
+    }
+
+    fn import(&self, chosen: &[usize]) -> String {
+        let items = chosen
+            .iter()
+            .filter_map(|index| self.found.get(*index))
+            .flat_map(|(_, items)| items.iter().cloned())
+            .collect::<Vec<_>>();
+        let (done, failed) = self.importer.apply(&items);
+        let mut text = render("Imported:", &done);
+        for (item, why) in failed {
+            let _ = writeln!(text, "Failed: {}: {why}", item.describe());
+        }
+        text.trim_end().to_owned()
+    }
+}
+
 fn render(title: &str, items: &[Item]) -> String {
     let mut text = String::new();
     let mut last = None;
