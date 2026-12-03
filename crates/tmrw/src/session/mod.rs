@@ -373,7 +373,7 @@ impl Harness {
         let hook_mcp = hook_mcp::HookMcp::new();
         // The hooks of the project's skills and agents run once the person trusts the folder.
         let held_back = if !env.trust.trusts_all() {
-            extensions.hold_back_project_hooks(&env.cwd)
+            extensions.hold_back_project_hooks(&env.cwd, &|hooks| env.trust.sift_hooks(hooks))
         } else {
             Vec::new()
         };

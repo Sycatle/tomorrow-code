@@ -91,6 +91,18 @@ impl FolderTrust {
     }
 
     /// Whether the `statusLine` command a file of the project sets may run.
+    /// Takes out of the `hooks` of a skill's or an agent's frontmatter the handlers the grant does
+    /// not keep; says whether it took any.
+    pub fn sift_hooks(&self, hooks: &mut serde_json::Value) -> bool {
+        if self.trusts_all() {
+            return false;
+        }
+        let mut settings = serde_json::json!({ "hooks": hooks.take() });
+        let taken = inventory::sift(&mut settings, &|key| self.grant.keeps(key));
+        *hooks = settings["hooks"].take();
+        !taken.is_empty()
+    }
+
     pub fn runs_status_line(&self, command: &str) -> bool {
         self.grant.keeps(&Key::status_line(command))
     }

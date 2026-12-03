@@ -393,7 +393,10 @@ fn hooks_of_a_definition_under_a_folder_are_held_back() {
     let mut skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
     assert!(skills.find("guard").unwrap().hooks().is_some());
 
-    let held = skills.hold_back_hooks(project.path());
+    let held = skills.hold_back_hooks(project.path(), &|hooks| {
+        hooks.take();
+        true
+    });
 
     assert_eq!(held, [local.join("guard/SKILL.md")]);
     assert!(skills.find("guard").unwrap().hooks().is_none());

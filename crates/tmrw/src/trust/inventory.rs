@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tmrw_policy::SettingsFiles;
+use tmrw_tools::{ExtensionRoots, Skills, load_agents};
 
 /// The kinds of what a folder runs, in the order the trust screen shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -264,7 +265,28 @@ impl Inventory {
             }
         }
         inventory.add_servers(cwd);
+        inventory.add_frontmatter(cwd);
         inventory
+    }
+
+    /// The hooks of the frontmatter of the skills, commands and agents of the project, under
+    /// `cwd`, each filed under its own file.
+    fn add_frontmatter(&mut self, cwd: &Path) {
+        let roots = ExtensionRoots::new(cwd, &[]);
+        let skills = Skills::load(&roots);
+        let skills = skills
+            .iter()
+            .filter_map(|skill| Some((skill.file().to_path_buf(), skill.hooks()?.clone())));
+        let agents = load_agents(&roots)
+            .into_iter()
+            .filter_map(|agent| Some((agent.file?, agent.hooks?)));
+        for (file, hooks) in skills.chain(agents).collect::<Vec<_>>() {
+            let mut keys = Vec::new();
+            each_hook(&serde_json::json!({ "hooks": hooks }), |key| keys.push(key));
+            for key in keys {
+                self.push(key, &file);
+            }
+        }
     }
 
     fn push(&mut self, key: Key, file: &Path) {

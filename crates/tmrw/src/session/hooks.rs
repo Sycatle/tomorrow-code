@@ -746,7 +746,7 @@ mod tests {
         };
         let mut warnings = Vec::new();
         let held_back = if !trust.trusts_all() {
-            extensions.hold_back_project_hooks(&work)
+            extensions.hold_back_project_hooks(&work, &|hooks| trust.sift_hooks(hooks))
         } else {
             Vec::new()
         };

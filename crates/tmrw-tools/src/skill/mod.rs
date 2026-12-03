@@ -259,12 +259,23 @@ impl SkillDef {
         self.user_invocable
     }
 
-    /// Drops the hooks of a definition whose file lies under `dir`, and gives that file.
-    fn hold_back_hooks(&mut self, dir: &Path) -> Option<PathBuf> {
-        if self.hooks.is_none() || !self.file.starts_with(dir) {
+    /// Takes out of the hooks of a definition whose file lies under `dir` those `sift` takes
+    /// (it says whether it took any), and gives that file when it took some.
+    fn hold_back_hooks(
+        &mut self,
+        dir: &Path,
+        sift: &dyn Fn(&mut Value) -> bool,
+    ) -> Option<PathBuf> {
+        if !self.file.starts_with(dir) {
             return None;
         }
-        self.hooks = None;
+        let hooks = self.hooks.as_mut()?;
+        if !sift(hooks) {
+            return None;
+        }
+        if hooks.as_object().is_none_or(serde_json::Map::is_empty) {
+            self.hooks = None;
+        }
         Some(self.file.clone())
     }
 
@@ -575,12 +586,16 @@ impl Skills {
             .collect()
     }
 
-    /// Drops the frontmatter hooks of the definitions whose file lies under `dir`, and gives
-    /// those files.
-    pub fn hold_back_hooks(&mut self, dir: &Path) -> Vec<PathBuf> {
+    /// Takes out of the frontmatter hooks of the definitions whose file lies under `dir` those
+    /// `sift` takes, and gives the files it took some from.
+    pub fn hold_back_hooks(
+        &mut self,
+        dir: &Path,
+        sift: &dyn Fn(&mut Value) -> bool,
+    ) -> Vec<PathBuf> {
         Arc::make_mut(&mut self.defs)
             .iter_mut()
-            .filter_map(|def| def.hold_back_hooks(dir))
+            .filter_map(|def| def.hold_back_hooks(dir, sift))
             .collect()
     }
 }

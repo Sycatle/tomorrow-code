@@ -141,18 +141,27 @@ impl Extensions {
         errors
     }
 
-    /// Drops the frontmatter hooks of the skills and agents whose file lies under `cwd`: a
-    /// cloned repository brings them, so they wait for the folder's trust, as the project's
-    /// settings do. Returns those files, for the warning.
-    pub fn hold_back_project_hooks(&mut self, cwd: &Path) -> Vec<PathBuf> {
-        let mut held = self.skills.hold_back_hooks(cwd);
+    /// Takes out of the frontmatter hooks of the skills and agents whose file lies under `cwd`
+    /// those `sift` takes (it says whether it took any): a cloned repository brings them, so they
+    /// wait for the folder's trust, as the project's settings do. Returns the files it took some
+    /// from, for the warning.
+    pub fn hold_back_project_hooks(
+        &mut self,
+        cwd: &Path,
+        sift: &dyn Fn(&mut serde_json::Value) -> bool,
+    ) -> Vec<PathBuf> {
+        let mut held = self.skills.hold_back_hooks(cwd, sift);
         for agent in &mut self.agents {
-            if let Some(file) = agent
-                .file
-                .clone()
-                .filter(|file| agent.hooks.is_some() && file.starts_with(cwd))
-            {
-                agent.hooks = None;
+            let Some(file) = agent.file.clone().filter(|file| file.starts_with(cwd)) else {
+                continue;
+            };
+            let Some(hooks) = agent.hooks.as_mut() else {
+                continue;
+            };
+            if sift(hooks) {
+                if hooks.as_object().is_none_or(serde_json::Map::is_empty) {
+                    agent.hooks = None;
+                }
                 held.push(file);
             }
         }
