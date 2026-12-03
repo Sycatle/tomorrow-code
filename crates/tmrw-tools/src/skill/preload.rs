@@ -67,7 +67,7 @@ impl Skills {
                 ));
                 continue;
             };
-            match def.load("", session, shell).await {
+            match def.load("", session, shell, super::Invoker::Other).await {
                 Ok(content) => preloads.loaded.push(Preloaded {
                     name: name.to_owned(),
                     content,

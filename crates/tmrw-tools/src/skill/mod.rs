@@ -24,7 +24,7 @@ use crate::plugin::{PluginParts, PluginVars};
 use crate::task::{Field, parse_header, split_top_level};
 
 pub use arrivals::{Arrived, Reloaded};
-pub use body::{InjectionFailure, Injector};
+pub use body::{InjectionFailure, Injector, Invoker, Origin};
 pub use overrides::{SkillOverrides, Visibility};
 pub use preload::{Preloaded, Preloads};
 pub use slash::{Expansion, ForkedSkill};
@@ -315,7 +315,13 @@ impl SkillDef {
         args: &str,
         session: &str,
         shell: &dyn Injector,
+        invoker: Invoker,
     ) -> Result<String, String> {
+        let origin = Origin {
+            skill: self,
+            invoker,
+            session,
+        };
         let text = tokio::fs::read_to_string(&self.file)
             .await
             .map_err(|err| format!("Cannot read the skill {}: {err}", self.name))?;
@@ -323,7 +329,7 @@ impl SkillDef {
         let body = body::Body::new(split(&text).1)
             .with_arguments(args, &self.arguments)
             .with_variables(dir.as_deref(), session, self.plugin.as_deref())
-            .with_injections(shell, &self.allowed_tools)
+            .with_injections(shell, &self.allowed_tools, Some(&origin))
             .await?;
         Ok(match dir {
             Some(dir) => format!("Base directory for this skill: {dir}\n\n{body}"),

@@ -788,7 +788,10 @@ impl Harness {
         skill_source.reload_on_hook(guard.hooks(), &skills);
         let slash_commands = SessionCommands::new(
             skills.clone(),
-            Arc::new(SkillShell::new(bash.clone(), permissions.clone())),
+            Arc::new(
+                SkillShell::new(bash.clone(), permissions.clone())
+                    .with_hooks(guard.hooks().clone(), project_root.clone()),
+            ),
             guard.hooks().clone(),
             project_root.clone(),
             services.mcp_control().roster(),

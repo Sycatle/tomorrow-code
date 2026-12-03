@@ -78,7 +78,7 @@ impl Skills {
                 None => Expansion::Prompt(format!("{}\n{text}", self.unknown(name))),
             };
         };
-        let content = match def.load(args, session, shell).await {
+        let content = match def.load(args, session, shell, super::Invoker::User).await {
             Ok(content) => content,
             Err(message) => return Expansion::Local(message),
         };

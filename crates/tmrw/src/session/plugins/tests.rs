@@ -217,7 +217,7 @@ async fn a_plugin_skill_has_the_plugin_variables_in_its_body() {
     let body = skills
         .find("demo:hi")
         .unwrap()
-        .load("a b", "s", &NoShell)
+        .load("a b", "s", &NoShell, tmrw_tools::Invoker::User)
         .await
         .unwrap();
     let root = claude.join("plugins/cache/market/demo/1.0.0");

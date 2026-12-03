@@ -95,7 +95,7 @@ pub use send_message::SendMessage;
 pub use shell::{Shells, TaskStop};
 pub use skill::bundled;
 pub use skill::{
-    Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, LoadedSkill,
+    Expansion, ExtensionRoots, ForkedSkill, Form, InjectionFailure, Injector, Invoker, LoadedSkill, Origin,
     Preloaded, Preloads, Reloaded, Skill, SkillDef, SkillOverrides, SkillTurns, Skills, Steering,
     TurnGrants, Visibility,
 };

@@ -233,10 +233,10 @@ pub fn registry(
 ) -> SessionTools {
     let background = services.background();
     let shells = services.shells();
-    let skill_shell: Arc<dyn Injector> = Arc::new(super::shell::SkillShell::new(
-        bash.clone(),
-        guard.permissions().clone(),
-    ));
+    let skill_shell: Arc<dyn Injector> = Arc::new(
+        super::shell::SkillShell::new(bash.clone(), guard.permissions().clone())
+            .with_hooks(guard.hooks().clone(), cwd.to_path_buf()),
+    );
     let host = Arc::new(Host {
         cwd: cwd.to_path_buf(),
         provider: target.provider,

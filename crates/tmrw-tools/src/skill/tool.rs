@@ -137,7 +137,9 @@ impl Skill {
         let session = CALLER
             .try_with(|caller| caller.session.to_string())
             .unwrap_or_default();
-        let instructions = def.load(args, &session, self.shell.as_ref()).await?;
+        let instructions = def
+            .load(args, &session, self.shell.as_ref(), super::Invoker::Claude)
+            .await?;
         // A forked skill steers its agent, not the turn of the conversation.
         let fork = def
             .fork_agent()

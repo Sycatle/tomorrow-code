@@ -252,7 +252,9 @@ impl Outcome {
             self.contexts.push(spill.bound(context.to_owned()));
         }
         match event {
-            HookEvent::PreToolUse => self.apply_pre_tool_use(command, &output),
+            HookEvent::PreToolUse | HookEvent::PreSkillShellCommand => {
+                self.apply_pre_tool_use(command, &output)
+            }
             HookEvent::PreModelSwitch => self.apply_permission_decision(command, &output),
             HookEvent::SessionStart | HookEvent::CwdChanged | HookEvent::FileChanged => {
                 if let Some(title) = output.specific_str("sessionTitle")
@@ -621,7 +623,7 @@ impl Outcome {
 /// Whether a valid JSON output blocks by itself, with its own reason.
 fn blocks_by_itself(event: HookEvent, output: &Output) -> bool {
     output.decision == Some(TopDecision::Block)
-        || (event == HookEvent::PreToolUse
+        || (matches!(event, HookEvent::PreToolUse | HookEvent::PreSkillShellCommand)
             && output.specific_str("permissionDecision") == Some("deny"))
 }
 

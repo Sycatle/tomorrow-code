@@ -15,6 +15,49 @@ pub trait Injector: Send + Sync {
         command: &'a str,
         granted: &'a [String],
     ) -> BoxFuture<'a, Result<String, InjectionFailure>>;
+
+    /// The output of `command`, a line of the body that `origin` loads. It runs as
+    /// [`Self::run`] runs it, unless the session checks where it comes from first.
+    fn run_from<'a>(
+        &'a self,
+        command: &'a str,
+        granted: &'a [String],
+        origin: &'a Origin<'a>,
+    ) -> BoxFuture<'a, Result<String, InjectionFailure>> {
+        let _ = origin;
+        self.run(command, granted)
+    }
+}
+
+/// Who started the load of a skill or a command: `invoked_by` of Claude Code's
+/// `PreSkillShellCommand`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invoker {
+    /// Typed by the person, or sent by an SDK host.
+    User,
+    /// The `Skill` tool.
+    Claude,
+    /// A subagent's preload, or anything else.
+    Other,
+}
+
+impl Invoker {
+    pub fn name(self) -> &'static str {
+        match self {
+            Invoker::User => "user",
+            Invoker::Claude => "claude",
+            Invoker::Other => "other",
+        }
+    }
+}
+
+/// The skill or command whose body holds a shell command, and who loads it.
+#[derive(Debug, Clone, Copy)]
+pub struct Origin<'a> {
+    pub skill: &'a crate::skill::SkillDef,
+    pub invoker: Invoker,
+    /// The conversation it is loaded in.
+    pub session: &'a str,
 }
 
 /// Why a command of a body gave no output.
@@ -104,13 +147,18 @@ impl Body {
         self,
         shell: &dyn Injector,
         granted: &[String],
+        origin: Option<&Origin<'_>>,
     ) -> Result<String, String> {
         let mut out = String::with_capacity(self.text.len());
         let mut at = 0;
         while let Some(found) = Injection::next(&self.text, at) {
             out.push_str(&self.text[at..found.start]);
             let pattern = &self.text[found.start..found.end];
-            match shell.run(&found.command, granted).await {
+            let ran = match origin {
+                Some(origin) => shell.run_from(&found.command, granted, origin).await,
+                None => shell.run(&found.command, granted).await,
+            };
+            match ran {
                 Ok(output) => out.push_str(output.trim_end()),
                 Err(InjectionFailure::Denied(reason)) => {
                     return Err(format!(
@@ -359,7 +407,7 @@ mod tests {
         let body = "Branch: !`git branch`\nNot one: a!`b` and !`` ok\nBlock:\n```!\necho one\necho two\n```\nEnd.\n";
         let granted = vec!["Bash(git:*)".to_owned()];
         let out = Body::new(body)
-            .with_injections(&shell, &granted)
+            .with_injections(&shell, &granted, None)
             .await
             .unwrap();
         assert_eq!(
@@ -379,13 +427,13 @@ mod tests {
     #[tokio::test]
     async fn a_refused_or_failed_command_stops_the_rendering() {
         let shell = Echo::default();
-        let denied = Body::new("A !`rm x` B").with_injections(&shell, &[]).await;
+        let denied = Body::new("A !`rm x` B").with_injections(&shell, &[], None).await;
         assert_eq!(
             denied.unwrap_err(),
             "Shell command permission check failed for pattern \"!`rm x`\": rm needs approval"
         );
         let failed = Body::new("!`false`\n!`echo late`")
-            .with_injections(&shell, &[])
+            .with_injections(&shell, &[], None)
             .await;
         assert_eq!(
             failed.unwrap_err(),

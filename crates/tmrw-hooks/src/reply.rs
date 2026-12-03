@@ -113,7 +113,7 @@ fn validate_specific(specific: &Map<String, Value>, event: HookEvent) -> Result<
     }
     // `PreModelSwitch` takes the decisions of `PreToolUse` but `defer`.
     let decisions: &[&str] = match event {
-        HookEvent::PreToolUse => &["allow", "deny", "ask", "defer"],
+        HookEvent::PreToolUse | HookEvent::PreSkillShellCommand => &["allow", "deny", "ask", "defer"],
         HookEvent::PreModelSwitch => &["allow", "deny", "ask"],
         _ => &[],
     };

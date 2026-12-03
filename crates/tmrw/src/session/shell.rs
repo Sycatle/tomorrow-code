@@ -6,11 +6,15 @@
 //! [`SkillShell`] runs the `!` commands of a skill's body, with the skill's `allowed-tools`
 //! granted.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use serde_json::json;
-use tmrw_tools::{APPROVER, Answer, Approver, Bash, InjectionFailure, Injector, Question, Tool};
+use tmrw_hooks::{Fire, HookEvent, Hooks, ToolVerdict};
+use tmrw_tools::{
+    APPROVER, Answer, Approver, Bash, InjectionFailure, Injector, Origin, Question, Tool,
+};
 use tmrw_tui::{Shell, ShellOutput};
 
 use super::permissions::Permissions;
@@ -70,15 +74,76 @@ impl Shell for UserShell {
 
 /// Runs the `!` commands of a skill's body, in the sandbox of Bash. The permissions decide, with
 /// the skill's `allowed-tools` granted; what they would put to a person is refused, as nobody
-/// typed the command.
+/// typed the command. `PreSkillShellCommand` hooks see each command first and may keep it from
+/// running.
 pub struct SkillShell {
     bash: Bash,
     permissions: Permissions,
+    hooks: Hooks,
+    /// The project root: a skill under it is the project's, any other the user's.
+    root: PathBuf,
 }
 
 impl SkillShell {
     pub fn new(bash: Bash, permissions: Permissions) -> Self {
-        Self { bash, permissions }
+        Self {
+            bash,
+            permissions,
+            hooks: Hooks::default(),
+            root: PathBuf::new(),
+        }
+    }
+
+    /// The same shell, with the `PreSkillShellCommand` hooks of `hooks`.
+    pub fn with_hooks(self, hooks: Hooks, root: PathBuf) -> Self {
+        Self {
+            hooks,
+            root,
+            ..self
+        }
+    }
+
+    /// What `PreSkillShellCommand` hooks say of `command`: `Err` with why it does not run.
+    /// "allow adds nothing"; `deny`, `ask`, `defer` and a changed input keep it from running.
+    async fn check_hooks(&self, command: &str, origin: &Origin<'_>) -> Result<(), String> {
+        if !self.hooks.listens(HookEvent::PreSkillShellCommand) {
+            return Ok(());
+        }
+        let skill = origin.skill;
+        let source = if skill.is_bundled() {
+            "bundled"
+        } else if skill.is_plugin() {
+            "plugin"
+        } else if skill.file().starts_with(&self.root) {
+            "projectSettings"
+        } else {
+            "userSettings"
+        };
+        let fire = Fire::new(HookEvent::PreSkillShellCommand, origin.session)
+            .scope(origin.session)
+            .tool_call("Bash", &json!({ "command": command }))
+            .field("tool_use_id", format!("skill_shell_{}", super::uuid()))
+            .field("command_name", skill.name())
+            .field("command_source", source)
+            .field("invoked_by", origin.invoker.name());
+        let outcome = self.hooks.fire(fire).await;
+        if outcome.blocked() {
+            let reasons = outcome.block_reasons().join("\n");
+            return Err(match reasons.is_empty() {
+                true => "blocked by hook".to_owned(),
+                false => format!("blocked by hook: {reasons}"),
+            });
+        }
+        if outcome.updated_input().is_some() {
+            return Err("the hook changed the command, which isn't supported here".into());
+        }
+        match outcome.tool_verdict() {
+            ToolVerdict::Ask(_) => {
+                Err("the hook asked for approval, which a skill can't wait for".into())
+            }
+            ToolVerdict::Defer => Err("blocked by hook: the hook deferred the command".into()),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -97,6 +162,20 @@ impl Injector for SkillShell {
                 Ok(content) => Ok(content.text()),
                 Err(failure) => Err(InjectionFailure::Failed(failure.content().text())),
             }
+        })
+    }
+
+    fn run_from<'a>(
+        &'a self,
+        command: &'a str,
+        granted: &'a [String],
+        origin: &'a Origin<'a>,
+    ) -> BoxFuture<'a, Result<String, InjectionFailure>> {
+        Box::pin(async move {
+            self.check_hooks(command, origin)
+                .await
+                .map_err(InjectionFailure::Denied)?;
+            self.run(command, granted).await
         })
     }
 }
