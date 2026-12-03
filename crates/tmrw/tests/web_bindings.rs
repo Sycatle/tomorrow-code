@@ -17,6 +17,7 @@ fn tag(command: &Command) -> &'static str {
         Command::Fork { .. } => "fork",
         Command::Subtask { .. } => "subtask",
         Command::StopBackground => "stop_background",
+        Command::CleanWorktrees => "clean_worktrees",
         Command::Aside { .. } => "aside",
         Command::Recap { .. } => "recap",
         Command::Enqueue { .. } => "enqueue",
@@ -70,6 +71,7 @@ fn every() -> Vec<Command> {
             task: "find the callers".into(),
         },
         Command::StopBackground,
+        Command::CleanWorktrees,
         Command::Aside {
             question: "why?".into(),
         },

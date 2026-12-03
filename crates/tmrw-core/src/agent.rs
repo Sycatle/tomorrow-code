@@ -50,7 +50,7 @@ use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Gesture, Inbox, Interruption,
-    Journal, MissionBoard, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
+    Journal, MissionBoard, WorktreePool, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
     ansi, interruption, masking,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -126,6 +126,8 @@ pub struct Core {
     inbox: Option<Inbox>,
     /// The task graph the mission commands drive; `None` ignores them.
     missions: Option<Arc<dyn MissionBoard>>,
+    /// The worktree pool [`Command::CleanWorktrees`] shrinks; `None` ignores it.
+    worktrees: Option<Arc<dyn WorktreePool>>,
     /// The project of the sessions this opens without a client: their questions go to the inbox.
     unattended: Option<String>,
     /// What parks the sessions when the OAuth credit of their provider is refused.
@@ -169,6 +171,7 @@ impl Core {
             forker: None,
             inbox: None,
             missions: None,
+            worktrees: None,
             plan_b: None,
             unattended: None,
             budget_usd: None,
@@ -205,6 +208,12 @@ impl Core {
     /// The sessions this opens start in the fast tier of the provider when `on` (`fastMode`).
     pub fn with_fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// The worktree pool the sessions this opens clean on [`Command::CleanWorktrees`].
+    pub fn with_worktrees(mut self, pool: Arc<dyn WorktreePool>) -> Self {
+        self.worktrees = Some(pool);
         self
     }
 
@@ -536,6 +545,7 @@ impl Core {
                 background,
                 inbox: self.inbox.clone(),
                 missions: self.missions.clone(),
+                worktrees: self.worktrees.clone(),
                 parking,
                 plan_b: self.plan_b.clone().map(|plan| Seat {
                     plan,
@@ -760,6 +770,7 @@ impl Queued {
             } => Some(Queued::Revert(path, hunk, snapshot)),
             Command::Interrupt
             | Command::StopBackground
+            | Command::CleanWorktrees
             | Command::Aside { .. }
             | Command::Recap { .. }
             | Command::Permission { .. }
@@ -807,6 +818,10 @@ impl Queued {
             }
             Command::StopBackground => {
                 routes.stop_background().await?;
+                Ok(None)
+            }
+            Command::CleanWorktrees => {
+                routes.clean_worktrees().await?;
                 Ok(None)
             }
             Command::Aside { question } => {
@@ -883,6 +898,8 @@ struct Routes {
     inbox: Option<Inbox>,
     /// The task graph the mission commands drive.
     missions: Option<Arc<dyn MissionBoard>>,
+    /// The worktree pool of the repository.
+    worktrees: Option<Arc<dyn WorktreePool>>,
     /// Where the answer of a decision of an unattended session goes back to it.
     parking: Option<Parking>,
     /// Where the session parks when its OAuth credit is refused.
@@ -940,6 +957,19 @@ impl Routes {
             seat.plan.deliver(settled);
         }
         self.events.send(event).await.map_err(|_| Closed)
+    }
+
+    /// Shrinks the worktree pool, then says how many places it purged.
+    async fn clean_worktrees(&self) -> Result<(), Closed> {
+        let count = match &self.worktrees {
+            Some(pool) => pool.clean().await,
+            None => 0,
+        };
+        let cleaned = Event::WorktreesCleaned {
+            session_id: self.session.clone(),
+            count,
+        };
+        self.events.send(cleaned).await.map_err(|_| Closed)
     }
 
     /// Applies `gesture` to the graph of the mission, then says how it stands.

@@ -2760,6 +2760,10 @@ impl App {
                     self.notice(Level::Error, error.clone());
                 }
             }
+            Event::WorktreesCleaned { count, .. } => self.notice(
+                Level::Info,
+                format!("worktree pool: {count} places purged"),
+            ),
             Event::BackgroundStopped { count, .. } => {
                 if let Some((mut choices, _)) = self.interrupted.take() {
                     choices.stopped();

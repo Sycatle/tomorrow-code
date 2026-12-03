@@ -1237,6 +1237,10 @@ impl Harness {
                     (project, tmrw_core::Inbox::new(Arc::new(writer.clone())))
                 }),
                 missions: Arc::new(mission::JournalMission::new(env.journal.clone())),
+                worktrees: Arc::new(worktree::PoolCleaner::new(
+                    worktrees.clone(),
+                    project_root.clone(),
+                )),
                 plan_b: tmrw_config::Dirs::from_vars(&judge_vars).ok().map(|dirs| {
                     let registry = dirs.accounts_registry();
                     tmrw_core::PlanB::new(

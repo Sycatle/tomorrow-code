@@ -809,6 +809,7 @@ impl Turns {
                 | Event::Review { .. }
                 | Event::TurnSnapshot { .. }
                 | Event::BackgroundStopped { .. }
+                | Event::WorktreesCleaned { .. }
                 | Event::MissionView { .. }
                 | Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }

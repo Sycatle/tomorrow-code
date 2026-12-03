@@ -1108,7 +1108,8 @@ fn event_session(event: &Event) -> Option<&SessionId> {
             match event {
                 $(Event::$variant { session_id, .. } => Some(session_id),)*
                 Event::BackgroundResult { session_id, .. }
-                | Event::BackgroundStopped { session_id, .. } => Some(session_id),
+                | Event::BackgroundStopped { session_id, .. }
+                | Event::WorktreesCleaned { session_id, .. } => Some(session_id),
                 Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }
                 | Event::TaskFinished { .. }

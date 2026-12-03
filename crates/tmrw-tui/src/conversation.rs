@@ -1200,7 +1200,9 @@ impl Conversation {
                 });
                 self.end_turn(Outcome::Interrupted);
             }
-            Event::BackgroundStopped { .. } | Event::MissionView { .. } => {}
+            Event::BackgroundStopped { .. }
+            | Event::WorktreesCleaned { .. }
+            | Event::MissionView { .. } => {}
             Event::TaskCreated { .. }
             | Event::TaskStarted { .. }
             | Event::TaskFinished { .. }

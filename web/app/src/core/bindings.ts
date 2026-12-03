@@ -14,6 +14,7 @@ export const bindings: Record<CoreCommand["type"], string> = {
   fork: "Session composer: /skill of a skill that runs in its own agent",
   subtask: "Session composer: /subtask <task>",
   stop_background: "Session page: stop the background tasks; Stop in the Tasks section of the panel",
+  clean_worktrees: "System page: Clean worktrees on the worktree pool",
   aside: "Session composer: /btw <question>",
   recap: "Session composer: /recap, and the recap on coming back",
   enqueue: "Session composer while a turn runs: steer, or queue for the end of the turn",

@@ -30,6 +30,7 @@ mod interruption;
 mod masking;
 pub mod merge_queue;
 mod mission_board;
+mod worktree_pool;
 mod narrative;
 mod outputs;
 mod pace;
@@ -97,6 +98,7 @@ pub use inbox::{
 };
 pub use interruption::Interruption;
 pub use merge_queue::{Landing, MergeHost, MergeQueue, QueuedUnit, Rebase};
+pub use worktree_pool::WorktreePool;
 pub use mission_board::{Gesture, MissionBoard, MissionNode};
 pub use narrative::{
     Activity, Change, DiffLine, EditDiff, FileChange, Plan, PlanStep, StepState, TestFailure,
@@ -208,6 +210,9 @@ pub enum Command {
     /// [`Event::BackgroundStopped`]; each task tells the model it was stopped with the next turn,
     /// and starts none of its own.
     StopBackground,
+    /// Purges the ignored files of the free places of the worktree pool when it outweighs
+    /// `worktree.poolDiskGb`. Answered at once with [`Event::WorktreesCleaned`].
+    CleanWorktrees,
     /// A question on the side of the conversation (`/btw`): answered at once with
     /// [`Event::AsideAnswer`], on the conversation as the model last read it, without waiting for
     /// the turn that runs. Neither the question nor its answer joins the conversation.
@@ -893,6 +898,11 @@ pub enum Event {
     /// The answer to [`Command::StopBackground`]: how many tasks ran in the background and were
     /// stopped.
     BackgroundStopped {
+        session_id: SessionId,
+        count: usize,
+    },
+    /// The answer to [`Command::CleanWorktrees`]: how many places of the pool were purged.
+    WorktreesCleaned {
         session_id: SessionId,
         count: usize,
     },

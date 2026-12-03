@@ -602,3 +602,22 @@ mod tests {
         assert!(described(0, 0).is_empty());
     }
 }
+
+/// The worktree pool of the session's repository, as `CleanWorktrees` reaches it.
+pub(crate) struct PoolCleaner {
+    service: Worktrees,
+    root: PathBuf,
+}
+
+impl PoolCleaner {
+    pub(crate) fn new(service: Worktrees, root: PathBuf) -> Self {
+        Self { service, root }
+    }
+}
+
+impl tmrw_core::WorktreePool for PoolCleaner {
+    fn clean(&self) -> BoxFuture<'static, usize> {
+        let (service, root) = (self.service.clone(), self.root.clone());
+        Box::pin(async move { service.clean(&root).await })
+    }
+}

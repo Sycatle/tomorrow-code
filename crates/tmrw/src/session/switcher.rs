@@ -330,6 +330,8 @@ pub(super) struct Template {
     pub unattended: Option<(String, tmrw_core::Inbox)>,
     /// The task graph the mission commands of the sessions read and drive.
     pub missions: Arc<dyn tmrw_core::MissionBoard>,
+    /// The worktree pool `CleanWorktrees` shrinks.
+    pub worktrees: Arc<dyn tmrw_core::WorktreePool>,
     /// The decision the sessions park in when the OAuth credit is refused.
     pub plan_b: Option<tmrw_core::PlanB>,
 }
@@ -363,6 +365,7 @@ impl Template {
         .with_hooks(self.hooks.clone())
         .with_forker(self.forker.clone())
         .with_missions(self.missions.clone())
+        .with_worktrees(self.worktrees.clone())
         .with_budget(self.budget_usd);
         let core = match &self.ticket_budget {
             Some((budget, inbox)) => core
