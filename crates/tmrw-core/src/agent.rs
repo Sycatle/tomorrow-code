@@ -507,7 +507,7 @@ impl Core {
                 reported: 0,
                 turn_results: 0,
                 steering: TurnSteering::new(self.skill_turns.clone()),
-                delegation: Delegation::new(self.executors.clone()),
+                delegation: Delegation::new(self.executors.clone(), Arc::new(desk.clone())),
                 pacer: Pacer::new(&config.model),
                 stagnation: Some(Stagnation::new(self.stagnation)),
                 escalation: Some(Escalation::new(

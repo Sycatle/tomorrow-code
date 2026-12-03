@@ -7,48 +7,83 @@ mod confine;
 mod headless;
 mod session;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use futures::future::BoxFuture;
 use serde_json::{Map, Value};
 use tmrw_core::{Executor, ExecutorFactory, ExecutorSpec};
+use tmrw_sandbox::Sandbox;
+use tmrw_tools::{Answer, Approver, Question, Topic};
 
 pub use confine::Confine;
 pub use session::Authority;
 
-/// Opens the executors a session can name, each in the sandbox of tmrw.
+/// Opens the executors a session can name, each in the sandbox of tmrw, its permission requests
+/// going to the approver of the session.
 pub struct Executors {
     settings: Map<String, Value>,
-    confine: Arc<Confine>,
-    authority: Arc<dyn Authority>,
+    sandbox: Option<Arc<Sandbox>>,
+    cwd: PathBuf,
 }
 
 impl Executors {
-    pub fn new(
-        settings: Map<String, Value>,
-        confine: Confine,
-        authority: Arc<dyn Authority>,
-    ) -> Self {
+    pub fn new(settings: Map<String, Value>, sandbox: Option<Arc<Sandbox>>, cwd: PathBuf) -> Self {
         Self {
             settings,
-            confine: Arc::new(confine),
-            authority,
+            sandbox,
+            cwd,
         }
     }
 }
 
 impl ExecutorFactory for Executors {
-    fn open(&self, executor: &str, model: &str) -> Result<Box<dyn Executor>, String> {
+    fn open(
+        &self,
+        executor: &str,
+        model: &str,
+        approver: Arc<dyn Approver>,
+    ) -> Result<Box<dyn Executor>, String> {
         let spec = ExecutorSpec::from_settings(&self.settings, executor);
         let target = Target {
             name: executor.to_owned(),
             model: model.to_owned(),
             spec,
         };
+        let confine = Confine::new(self.sandbox.clone(), self.cwd.clone(), None);
         Ok(Box::new(session::Delegate::new(
             target,
-            self.confine.clone(),
-            self.authority.clone(),
+            Arc::new(confine),
+            Arc::new(Asking { approver }),
         )))
+    }
+}
+
+/// The permission requests of an executor put to the approver of the session: its rules, its
+/// hooks, then the person or the inbox.
+struct Asking {
+    approver: Arc<dyn Approver>,
+}
+
+impl Authority for Asking {
+    fn permit(&self, call: Value) -> BoxFuture<'static, bool> {
+        let text = |key: &str| call[key].as_str().unwrap_or_default().to_owned();
+        let title = text("title");
+        let question = Question {
+            tool: match text("kind").as_str() {
+                "" => title.clone(),
+                kind => kind.to_owned(),
+            },
+            agent: None,
+            topic: Topic::Call {
+                summary: title,
+                reason: "an executor asks to make this call".to_owned(),
+                rule: None,
+                caution: None,
+            },
+        };
+        let answer = self.approver.ask(question);
+        Box::pin(async move { matches!(answer.await, Answer::Allow | Answer::Edited { .. }) })
     }
 }
 

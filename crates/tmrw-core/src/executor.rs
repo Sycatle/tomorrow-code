@@ -9,6 +9,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tmrw_provider::{ContentBlock, Message, Role, StopReason, Usage};
+use tmrw_tools::Approver;
 use tokio::sync::mpsc;
 
 use crate::agent::Closed;
@@ -86,13 +87,20 @@ pub trait Executor: Send + Sync {
 
 /// Opens the executor a model names. `Err` is the line shown to the person (what to install).
 pub trait ExecutorFactory: Send + Sync {
-    fn open(&self, executor: &str, model: &str) -> Result<Box<dyn Executor>, String>;
+    /// `approver` is the desk of the session: the calls the executor asks permission for go to it.
+    fn open(
+        &self,
+        executor: &str,
+        model: &str,
+        approver: Arc<dyn Approver>,
+    ) -> Result<Box<dyn Executor>, String>;
 }
 
 /// The executor of a session and what its turns need between them.
 #[derive(Default)]
 pub(crate) struct Delegation {
     factory: Option<Arc<dyn ExecutorFactory>>,
+    approver: Option<Arc<dyn Approver>>,
     open: Option<Box<dyn Executor>>,
     /// The prompt of the turn to come, set when it is recorded.
     prompt: String,
@@ -101,10 +109,16 @@ pub(crate) struct Delegation {
 }
 
 impl Delegation {
-    pub(crate) fn new(factory: Option<Arc<dyn ExecutorFactory>>) -> Self {
+    pub(crate) fn new(
+        factory: Option<Arc<dyn ExecutorFactory>>,
+        approver: Arc<dyn Approver>,
+    ) -> Self {
         Self {
             factory,
-            ..Self::default()
+            approver: Some(approver),
+            open: None,
+            prompt: String::new(),
+            busy: false,
         }
     }
 
@@ -133,7 +147,10 @@ impl Delegation {
             let Some(factory) = &self.factory else {
                 return Ok(Err(format!("no executor can run '{model}'")));
             };
-            match factory.open(name, rest) {
+            let Some(approver) = self.approver.clone() else {
+                return Ok(Err(format!("no one can answer for '{model}'")));
+            };
+            match factory.open(name, rest, approver) {
                 Ok(open) => self.open = Some(open),
                 Err(line) => return Ok(Err(line)),
             }
@@ -249,8 +266,21 @@ mod tests {
     struct Factory;
 
     impl ExecutorFactory for Factory {
-        fn open(&self, _: &str, _: &str) -> Result<Box<dyn Executor>, String> {
+        fn open(
+            &self,
+            _: &str,
+            _: &str,
+            _: Arc<dyn Approver>,
+        ) -> Result<Box<dyn Executor>, String> {
             Ok(Box::new(Echo))
+        }
+    }
+
+    struct Nobody;
+
+    impl Approver for Nobody {
+        fn ask(&self, _: tmrw_tools::Question) -> BoxFuture<'static, tmrw_tools::Answer> {
+            Box::pin(async { tmrw_tools::Answer::Deny { instruction: None } })
         }
     }
 
@@ -258,7 +288,7 @@ mod tests {
     fn reserved_prefixes_name_an_executor() {
         assert_eq!(executor_of("codex/gpt-5"), Some(("codex", "gpt-5")));
         assert_eq!(executor_of("ollama/qwen3:8b"), None);
-        assert!(Delegation::new(Some(Arc::new(Factory))).takes("claude-code/sonnet"));
+        assert!(Delegation::new(Some(Arc::new(Factory)), Arc::new(Nobody)).takes("claude-code/sonnet"));
         assert!(!Delegation::default().takes("claude-code/sonnet"));
     }
 }

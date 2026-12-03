@@ -1248,6 +1248,11 @@ impl Harness {
                         move || crate::accounts::plan_b_choices(&registry),
                     )
                 }),
+                executors: Arc::new(crate::acp::client::Executors::new(
+                    user_dir_for_executors(&env.cwd, tmrw_dir.as_deref()),
+                    permissions.sandbox_handle(),
+                    env.cwd.clone(),
+                )),
                 signals: tmrw_jev(&judge_vars),
                 budget_usd: match (audience, &tmrw_dir) {
                     (Audience::Terminal, Some(dir)) => options
@@ -1832,4 +1837,14 @@ fn foreign_dirs(vars: &HashMap<String, String>, home: Option<&Path>) -> Vec<Path
         .or_else(|| home.map(|home| home.join(".config")))
         .map(|dir| dir.join("opencode"));
     codex.into_iter().chain(opencode).collect()
+}
+
+/// The `executors` of the settings: those of the user's directory, overridden by the project's.
+fn user_dir_for_executors(
+    cwd: &Path,
+    tmrw_dir: Option<&Path>,
+) -> serde_json::Map<String, serde_json::Value> {
+    tmrw_dir
+        .and_then(|dir| tmrw_config::Config::load(cwd, dir).executors().ok())
+        .unwrap_or_default()
 }

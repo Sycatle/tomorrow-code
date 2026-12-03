@@ -854,6 +854,14 @@ impl Permissions {
         matches!(self.sandbox, SandboxState::On(_))
     }
 
+    /// The sandbox the executors of a session run in, when commands do.
+    pub fn sandbox_handle(&self) -> Option<Arc<Sandbox>> {
+        match &self.sandbox {
+            SandboxState::On(sandbox) => Some(sandbox.clone()),
+            _ => None,
+        }
+    }
+
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }

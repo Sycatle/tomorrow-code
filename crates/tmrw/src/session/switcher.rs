@@ -334,6 +334,8 @@ pub(super) struct Template {
     pub worktrees: Arc<dyn tmrw_core::WorktreePool>,
     /// The decision the sessions park in when the OAuth credit is refused.
     pub plan_b: Option<tmrw_core::PlanB>,
+    /// Opens the executors (`claude-code/…`, `codex/…`) the sessions can name.
+    pub executors: Arc<dyn tmrw_core::ExecutorFactory>,
 }
 
 impl Template {
@@ -366,6 +368,7 @@ impl Template {
         .with_forker(self.forker.clone())
         .with_missions(self.missions.clone())
         .with_worktrees(self.worktrees.clone())
+        .with_executors(self.executors.clone())
         .with_budget(self.budget_usd);
         let core = match &self.ticket_budget {
             Some((budget, inbox)) => core
