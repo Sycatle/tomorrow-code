@@ -65,6 +65,13 @@ impl RuleSet {
         self.0.is_empty()
     }
 
+    /// Whether a `Read` rule denies something.
+    pub(crate) fn denies_reads(&self) -> bool {
+        self.0
+            .iter()
+            .any(|rule| rule.behavior == Behavior::Deny && rule.is_read_rule())
+    }
+
     /// The warnings of the rules, in the order they were added: see [`Rule::warning`].
     pub(crate) fn warnings(&self) -> Vec<String> {
         self.0.iter().filter_map(Rule::warning).collect()

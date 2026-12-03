@@ -72,7 +72,7 @@ pub use deferred::{DeferredTools, UPFRONT_DESCRIPTION_CHARS};
 pub use edit::Edit;
 pub use edit_diff::{BashEditDiff, FileDiff, Hunk};
 pub use files::FileState;
-pub use glob::Glob;
+pub use glob::{Glob, ReadDenials};
 pub use grep::Grep;
 pub use isolation::{Isolation, KeptWorktree, Report};
 pub use lsp::{Lsp, LspDiagnostics, LspServerConfig, LspShown};

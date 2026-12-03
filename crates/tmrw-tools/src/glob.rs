@@ -40,6 +40,27 @@ pub struct Glob {
     base: BaseDir,
     options: Options,
     index: Arc<Mutex<Index>>,
+    denials: Option<ReadDenials>,
+}
+
+/// The `Read` deny rules as a search reads them: whether there is one, and whether one covers a
+/// file. Read at each call, as the rules change.
+#[derive(Clone)]
+pub struct ReadDenials {
+    any: Arc<dyn Fn() -> bool + Send + Sync>,
+    covers: Arc<dyn Fn(&Path) -> bool + Send + Sync>,
+}
+
+impl ReadDenials {
+    pub fn new(
+        any: impl Fn() -> bool + Send + Sync + 'static,
+        covers: impl Fn(&Path) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            any: Arc::new(any),
+            covers: Arc::new(covers),
+        }
+    }
 }
 
 /// Claude Code's switches of the tool, both on unless set to a false value, and its time limit.
@@ -134,6 +155,39 @@ impl Found {
         files.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| text(a).cmp(text(b))));
     }
 
+    /// Claude Code's result when a `Read` deny rule may cover some of the files: those it covers
+    /// are left out, one by one, until 100 are shown; the count of the rest is then unknown, and
+    /// the note says there are more than 100.
+    fn render_judged(&self, stopped: bool, denied: impl Fn(&str) -> bool) -> String {
+        let mut kept = Vec::new();
+        let mut judged = 0;
+        while judged < self.files.len() && kept.len() < MAX_RESULTS {
+            if !denied(self.path(judged)) {
+                kept.push(judged);
+            }
+            judged += 1;
+        }
+        let mut out = String::new();
+        if stopped {
+            out.push_str(STOPPED);
+            out.push('\n');
+        }
+        if kept.is_empty() {
+            out.push_str("No files found");
+            return out;
+        }
+        let paths: Vec<&str> = kept.iter().map(|&index| self.path(index)).collect();
+        out.push_str(&paths.join("\n"));
+        if judged < self.files.len() {
+            out.push_str(&format!(
+                "\n(Showing the first {shown} files; there are more than {shown} matches. Narrow \
+                 the pattern or path to see the rest.)",
+                shown = kept.len()
+            ));
+        }
+        out
+    }
+
     /// Claude Code's result: the first 100 paths, and a note when there are more, with their
     /// exact count unless the time limit cut the search short, which the result then says first.
     fn render(&self, stopped: bool) -> String {
@@ -189,6 +243,15 @@ impl Glob {
                 limit: TimeLimit::new(None, false),
             },
             index: Arc::default(),
+            denials: None,
+        }
+    }
+
+    /// Leaves out the files a `Read` deny rule covers, as Claude Code does.
+    pub fn with_read_denials(self, denials: ReadDenials) -> Self {
+        Self {
+            denials: Some(denials),
+            ..self
         }
     }
 
@@ -297,7 +360,12 @@ impl Glob {
             return Err(self.options.limit.exceeded());
         }
         found.sort();
-        Ok(found.render(stopped))
+        match self.denials.as_ref().filter(|denials| (denials.any)()) {
+            Some(denials) => Ok(found.render_judged(stopped, |shown| {
+                (denials.covers)(&cwd.join(shown))
+            })),
+            None => Ok(found.render(stopped)),
+        }
     }
 }
 
@@ -490,6 +558,22 @@ mod tests {
         );
         glob.options.no_ignore = false;
         assert!(find(&glob, "*.rs").unwrap_err().starts_with("Ripgrep"));
+    }
+
+    #[test]
+    fn files_a_read_deny_rule_covers_are_left_out_and_the_rest_is_not_counted() {
+        let mut found = Found::default();
+        for index in 0..103 {
+            found.push(&format!("f{index:03}"), None);
+        }
+        let all = found.render_judged(false, |path| path == "f001");
+        assert!(!all.contains("f001\n") && all.contains("f100\n"));
+        assert!(all.ends_with(
+            "f100\n(Showing the first 100 files; there are more than 100 matches. Narrow the \
+             pattern or path to see the rest.)"
+        ));
+        let few = found.render_judged(false, |path| path < "f010");
+        assert!(few.ends_with("f102"), "all fit, no note");
     }
 
     #[test]

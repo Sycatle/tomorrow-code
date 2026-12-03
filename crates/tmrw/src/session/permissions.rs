@@ -665,6 +665,19 @@ impl Permissions {
             && !live.policy.protects(path)
     }
 
+    /// What leaves out of a search the files a `Read` deny rule covers; `None` without such a
+    /// rule. It reads the rules as they are at each call.
+    pub fn read_denials(&self) -> tmrw_tools::ReadDenials {
+        let permissions = self.clone();
+        tmrw_tools::ReadDenials::new(
+            move || permissions.read().policy.denies_reads(),
+            {
+                let permissions = self.clone();
+                move |path: &Path| permissions.read().policy.read_denied(path)
+            },
+        )
+    }
+
     /// The hosts `WebSearch` leaves out of its results.
     pub fn blocked_search_domains(&self) -> Vec<String> {
         self.read().policy.blocked_search_domains()

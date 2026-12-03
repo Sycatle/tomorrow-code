@@ -455,7 +455,8 @@ impl Harness {
             .is_some_and(|value| truthy(value));
         let tasks = subagents::TaskTools::from_vars(&env.vars);
         let glob = tmrw_tools::Glob::from_vars(env.cwd.clone(), &env.vars)
-            .with_dirs(permissions.working_dirs());
+            .with_dirs(permissions.working_dirs())
+            .with_read_denials(permissions.read_denials());
         let subagent_defaults = subagents::SubagentDefaults::from_vars(&env.vars);
         // The judge reads its mode and its key once `env.vars` has gone to the MCP settings.
         let judge_vars = env.vars.clone();

@@ -527,6 +527,28 @@ impl Policy {
         TurnRules(rules)
     }
 
+    /// Whether a `Read` rule denies something: the files a search lists are then judged one by
+    /// one with [`Self::read_denied`].
+    pub fn denies_reads(&self) -> bool {
+        self.rules.denies_reads()
+    }
+
+    /// Whether a `Read` deny rule covers the file `path`, as named or through its links.
+    pub fn read_denied(&self, path: &Path) -> bool {
+        let read = units::Unit {
+            tool: "Read".to_owned(),
+            subject: Subject::Path {
+                access: Access::Read,
+                requested: path.to_path_buf(),
+                resolved: path::resolve(path),
+            },
+        };
+        let input = serde_json::json!({ "file_path": path });
+        self.rules
+            .hit(Behavior::Deny, &read, &input, &self.workspace)
+            .is_some()
+    }
+
     pub fn check(&self, tool: &str, input: &Value) -> Decision {
         self.check_in(self.mode, tool, input, &self.workspace, None, None)
     }
