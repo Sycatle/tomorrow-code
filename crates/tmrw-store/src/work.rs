@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS turn_usage (
     instructions_tokens INTEGER NOT NULL DEFAULT 0,
     tools_tokens INTEGER NOT NULL DEFAULT 0,
     history_tokens INTEGER NOT NULL DEFAULT 0,
-    tool_output_tokens INTEGER NOT NULL DEFAULT 0
+    tool_output_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS plugin_usage (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -425,10 +426,10 @@ pub(crate) fn insert_turn_usage(
         "INSERT INTO turn_usage (session_id, model, input_tokens, output_tokens,
                      cache_read_tokens, cache_written_tokens, cost_micro_usd, created_at, step,
                      system_tokens, instructions_tokens, tools_tokens, history_tokens,
-                     tool_output_tokens)
+                     tool_output_tokens, reasoning_tokens)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                      (SELECT COUNT(*) FROM step_outcomes WHERE session_id = ?1),
-                     ?9, ?10, ?11, ?12, ?13)",
+                     ?9, ?10, ?11, ?12, ?13, ?14)",
     )?
     .execute(params![
         session_id,
@@ -444,6 +445,7 @@ pub(crate) fn insert_turn_usage(
         count(parts.tools),
         count(parts.history),
         count(parts.tool_outputs),
+        count(usage.reasoning_tokens),
     ])?;
     Ok(())
 }

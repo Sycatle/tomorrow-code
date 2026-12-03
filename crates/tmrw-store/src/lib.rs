@@ -1568,6 +1568,18 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         }
         conn.pragma_update(None, "user_version", 22)?;
     }
+    if version < 23 {
+        let has = conn
+            .prepare("SELECT 1 FROM pragma_table_info('turn_usage') WHERE name = 'reasoning_tokens'")?
+            .exists([])?;
+        if !has {
+            conn.execute(
+                "ALTER TABLE turn_usage ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        conn.pragma_update(None, "user_version", 23)?;
+    }
     // `session_prs` is created with the schema.
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(

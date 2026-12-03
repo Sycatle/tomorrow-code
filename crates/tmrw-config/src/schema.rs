@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 42] = [
+static SETTINGS: [Setting; 43] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -912,6 +912,19 @@ static SETTINGS: [Setting; 42] = [
              \"append\" | \"replace\", \"verbs\": [\"…\"] }`.",
             "Verbs of a wait nothing explains, as in Claude Code: `{ \"mode\": \"append\" | \
              \"replace\", \"verbs\": [\"…\"] }`.",
+        ),
+    ),
+    Setting::new(
+        "alwaysThinkingEnabled",
+        Group::Models,
+        Kind::Bool { default: true },
+        USER_AND_PROJECT,
+        Localized::new("Réflexion", "Thinking"),
+        Localized::new(
+            "Le modèle réfléchit avant de répondre ; désactivée, la requête n'en demande pas, \
+             comme `alwaysThinkingEnabled: false` de Claude Code.",
+            "The model thinks before it answers; off, the request asks for none, as Claude \
+             Code's `alwaysThinkingEnabled: false`.",
         ),
     ),
     Setting::new(

@@ -203,6 +203,7 @@ fn usage(usage: &Value) -> Usage {
             .saturating_sub(cached),
         output_tokens: count("candidatesTokenCount") + count("thoughtsTokenCount"),
         cache_read_input_tokens: cached,
+        reasoning_tokens: count("thoughtsTokenCount"),
         ..Usage::default()
     }
 }

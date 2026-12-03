@@ -4782,6 +4782,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             },
             stop_reason: StopReason::EndTurn,
             api_ms: 1,
+            effort: None,
         });
     }
 

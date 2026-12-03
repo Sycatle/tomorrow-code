@@ -648,6 +648,9 @@ pub enum Event {
         stop_reason: StopReason,
         /// From the request to the end of the stream.
         api_ms: u64,
+        /// The reasoning effort the call ran at; none when the model's default applied.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<Effort>,
     },
     ToolCall {
         session_id: SessionId,

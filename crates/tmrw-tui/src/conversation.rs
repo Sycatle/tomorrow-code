@@ -1618,6 +1618,7 @@ mod tests {
             usage: Usage::default(),
             stop_reason: StopReason::EndTurn,
             api_ms: 1,
+            effort: None,
         }
     }
 

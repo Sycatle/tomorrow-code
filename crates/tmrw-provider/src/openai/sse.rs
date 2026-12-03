@@ -252,6 +252,7 @@ pub(super) fn usage(usage: &Value) -> Usage {
             &details["cache_write_tokens_details"]["ttl_12h_tokens"],
         )
         .min(written),
+        reasoning_tokens: count(&usage["output_tokens_details"]["reasoning_tokens"]),
         ..Usage::default()
     }
 }

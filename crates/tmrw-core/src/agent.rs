@@ -1983,6 +1983,7 @@ impl Session {
                 usage: call_usage,
                 stop_reason: stop_reason.clone(),
                 api_ms,
+                effort: self.effort.in_force(),
             })
             .await?;
             self.spent(call_usage).await;

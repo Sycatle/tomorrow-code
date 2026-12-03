@@ -883,6 +883,10 @@ pub struct Usage {
     /// Searches the API ran for `web_search` calls, billed 10 USD per 1000.
     #[serde(default)]
     pub web_search_requests: u64,
+    /// The part of `output_tokens` the model spent thinking, where the API reports it (OpenAI,
+    /// Gemini); Anthropic does not split it from the output.
+    #[serde(default)]
+    pub reasoning_tokens: u64,
     /// What the compaction at a threshold sampled in the request, from the `compaction` entries
     /// of `usage.iterations`: the top-level `input_tokens` and `output_tokens` leave them out,
     /// and they are billed. They are not part of the context of the request
@@ -908,6 +912,7 @@ impl std::ops::Add for Usage {
             cache_creation_1h_input_tokens: self.cache_creation_1h_input_tokens
                 + other.cache_creation_1h_input_tokens,
             web_search_requests: self.web_search_requests + other.web_search_requests,
+            reasoning_tokens: self.reasoning_tokens + other.reasoning_tokens,
             compaction_input_tokens: self.compaction_input_tokens + other.compaction_input_tokens,
             compaction_output_tokens: self.compaction_output_tokens
                 + other.compaction_output_tokens,
