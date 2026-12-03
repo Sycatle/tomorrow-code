@@ -2,7 +2,8 @@
 //! the environment as Claude Code 2.1.330 reads it (llm-gateway, network-config):
 //! `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (reqwest honours them itself),
 //! `NODE_EXTRA_CA_CERTS` (a PEM file of authorities added to the store), and
-//! `CLAUDE_CODE_CERT_STORE` (`system` adds the OS bundle), `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (mutual TLS).
+//! `CLAUDE_CODE_CERT_STORE` (`system` adds the OS bundle), `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (mutual TLS, `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` for an encrypted key),
+//! `CLAUDE_CODE_PROXY_URL` (a proxy for every scheme).
 
 use std::time::Duration;
 
@@ -51,15 +52,16 @@ pub(crate) fn client() -> reqwest::ClientBuilder {
         var("CLAUDE_CODE_CLIENT_CERT"),
         var("CLAUDE_CODE_CLIENT_KEY"),
     ) {
-        if var("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE").is_some() {
-            tracing::warn!(
-                "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE: an encrypted key is not read, decrypt it first"
-            );
-        }
         match [cert, key]
             .iter()
             .map(std::fs::read)
             .collect::<Result<Vec<_>, _>>()
+            .and_then(|mut pems| {
+                if let Some(passphrase) = var("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE") {
+                    pems[1] = decrypt_key(&pems[1], &passphrase)?;
+                }
+                Ok(pems)
+            })
             .map_err(|error| error.to_string())
             .and_then(|pems| {
                 reqwest::Identity::from_pem(&pems.concat()).map_err(|error| error.to_string())
@@ -68,7 +70,34 @@ pub(crate) fn client() -> reqwest::ClientBuilder {
             Err(error) => tracing::warn!(%error, "CLAUDE_CODE_CLIENT_CERT left out"),
         }
     }
+    if let Some(url) = var("CLAUDE_CODE_PROXY_URL") {
+        match reqwest::Proxy::all(&url) {
+            Ok(proxy) => builder = builder.proxy(proxy),
+            Err(error) => tracing::warn!(%error, "CLAUDE_CODE_PROXY_URL left out"),
+        }
+    }
     builder
+}
+
+/// The PEM of a key encrypted with `passphrase`, in clear, through `openssl pkey` (the
+/// passphrase goes by the environment of the child, never by its arguments).
+fn decrypt_key(pem: &[u8], passphrase: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("openssl")
+        .args(["pkey", "-passin", "env:TMRW_KEY_PASSPHRASE"])
+        .env("TMRW_KEY_PASSPHRASE", passphrase)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    child.stdin.take().expect("piped").write_all(pem)?;
+    let output = child.wait_with_output()?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(std::io::Error::other("openssl could not decrypt the key"))
+    }
 }
 
 /// A plain client with the same environment, for the OAuth and account calls.
