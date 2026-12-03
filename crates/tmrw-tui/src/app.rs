@@ -282,6 +282,8 @@ pub struct App {
     review_asked: bool,
     /// The settings files, when the host has them: what `/config` edits.
     settings: Option<(Arc<SettingsStore>, Lang)>,
+    /// The turns that ended in this session, for the background passes over the auto memory.
+    turns_ended: usize,
     /// The settings over the conversation (`/config`), until the user closes them.
     config: Option<ConfigPanel>,
     /// The screen of the first launch, until the user accepts it or goes on to the settings.
@@ -454,6 +456,7 @@ impl App {
             pager: None,
             review: None,
             review_asked: false,
+            turns_ended: 0,
             settings: None,
             config: None,
             welcome: None,
@@ -1282,6 +1285,23 @@ impl App {
                     }
                     Some(Err(error)) => {
                         self.notice(Level::Error, format!("Auto-memory not saved: {error}"));
+                    }
+                    None => {}
+                }
+            }
+            MemoryOutcome::ToggleDream(on) => {
+                let saved = self
+                    .commands
+                    .as_ref()
+                    .map(|commands| commands.set_auto_dream(on));
+                match saved {
+                    Some(Ok(())) => {
+                        if let Some(panel) = self.memory_panel.as_mut() {
+                            panel.dream_toggled(on);
+                        }
+                    }
+                    Some(Err(error)) => {
+                        self.notice(Level::Error, format!("Auto-dream not saved: {error}"));
                     }
                     None => {}
                 }
@@ -2218,6 +2238,14 @@ impl App {
                     .map(|(sum, turn)| sum + turn);
                 self.turn_started = None;
                 self.dialog.end_turn();
+                self.turns_ended += 1;
+                if let Some(task) = self
+                    .commands
+                    .as_ref()
+                    .and_then(|commands| commands.background_memory_task(self.turns_ended))
+                {
+                    self.ask(Command::Subtask { task });
+                }
                 // The turn may have made or removed files.
                 if let Some(files) = &self.files {
                     files.rescan();

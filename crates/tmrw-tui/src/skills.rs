@@ -188,6 +188,23 @@ pub trait SlashCommands: Send + Sync + fmt::Debug {
         Err("the host keeps no settings".to_owned())
     }
 
+    /// Turns the Auto-dream on or off in the user's settings, as the `/memory` dialog does.
+    ///
+    /// # Errors
+    /// Why the settings could not be written.
+    fn set_auto_dream(&self, on: bool) -> Result<(), String> {
+        let _ = on;
+        Err("the host keeps no settings".to_owned())
+    }
+
+    /// The prompt of a background pass over the auto memory (the consolidation when it is due,
+    /// else the extraction every few turns) after the turn number `turn`, `None` when the
+    /// Auto-dream is off or nothing is due.
+    fn background_memory_task(&self, turn: usize) -> Option<String> {
+        let _ = turn;
+        None
+    }
+
     /// `text`, a prompt that names one, as the model gets it in the session `session`.
     fn expand(&self, text: &str, session: &str) -> BoxFuture<'static, Expanded>;
 }

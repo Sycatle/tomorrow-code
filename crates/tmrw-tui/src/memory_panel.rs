@@ -10,6 +10,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryDialog {
     pub auto_memory: AutoMemoryToggle,
+    /// The Auto-dream row: `None` when the session has no auto memory.
+    pub auto_dream: Option<AutoDreamRow>,
     /// The instruction files, in the order of the context message.
     pub files: Vec<MemoryRow>,
     /// The folders: the auto memory's, then each agent's.
@@ -22,6 +24,14 @@ pub struct AutoMemoryToggle {
     pub on: bool,
     /// Why it cannot change, as Claude Code says it (`off in safe mode · …`); `None` when it can.
     pub held: Option<String>,
+}
+
+/// The Auto-dream row of the dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoDreamRow {
+    pub on: bool,
+    /// `running`, `never` or `last ran 3 days ago`.
+    pub status: String,
 }
 
 /// A file or a folder of the dialog.
@@ -40,6 +50,8 @@ pub(crate) enum MemoryOutcome {
     Close,
     /// The Auto-memory toggle goes to this state.
     Toggle(bool),
+    /// The Auto-dream toggle goes to this state.
+    ToggleDream(bool),
     /// A file to open in the editor, created if it is missing.
     Edit(PathBuf),
     /// A folder to open with the opener of the system, created if it is missing.
@@ -49,7 +61,7 @@ pub(crate) enum MemoryOutcome {
 #[derive(Debug)]
 pub(crate) struct MemoryPanel {
     dialog: MemoryDialog,
-    /// 0 is the toggle, then the files, then the folders.
+    /// 0 is the Auto-memory toggle, 1 the Auto-dream one, then the files, then the folders.
     selected: usize,
 }
 
@@ -57,12 +69,12 @@ impl MemoryPanel {
     pub fn new(dialog: MemoryDialog) -> Self {
         Self {
             dialog,
-            selected: 1,
+            selected: 2,
         }
     }
 
     fn len(&self) -> usize {
-        1 + self.dialog.files.len() + self.dialog.folders.len()
+        2 + self.dialog.files.len() + self.dialog.folders.len()
     }
 
     pub fn up(&mut self) {
@@ -78,6 +90,13 @@ impl MemoryPanel {
         self.dialog.auto_memory.on = on;
     }
 
+    /// The Auto-dream toggle took the state `on`.
+    pub fn dream_toggled(&mut self, on: bool) {
+        if let Some(dream) = self.dialog.auto_dream.as_mut() {
+            dream.on = on;
+        }
+    }
+
     /// Enter on the row under the cursor.
     pub fn enter(&self) -> MemoryOutcome {
         let files = self.dialog.files.len();
@@ -86,11 +105,18 @@ impl MemoryPanel {
                 MemoryOutcome::Toggle(!self.dialog.auto_memory.on)
             }
             0 => MemoryOutcome::Stay,
-            at if at <= files => MemoryOutcome::Edit(self.dialog.files[at - 1].path.clone()),
+            1 => self
+                .dialog
+                .auto_dream
+                .as_ref()
+                .map_or(MemoryOutcome::Stay, |dream| {
+                    MemoryOutcome::ToggleDream(!dream.on)
+                }),
+            at if at <= files + 1 => MemoryOutcome::Edit(self.dialog.files[at - 2].path.clone()),
             at => self
                 .dialog
                 .folders
-                .get(at - 1 - files)
+                .get(at - 2 - files)
                 .map_or(MemoryOutcome::Stay, |row| {
                     MemoryOutcome::Open(row.path.clone())
                 }),
@@ -112,13 +138,24 @@ impl MemoryPanel {
             },
             self.selected == 0,
         )];
+        lines.push((
+            match &self.dialog.auto_dream {
+                Some(dream) => format!(
+                    "Auto-dream: {} · {}",
+                    if dream.on { "on" } else { "off" },
+                    dream.status
+                ),
+                None => "Auto-dream: unavailable".to_owned(),
+            },
+            self.selected == 1,
+        ));
         let rows = self.dialog.files.iter().chain(&self.dialog.folders);
         for (at, row) in rows.enumerate() {
             let text = match row.description.as_str() {
                 "" => row.label.clone(),
                 description => format!("{}  {description}", row.label),
             };
-            lines.push((text, self.selected == at + 1));
+            lines.push((text, self.selected == at + 2));
         }
         lines
     }
@@ -143,6 +180,7 @@ mod tests {
                 on: true,
                 held: None,
             },
+            auto_dream: None,
             files: vec![row("User instructions")],
             folders: vec![row("Open auto-memory folder")],
         });

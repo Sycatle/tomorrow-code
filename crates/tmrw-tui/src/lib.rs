@@ -73,7 +73,7 @@ pub use inquiry::{Form, Input, Page, Reviewed, Sent, TabLabel};
 pub use keymap::Keymap;
 pub use login::Login;
 pub use mcp::McpServers;
-pub use memory_panel::{AutoMemoryToggle, MemoryDialog, MemoryRow};
+pub use memory_panel::{AutoDreamRow, AutoMemoryToggle, MemoryDialog, MemoryRow};
 pub use onboarding::{Detected, Onboarding};
 pub use permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,

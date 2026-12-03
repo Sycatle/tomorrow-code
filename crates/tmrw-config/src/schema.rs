@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 23] = [
+static SETTINGS: [Setting; 24] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -681,6 +681,21 @@ static SETTINGS: [Setting; 23] = [
             "How the model answers: `default`, `Proactive`, `Concise`, `Explanatory`, `Learning`, \
              or a style of `.claude/output-styles/` or of a plugin. `/output-style` changes it; \
              the status line gets it in `output_style.name`.",
+        ),
+    ),
+    Setting::new(
+        "autoDreamEnabled",
+        Group::Agents,
+        Kind::Bool { default: false },
+        USER,
+        Localized::new("Consolidation de la mémoire", "Auto-dream"),
+        Localized::new(
+            "Consolide la mémoire auto en fond, une fois par jour, et en extrait les tours \
+             récents. Éteint par défaut : chaque passage coûte des jetons. La ligne Auto-dream \
+             de `/memory` le bascule.",
+            "Consolidates the auto memory in the background, once a day, and extracts the memories \
+             of the last turns. Off by default: each pass costs tokens. The Auto-dream row of \
+             `/memory` toggles it.",
         ),
     ),
     Setting::new(

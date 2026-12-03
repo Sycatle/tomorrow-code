@@ -9,8 +9,8 @@ use tmrw_hooks::{HookEvent, Hooks};
 use tmrw_mcp::Roster;
 use tmrw_tools::{Expansion, ExtensionRoots, SkillTurns, Skills, Visibility};
 use tmrw_tui::{
-    AgentDraft, AgentRow, AutoMemoryToggle, Expanded, MemoryDialog, MemoryRow, MenuCommand, Origin,
-    Shown, SkillRow, SlashCommands,
+    AgentDraft, AgentRow, AutoDreamRow, AutoMemoryToggle, Expanded, MemoryDialog, MemoryRow,
+    MenuCommand, Origin, Shown, SkillRow, SlashCommands,
 };
 
 use super::add_dir::DirectoryAdder;
@@ -642,6 +642,17 @@ impl SlashCommands for SessionCommands {
         }
     }
 
+    fn set_auto_dream(&self, on: bool) -> Result<(), String> {
+        match &self.memory {
+            Some(files) => files.write_flag("autoDreamEnabled", on),
+            None => Err("the session has no memory dialog".to_owned()),
+        }
+    }
+
+    fn background_memory_task(&self, turn: usize) -> Option<String> {
+        self.memory.as_ref()?.background_task(turn)
+    }
+
     fn skill_rows(&self) -> Option<Vec<SkillRow>> {
         Some(
             costs(&self.skills, &self.root)
@@ -955,13 +966,52 @@ impl MemoryFiles {
                 on: toggled.unwrap_or(self.auto.is_some()),
                 held: self.held.clone(),
             },
+            auto_dream: self.dream().map(|dream| AutoDreamRow {
+                on: self.dream_enabled(),
+                status: dream.status(std::time::SystemTime::now()),
+            }),
             files,
             folders,
         }
     }
 
+    /// The consolidation of the auto memory, when the session has one.
+    fn dream(&self) -> Option<tmrw_context::Dream> {
+        self.auto.clone().map(tmrw_context::Dream::new)
+    }
+
+    /// `autoDreamEnabled` of the user's `settings.json`, off unless it is true.
+    fn dream_enabled(&self) -> bool {
+        self.settings
+            .as_ref()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|json| json.get("autoDreamEnabled")?.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// The prompt of the background pass after the turn number `turn`: the consolidation when it
+    /// is due, else the extraction every [`tmrw_context::EXTRACT_EVERY`] turns. `None` while the
+    /// Auto-dream is off.
+    fn background_task(&self, turn: usize) -> Option<String> {
+        let dream = self.dream().filter(|_| self.dream_enabled())?;
+        let now = std::time::SystemTime::now();
+        if dream.due(now) && dream.begin().is_ok() {
+            let transcripts = self.auto.as_deref()?.parent()?.to_owned();
+            return Some(dream.prompt(&transcripts));
+        }
+        (turn % tmrw_context::EXTRACT_EVERY == 0).then(|| dream.extraction_prompt())
+    }
+
     /// Writes `autoMemoryEnabled` in the user's `settings.json`.
     fn set_auto_memory(&self, on: bool) -> Result<(), String> {
+        self.write_flag("autoMemoryEnabled", on)?;
+        *self.toggled.lock().unwrap_or_else(PoisonError::into_inner) = Some(on);
+        Ok(())
+    }
+
+    /// Writes the boolean `key` in the user's `settings.json`.
+    fn write_flag(&self, key: &str, on: bool) -> Result<(), String> {
         if let Some(held) = &self.held {
             return Err(held.clone());
         }
@@ -976,13 +1026,12 @@ impl MemoryFiles {
         };
         let mut document = tmrw_config::Document::new(text);
         document
-            .set(&["autoMemoryEnabled"], &serde_json::Value::Bool(on))
+            .set(&[key], &serde_json::Value::Bool(on))
             .map_err(|error| error.to_string())?;
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
         }
         std::fs::write(file, document.text()).map_err(|error| error.to_string())?;
-        *self.toggled.lock().unwrap_or_else(PoisonError::into_inner) = Some(on);
         Ok(())
     }
 }

@@ -16,6 +16,7 @@ mod compaction;
 mod cost;
 mod environment;
 mod instructions;
+mod dream;
 mod memory;
 mod nested;
 mod output_style;
@@ -30,6 +31,7 @@ mod window;
 pub use changes::Changes;
 pub use environment::{Environment, GitHead, Surroundings};
 pub use instructions::{Instructions, Loaded, MAX_IMPORT_DEPTH, Sources, managed_dir};
+pub use dream::{Dream, EXTRACT_EVERY};
 pub use memory::{AgentMemory, AutoMemory};
 pub use nested::{AddedRules, LazyLoad, Nested};
 pub use output_style::{
