@@ -28,6 +28,7 @@ mod outputs;
 mod pace;
 mod parking;
 mod peers;
+mod planb;
 mod proposal;
 mod queue;
 mod relay;
@@ -64,7 +65,6 @@ pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
 pub use cost::{BudgetStage, TicketBudget, TreeCost};
-pub use work::WorkEvent;
 pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use executor::{
     Executor, ExecutorEnd, ExecutorFactory, ExecutorSpec, RESERVED as EXECUTOR_PREFIXES, TurnIo,
@@ -84,6 +84,7 @@ pub use narrative::{
 };
 pub use outputs::BoundedOutputs;
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
+pub use planb::{Choices, PlanB, ProviderChoice};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
 pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
@@ -99,6 +100,7 @@ pub use tmrw_context::{
     ToolOutputBudget,
 };
 pub use waiting::WaitingSession;
+pub use work::WorkEvent;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

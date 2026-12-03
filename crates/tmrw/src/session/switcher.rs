@@ -324,6 +324,8 @@ pub(super) struct Template {
     pub budget_usd: Option<f64>,
     /// The budget of the ticket the session works on, with the inbox its 80 % entry goes to.
     pub ticket_budget: Option<(tmrw_core::TicketBudget, tmrw_core::Inbox)>,
+    /// The decision the sessions park in when the OAuth credit is refused.
+    pub plan_b: Option<tmrw_core::PlanB>,
 }
 
 impl Template {
@@ -358,6 +360,10 @@ impl Template {
             Some((budget, inbox)) => core
                 .with_ticket_budget(Some(budget.clone()))
                 .with_inbox(inbox.clone()),
+            None => core,
+        };
+        let core = match &self.plan_b {
+            Some(plan_b) => core.with_plan_b(plan_b.clone()),
             None => core,
         };
         let core = match &self.checkpoints {

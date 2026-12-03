@@ -683,3 +683,41 @@ fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
 }
+
+/// What Plan B offers when the Anthropic subscription is refused: an API-key account if one is
+/// registered, and the providers other than Anthropic that have an account, with the room of
+/// their tightest window.
+pub fn plan_b_choices(registry: &Path) -> tmrw_core::Choices {
+    let Ok(registry) = AccountRegistry::new(registry).load() else {
+        return tmrw_core::Choices::default();
+    };
+    let api_key = registry
+        .of(ANTHROPIC)
+        .iter()
+        .any(|account| account.method == Method::ApiKey);
+    let mut providers: Vec<tmrw_core::ProviderChoice> = Vec::new();
+    for account in registry.accounts.iter().filter(|a| a.provider != ANTHROPIC) {
+        let used = account.quota.as_ref().map(|quota| {
+            let used = [&quota.five_hour, &quota.seven_day]
+                .into_iter()
+                .flatten()
+                .map(|window| window.utilization)
+                .fold(0.0, f64::max);
+            (used * 100.0).round().clamp(0.0, 100.0) as u8
+        });
+        match providers.iter_mut().find(|p| p.name == account.provider) {
+            Some(known) => {
+                known.used_pct = known
+                    .used_pct
+                    .zip(used)
+                    .map(|(a, b)| a.min(b))
+                    .or(known.used_pct.or(used))
+            }
+            None => providers.push(tmrw_core::ProviderChoice {
+                name: account.provider.clone(),
+                used_pct: used,
+            }),
+        }
+    }
+    tmrw_core::Choices { api_key, providers }
+}

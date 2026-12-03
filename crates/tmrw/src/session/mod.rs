@@ -1141,6 +1141,13 @@ impl Harness {
                 // `-p` keeps Claude Code's `--max-budget-usd` alone.
                 ticket_budget: ticket_budget
                     .map(|budget| (budget, tmrw_core::Inbox::new(Arc::new(writer.clone())))),
+                plan_b: tmrw_config::Dirs::from_vars(&env.vars).ok().map(|dirs| {
+                    let registry = dirs.accounts_registry();
+                    tmrw_core::PlanB::new(
+                        tmrw_core::Inbox::new(Arc::new(writer.clone())),
+                        move || crate::accounts::plan_b_choices(&registry),
+                    )
+                }),
                 budget_usd: match (audience, &tmrw_dir) {
                     (Audience::Terminal, Some(dir)) => {
                         crate::settings::session_budget(&env.cwd, dir, None)

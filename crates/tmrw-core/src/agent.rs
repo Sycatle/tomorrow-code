@@ -7,14 +7,13 @@ use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
     AccountSwitch, ClearAt, Compaction, ContentBlock, Effort, ErrorKind, ImageSource, Message,
-    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, Thinking, ToolContent, ToolSpecs,
-    Usage,
+    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, Thinking, ToolContent,
+    ToolSpecs, Usage,
 };
 use tmrw_tools::{
-    EffortRequest,
-    APPROVER, Approver, Background, CALLER, Caller, Checkpoints, Failure, Findings, Finished,
-    ForkedSkill, Forker, OutputLimit, PROGRESS, SHELF, SecurityEvent, SkillTurns, ToolRegistry,
-    Working,
+    APPROVER, Approver, Background, CALLER, Caller, Checkpoints, EffortRequest, Failure, Findings,
+    Finished, ForkedSkill, Forker, OutputLimit, PROGRESS, SHELF, SecurityEvent, SkillTurns,
+    ToolRegistry, Working,
 };
 use tokio::sync::mpsc;
 
@@ -35,6 +34,7 @@ use crate::narrative::PlanClock;
 use crate::outputs::{OutputRoom, ToolOutputs};
 use crate::pace::Pacer;
 use crate::parking::Parking;
+use crate::planb::PlanB;
 use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
@@ -125,6 +125,8 @@ pub struct Core {
     inbox: Option<Inbox>,
     /// The project of the sessions this opens without a client: their questions go to the inbox.
     unattended: Option<String>,
+    /// What parks the sessions when the OAuth credit of their provider is refused.
+    plan_b: Option<PlanB>,
     /// The budget, in dollars, of each session this opens with its subagents; `None` sets none.
     budget_usd: Option<f64>,
     /// The budget of the ticket the sessions this opens work on; it replaces `budget_usd`.
@@ -161,6 +163,7 @@ impl Core {
             skill_turns: None,
             forker: None,
             inbox: None,
+            plan_b: None,
             unattended: None,
             budget_usd: None,
             ticket_budget: None,
@@ -201,6 +204,13 @@ impl Core {
     /// The inbox the decisions of the sessions this opens wait in.
     pub fn with_inbox(mut self, inbox: Inbox) -> Self {
         self.inbox = Some(inbox);
+        self
+    }
+
+    /// The sessions this opens park at a refused OAuth credit and share one decision of the
+    /// inbox ([`PlanB`]).
+    pub fn with_plan_b(mut self, plan_b: PlanB) -> Self {
+        self.plan_b = Some(plan_b);
         self
     }
 
@@ -493,6 +503,11 @@ impl Core {
                 background,
                 inbox: self.inbox.clone(),
                 parking,
+                plan_b: self.plan_b.clone().map(|plan| Seat {
+                    plan,
+                    project: self.unattended.clone().unwrap_or_default(),
+                    commands: command_tx.downgrade(),
+                }),
                 events,
                 session: session_id,
                 asides,
@@ -796,13 +811,41 @@ struct Routes {
     inbox: Option<Inbox>,
     /// Where the answer of a decision of an unattended session goes back to it.
     parking: Option<Parking>,
+    /// Where the session parks when its OAuth credit is refused.
+    plan_b: Option<Seat>,
     events: mpsc::Sender<Event>,
     session: SessionId,
     /// Where `/btw` and `/recap` go.
     asides: Asides,
 }
 
+/// A session's place in the decision of a refused OAuth credit.
+struct Seat {
+    plan: PlanB,
+    project: String,
+    commands: mpsc::WeakSender<Command>,
+}
+
 impl Routes {
+    /// The decision this error parks, when it is the refusal of the subscription: the turn is
+    /// over, so the session is at a safe point.
+    async fn parked_by(&self, event: &Event) -> Option<Event> {
+        let (Event::Error { kind, message, .. }, Some(seat)) = (event, &self.plan_b) else {
+            return None;
+        };
+        if *kind != ErrorKind::UnauthorizedClient {
+            return None;
+        }
+        let decision = seat
+            .plan
+            .refuse(&self.session, &seat.project, seat.commands.clone(), message)
+            .await?;
+        Some(Event::DecisionParked {
+            session_id: self.session.clone(),
+            decision,
+        })
+    }
+
     /// Settles the decision `id` with what a person answered, and says so. One that does not
     /// wait changes nothing; a journal that cannot write is the host's to report, as for every row.
     async fn decide(&self, id: &str, answer: Value) -> Result<(), Closed> {
@@ -817,7 +860,10 @@ impl Routes {
             decision: settled.clone(),
         };
         if let Some(parking) = &self.parking {
-            parking.deliver(settled);
+            parking.deliver(settled.clone());
+        }
+        if let Some(seat) = &self.plan_b {
+            seat.plan.deliver(settled);
         }
         self.events.send(event).await.map_err(|_| Closed)
     }
@@ -1294,7 +1340,14 @@ async fn run_session(
                 session.spent(usage).await;
                 sent
             }
-            Some(Ok(event)) => session.emit(event).await.is_ok(),
+            Some(Ok(event)) => {
+                let parked = routes.parked_by(&event).await;
+                let sent = session.emit(event).await.is_ok();
+                match (sent, parked) {
+                    (true, Some(parked)) => session.emit(parked).await.is_ok(),
+                    _ => sent,
+                }
+            }
             Some(Err(Closed)) => false,
             // Nothing is truncated: the next request answers the calls that never finished, as a
             // resume of the journal would.
@@ -2190,7 +2243,10 @@ impl Session {
         match (refusal, request.level()) {
             (None, Some(level)) => {
                 self.effort.for_turn(Some(level));
-                format!("Granted: working at {} from your next message.", level.as_str())
+                format!(
+                    "Granted: working at {} from your next message.",
+                    level.as_str()
+                )
             }
             (reason, _) => format!("Refused: {}.", reason.unwrap_or_default()),
         }
