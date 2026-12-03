@@ -4,6 +4,7 @@
 //! (`plugin:<plugin>:<server>`), its language servers (named the same way) and its `bin` folder, which Bash adds to `PATH`. Its manifest may
 //! hold other fields, `tomorrow.*` among them (spec 3): they are not read here, and say nothing.
 
+mod archive;
 mod catalog;
 mod choices;
 mod components;
@@ -18,6 +19,7 @@ use tmrw_hooks::Plugin;
 use tmrw_policy::{SettingsFiles, Source};
 use tmrw_tools::PluginParts;
 
+pub(crate) use archive::PluginArchive;
 pub use choices::PluginChoices;
 pub use manage::PluginHome;
 
@@ -33,7 +35,7 @@ pub struct PluginSources<'a> {
     pub root: &'a Path,
     /// What a relative `--plugin-dir` is relative to.
     pub cwd: &'a Path,
-    /// `--plugin-dir`.
+    /// `--plugin-dir`, and the folders of the archives `--plugin-url` fetched.
     pub dirs: &'a [PathBuf],
     /// The levels `--setting-sources` reads, and `--settings`.
     pub layers: &'a tmrw_policy::SettingLayers,

@@ -283,10 +283,15 @@ pub struct Cli {
     #[arg(long, value_name = "JSON-OR-FILE")]
     pub agents: Option<String>,
 
-    /// Load a plugin from a directory for this session only; a folder of plugins loads each
-    /// child (repeatable: --plugin-dir A --plugin-dir B)
+    /// Load a plugin from a directory or .zip for this session only; a folder of plugins loads
+    /// each child (repeatable: --plugin-dir A --plugin-dir B.zip)
     #[arg(long, value_name = "PATH")]
     pub plugin_dir: Vec<PathBuf>,
+
+    /// Fetch a plugin .zip from a URL for this session only (repeatable: --plugin-url A
+    /// --plugin-url B)
+    #[arg(long, value_name = "URL")]
+    pub plugin_url: Vec<String>,
 
     /// Start the session in this directory, as Codex's `--cd`
     #[arg(short = 'C', long = "cd", value_name = "DIR")]

@@ -78,6 +78,8 @@ tree-sitter = "0.27.2"
 tree-sitter-bash = "0.25.1"
 # Cells of a character on the terminal; already in the tree through `ratatui`.
 unicode-width = "0.2.2"
+# The `.zip` of `--plugin-dir` and `--plugin-url`: reading only, deflate through `flate2` and `zlib-rs`.
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.dev]
 # Lines only for our crates, nothing for dependencies: links and the target dir shrink several times.

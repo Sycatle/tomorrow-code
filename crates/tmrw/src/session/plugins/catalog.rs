@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use super::archive::PluginArchive;
 use super::choices::PluginChoices;
 use super::{LoadedPlugin, read_json};
 
-/// The plugins of `--plugin-dir`: a folder that is a plugin, or a folder of plugins (each child
-/// that has a manifest), each named by its manifest, else by its folder.
+/// The plugins of `--plugin-dir`: a folder, or a `.zip`, that is a plugin or a folder of plugins
+/// (each child that has a manifest), each named by its manifest, else by its folder.
 pub(super) fn inline(
     dirs: &[PathBuf],
     cwd: &Path,
@@ -19,7 +20,16 @@ pub(super) fn inline(
 ) -> Vec<LoadedPlugin> {
     let mut loaded = Vec::new();
     for dir in dirs {
-        let dir = cwd.join(dir);
+        let mut dir = cwd.join(dir);
+        if dir.is_file() && PluginArchive::names(&dir) {
+            match PluginArchive::folder_of(&dir) {
+                Ok(folder) => dir = folder,
+                Err(error) => {
+                    warnings.push(format!("--plugin-dir: {}: {error}", dir.display()));
+                    continue;
+                }
+            }
+        }
         if !dir.is_dir() {
             warnings.push(format!("--plugin-dir: Path not found: {}", dir.display()));
             continue;

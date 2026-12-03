@@ -91,6 +91,7 @@ pub struct RunOptions {
     agent: Option<String>,
     agents: Option<String>,
     plugin_dir: Vec<PathBuf>,
+    plugin_url: Vec<String>,
     add_dir: Vec<PathBuf>,
 }
 
@@ -179,6 +180,7 @@ impl RunOptions {
             agent: cli.agent,
             agents: cli.agents,
             plugin_dir: cli.plugin_dir,
+            plugin_url: cli.plugin_url,
             add_dir: cli.add_dir,
         })
     }
@@ -437,6 +439,10 @@ impl RunOptions {
 
     pub fn plugin_dir(&self) -> &[PathBuf] {
         &self.plugin_dir
+    }
+
+    pub fn plugin_url(&self) -> &[String] {
+        &self.plugin_url
     }
 
     pub fn add_dir(&self) -> &[PathBuf] {

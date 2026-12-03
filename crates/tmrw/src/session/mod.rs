@@ -326,8 +326,12 @@ impl Harness {
             false => (None, None),
         };
         let plugin_dirs = match discovery.customizes() {
-            true => options.plugin_dir(),
-            false => &[],
+            true => {
+                let mut dirs = options.plugin_dir().to_vec();
+                dirs.extend(plugins::PluginArchive::fetch(options.plugin_url(), warnings).await);
+                dirs
+            }
+            false => Vec::new(),
         };
         let project_root = permissions.project_root();
         let plugins = plugins::Plugins::load(
@@ -336,7 +340,7 @@ impl Harness {
                 tmrw_dir: found_tmrw,
                 root: &project_root,
                 cwd: &env.cwd,
-                dirs: plugin_dirs,
+                dirs: &plugin_dirs,
                 layers: options.layers(),
             },
             &env.trust,
