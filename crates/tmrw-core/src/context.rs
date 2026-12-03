@@ -218,6 +218,11 @@ impl ContextBudget {
         self.clearing = None;
     }
 
+    /// `compact_prompt`: the request of the summary, in place of the default one.
+    pub(crate) fn compact_prompt(&self) -> Option<&str> {
+        self.policy.compact_prompt.as_deref()
+    }
+
     /// What a request asks of the provider's compaction: the hard ceiling of the window.
     pub(crate) fn compaction(&self) -> Compaction {
         match self.compacts_at_ceiling() {
@@ -1245,13 +1250,15 @@ impl Session {
         kept: usize,
     ) -> Result<Result<(Summary, Usage), Event>, Closed> {
         let mut spent = Usage::default();
+        let prompt = self.budget.compact_prompt().map(str::to_owned);
+        let prompt = prompt.as_deref();
         // A summary that runs out of room has one last try, asked shorter: the request replays
         // the same conversation, which the first one left warm.
         let mut last_try = false;
         loop {
             let text = match last_try {
-                false => summary_request(instructions, kept > 0),
-                true => shorter_summary_request(instructions, kept > 0),
+                false => summary_request(prompt, instructions, kept > 0),
+                true => shorter_summary_request(prompt, instructions, kept > 0),
             };
             let asked = Message {
                 role: Role::User,

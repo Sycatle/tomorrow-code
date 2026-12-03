@@ -117,6 +117,8 @@ pub struct ContextPolicy {
     pub horizon_turns: Option<u64>,
     /// Whether the old outputs are cleaned once the cache has expired.
     pub cold_cleanup: bool,
+    /// `compact_prompt`: the request that asks for the summary, in place of the default one.
+    pub compact_prompt: Option<String>,
     /// Whether a person waits for the answer.
     pub interactive: bool,
     pub prices: PriceOverride,
@@ -139,6 +141,7 @@ impl Default for ContextPolicy {
             latency_weight: None,
             horizon_turns: None,
             cold_cleanup: true,
+            compact_prompt: None,
             interactive: true,
             prices: PriceOverride::default(),
             relay: RelayPolicy::default(),

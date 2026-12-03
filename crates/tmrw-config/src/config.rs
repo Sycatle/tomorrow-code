@@ -369,6 +369,8 @@ pub struct ContextSettings {
     /// `N̂` in turns; `auto` (or nothing) estimates it.
     pub horizon_turns: Option<u64>,
     pub cold_cleanup: Option<bool>,
+    /// `compact_prompt`: the request that asks for the summary, in place of the default one.
+    pub compact_prompt: Option<String>,
     pub prices: PriceSettings,
     pub relay: RelaySettings,
     pub keepalive: KeepaliveSettings,
@@ -422,6 +424,11 @@ impl ContextSettings {
             None => None,
             Some(Value::Bool(on)) => Some(*on),
             Some(_) => return Err(fields.invalid("cold_cleanup", "true or false")),
+        };
+        let compact_prompt = match fields.get("compact_prompt") {
+            None => None,
+            Some(Value::String(text)) if !text.trim().is_empty() => Some(text.clone()),
+            Some(_) => return Err(fields.invalid("compact_prompt", "a non-empty text")),
         };
         let prices = match fields.get("prices") {
             None => PriceSettings::default(),
@@ -490,6 +497,7 @@ impl ContextSettings {
             latency_weight: fields.real("latency_weight", 0.0, "a number, 0 or more")?,
             horizon_turns,
             cold_cleanup,
+            compact_prompt,
             prices,
             relay,
             keepalive,
@@ -954,6 +962,7 @@ impl Config {
             merged.latency_weight = merged.latency_weight.or(found.latency_weight);
             merged.horizon_turns = merged.horizon_turns.or(found.horizon_turns);
             merged.cold_cleanup = merged.cold_cleanup.or(found.cold_cleanup);
+            merged.compact_prompt = merged.compact_prompt.or_else(|| found.compact_prompt.clone());
             merged.prices = PriceSettings {
                 read: merged.prices.read.or(found.prices.read),
                 write: merged.prices.write.or(found.prices.write),

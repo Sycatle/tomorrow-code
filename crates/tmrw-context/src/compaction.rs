@@ -27,10 +27,19 @@ the code involved.
 9. Optional Next Step: the next step in line with the latest request, with a quote of the last \
 exchange that shows where you stopped. Leave it out when the last task is finished.";
 
-/// The request that follows the conversation, as a user message. The conversation before it is
+/// The request that follows the conversation, as a user message. `prompt` (`compact_prompt`)
+/// replaces the default text of the request. The conversation before it is
 /// the one the model already has: the request replays it, so that a warm cache serves it.
-pub fn summary_request(instructions: Option<&str>, keeps_recent_turns: bool) -> String {
-    let mut text = REQUEST.to_owned();
+pub fn summary_request(
+    prompt: Option<&str>,
+    instructions: Option<&str>,
+    keeps_recent_turns: bool,
+) -> String {
+    let mut text = prompt
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or(REQUEST)
+        .to_owned();
     if keeps_recent_turns {
         text.push_str(
             "\n\nThe most recent turns of the conversation stay as they are after your summary: \
@@ -51,8 +60,12 @@ must survive word for word.";
 
 /// [`summary_request`] for the last try, after a summary that ran out of room: the same request,
 /// asking for a shorter summary.
-pub fn shorter_summary_request(instructions: Option<&str>, keeps_recent_turns: bool) -> String {
-    let mut text = summary_request(instructions, keeps_recent_turns);
+pub fn shorter_summary_request(
+    prompt: Option<&str>,
+    instructions: Option<&str>,
+    keeps_recent_turns: bool,
+) -> String {
+    let mut text = summary_request(prompt, instructions, keeps_recent_turns);
     text.push_str(SHORTER);
     text
 }
@@ -129,7 +142,7 @@ mod tests {
 
     #[test]
     fn the_request_asks_for_the_nine_sections_and_no_tool() {
-        let request = summary_request(None, false);
+        let request = summary_request(None, None, false);
         for section in [
             "Primary Request and Intent",
             "Key Technical Concepts",
@@ -150,12 +163,12 @@ mod tests {
 
     #[test]
     fn the_request_tells_about_the_turns_kept_and_carries_the_instructions() {
-        let request = summary_request(Some("  keep the Rust errors  "), true);
+        let request = summary_request(None, Some("  keep the Rust errors  "), true);
         assert!(request.contains("stay as they are after your summary"));
         assert!(
             request.ends_with("Additional instructions for this summary:\nkeep the Rust errors")
         );
-        assert!(!summary_request(Some("  "), false).contains("Additional instructions"));
+        assert!(!summary_request(None, Some("  "), false).contains("Additional instructions"));
     }
 
     #[test]

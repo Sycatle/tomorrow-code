@@ -1545,6 +1545,7 @@ fn context_policy(
                 latency_weight: settings.latency_weight,
                 horizon_turns: settings.horizon_turns,
                 cold_cleanup: settings.cold_cleanup.unwrap_or(defaults.cold_cleanup),
+                compact_prompt: settings.compact_prompt.clone(),
                 interactive,
                 prices: PriceOverride {
                     read: settings.prices.read,
