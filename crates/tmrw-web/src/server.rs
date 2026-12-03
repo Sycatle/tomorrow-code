@@ -19,6 +19,7 @@ use tmrw_web_types::{Command, DeviceKind};
 use tokio::net::TcpListener;
 
 use crate::access;
+use crate::api;
 use crate::assets::Front;
 use crate::backend::Backend;
 use crate::devices::{COOKIE, Devices, Identity};
@@ -95,11 +96,11 @@ impl WebServer {
     }
 }
 
-struct App {
-    backend: Arc<dyn Backend>,
+pub(crate) struct App {
+    pub(crate) backend: Arc<dyn Backend>,
     front: Front,
     gate: Gate,
-    devices: Devices,
+    pub(crate) devices: Devices,
     port: u16,
 }
 
@@ -117,13 +118,22 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/pairing", get(pairing))
         .route("/api/devices", get(devices))
         .route("/api/access", get(access))
+        .nest("/api/v1", api::routes())
         .fallback(front)
         .layer(middleware::from_fn_with_state(Arc::clone(&app), guard))
         .with_state(app)
 }
 
 async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) -> Response {
-    if !app.gate.admits(request.method(), request.headers()) {
+    // A script holds a bearer token and sends no Origin: nothing a page could forge.
+    let scripted =
+        request.uri().path().starts_with("/api/v1/") && bearer(request.headers()).is_some();
+    let method = if scripted {
+        &Method::GET
+    } else {
+        request.method()
+    };
+    if !app.gate.admits(method, request.headers()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     // The front and the exchange of a code are open: the page that pairs must load first.
@@ -131,7 +141,10 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
     if !path.starts_with("/api/") || path == "/api/pair" {
         return next.run(request).await;
     }
-    match token(request.headers()).and_then(|token| app.devices.identify(&token)) {
+    match token(request.headers())
+        .or_else(|| bearer(request.headers()))
+        .and_then(|token| app.devices.identify(&token))
+    {
         Some(identity) => {
             request.extensions_mut().insert(identity);
             next.run(request).await
@@ -150,6 +163,15 @@ fn token(headers: &HeaderMap) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(name, _)| *name == COOKIE)
         .map(|(_, value)| value.to_owned())
+}
+
+/// The token of `Authorization: Bearer`.
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(|token| token.trim().to_owned())
 }
 
 #[derive(Deserialize)]
@@ -218,7 +240,7 @@ struct SessionQuery {
 }
 
 /// Where a stream resumes: the last event the browser saw, else the `seq` the page asked for.
-fn resume_from(headers: &HeaderMap, since: Option<u64>) -> Option<u64> {
+pub(crate) fn resume_from(headers: &HeaderMap, since: Option<u64>) -> Option<u64> {
     headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())

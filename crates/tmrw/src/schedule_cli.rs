@@ -6,9 +6,9 @@ use std::path::Path;
 use std::process::Command;
 
 use clap::{Args, Subcommand};
+use jiff::tz::TimeZone;
 use serde_json::json;
 use tmrw_config::Dirs;
-use jiff::tz::TimeZone;
 use tmrw_schedule::{Jitter, Scheduler};
 
 use crate::daemon::protocol;
@@ -115,7 +115,11 @@ impl ScheduleArgs {
         let mut text = String::new();
         if let Some(jobs) = answer.as_array() {
             for job in jobs {
-                let kind = if job["recurring"] == true { "recurring" } else { "once" };
+                let kind = if job["recurring"] == true {
+                    "recurring"
+                } else {
+                    "once"
+                };
                 let first = job["prompt"].as_str().unwrap_or_default().lines().next();
                 text.push_str(&format!(
                     "{}\t{}\t{kind}\t{}\n",

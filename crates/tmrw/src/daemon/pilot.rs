@@ -88,6 +88,8 @@ impl Pilot {
     }
 
     fn of_backlog(node: &TaskNode) -> bool {
-        node.ticket.as_deref().is_some_and(|ticket| ticket.starts_with(SOURCE))
+        node.ticket
+            .as_deref()
+            .is_some_and(|ticket| ticket.starts_with(SOURCE))
     }
 }

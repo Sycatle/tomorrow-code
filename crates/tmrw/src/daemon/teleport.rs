@@ -275,7 +275,9 @@ pub(super) async fn import(journal: Option<&Path>, params: &Value) -> Result<Val
         .map_err(|error| refused(error.to_string()))?
     {
         // The session comes back to a host it left: its frozen copy gives way.
-        let away = Departures::beside(journal_path).host(package.root()).is_some();
+        let away = Departures::beside(journal_path)
+            .host(package.root())
+            .is_some();
         if !away {
             return Err(refused(format!(
                 "session {} is already here",

@@ -4,6 +4,7 @@
 //! of its cookies stays the same, and admits only requests whose `Host` and `Origin` name it.
 
 mod access;
+mod api;
 mod assets;
 mod backend;
 mod devices;

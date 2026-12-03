@@ -161,16 +161,12 @@ pub(super) async fn call(
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
-    let mut client = paths
-        .connect()
-        .await
-        .map_err(|error| match error {
-            CallError::NotRunning => {
-                "no daemon running, so no background session. Start one with `tmrw --bg`."
-                    .to_owned()
-            }
-            other => other.to_string(),
-        })?;
+    let mut client = paths.connect().await.map_err(|error| match error {
+        CallError::NotRunning => {
+            "no daemon running, so no background session. Start one with `tmrw --bg`.".to_owned()
+        }
+        other => other.to_string(),
+    })?;
     client
         .call(method, params)
         .await

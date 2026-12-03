@@ -162,7 +162,10 @@ mod tests {
     #[test]
     fn the_last_verdict_line_decides_and_none_blocks() {
         assert_eq!(Verdict::of("fine\nVERDICT: ok\n"), Verdict::Ok);
-        assert_eq!(Verdict::of("VERDICT: ok\nbut\nVERDICT: block"), Verdict::Block);
+        assert_eq!(
+            Verdict::of("VERDICT: ok\nbut\nVERDICT: block"),
+            Verdict::Block
+        );
         assert_eq!(Verdict::of("no line"), Verdict::Block);
         assert_eq!(reviewed(&review_title(7, "x")), Some(7));
     }

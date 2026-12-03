@@ -99,6 +99,19 @@ impl Devices {
         codes.remove(found);
         codes.retain(|pending| pending.expires > now);
         store(&self.codes, &codes).ok()?;
+        self.enroll(name, kind)
+    }
+
+    /// A device for a script, without a code: its token, shown once and kept hashed. The caller
+    /// names it; it is revoked like any other.
+    pub fn issue(&self, name: &str) -> Option<String> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.enroll(name, DeviceKind::Laptop)
+    }
+
+    /// Adds a device under a free name and returns its token. The caller holds the lock.
+    fn enroll(&self, name: &str, kind: DeviceKind) -> Option<String> {
+        let now = now();
         let token = random_hex(32);
         let mut devices: Vec<Record> = load(&self.devices);
         let base = if name.trim().is_empty() {

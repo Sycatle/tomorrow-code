@@ -66,7 +66,9 @@ pub async fn run(
         "Attached to {} ({}){}. Ctrl+Z to detach.",
         short(&id),
         card["name"].as_str().unwrap_or_default(),
-        paths.host().map_or_else(String::new, |host| format!(" on {host}"))
+        paths
+            .host()
+            .map_or_else(String::new, |host| format!(" on {host}"))
     );
     let (mut read, mut write) = client.into_stream();
     let raw = RawMode::enter();

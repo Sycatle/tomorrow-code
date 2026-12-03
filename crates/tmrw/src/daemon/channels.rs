@@ -167,10 +167,9 @@ impl Webhooks {
         tokio::spawn(async move {
             let client = Client::new();
             while let Some(payload) = waiting.recv().await {
-                for hook in hooks
-                    .iter()
-                    .filter(|hook| hook.events.is_empty() || hook.events.iter().any(|e| e == payload.event))
-                {
+                for hook in hooks.iter().filter(|hook| {
+                    hook.events.is_empty() || hook.events.iter().any(|e| e == payload.event)
+                }) {
                     Self::deliver(&client, hook, &payload, &worker_log).await;
                 }
             }
@@ -234,11 +233,12 @@ impl ChannelHost {
             .keys()
             .map(|name| format!("server:{name}"))
             .collect();
-        let policy = std::fs::read_to_string(tmrw_context::managed_dir().join("managed-settings.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .map(|managed| ChannelPolicy::from_settings(&managed))
-            .unwrap_or_default();
+        let policy =
+            std::fs::read_to_string(tmrw_context::managed_dir().join("managed-settings.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .map(|managed| ChannelPolicy::from_settings(&managed))
+                .unwrap_or_default();
         let channels = Channels::new(requested, policy);
         let manager = (!settings.servers.is_empty())
             .then(|| {
@@ -297,8 +297,8 @@ impl ChannelHost {
             Err(error) => (self.log)(&format!("[channels] cannot read the inbox: {error}")),
         }
         let now = jiff::tz::TimeZone::system().to_datetime(jiff::Timestamp::now());
-        let minute = u16::try_from(now.hour()).unwrap_or(0) * 60
-            + u16::try_from(now.minute()).unwrap_or(0);
+        let minute =
+            u16::try_from(now.hour()).unwrap_or(0) * 60 + u16::try_from(now.minute()).unwrap_or(0);
         for payload in self.pacer.released(minute) {
             if payload.event == "notice" {
                 self.channels.relay_notice(&payload.body).await;
@@ -324,12 +324,22 @@ impl ChannelHost {
                 if let Some(text) = text {
                     answer.insert("text".into(), text.into());
                 }
-                match self.inbox.settle(&id, Value::Object(answer), SettledBy::Person).await {
-                    Ok(Some(_)) => (self.log)(&format!("[channels] {server} settled decision {id}")),
+                match self
+                    .inbox
+                    .settle(&id, Value::Object(answer), SettledBy::Person)
+                    .await
+                {
+                    Ok(Some(_)) => {
+                        (self.log)(&format!("[channels] {server} settled decision {id}"))
+                    }
                     Ok(None) => {
-                        (self.log)(&format!("[channels] {server} answered {id}, which does not wait"));
+                        (self.log)(&format!(
+                            "[channels] {server} answered {id}, which does not wait"
+                        ));
                         self.channels
-                            .relay_notice(&json!({"text": format!("No decision waits by the id {id}.")}))
+                            .relay_notice(
+                                &json!({"text": format!("No decision waits by the id {id}.")}),
+                            )
                             .await;
                     }
                     Err(error) => (self.log)(&format!("[channels] cannot settle {id}: {error}")),

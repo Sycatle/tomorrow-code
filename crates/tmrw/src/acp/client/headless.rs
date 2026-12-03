@@ -47,12 +47,21 @@ pub(crate) async fn run(
         error: Some(error),
     };
     if !on_path(program) {
-        return failed(format!("'{program}' not found: install Claude Code or Codex"));
+        return failed(format!(
+            "'{program}' not found: install Claude Code or Codex"
+        ));
     }
     let mut args: Vec<String> = if claude {
-        ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]
-            .map(String::from)
-            .into()
+        [
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--input-format",
+            "stream-json",
+            "--verbose",
+        ]
+        .map(String::from)
+        .into()
     } else {
         ["exec", "--json"].map(String::from).into()
     };
@@ -129,7 +138,11 @@ fn estimate(prompt: &str, answer: &str) -> Usage {
 /// One line of the stream of `claude -p` (`claude`) or of `codex exec --json`.
 pub(crate) fn parse(claude: bool, line: &str) -> Option<Frame> {
     let event: Value = serde_json::from_str(line).ok()?;
-    if claude { claude_frame(&event) } else { codex_frame(&event) }
+    if claude {
+        claude_frame(&event)
+    } else {
+        codex_frame(&event)
+    }
 }
 
 fn claude_frame(event: &Value) -> Option<Frame> {
@@ -155,8 +168,12 @@ fn claude_frame(event: &Value) -> Option<Frame> {
                     ..Usage::default()
                 },
                 cost_usd: event["total_cost_usd"].as_f64(),
-                error: (event["is_error"] == true)
-                    .then(|| event["result"].as_str().unwrap_or("the turn failed").to_owned()),
+                error: (event["is_error"] == true).then(|| {
+                    event["result"]
+                        .as_str()
+                        .unwrap_or("the turn failed")
+                        .to_owned()
+                }),
             })
         }
         _ => None,

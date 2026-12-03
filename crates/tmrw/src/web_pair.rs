@@ -17,13 +17,30 @@ pub struct WebArgs {
 
 #[derive(Debug, Subcommand)]
 enum WebCommand {
-    /// Show the QR code and the code that pair a phone
-    Pair,
+    /// Show the QR code and the code that pair a phone, or with `--token` print the token of a
+    /// script, once, for `Authorization: Bearer` on `/api/v1` (`TMRW_TOKEN` for the SDK)
+    Pair {
+        /// Name of the script in the list of devices
+        #[arg(long, value_name = "NAME")]
+        token: Option<String>,
+    },
 }
 
 impl WebArgs {
     /// Returns the exit code.
     pub fn run(&self, data: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+        if let Some(WebCommand::Pair { token: Some(name) }) = &self.command {
+            return match Devices::new(data).issue(name) {
+                Some(token) => {
+                    let _ = writeln!(out, "{token}");
+                    0
+                }
+                None => {
+                    let _ = writeln!(err, "tmrw web: cannot write the token");
+                    1
+                }
+            };
+        }
         let base = format!("http://127.0.0.1:{DEFAULT_PORT}/pair");
         let pairing = match Devices::new(data).mint(&base) {
             Ok(pairing) => pairing,
@@ -35,7 +52,7 @@ impl WebArgs {
         let link = format!("{base}#{}", pairing.code);
         let minutes = CODE_TTL / 60;
         match self.command {
-            Some(WebCommand::Pair) => {
+            Some(WebCommand::Pair { .. }) => {
                 let _ = writeln!(out, "{}", qr_text(&link));
                 let _ = writeln!(out, "Code: {}\nLink: {link}", pairing.code);
             }

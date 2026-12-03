@@ -58,6 +58,11 @@ pub trait Backend: Send + Sync + 'static {
     /// back as deltas.
     async fn execute(&self, command: Command) -> Result<Option<Reply>, Rejected>;
 
+    /// Removes a session and its worktree bookkeeping; refused when the backend keeps them.
+    async fn delete_session(&self, _id: &str) -> Result<(), Rejected> {
+        Err(Rejected::new("this backend does not delete sessions"))
+    }
+
     /// The persistent terminals of the daemon; `None` when it has none.
     fn terminals(&self) -> Option<Arc<dyn Terminals>> {
         None

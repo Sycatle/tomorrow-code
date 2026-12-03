@@ -117,7 +117,11 @@ impl Ssh {
 
     fn command_with(&self, options: &[&str], host: &str, remote: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
-        command.args(&self.args).args(options).arg(host).args(remote);
+        command
+            .args(&self.args)
+            .args(options)
+            .arg(host)
+            .args(remote);
         command.kill_on_drop(true);
         command
     }
@@ -233,7 +237,11 @@ async fn add(
             return 1;
         }
     }
-    if ssh.output(host, &[REMOTE_BIN, "daemon", "install"]).await.is_none() {
+    if ssh
+        .output(host, &[REMOTE_BIN, "daemon", "install"])
+        .await
+        .is_none()
+    {
         let _ = writeln!(err, "`tmrw daemon install` failed on {host}");
         return 1;
     }
@@ -294,7 +302,11 @@ async fn copy_extensions(ssh: &Ssh, host: &str) -> Result<(), String> {
         return Ok(());
     }
     let mut tar = Command::new("tar");
-    tar.arg("-C").arg(&folder).arg("-cf").arg("-").args(&present);
+    tar.arg("-C")
+        .arg(&folder)
+        .arg("-cf")
+        .arg("-")
+        .args(&present);
     let tar = tar
         .stdout(Stdio::piped())
         .spawn()
@@ -305,12 +317,18 @@ async fn copy_extensions(ssh: &Ssh, host: &str) -> Result<(), String> {
         .try_into()
         .map_err(|error: std::io::Error| error.to_string())?;
     let status = ssh
-        .command(host, &["sh", "-c", "'mkdir -p .claude && tar -C .claude -xf -'"])
+        .command(
+            host,
+            &["sh", "-c", "'mkdir -p .claude && tar -C .claude -xf -'"],
+        )
         .stdin(stdout)
         .status()
         .await
         .map_err(|error| error.to_string())?;
-    status.success().then_some(()).ok_or_else(|| "tar failed on the host".into())
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| "tar failed on the host".into())
 }
 
 async fn list(ssh: &Ssh, store: &RemoteStore, out: &mut impl Write) -> i32 {

@@ -76,7 +76,11 @@ impl Routines {
                     let _ = Self::run(&jobs, &journal, &at, &mut ticks, fire, firing.reason);
                 }
             };
-            tokio::join!(Self::host(host, journal.clone(), at.clone()), events.run(), consume);
+            tokio::join!(
+                Self::host(host, journal.clone(), at.clone()),
+                events.run(),
+                consume
+            );
         });
         projects.insert(root, Project { task, triggers });
     }
@@ -86,7 +90,9 @@ impl Routines {
     pub(super) fn manage(self: &Arc<Self>, params: &Value) -> Result<Value, String> {
         let text = |key: &str| params[key].as_str();
         let root = match text("root").ok_or("routine needs a root")? {
-            "~" => std::env::var_os("HOME").map(PathBuf::from).ok_or("no home")?,
+            "~" => std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .ok_or("no home")?,
             root => PathBuf::from(root),
         };
         let mut scheduler = Scheduler::new("remote", &root, TimeZone::system(), Jitter::default());
@@ -135,7 +141,14 @@ impl Routines {
                     last: false,
                     wakeup: false,
                 };
-                Self::run(&self.jobs, journal, &root, &mut LoopTicks::default(), fire, "manual")?;
+                Self::run(
+                    &self.jobs,
+                    journal,
+                    &root,
+                    &mut LoopTicks::default(),
+                    fire,
+                    "manual",
+                )?;
                 json!({})
             }
             _ => return Err("routine: op is add, list, rm or run".to_owned()),

@@ -11,8 +11,8 @@ use serde_json::json;
 use tmrw_config::Probe;
 use tmrw_context::AgentRole;
 use tmrw_core::{
-    Admission, Estimate, Event, GoalPlan, InboxEntry, InboxKind, InboxState, Load, Method, MethodPhase, Router, SessionId,
-    WindowPace,
+    Admission, Estimate, Event, GoalPlan, InboxEntry, InboxKind, InboxState, Load, Method,
+    MethodPhase, Router, SessionId, WindowPace,
 };
 use tmrw_provider::AccountRegistry;
 use tmrw_store::{
@@ -109,8 +109,7 @@ impl Executor {
         let carried: Vec<TaskNode> = self
             .graph
             .nodes()
-            
-                        .filter(|node| matches!(node.kind, NodeKind::Pr | NodeKind::Plan | NodeKind::Review))
+            .filter(|node| matches!(node.kind, NodeKind::Pr | NodeKind::Plan | NodeKind::Review))
             .filter(|node| matches!(node.state, NodeState::Running | NodeState::Parked))
             .cloned()
             .collect();
@@ -236,24 +235,49 @@ impl Executor {
 
     /// A reviewer ended: `ok` merges the PR (or asks a person when it adds a dependency), `block`
     /// sends the review to a new executor.
-    fn judge(&mut self, node: &TaskNode, card: &Card, success: bool) -> Result<(), tmrw_store::Error> {
+    fn judge(
+        &mut self,
+        node: &TaskNode,
+        card: &Card,
+        success: bool,
+    ) -> Result<(), tmrw_store::Error> {
         let text = std::fs::read_to_string(review::side_file(&self.journal, "review", node.id.0))
             .unwrap_or_default();
-        let verdict = if success { Verdict::of(&text) } else { Verdict::Block };
+        let verdict = if success {
+            Verdict::of(&text)
+        } else {
+            Verdict::Block
+        };
         self.graph.finish(
             node.id,
             success,
-            Self::run_of(node, &card.id, if verdict == Verdict::Ok { "ok" } else { "block" }),
+            Self::run_of(
+                node,
+                &card.id,
+                if verdict == Verdict::Ok {
+                    "ok"
+                } else {
+                    "block"
+                },
+            ),
         )?;
-        let Some(pr) = review::reviewed(&node.title).and_then(|id| self.graph.node(NodeId(id)).cloned())
+        let Some(pr) =
+            review::reviewed(&node.title).and_then(|id| self.graph.node(NodeId(id)).cloned())
         else {
             return Ok(());
         };
         let mission = Self::mission_of(&pr);
         let ledger = MissionLedger::open(&self.journal)?;
-        ledger.engine_fact(&mission, &format!("cold review of node {}: {verdict:?}", pr.id.0))?;
+        ledger.engine_fact(
+            &mission,
+            &format!("cold review of node {}: {verdict:?}", pr.id.0),
+        )?;
         if verdict == Verdict::Block {
-            let body = if text.is_empty() { "The reviewer gave no verdict.".to_owned() } else { text };
+            let body = if text.is_empty() {
+                "The reviewer gave no verdict.".to_owned()
+            } else {
+                text
+            };
             return self.retry(&pr, card, &format!("The cold reviewer blocked:\n{body}"));
         }
         for criterion in ledger.criteria(&mission)? {
@@ -271,8 +295,15 @@ impl Executor {
     /// Sends the report to a new executor, within the attempts a PR gets.
     fn retry(&mut self, pr: &TaskNode, card: &Card, report: &str) -> Result<(), tmrw_store::Error> {
         if pr.attempt >= ATTEMPTS {
-            self.graph.finish(pr.id, false, Self::run_of(pr, &card.id, "attempts exhausted"))?;
-            self.publish(&Event::TaskFinished { node: pr.id.0, success: false });
+            self.graph.finish(
+                pr.id,
+                false,
+                Self::run_of(pr, &card.id, "attempts exhausted"),
+            )?;
+            self.publish(&Event::TaskFinished {
+                node: pr.id.0,
+                success: false,
+            });
             return Ok(());
         }
         std::fs::write(review::side_file(&self.journal, "report", pr.id.0), report)?;
@@ -283,21 +314,35 @@ impl Executor {
         let worktree = pr.worktree.as_ref().map(PathBuf::from).unwrap_or_default();
         match review::merge(&worktree) {
             Ok(()) => {
-                MissionLedger::open(&self.journal)?
-                    .engine_fact(&Self::mission_of(pr), &format!("PR of node {} merged", pr.id.0))?;
-                self.graph.finish(pr.id, true, Self::run_of(pr, session, "merged"))?;
-                self.publish(&Event::TaskFinished { node: pr.id.0, success: true });
+                MissionLedger::open(&self.journal)?.engine_fact(
+                    &Self::mission_of(pr),
+                    &format!("PR of node {} merged", pr.id.0),
+                )?;
+                self.graph
+                    .finish(pr.id, true, Self::run_of(pr, session, "merged"))?;
+                self.publish(&Event::TaskFinished {
+                    node: pr.id.0,
+                    success: true,
+                });
             }
             Err(reason) => {
                 self.graph.wait_for_decision(pr.id)?;
-                self.publish(&Event::TaskParked { node: pr.id.0, reason });
+                self.publish(&Event::TaskParked {
+                    node: pr.id.0,
+                    reason,
+                });
             }
         }
         Ok(())
     }
 
     /// Files the merge of `pr` as a decision of the inbox; the node waits for the answer.
-    fn ask_merge(&mut self, pr: &TaskNode, mission: &str, why: &str) -> Result<(), tmrw_store::Error> {
+    fn ask_merge(
+        &mut self,
+        pr: &TaskNode,
+        mission: &str,
+        why: &str,
+    ) -> Result<(), tmrw_store::Error> {
         let id = crate::session::uuid();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -332,7 +377,9 @@ impl Executor {
             .nodes()
             .filter(|node| node.kind == NodeKind::Pr && node.state == NodeState::WaitingDecision)
             .filter_map(|node| {
-                let id = std::fs::read_to_string(review::side_file(&self.journal, "merge", node.id.0)).ok()?;
+                let id =
+                    std::fs::read_to_string(review::side_file(&self.journal, "merge", node.id.0))
+                        .ok()?;
                 Some((node.clone(), id))
             })
             .collect();
@@ -344,7 +391,9 @@ impl Executor {
                 .inbox_entry(&question)
                 .ok()
                 .flatten()
-                .is_some_and(|entry| matches!(entry.state, InboxState::Settled | InboxState::Applied));
+                .is_some_and(|entry| {
+                    matches!(entry.state, InboxState::Settled | InboxState::Applied)
+                });
             if answered {
                 let _ = std::fs::remove_file(review::side_file(&self.journal, "merge", node.id.0));
                 let session = node.session_id.clone().unwrap_or_default();
@@ -368,8 +417,14 @@ impl Executor {
         else {
             return false;
         };
-        let mission = node.ticket.clone().unwrap_or_else(|| format!("plan-{}", node.id.0));
-        let (journal, session) = (self.journal.clone(), node.session_id.clone().unwrap_or_default());
+        let mission = node
+            .ticket
+            .clone()
+            .unwrap_or_else(|| format!("plan-{}", node.id.0));
+        let (journal, session) = (
+            self.journal.clone(),
+            node.session_id.clone().unwrap_or_default(),
+        );
         let project = self.root.to_string_lossy().into_owned();
         let made = Planning::new(&mut self.graph, &journal)
             .materialize(&plan, &mission, &session, &project)
@@ -412,7 +467,7 @@ impl Executor {
             .graph
             .ready()
             .into_iter()
-                        .filter(|node| matches!(node.kind, NodeKind::Pr | NodeKind::Plan | NodeKind::Review))
+            .filter(|node| matches!(node.kind, NodeKind::Pr | NodeKind::Plan | NodeKind::Review))
             .cloned()
             .collect();
         self.waits
@@ -462,7 +517,10 @@ impl Executor {
         {
             self.places.insert(
                 node.id,
-                (made.path.display().to_string(), made.branch.unwrap_or(branch)),
+                (
+                    made.path.display().to_string(),
+                    made.branch.unwrap_or(branch),
+                ),
             );
         }
     }
@@ -539,7 +597,8 @@ impl Executor {
             return Ok(());
         }
         let (path, branch) = place.unzip();
-        self.graph.start(node.id, &id, path.as_deref(), branch.as_deref())?;
+        self.graph
+            .start(node.id, &id, path.as_deref(), branch.as_deref())?;
         self.publish(&Event::TaskStarted {
             node: node.id.0,
             session_id: SessionId(id),

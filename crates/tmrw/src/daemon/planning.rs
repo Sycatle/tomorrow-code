@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use tmrw_core::{InboxEntry, InboxKind, InboxState, GoalPlan, SessionId};
+use tmrw_core::{GoalPlan, InboxEntry, InboxKind, InboxState, SessionId};
 use tmrw_store::{
     Criterion, Journal, MissionLedger, NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskRun,
 };
@@ -32,7 +32,10 @@ impl<'a> Planning<'a> {
         session: &str,
         project: &str,
     ) -> Result<(), tmrw_store::Error> {
-        let (journal, ledger) = (Journal::open(self.journal)?, MissionLedger::open(self.journal)?);
+        let (journal, ledger) = (
+            Journal::open(self.journal)?,
+            MissionLedger::open(self.journal)?,
+        );
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as i64);
@@ -66,7 +69,10 @@ impl<'a> Planning<'a> {
             gates.insert(question.key.as_str(), gate);
         }
         let mut nodes = std::collections::BTreeMap::new();
-        for pr in plan.order().map_err(|error| tmrw_store::Error::Io(std::io::Error::other(error)))? {
+        for pr in plan
+            .order()
+            .map_err(|error| tmrw_store::Error::Io(std::io::Error::other(error)))?
+        {
             let depends_on = pr
                 .depends_on
                 .iter()
@@ -103,16 +109,21 @@ impl<'a> Planning<'a> {
             .graph
             .nodes()
             .filter(|node| node.kind == NodeKind::Plan && node.state == NodeState::WaitingDecision)
-            .filter_map(|node| Some((node.id, node.ticket.as_ref()?.strip_prefix(GATE)?.to_owned())))
+            .filter_map(|node| {
+                Some((
+                    node.id,
+                    node.ticket.as_ref()?.strip_prefix(GATE)?.to_owned(),
+                ))
+            })
             .collect();
         if waiting.is_empty() {
             return Ok(());
         }
         let journal = Journal::open(self.journal)?;
         for (node, question) in waiting {
-            let answered = journal
-                .inbox_entry(&question)?
-                .is_some_and(|entry| matches!(entry.state, InboxState::Settled | InboxState::Applied));
+            let answered = journal.inbox_entry(&question)?.is_some_and(|entry| {
+                matches!(entry.state, InboxState::Settled | InboxState::Applied)
+            });
             if answered {
                 self.graph.finish(
                     node,

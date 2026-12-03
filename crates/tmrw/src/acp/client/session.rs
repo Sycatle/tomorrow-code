@@ -12,9 +12,9 @@ use tmrw_provider::{StopReason, Usage};
 use tokio::io::BufReader;
 use tokio::process::{ChildStdin, ChildStdout};
 
+use super::Target;
 use super::confine::{Confine, Started};
 use super::headless;
-use super::Target;
 use crate::acp::agent::rpc::{Connection, Incoming, Peer};
 
 /// The longest piece of an answer taken from one update.
@@ -249,7 +249,11 @@ fn outcome(options: &Value, allowed: bool) -> Value {
                 .as_str()
                 .is_some_and(|kind| kind.starts_with(wanted))
         })
-        .min_by_key(|option| option["kind"].as_str().is_some_and(|k| k.ends_with("always")))
+        .min_by_key(|option| {
+            option["kind"]
+                .as_str()
+                .is_some_and(|k| k.ends_with("always"))
+        })
         .and_then(|option| option["optionId"].as_str());
     match chosen {
         Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
@@ -303,4 +307,3 @@ impl Executor for Delegate {
         }
     }
 }
-

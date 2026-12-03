@@ -128,9 +128,9 @@ impl Triggers {
             .filter(|trigger| matches!(trigger.on, On::File { .. }))
             .collect();
         if !files.is_empty() {
-            tasks.push(tokio::spawn(self.clone().files(
-                files.into_iter().cloned().collect(),
-            )));
+            tasks.push(tokio::spawn(
+                self.clone().files(files.into_iter().cloned().collect()),
+            ));
         }
         let repos: HashSet<&str> = triggers
             .iter()

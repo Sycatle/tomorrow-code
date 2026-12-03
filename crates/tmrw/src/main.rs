@@ -409,7 +409,10 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let cwd = std::env::current_dir().unwrap_or_default();
-            ExitCode::from(args.run(&dirs, &cwd, &mut io::stdout(), &mut io::stderr()).await as u8)
+            ExitCode::from(
+                args.run(&dirs, &cwd, &mut io::stdout(), &mut io::stderr())
+                    .await as u8,
+            )
         }
         Some(Command::Queue(args)) => {
             let Some(dirs) = dirs() else {
