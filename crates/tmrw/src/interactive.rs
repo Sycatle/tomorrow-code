@@ -145,7 +145,8 @@ pub async fn run(
         .with_theme(interface.theme)
         .with_keymap(interface.keymap)
         .with_shell(harness.shell())
-        .with_commands(harness.commands());
+        .with_commands(harness.commands())
+        .with_agent_colors(&info.agent_colors);
     // What the host learns after the start: the servers, the preflight, the outcome of `/login`.
     let (updates, news) = mpsc::unbounded_channel();
     let store = AuthStore::new(AuthStore::default_path());

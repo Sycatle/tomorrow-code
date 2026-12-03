@@ -1002,6 +1002,16 @@ fn tool_lines(
         Span::styled(mark, Style::new().fg(color)),
         Span::raw(format!(" {text}")),
     ];
+    if let (Some(tint), Activity::Delegating { agent, .. }) = (call.color(), call.activity()) {
+        let agent = clean(agent);
+        first.truncate(2);
+        first.push(Span::raw(" "));
+        first.push(Span::styled(agent.clone(), Style::new().fg(tint).bold()));
+        first.push(Span::raw(wrap::truncate(
+            &format!(" · {text}"),
+            width.saturating_sub(5 + agent.width() + counts_width).max(1),
+        )));
+    }
     // The path of a read or an edit, when it shows whole, after ` Update(` in the last span.
     let opening = format!(" {name}(");
     if let Activity::Reading { path } | Activity::Editing { path } = call.activity()
@@ -1997,9 +2007,15 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
                 true => Style::new().bold(),
                 false => Style::new(),
             };
+            let tint = conversation.agent_color(agent);
             rows.push(Line::from(vec![
-                Span::styled("●", Style::new().fg(theme.working)),
-                Span::styled(format!(" {}{pad}  {task}{gap}", clean(agent)), style),
+                Span::styled("●", Style::new().fg(tint.unwrap_or(theme.working))),
+                Span::raw(" "),
+                Span::styled(
+                    clean(agent),
+                    tint.map_or(style, |tint| style.fg(tint)),
+                ),
+                Span::styled(format!("{pad}  {task}{gap}"), style),
                 Span::styled(state, if asks { style } else { dim }),
             ]));
         }

@@ -509,6 +509,14 @@ impl App {
         self
     }
 
+    /// The `color` of each agent's definition, by agent: their names show in it in the team and
+    /// the narrative.
+    #[must_use]
+    pub fn with_agent_colors(mut self, colors: &[(String, String)]) -> Self {
+        self.conversation.set_agent_colors(colors);
+        self
+    }
+
     /// Gives `/name` the skills and commands of the session.
     #[must_use]
     pub fn with_commands(mut self, commands: Arc<dyn SlashCommands>) -> Self {

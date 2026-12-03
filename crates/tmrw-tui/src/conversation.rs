@@ -75,6 +75,8 @@ pub struct ToolCall {
     judged: Option<Box<str>>,
     /// When the screen learned of the call: the counter of its line runs from there.
     started: Started,
+    /// The colour of the agent it launches, when its definition names one.
+    color: Option<ratatui::style::Color>,
 }
 
 /// An instant that two calls never differ by: equal calls are equal whenever they began.
@@ -102,7 +104,13 @@ impl ToolCall {
             proposal: Proposal::of(name, input).map(Box::new),
             judged: None,
             started: Started(Instant::now()),
+            color: None,
         }
+    }
+
+    /// The colour of the agent the call launches, when its definition names one.
+    pub fn color(&self) -> Option<ratatui::style::Color> {
+        self.color
     }
 
     /// How long the call has run, while it runs.
@@ -391,6 +399,8 @@ pub struct Conversation {
     streamed: bool,
     /// Ctrl+O is open: what only it shows is shown.
     detailed: bool,
+    /// The colours the agents' definitions name, by agent.
+    colors: std::collections::HashMap<String, ratatui::style::Color>,
 }
 
 impl Conversation {
@@ -409,7 +419,21 @@ impl Conversation {
             open: Open::Nothing,
             streamed: false,
             detailed: false,
+            colors: std::collections::HashMap::new(),
         }
+    }
+
+    /// The `color` of each agent's definition, by agent: their names show in it.
+    pub fn set_agent_colors(&mut self, colors: &[(String, String)]) {
+        self.colors = colors
+            .iter()
+            .filter_map(|(agent, color)| Some((agent.clone(), crate::theme::agent_color(color)?)))
+            .collect();
+    }
+
+    /// The colour of `agent`, when its definition names one.
+    pub fn agent_color(&self, agent: &str) -> Option<ratatui::style::Color> {
+        self.colors.get(agent).copied()
     }
 
     /// What the entry `at` shows as.
@@ -795,7 +819,11 @@ impl Conversation {
                 if let Some(plan) = Plan::of(name, input) {
                     self.plan = plan;
                 }
-                self.push(Entry::Tool(ToolCall::new(id, name, input)));
+                let mut call = ToolCall::new(id, name, input);
+                if let Activity::Delegating { agent, .. } = &call.activity {
+                    call.color = self.agent_color(agent);
+                }
+                self.push(Entry::Tool(call));
             }
             Event::ToolResult {
                 id,

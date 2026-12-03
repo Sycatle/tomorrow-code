@@ -160,6 +160,13 @@ pub struct AgentDef {
     /// `initialPrompt` of the frontmatter: the first user turn when the agent runs the main
     /// conversation (`--agent`, the `agent` setting).
     pub initial_prompt: Option<String>,
+    /// `autoCompactWindow`, in tokens: the window a subagent compacts at, never above the one it
+    /// inherits.
+    pub auto_compact_window: Option<u64>,
+    /// `color`: the colour of its name in the team and the narrative.
+    pub color: Option<String>,
+    /// `criticalSystemReminder_EXPERIMENTAL`: told to the agent after each of its steps.
+    pub critical_reminder: Option<String>,
 }
 
 impl AgentDef {
@@ -626,6 +633,13 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default(),
+        auto_compact_window: def
+            .get("autoCompactWindow")
+            .and_then(Value::as_u64)
+            .filter(|tokens| *tokens > 0),
+        color: text("color").map(|color| color.trim().to_owned()),
+        critical_reminder: text("criticalSystemReminder_EXPERIMENTAL")
+            .filter(|text| !text.trim().is_empty()),
         ..AgentDef::default()
     }
     .remembering(text("memory").as_deref().and_then(MemoryScope::parse)))
@@ -719,6 +733,12 @@ impl<'a> AgentFile<'a> {
             mcp_servers: crate::yaml::nested(&self.header, "mcpServers")
                 .and_then(|servers| servers.as_array().cloned())
                 .unwrap_or_default(),
+            auto_compact_window: self
+                .text_of("autoCompactWindow")
+                .and_then(|tokens| tokens.parse().ok())
+                .filter(|tokens| *tokens > 0),
+            color: self.text_of("color"),
+            critical_reminder: self.text_of("criticalSystemReminder_EXPERIMENTAL"),
             prompt: self.prompt,
             isolation,
             ..AgentDef::default()

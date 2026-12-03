@@ -4,6 +4,21 @@
 
 use ratatui::style::Color;
 
+/// The colour an agent's `color` names, among Claude Code's: its name shows in it.
+pub fn agent_color(name: &str) -> Option<Color> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
+        "red" => Color::Red,
+        "blue" => Color::Blue,
+        "green" => Color::Green,
+        "yellow" => Color::Yellow,
+        "purple" => Color::Magenta,
+        "orange" => Color::Rgb(0xff, 0x99, 0x33),
+        "pink" => Color::Rgb(0xff, 0x77, 0xbb),
+        "cyan" => Color::Cyan,
+        _ => return None,
+    })
+}
+
 /// The theme the user picks in `theme` (`dark`, `light`, `dark-daltonized`, `light-daltonized`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {

@@ -148,6 +148,22 @@ impl Default for ContextPolicy {
 }
 
 impl ContextPolicy {
+    /// The same policy, compacting at `tokens` at most (`autoCompactWindow` of an agent): it
+    /// only lowers the point it inherits.
+    #[must_use]
+    pub fn compacting_within(mut self, tokens: Option<u64>) -> Self {
+        let Some(tokens) = tokens else {
+            return self;
+        };
+        match &mut self.autocompact {
+            Autocompact::Quality(own) => *own = (*own).min(tokens),
+            _ => {
+                self.quality_tokens = Some(self.quality_tokens.map_or(tokens, |own| own.min(tokens)));
+            }
+        }
+        self
+    }
+
     /// The window of `model`, `size` tokens, a reply taking `max_tokens` at most.
     pub fn window(&self, model: &str, size: u64, max_tokens: u64) -> ContextWindow {
         let mut window = ContextWindow::new(model, size, max_tokens);

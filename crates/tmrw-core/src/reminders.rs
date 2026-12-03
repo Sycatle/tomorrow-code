@@ -37,6 +37,15 @@ pub trait Reminders: Send + Sync {
     fn summarized(&mut self) {}
 }
 
+/// The `criticalSystemReminder_EXPERIMENTAL` of an agent: told again after each step.
+pub(crate) struct Critical(pub(crate) String);
+
+impl Reminders for Critical {
+    fn after(&mut self, _step: Step<'_>) -> Option<String> {
+        Some(self.0.clone())
+    }
+}
+
 /// What a conversation that opens holds of its past, in order, for its reminders to take up
 /// where they were (`--continue`, `--resume`).
 #[derive(Debug, Clone, PartialEq, Eq)]

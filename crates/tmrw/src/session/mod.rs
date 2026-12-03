@@ -21,7 +21,7 @@ mod hooks;
 mod hosts;
 mod interface;
 mod judge;
-mod main_agent;
+pub(crate) mod main_agent;
 mod memory;
 mod mode_record;
 mod output_style;
@@ -148,6 +148,8 @@ pub struct SessionInfo {
     /// The `initialPrompt` of the agent the main conversation runs as, for a new session: the
     /// first user turn, before what the person typed.
     pub initial_prompt: Option<String>,
+    /// The `color` of the agents that name one, by agent.
+    pub agent_colors: Vec<(String, String)>,
 }
 
 impl SessionInfo {
@@ -417,6 +419,11 @@ impl Harness {
             .and_then(main_agent::MainAgent::initial_prompt)
             .filter(|_| !resumed)
             .map(str::to_owned);
+        let agent_colors = extensions
+            .agents
+            .iter()
+            .filter_map(|agent| Some((agent.name.clone(), agent.color.clone()?)))
+            .collect();
         // The agent's model, unless `--model` names one.
         let model = match (options.model_chosen(), &main_agent) {
             (false, Some(agent)) => agent.model(&model).unwrap_or(model),
@@ -958,6 +965,7 @@ impl Harness {
             untrusted_ran: env.trust.untrusted_ran().to_vec(),
             mcp_servers: services.mcp_servers(),
             mcp_server_errors: services.mcp_server_errors(),
+            agent_colors,
         };
         let progress = services.progress();
         let watch = file_watch::FileWatch::start(guard.hooks(), switcher.clone());

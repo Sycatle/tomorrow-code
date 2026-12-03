@@ -354,7 +354,8 @@ impl Subagents {
         let policy = ContextPolicy {
             cache_ttl: self.context.cache_ttl.of_subagent(run.agent.cache_ttl),
             ..self.context.clone()
-        };
+        }
+        .compacting_within(run.agent.auto_compact_window);
         let provider = self.host.provider();
         let capabilities = provider.capabilities(&model);
         let id = child.id;
@@ -406,7 +407,11 @@ impl Subagents {
         let prefix = PrefixKey::of(&model, &system, &specs, context.as_deref());
         let mut session = Session {
             spending: spending.clone(),
-            reminders: None,
+            reminders: run
+                .agent
+                .critical_reminder
+                .clone()
+                .map(|text| Box::new(crate::reminders::Critical(text)) as _),
             hooks: SessionHooks::new(
                 self.hooks.clone(),
                 run.parent.session.to_string(),
