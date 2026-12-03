@@ -93,6 +93,13 @@ const LARGE_FILES: &str = "tmrw-large-files";
 /// while they use the shadow index.
 const LOCK: &str = "tmrw.lock";
 
+/// In the shadow `GIT_DIR`: left by a `gc` that failed on unreadable objects, so that none is
+/// tried again on the same repository.
+const GC_FAILED: &str = "tmrw-gc-failed";
+
+/// Loose objects above which a snapshot packs the repository (git's own `gc.auto` is off).
+const GC_LOOSE_OBJECTS: u64 = 6700;
+
 /// How long an operation waits for the lock of the project before it gives up.
 const LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -191,8 +198,55 @@ impl ShadowRepo {
     pub fn snapshot(&self, reference: &str, message: &str) -> Result<(), ShadowError> {
         self.locked(|| {
             let tree = self.current_tree()?;
-            self.commit(&tree, reference, message)
+            self.commit(&tree, reference, message)?;
+            self.collect_garbage();
+            Ok(())
         })
+    }
+
+    /// Packs the repository once it holds many loose objects: the alternates that point nowhere
+    /// are dropped first, then `git gc` prunes what no snapshot reaches. A `gc` that fails (an
+    /// unreadable object) is not tried again. Best effort: a snapshot never fails for it.
+    fn collect_garbage(&self) {
+        if self.git_dir.join(GC_FAILED).exists() {
+            return;
+        }
+        let loose = self
+            .run(&["count-objects", "-v"], None)
+            .ok()
+            .and_then(|out| {
+                text(&out)
+                    .lines()
+                    .find_map(|line| line.strip_prefix("count: ")?.trim().parse::<u64>().ok())
+            })
+            .unwrap_or(0);
+        if loose < GC_LOOSE_OBJECTS {
+            return;
+        }
+        self.drop_orphan_alternates();
+        if self.run(&["gc", "--quiet", "--prune=now"], None).is_err() {
+            let _ = std::fs::write(self.git_dir.join(GC_FAILED), "");
+        }
+    }
+
+    /// Removes from `objects/info/alternates` the directories that no longer exist.
+    fn drop_orphan_alternates(&self) {
+        let file = self.git_dir.join("objects/info/alternates");
+        let Ok(content) = std::fs::read_to_string(&file) else {
+            return;
+        };
+        let kept: Vec<&str> = content
+            .lines()
+            .filter(|line| line.trim().is_empty() || Path::new(line.trim()).is_dir())
+            .collect();
+        if kept.len() == content.lines().count() {
+            return;
+        }
+        if kept.iter().all(|line| line.trim().is_empty()) {
+            let _ = std::fs::remove_file(&file);
+        } else {
+            let _ = std::fs::write(&file, kept.join("\n") + "\n");
+        }
     }
 
     /// The tree of the files as they are now, the project's `.gitignore` honoured: what
