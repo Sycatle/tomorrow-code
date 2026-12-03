@@ -667,6 +667,11 @@ pub enum Command {
     StartSession {
         session: NewSession,
     },
+    /// Starts a session that branches off `id` at its last message (`/branch`); the daemon answers
+    /// with `Reply::Started`.
+    BranchSession {
+        id: String,
+    },
     PauseSession {
         id: String,
     },

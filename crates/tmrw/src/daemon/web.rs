@@ -192,6 +192,26 @@ impl Backend for DaemonBackend {
                 self.jobs.reply(&session, &text).await.map_err(refused)?;
                 Ok(None)
             }
+            Command::BranchSession { id } => {
+                let card = self
+                    .card(&id)
+                    .ok_or_else(|| Rejected::new("no such session"))?;
+                let branch = crate::session::uuid();
+                let launch = Launch {
+                    id: branch.clone(),
+                    name: None,
+                    cwd: card.cwd,
+                    exe: exe(),
+                    args: card.args,
+                    prompt: None,
+                    env: std::env::vars()
+                        .filter(|(name, _)| name != "TMRW_JOB_ID")
+                        .collect(),
+                    resume_from: Some(id),
+                };
+                self.jobs.spawn(launch).map_err(refused)?;
+                Ok(Some(Reply::Started { session: branch }))
+            }
             Command::PauseSession { id } => {
                 self.jobs.stop(&id).map_err(refused)?;
                 Ok(None)

@@ -14,6 +14,7 @@ import type { IconName } from "../../shell/icons";
 import { toast } from "../../ui";
 import { Foot, UsageCard } from "./Foot";
 import { setDiffOpen } from "./previewState";
+import { branchSession } from "./branch";
 import { parseSlash } from "./slash";
 
 const ST: Record<SessionState, string> = {
@@ -185,7 +186,16 @@ export function SessionComposer(props: { d: SessionDetail }) {
     });
     if (slash) {
       if ("fresh" in slash) navigate(NEW_SESSION.path);
-      else if ("command" in slash) {
+      else if ("branch" in slash) void branchSession(id());
+      else if ("find" in slash) {
+        const q = slash.find.toLowerCase();
+        const found = state.sessions
+          .filter((s) => s.id !== id())
+          .sort((a, b) => b.started_at - a.started_at)
+          .find((s) => s.id.startsWith(q) || s.title.toLowerCase().includes(q));
+        if (found) navigate(`/session?s=${found.id}`);
+        else toast(t("session.resume_none"), { ms: 4000 });
+      } else if ("command" in slash) {
         void send({ cmd: "session", session: id(), command: slash.command });
         if (slash.diff) setDiffOpen(true);
       } else toast(slash.say, { ms: 4000 });

@@ -8,6 +8,7 @@ import type { Turn } from "../../gen/Turn";
 import type { Waiting } from "../../gen/Waiting";
 import { t } from "../../i18n";
 import { Icon } from "../../shell/Icon";
+import { branchSession } from "./branch";
 import { Rich } from "./Rich";
 import { StepView } from "./Step";
 
@@ -145,6 +146,12 @@ export function TurnView(props: { turn: Turn; session: string; last: boolean; wa
       </div>
       <div class="you-meta">
         {t("session.you")} · {clock(props.turn.user.at)}
+        <Show when={props.last}>
+          {" · "}
+          <button class="linkish" type="button" onClick={() => void branchSession(props.session)}>
+            {t("session.branch")}
+          </button>
+        </Show>
       </div>
       <div class="agent">
         <For each={props.turn.blocks}>{(b) => <BlockView b={b} session={props.session} />}</For>

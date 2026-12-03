@@ -621,3 +621,9 @@
   margin: 0;
   overflow: auto;
 }
+
+.pg-session .you-meta .linkish {
+  all: unset;
+  cursor: pointer;
+  text-decoration: underline;
+}

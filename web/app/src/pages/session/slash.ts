@@ -5,7 +5,13 @@ import type { Effort } from "../../gen/Effort";
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /** What a slash command of the input becomes: a command of the core, or a line to show. */
-export type SlashResult = { fresh: true } | { command: CoreCommand; diff?: boolean } | { say: string } | null;
+export type SlashResult =
+  | { fresh: true }
+  | { find: string }
+  | { branch: true }
+  | { command: CoreCommand; diff?: boolean }
+  | { say: string }
+  | null;
 
 export const SLASH_COMMANDS = [
   "compact",
@@ -19,6 +25,8 @@ export const SLASH_COMMANDS = [
   "effort",
   "fast",
   "resume",
+  "branch",
+  "fork",
   "undo",
   "diff",
   "clear",
@@ -62,7 +70,10 @@ export function parseSlash(
     case "fast":
       return { command: { type: "fast", on: arg !== "off" } };
     case "resume":
-      return { command: { type: "resume" } };
+      return arg ? { find: arg } : { command: { type: "resume" } };
+    case "branch":
+    case "fork":
+      return { branch: true };
     case "undo":
       return { command: { type: "undo" } };
     case "diff":
