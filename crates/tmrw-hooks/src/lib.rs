@@ -202,6 +202,8 @@ struct Engine {
     spill: Spill,
     /// Reads the skills and commands again, after a `SessionStart` hook's `reloadSkills`.
     skill_reload: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Lists the work in flight in the background, for `background_tasks` of `Stop`.
+    background: OnceLock<Box<dyn Fn() -> Vec<Value> + Send + Sync>>,
 }
 
 /// The hooks of a session. Cheap to clone; the default has none.
@@ -255,6 +257,7 @@ impl Hooks {
             launch,
             spill: Spill::new(env.spill_dir),
             skill_reload: OnceLock::new(),
+            background: OnceLock::new(),
         })))
     }
 
@@ -264,6 +267,24 @@ impl Hooks {
         if let Some(engine) = &self.0 {
             let _ = engine.skill_reload.set(Box::new(reload));
         }
+    }
+
+    /// What lists the background work in flight (commands, monitors, subagents), each in the
+    /// form of Claude Code's `background_tasks` entries; the first one given stays.
+    pub fn on_background_tasks(&self, list: impl Fn() -> Vec<Value> + Send + Sync + 'static) {
+        if let Some(engine) = &self.0 {
+            let _ = engine.background.set(Box::new(list));
+        }
+    }
+
+    /// `background_tasks` of `Stop`: the work in flight, an empty array when none is.
+    pub fn background_tasks(&self) -> Value {
+        let tasks = self
+            .0
+            .as_ref()
+            .and_then(|engine| engine.background.get())
+            .map_or_else(Vec::new, |list| list());
+        Value::Array(tasks)
     }
 
     /// How many times in a row `Stop` hooks may send the model back to work.

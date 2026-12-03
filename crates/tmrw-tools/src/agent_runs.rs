@@ -187,6 +187,25 @@ impl AgentRuns {
         )
     }
 
+    /// The background subagents that run, as Claude Code's `background_tasks` of `Stop` lists
+    /// them.
+    pub(crate) fn in_flight(&self) -> Vec<serde_json::Value> {
+        let mut tasks = self
+            .lock()
+            .iter()
+            .map(|(id, run)| {
+                serde_json::json!({
+                    "id": id,
+                    "type": "subagent",
+                    "status": "running",
+                    "description": crate::shell::clip(&run.description),
+                })
+            })
+            .collect::<Vec<_>>();
+        tasks.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        tasks
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, AgentRun>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

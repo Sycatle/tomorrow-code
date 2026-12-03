@@ -797,6 +797,12 @@ impl Harness {
         ));
         let skill_source = commands::SkillSource::new(roots, permissions.clone());
         skill_source.reload_on_hook(guard.hooks(), &skills);
+        let (shells, background) = (services.shells(), services.background());
+        guard.hooks().on_background_tasks(move || {
+            let mut tasks = shells.in_flight();
+            tasks.extend(background.in_flight());
+            tasks
+        });
         let slash_commands = SessionCommands::new(
             skills.clone(),
             Arc::new(

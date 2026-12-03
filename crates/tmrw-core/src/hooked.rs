@@ -382,7 +382,7 @@ impl SessionHooks {
         fire = match &self.agent {
             Some(agent) => fire.target(agent.kind.clone()),
             None => fire
-                .field("background_tasks", json!([]))
+                .field("background_tasks", self.hooks.background_tasks())
                 .field("session_crons", json!([])),
         };
         let outcome = self.hooks.fire(fire).await;

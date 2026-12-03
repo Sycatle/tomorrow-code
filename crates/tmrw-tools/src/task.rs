@@ -1500,6 +1500,11 @@ impl Background {
         state.rested.map(|at| at.elapsed())
     }
 
+    /// The background subagents of the tree that run, as `background_tasks` of `Stop` lists them.
+    pub fn in_flight(&self) -> Vec<Value> {
+        self.agents.in_flight()
+    }
+
     /// How many tasks of `session` run in the background: subagents, commands and monitors.
     pub fn running(&self, session: &str) -> usize {
         self.lock().sessions.get(session).map_or(0, Inbox::running)

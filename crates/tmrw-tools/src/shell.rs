@@ -549,8 +549,51 @@ impl Shells {
         count
     }
 
+    /// The commands and monitors that run, as Claude Code's `background_tasks` of `Stop` lists
+    /// them.
+    pub fn in_flight(&self) -> Vec<Value> {
+        let mut tasks = self
+            .lock()
+            .iter()
+            .map(|(id, task)| {
+                let command = clip(&task.command);
+                match task.streams {
+                    Streams::File => json!({
+                        "id": id,
+                        "type": "shell",
+                        "status": "running",
+                        "description": command,
+                        "command": command,
+                    }),
+                    Streams::Piped => json!({
+                        "id": id,
+                        "type": "monitor",
+                        "status": "running",
+                        "description": command,
+                    }),
+                }
+            })
+            .collect::<Vec<_>>();
+        tasks.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        tasks
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {
         self.running.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// `text` cut at 1,000 characters, as Claude Code cuts the fields of `background_tasks`: the
+/// cut ends with `… [+N chars]`.
+pub(crate) fn clip(text: &str) -> String {
+    const MAX: usize = 1_000;
+    let over = text.chars().count().saturating_sub(MAX);
+    match over {
+        0 => text.to_owned(),
+        _ => format!(
+            "{}\u{2026} [+{over} chars]",
+            text.chars().take(MAX).collect::<String>()
+        ),
     }
 }
 
