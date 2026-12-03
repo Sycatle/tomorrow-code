@@ -147,6 +147,39 @@ async fn run() -> ExitCode {
             let code = settings::run(command, &store, lang, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Install { target }) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            ExitCode::from(
+                tmrw::update::install(
+                    target.as_deref(),
+                    &dirs,
+                    &mut io::stdout(),
+                    &mut io::stderr(),
+                )
+                .await as u8,
+            )
+        }
+        Some(Command::Update) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            ExitCode::from(
+                tmrw::update::update(&dirs, &mut io::stdout(), &mut io::stderr()).await as u8,
+            )
+        }
+        Some(Command::Uninstall { purge }) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            ExitCode::from(tmrw::update::uninstall(
+                purge,
+                &dirs,
+                &mut io::stdout(),
+                &mut io::stderr(),
+            ) as u8)
+        }
         Some(Command::Doctor) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

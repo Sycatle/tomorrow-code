@@ -19,3 +19,4 @@ pub mod schedule_host;
 pub mod session;
 pub mod settings;
 pub mod trust;
+pub mod update;

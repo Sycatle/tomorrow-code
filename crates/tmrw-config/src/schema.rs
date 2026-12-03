@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 24] = [
+static SETTINGS: [Setting; 25] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -696,6 +696,23 @@ static SETTINGS: [Setting; 24] = [
             "Consolidates the auto memory in the background, once a day, and extracts the memories \
              of the last turns. Off by default: each pass costs tokens. The Auto-dream row of \
              `/memory` toggles it.",
+        ),
+    ),
+    Setting::new(
+        "autoUpdatesChannel",
+        Group::Advanced,
+        Kind::Choice {
+            options: &["latest", "stable"],
+            default: "latest",
+        },
+        USER,
+        Localized::new("Canal de mise à jour", "Update channel"),
+        Localized::new(
+            "Le canal que `tmrw update` suit : `latest` (dernière release) ou `stable` (dernière \
+             release marquée stable). Rien n'est téléchargé sans `tmrw install` ni `tmrw update`.",
+            "The channel `tmrw update` follows: `latest` (newest release) or `stable` (newest \
+             release marked stable). Nothing is downloaded without `tmrw install` or `tmrw \
+             update`.",
         ),
     ),
     Setting::new(

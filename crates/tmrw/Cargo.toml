@@ -50,6 +50,7 @@ tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "r
 tracing.workspace = true
 tracing-subscriber.workspace = true
 zip.workspace = true
+minisign-verify.workspace = true
 
 [dev-dependencies]
 tmrw-provider = { workspace = true, features = ["bench"] }

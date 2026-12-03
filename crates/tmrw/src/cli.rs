@@ -364,6 +364,19 @@ pub enum Command {
     Config(ConfigCommand),
     /// Check the machine, the logins and the settings files, and tell what is wrong
     Doctor,
+    /// Download a signed release (`stable`, `latest` or a version) and put it in `~/.local/bin`
+    Install {
+        /// The channel or version to install; the `autoUpdatesChannel` setting when absent
+        target: Option<String>,
+    },
+    /// Replace this binary by the newest release of the channel, after checking its signature
+    Update,
+    /// Remove the binary put by `tmrw install`; `--purge` also removes the data and settings
+    Uninstall {
+        /// Also remove the data, state and settings folders of tmrw
+        #[arg(long)]
+        purge: bool,
+    },
     /// Import instructions, MCP servers, commands, agents and skills from other coding agents
     Import {
         /// The tools to import from; all of them when none is named
