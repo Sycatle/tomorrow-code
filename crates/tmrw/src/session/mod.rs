@@ -1098,6 +1098,12 @@ impl Harness {
             bash,
             &services,
         );
+        // Offered only when the Router is on: it answers the requests (granted or refused).
+        if router == tmrw_core::RouterMode::On {
+            services
+                .deferred()
+                .add([Arc::new(tmrw_tools::RequestEffort) as Arc<dyn tmrw_tools::Tool>]);
+        }
         let tool_names = (tools.factory)()
             .specs()
             .into_iter()

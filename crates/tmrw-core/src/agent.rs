@@ -7,10 +7,11 @@ use serde_json::Value;
 use tmrw_context::ContextPolicy;
 use tmrw_provider::{
     AccountSwitch, ClearAt, Compaction, ContentBlock, Effort, ErrorKind, ImageSource, Message,
-    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, Thinking, ToolSpecs,
+    ModelFallback, Provider, Role, StopReason, StreamEvent, SystemNotice, Thinking, ToolContent, ToolSpecs,
     Usage,
 };
 use tmrw_tools::{
+    EffortRequest,
     APPROVER, Approver, Background, CALLER, Caller, Checkpoints, Failure, Findings, Finished,
     ForkedSkill, Forker, OutputLimit, PROGRESS, SHELF, SecurityEvent, SkillTurns, ToolRegistry,
     Working,
@@ -37,7 +38,7 @@ use crate::parking::Parking;
 use crate::queue::{Delivery, PromptQueue, Sent};
 use crate::relay::{Relay, Waited};
 use crate::reminders::{ReminderFactory, Reminders, Step};
-use crate::route::{StepEnd, StepLog};
+use crate::route::{RouteCell, RouteDecision, StepEnd, StepLog};
 use crate::router::{Occupation, Router, RouterMode, Situation};
 use crate::snapshots::Snapshots;
 use crate::stagger::{PrefixKey, Warmer};
@@ -1677,7 +1678,27 @@ impl Session {
                 .map(|(_, name, input)| (name.to_string(), input.clone()))
                 .collect::<Vec<_>>();
             let room = self.output_room();
+            let effort_requests = tool_uses
+                .iter()
+                .filter_map(|(id, name, input)| {
+                    EffortRequest::of(name, input).map(|request| (id.clone(), request))
+                })
+                .collect::<Vec<_>>();
             let (mut results, tool_stop, deferred) = self.run_tools(tool_uses, room).await?;
+            for (id, request) in effort_requests {
+                let answer = self.answer_effort(&request).await;
+                for block in &mut results {
+                    if let ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        is_error: false,
+                    } = block
+                        && **tool_use_id == *id
+                    {
+                        *content = ToolContent::Text(answer.clone());
+                    }
+                }
+            }
             // A hook deferred a call: the turn ends with it unanswered, for `-p --resume`.
             if deferred {
                 if !results.is_empty() {
@@ -2077,6 +2098,59 @@ impl Session {
         let shared = self.history.record(message);
         if let Some(journal) = &self.journal {
             journal.append(&self.id, &shared).await;
+        }
+    }
+
+    /// The Router answers a `RequestEffort`: granted when it is on, the effort is above the one in
+    /// force, the budget of the tree and the ticket is below 80 % and no window of the account is
+    /// at 85 %. Granted or not, the journal keeps it with its calculation; the effort asked for
+    /// is told by a system message from the next call, for the turn.
+    async fn answer_effort(&mut self, request: &EffortRequest) -> String {
+        let share = self.cost.now().share();
+        let fullest = self
+            .occupation
+            .map(|occupation| occupation.five_hour.max(occupation.seven_day));
+        let refusal = match request.level() {
+            _ if self.router != RouterMode::On => Some("the Router is not on".to_owned()),
+            None => Some("unknown level: use low, medium, high, xhigh or max".to_owned()),
+            Some(level) if self.effort.in_force().is_some_and(|now| level <= now) => {
+                Some("the effort in force is already that one or higher".to_owned())
+            }
+            _ if share.is_some_and(|share| share >= 0.8) => {
+                Some("the budget leaves no room for more effort".to_owned())
+            }
+            _ if fullest.is_some_and(|fullest| fullest >= 0.85) => {
+                Some("the usage windows of the account leave no room".to_owned())
+            }
+            Some(_) => None,
+        };
+        let granted = refusal.is_none();
+        if let Some(journal) = &self.journal {
+            let decision = RouteDecision {
+                chosen: RouteCell {
+                    step: self.steps.next_kind(),
+                    model: self.model.clone(),
+                    effort: request.level(),
+                },
+                calculation: serde_json::json!({
+                    "request_effort": {
+                        "level": request.level(),
+                        "reason": request.reason(),
+                        "granted": granted,
+                        "refused_because": refusal,
+                        "budget_share": share,
+                        "window_fullest": fullest,
+                    }
+                }),
+            };
+            journal.route_decision(&self.id, &decision).await;
+        }
+        match (refusal, request.level()) {
+            (None, Some(level)) => {
+                self.effort.for_turn(Some(level));
+                format!("Granted: working at {} from your next message.", level.as_str())
+            }
+            (reason, _) => format!("Refused: {}.", reason.unwrap_or_default()),
         }
     }
 

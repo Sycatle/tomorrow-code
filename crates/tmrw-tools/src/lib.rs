@@ -33,6 +33,7 @@ mod read;
 mod refusal;
 mod repl;
 mod report_findings;
+mod request_effort;
 mod review;
 pub mod security;
 mod send_message;
@@ -90,6 +91,7 @@ pub use progress::{PROGRESS, ProgressSink, TAIL_LINES};
 pub use read::Read;
 pub use refusal::Refusal;
 pub use repl::{PART_CHARS as REPL_PART_CHARS, Repl, ReplTools};
+pub use request_effort::{EffortRequest, RequestEffort};
 pub use report_findings::{
     Finding, FindingSeverity, Findings, FixOutcome, ReportFindings, ReviewLevel, Verdict,
 };
