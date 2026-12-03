@@ -1042,3 +1042,34 @@ rythme des fenêtres de quota, tranchées ensuite : `12C 13B`).
   de consignes de code à retirer ; le préfixe de cache reste intact.
 - **`CLAUDE_CODE_TOOL_MEMORY_LIMIT` :** sans `CLAUDE_CODE_TOOL_MEMORY_CGROUP_EXCLUDE`, seuls les processus lancés par
   Bash et Monitor sont plafonnés.
+
+### Confiance du dossier, juge, secrets et `/skill-doctor` (2026-12-03)
+
+Planche `web/mockups/tui-securite.html`, toutes les recommandations retenues.
+
+- **Écran de confiance (#71) :** celui de Claude Code (« Accessing workspace: », mêmes choix), mais la liste nomme ce
+  qui va tourner : chaque commande de hook avec son événement, chaque serveur MCP avec sa commande, les helpers, les
+  règles allow, les dossiers ajoutés ; Ctrl-O ouvre le fichier. Pas d'accord élément par élément.
+- **Quand redemander :** une empreinte du contenu exécutable (commandes de hooks, serveurs MCP, helpers, règles allow,
+  dossiers ajoutés) ; si elle change, l'écran revient avec le diff seul (« Yes, trust the changes » / « No, keep the
+  previous ones »). Un changement ailleurs dans ces fichiers ne redemande pas.
+- **Headless :** `tmrw -p` exécute tout, comme `claude -p` ; le `system/init` liste dans `tomorrow.untrusted_ran` ce qui
+  a tourné sans approbation.
+- **Où garder l'accord :** un dossier approuvé dans `~/.claude.json` (`hasTrustDialogAccepted`) ne redemande pas ; tmrw
+  garde son empreinte dans `~/.config/tmrw/trust.json` et n'écrit jamais dans `~/.claude.json`.
+- **Juge des zones grises (#73) :** backend par défaut le petit modèle du compte actif (Haiku 5.5 ou le petit modèle du
+  fournisseur), prompt court et politique ; Jev reste un backend au choix. Échec ou délai dépassé = question, jamais
+  un accord. Mode `shadow` à l'arrivée : l'avis va au journal et au banc, sans décider ; le passage à `on` est une
+  décision prise sur le taux d'accord mesuré avec les réponses humaines.
+- **Ce qu'on voit du juge :** un accord ne se voit pas dans le récit (Ctrl-O le montre) ; un refus dit sa raison comme
+  les autres refus (« Blocked by judge · … ») ; un renvoi devient une question normale avec l'avis du juge.
+- **Secrets, fichiers qui demandent avant lecture :** seulement les vrais identifiants : `.env` et ses copies, clés
+  (`~/.ssh`, `.pem`, `.key`), magasins (`~/.aws`, `.credentials.json`, `auth.json`, `accounts.json`, `.netrc`,
+  trousseaux, `pass`, `.tfstate`). Les fichiers de config (`.bashrc`, `.gitconfig`, `.envrc`, `.mcp.json`,
+  `.claude/settings.json`) se lisent sans question ; le scanner de jetons y masque ce qui ressemble à un secret.
+  Corrige #284, qui avait repris toute la liste des chemins protégés de Claude Code.
+- **Secrets en `bypassPermissions` :** aucune question, comme Claude Code ; le masquage s'applique quand même.
+- **`/skill-doctor`, usages :** le journal de tmrw (exact, par session et par projet) ; `skillUsage` de `~/.claude.json`
+  est lu en plus pour l'historique d'avant, jamais écrit.
+- **`/skill-doctor`, « 7d tokens » :** les tokens du tour (ou du sous-agent pour un skill `context: fork`) depuis
+  l'invocation jusqu'à la fin du tour, lus du journal, avec à part ceux du texte du skill.
