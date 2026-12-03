@@ -3,5 +3,10 @@ import type { AuditEvent } from "./AuditEvent";
 import type { Device } from "./Device";
 import type { HostReport } from "./HostReport";
 import type { MaintenanceRow } from "./MaintenanceRow";
+import type { SandboxReport } from "./SandboxReport";
 
-export type SystemReport = { hosts: Array<HostReport>, devices: Array<Device>, maintenance: Array<MaintenanceRow>, audit: Array<AuditEvent>, };
+export type SystemReport = { 
+/**
+ * The sandbox of the host that serves the page.
+ */
+sandbox: SandboxReport | null, hosts: Array<HostReport>, devices: Array<Device>, maintenance: Array<MaintenanceRow>, audit: Array<AuditEvent>, };

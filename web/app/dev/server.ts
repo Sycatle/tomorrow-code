@@ -146,6 +146,11 @@ function detailStream(id: string): DetailStream | undefined {
 
 const revoked = new Set<string>();
 const forgotten = new Set<string>();
+const sandbox = { mode: "auto_allow", strict: false, excluded: ["docker:*"] } as {
+  mode: "auto_allow" | "regular" | "off";
+  strict: boolean;
+  excluded: string[];
+};
 
 /** A stand-in for the QR code the daemon draws: deterministic noise with the three corner marks. */
 function fakeQr(): string {
@@ -273,6 +278,7 @@ const server = createServer(async (req, res) => {
       .filter((h) => !forgotten.has(h.host))
       .map((h) => ({ ...h, last_seen: h.last_seen === null ? null : t + h.last_seen }));
     sys.audit = sys.audit.map((a) => ({ ...a, at: t + a.at }));
+    if (sys.sandbox) sys.sandbox = { ...sys.sandbox, ...sandbox };
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(sys));
   } else if (url.pathname === "/api/pairing") {
@@ -401,6 +407,10 @@ const server = createServer(async (req, res) => {
       emit({ op: "project_upsert", value: projectFrom(cmd.host, cmd.project, state.projects) });
     if (cmd.cmd === "revoke_device") revoked.add(cmd.name);
     if (cmd.cmd === "forget_host") forgotten.add(cmd.host);
+    if (cmd.cmd === "set_sandbox_mode") sandbox.mode = cmd.mode;
+    if (cmd.cmd === "set_sandbox_strict") sandbox.strict = cmd.strict;
+    if (cmd.cmd === "exclude_sandbox_command" && !sandbox.excluded.includes(cmd.pattern))
+      sandbox.excluded.push(cmd.pattern);
     if (cmd.cmd === "set_setting") setSetting(cmd.scope, cmd.key, cmd.value);
     if (cmd.cmd === "reset_setting") setSetting(cmd.scope, cmd.key, null);
     if (cmd.cmd === "connect_source") {

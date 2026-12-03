@@ -629,6 +629,18 @@ pub enum Command {
     RunMaintenance {
         id: String,
     },
+    /// `/sandbox mode`: the mode goes to the user's settings.
+    SetSandboxMode {
+        mode: SandboxMode,
+    },
+    /// `/sandbox fallback`: strict mode refuses the unsandboxed fallback.
+    SetSandboxStrict {
+        strict: bool,
+    },
+    /// `/sandbox exclude`: the pattern joins `excludedCommands`.
+    ExcludeSandboxCommand {
+        pattern: String,
+    },
     SaveFile {
         project: String,
         path: String,
@@ -1824,6 +1836,44 @@ pub struct MaintenanceRow {
     pub detail: String,
 }
 
+/// The three modes of `/sandbox`: auto-allow, regular permissions, no sandbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SandboxMode {
+    AutoAllow,
+    Regular,
+    Off,
+}
+
+/// Whether the namespaces of the sandbox work on the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SandboxNamespaces {
+    Working,
+    NotWorking,
+    NotChecked,
+}
+
+/// What `/sandbox` shows: mode, override, excluded commands and the state of bwrap, seccomp and
+/// the namespaces.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SandboxReport {
+    pub mode: SandboxMode,
+    /// Strict mode: no unsandboxed fallback.
+    pub strict: bool,
+    pub excluded: Vec<String>,
+    /// Path of `bwrap`, none when it is missing.
+    pub bwrap: Option<String>,
+    /// The seccomp filter lets Unix sockets be created (`allowAllUnixSockets`).
+    pub unix_sockets: bool,
+    pub namespaces: SandboxNamespaces,
+    /// Why the sandbox is unavailable.
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -1851,6 +1901,8 @@ pub struct AuditEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SystemReport {
+    /// The sandbox of the host that serves the page.
+    pub sandbox: Option<SandboxReport>,
     pub hosts: Vec<HostReport>,
     pub devices: Vec<Device>,
     pub maintenance: Vec<MaintenanceRow>,

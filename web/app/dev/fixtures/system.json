@@ -1,4 +1,13 @@
 {
+  "sandbox": {
+    "mode": "auto_allow",
+    "strict": false,
+    "excluded": ["docker:*"],
+    "bwrap": "/usr/bin/bwrap",
+    "unix_sockets": false,
+    "namespaces": "working",
+    "reason": null
+  },
   "hosts": [
     {
       "host": "atlas",

@@ -5,6 +5,8 @@ import type { Access } from "../../gen/Access";
 import type { AuditKind } from "../../gen/AuditKind";
 import type { HostReport } from "../../gen/HostReport";
 import type { Pairing } from "../../gen/Pairing";
+import type { SandboxMode } from "../../gen/SandboxMode";
+import type { SandboxReport } from "../../gen/SandboxReport";
 import type { SystemReport } from "../../gen/SystemReport";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
@@ -155,6 +157,99 @@ function Host(props: { h: HostReport; mutate: () => void }) {
         </Show>
       </div>
     </Show>
+  );
+}
+
+const MODES: SandboxMode[] = ["auto_allow", "regular", "off"];
+
+function Sandbox(props: { s: SandboxReport; mutate: () => void }) {
+  const s = () => props.s;
+  const [pattern, setPattern] = createSignal("");
+  const act = (cmd: Parameters<typeof send>[0]) => {
+    void send(cmd);
+    props.mutate();
+    toast(t("sys.sb.saved"));
+  };
+  const ns = () => t(`sys.sb.${s().namespaces}` as Key);
+  return (
+    <section class="section" id="sandbox">
+      <div class="label">
+        {t("sys.sandbox")}
+        <span class="sp" />
+        <code style="text-transform:none;letter-spacing:0">/sandbox</code>
+      </div>
+      <div class="card">
+        <h3>{t("sys.sb.mode")}</h3>
+        <div class="chips" role="group" aria-label={t("sys.sb.mode")}>
+          <For each={MODES}>
+            {(m) => (
+              <button
+                class="chip"
+                type="button"
+                aria-pressed={s().mode === m}
+                onClick={() => act({ cmd: "set_sandbox_mode", mode: m })}
+              >
+                {t(`sys.sb.${m}` as Key)}
+              </button>
+            )}
+          </For>
+        </div>
+        <h3>{t("sys.sb.fallback")}</h3>
+        <div class="chips" role="group" aria-label={t("sys.sb.fallback")}>
+          <For each={[false, true]}>
+            {(strict) => (
+              <button
+                class="chip"
+                type="button"
+                aria-pressed={s().strict === strict}
+                onClick={() => act({ cmd: "set_sandbox_strict", strict })}
+              >
+                {t(strict ? "sys.sb.strict" : "sys.sb.allowed")}
+              </button>
+            )}
+          </For>
+        </div>
+        <h3>{t("sys.sb.excluded")}</h3>
+        <p class="muted">
+          <Show when={s().excluded.length} fallback={t("sys.sb.none")}>
+            <For each={s().excluded}>{(p) => <code style="margin-right:8px">{p}</code>}</For>
+          </Show>
+        </p>
+        <form
+          style="display:flex;gap:8px"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const p = pattern().trim();
+            if (!p) return;
+            act({ cmd: "exclude_sandbox_command", pattern: p });
+            setPattern("");
+          }}
+        >
+          <input
+            class="input"
+            value={pattern()}
+            placeholder={t("sys.sb.exclude_ph")}
+            aria-label={t("sys.sb.excluded")}
+            onInput={(e) => setPattern(e.currentTarget.value)}
+          />
+          <button class="btn sm" type="submit">
+            {t("sys.sb.exclude_btn")}
+          </button>
+        </form>
+        <h3>{t("sys.sb.deps")}</h3>
+        <p class="muted">
+          {t("sys.sb.bwrap")} :{" "}
+          <Show when={s().bwrap} fallback={t("sys.sb.missing")}>
+            <code>{s().bwrap}</code>
+          </Show>
+          <br />
+          {t("sys.sb.seccomp")} : {t(s().unix_sockets ? "sys.sb.sockets_on" : "sys.sb.sockets_off")}
+          <br />
+          {t("sys.sb.ns")} : {ns()}
+          <Show when={s().reason}> · {s().reason}</Show>
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -387,6 +482,8 @@ export default function Systeme() {
                   )}
                 </Show>
               </section>
+
+              <Show when={r().sandbox}>{(sb) => <Sandbox s={sb()} mutate={() => void refetch()} />}</Show>
 
               <section class="section" id="maintenance">
                 <div class="label">{t("sys.maintenance")}</div>
