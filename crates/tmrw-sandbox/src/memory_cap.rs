@@ -160,6 +160,11 @@ impl MemoryCap {
         }
     }
 
+    /// [`Self::confined`] for a blocking command.
+    pub fn confined_std(class: ProcessClass, command: std::process::Command) -> std::process::Command {
+        Self::confined(class, Command::from(command)).into_std()
+    }
+
     /// `command` run so that it joins the cgroup first: `sh` moves itself there, then becomes the
     /// command. Its program, arguments, variables and directory are kept.
     pub fn confine(&self, command: Command) -> Command {

@@ -588,10 +588,12 @@ fn clone(url: &str, into: &Path) -> Result<(), String> {
     if let Some(parent) = into.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    let status = Command::new("git")
+    let mut clone = Command::new("git");
+    clone
         .args(["clone", "--quiet", "--depth", "1", url])
         .arg(into)
-        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let status = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Plugin, clone)
         .status()
         .map_err(|error| format!("git cannot run: {error}"))?;
     match status.success() {

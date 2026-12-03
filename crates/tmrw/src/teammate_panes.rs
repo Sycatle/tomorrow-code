@@ -55,16 +55,18 @@ impl TmuxPanes {
 
     /// A pane that runs `shell_command`, titled `title`, without taking the focus; its id.
     pub fn open(&mut self, title: &str, shell_command: &str) -> Result<String, String> {
-        let out = self
-            .tmux()
-            .args([
-                "split-window",
-                "-d",
-                "-P",
-                "-F",
-                "#{pane_id}",
-                shell_command,
-            ])
+        // The tmux server starts under the cap of the commands when the class is not left out; the
+        // panes of the teammates are its children.
+        let mut split = self.tmux();
+        split.args([
+            "split-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            shell_command,
+        ]);
+        let out = tmrw_sandbox::MemoryCap::confined_std(tmrw_sandbox::ProcessClass::Tmux, split)
             .output()
             .map_err(|error| format!("tmux: {error}"))?;
         if !out.status.success() {
