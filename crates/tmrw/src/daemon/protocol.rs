@@ -12,6 +12,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const HELLO: &str = "hello";
 pub(crate) const STATUS: &str = "status";
 pub(crate) const STOP: &str = "stop";
+pub(crate) const JOB_SPAWN: &str = "job.spawn";
+pub(crate) const JOB_LIST: &str = "job.list";
+pub(crate) const JOB_LOGS: &str = "job.logs";
+pub(crate) const JOB_STOP: &str = "job.stop";
+pub(crate) const JOB_RM: &str = "job.rm";
+pub(crate) const JOB_RESPAWN: &str = "job.respawn";
+pub(crate) const JOB_ATTACH: &str = "job.attach";
+pub(crate) const JOB_STATE: &str = "job.state";
+pub(crate) const JOB_BEAT: &str = "job.beat";
 
 /// JSON-RPC's codes, and the one of the daemon's own refusals.
 pub(crate) const METHOD_NOT_FOUND: i64 = -32601;

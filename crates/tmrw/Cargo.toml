@@ -26,7 +26,7 @@ futures.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
 mimalloc.workspace = true
-nix = { workspace = true, features = ["user"] }
+nix = { workspace = true, features = ["user", "term", "ioctl", "fs"] }
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
 opentelemetry-otlp.workspace = true

@@ -171,6 +171,18 @@ pub async fn run(
         &commands,
         events,
     );
+    let events = match tmrw_config::Dirs::from_env() {
+        Ok(dirs) => {
+            let paths = crate::daemon::DaemonPaths::from_dirs(&dirs, None);
+            let (control, waiting) = crate::daemon::control::Control::start(
+                paths.socket().to_owned(),
+                info.id.clone(),
+                PathBuf::from(&info.cwd),
+            );
+            control.relay(tmrw_core::SessionId(info.id.clone()), waiting, events)
+        }
+        Err(_) => events,
+    };
     let events = match interface
         .presence_command
         .as_deref()

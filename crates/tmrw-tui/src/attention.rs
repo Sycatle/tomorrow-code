@@ -92,6 +92,8 @@ pub(crate) struct Signal {
     pub title: String,
     /// What waits for the person, as a notification says it; `None` while nothing does.
     pub waits: Option<String>,
+    /// What the session does, for OSC 7501: `working`, `waiting` or `idle`.
+    pub state: &'static str,
 }
 
 /// The title and the notifications of the session, written once each.
@@ -105,6 +107,8 @@ pub(crate) struct Attention {
     title: Option<String>,
     /// The wait already told, so that it is told once.
     told: Option<String>,
+    /// The state last written in OSC 7501.
+    state: Option<&'static str>,
 }
 
 impl Default for Attention {
@@ -124,6 +128,7 @@ impl Attention {
             focused: true,
             title: None,
             told: None,
+            state: None,
         }
     }
 
@@ -136,6 +141,11 @@ impl Attention {
     /// terminal does not have the focus.
     pub(crate) fn write(&mut self, out: &mut impl Write, signal: Signal) -> io::Result<()> {
         let mut written = false;
+        if self.state != Some(signal.state) {
+            write!(out, "\x1b]7501;state={}\x07", signal.state)?;
+            self.state = Some(signal.state);
+            written = true;
+        }
         if self.titles && self.title.as_deref() != Some(signal.title.as_str()) {
             let clean: String = signal.title.chars().filter(|ch| !ch.is_control()).collect();
             write!(out, "\x1b]0;{clean}\x07")?;
@@ -169,6 +179,7 @@ mod tests {
         Signal {
             title: title.to_owned(),
             waits: waits.map(str::to_owned),
+            state: "idle",
         }
     }
 
@@ -177,7 +188,10 @@ mod tests {
         let mut attention = Attention::new(NotifChannel::Ghostty, |_| None);
         let mut out = Vec::new();
         attention.write(&mut out, signal("tmrw", None)).unwrap();
-        assert_eq!(String::from_utf8_lossy(&out), "\x1b]0;tmrw\x07");
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            "\x1b]7501;state=idle\x07\x1b]0;tmrw\x07"
+        );
 
         out.clear();
         attention

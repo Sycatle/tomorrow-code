@@ -106,6 +106,11 @@ pub struct Cli {
     #[arg(short = 'n', long, value_name = "NAME")]
     pub name: Option<String>,
 
+    /// Start the session in the background, under the daemon, and return at once; `attach`,
+    /// `logs` and `stop` drive it. With `--resume <id>` it goes on under the same id
+    #[arg(long, alias = "background")]
+    pub bg: bool,
+
     /// Comma or space-separated tools to allow, e.g. "Bash(git log:*) Read"
     #[arg(long = "allowedTools", alias = "allowed-tools", num_args = 1.., value_name = "TOOLS")]
     pub allowed_tools: Vec<String>,
@@ -458,6 +463,18 @@ pub enum Command {
     Web(crate::web_pair::WebArgs),
     /// Run and control the supervisor of background sessions
     Daemon(crate::daemon::DaemonArgs),
+    /// Open the terminal of a background session (Ctrl+Z to detach)
+    Attach(crate::daemon::sessions::TargetArgs),
+    /// Print the recent terminal output of a background session
+    Logs(crate::daemon::sessions::TargetArgs),
+    /// Stop a background session; its conversation is kept
+    Stop(crate::daemon::sessions::TargetArgs),
+    /// Remove an exited background session from the list, and its worktree when that is safe
+    Rm(crate::daemon::sessions::RmArgs),
+    /// Restart background sessions on the current binary
+    Respawn(crate::daemon::sessions::RespawnArgs),
+    /// List the live sessions, interactive and in the background
+    Agents(crate::daemon::sessions::AgentsArgs),
     /// Replay in this checkout the diff of a session that worked in a git worktree, as `codex apply`
     Apply(crate::apply::ApplyArgs),
     /// Serve the core's protocol (JSON-RPC 2.0, one message per line) to a client

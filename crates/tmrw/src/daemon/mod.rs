@@ -1,11 +1,17 @@
 //! `tmrw daemon`: the supervisor of background sessions (ADR 0002). It runs once per user, held
 //! by a lock, and is driven by JSON-RPC on a 0600 Unix socket that only its uid may use.
 
+pub mod attach;
 mod client;
+pub mod control;
+pub mod jobs;
 mod log;
 pub(crate) mod protocol;
+mod pty;
 mod server;
 mod service;
+pub mod sessions;
+mod worktree;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -93,6 +99,13 @@ impl DaemonPaths {
 
     pub fn log(&self) -> &Path {
         &self.log
+    }
+
+    /// The cards of the background sessions, written by the daemon alone: beside the lock.
+    pub fn jobs(&self) -> PathBuf {
+        self.lock
+            .parent()
+            .map_or_else(|| PathBuf::from("jobs"), |dir| dir.join("jobs"))
     }
 }
 

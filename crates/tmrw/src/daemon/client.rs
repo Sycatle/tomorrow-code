@@ -85,7 +85,13 @@ impl Client {
         Ok(())
     }
 
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
+    /// The two halves of the connection, for a call that turns it into a raw stream.
+    pub fn into_stream(self) -> (BufReader<OwnedReadHalf>, OwnedWriteHalf) {
+        (self.lines.into_inner(), self.write)
+    }
+
+    /// One call and its answer.
+    pub async fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
         let id = self.next_id;
         self.next_id += 1;
         let mut line =

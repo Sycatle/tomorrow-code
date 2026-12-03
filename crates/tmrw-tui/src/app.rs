@@ -574,30 +574,35 @@ impl App {
             return Signal {
                 title: format!("● waits · {folder}"),
                 waits: Some(asked),
+                state: "waiting",
             };
         }
         if !self.parked.is_empty() {
             return Signal {
                 title: format!("● waits · {folder} · {} in the inbox", self.parked.len()),
                 waits: Some("a question waits in the inbox".to_owned()),
+                state: if self.is_running() { "working" } else { "idle" },
             };
         }
         if let Some(other) = self.waiting.first() {
             return Signal {
                 title: format!("● waits · {}", other.title()),
                 waits: Some(format!("{} waits for you", other.title())),
+                state: if self.is_running() { "working" } else { "idle" },
             };
         }
         if self.is_running() {
             return Signal {
                 title: format!("◒ {folder}"),
                 waits: None,
+                state: "working",
             };
         }
         Signal {
             title: format!("tmrw · {folder}"),
             waits: (!self.conversation.is_empty())
                 .then(|| "tmrw is waiting for your input".to_owned()),
+            state: "idle",
         }
     }
 

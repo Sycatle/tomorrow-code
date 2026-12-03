@@ -369,6 +369,31 @@ async fn run() -> ExitCode {
             let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Attach(args)) => daemon_command(|_, paths| async move {
+            tmrw::daemon::attach::run(&paths, args, &mut io::stdout(), &mut io::stderr()).await
+        })
+        .await,
+        Some(Command::Logs(args)) => daemon_command(|_, paths| async move {
+            tmrw::daemon::sessions::logs(&paths, args, &mut io::stdout(), &mut io::stderr()).await
+        })
+        .await,
+        Some(Command::Stop(args)) => daemon_command(|_, paths| async move {
+            tmrw::daemon::sessions::stop(&paths, args, &mut io::stdout(), &mut io::stderr()).await
+        })
+        .await,
+        Some(Command::Rm(args)) => daemon_command(|_, paths| async move {
+            tmrw::daemon::sessions::remove(&paths, args, &mut io::stdout(), &mut io::stderr()).await
+        })
+        .await,
+        Some(Command::Respawn(args)) => daemon_command(|_, paths| async move {
+            tmrw::daemon::sessions::respawn(&paths, args, &mut io::stdout(), &mut io::stderr())
+                .await
+        })
+        .await,
+        Some(Command::Agents(args)) => daemon_command(|dirs, paths| async move {
+            tmrw::daemon::sessions::agents(&paths, &dirs, args, &mut io::stdout()).await
+        })
+        .await,
         Some(Command::Serve(_)) => serve(cli).await,
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
         Some(Command::Resume(args)) => session(cli.resume_with(args)).await,
@@ -376,12 +401,41 @@ async fn run() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         },
+        None if cli.bg => {
+            daemon_command(|_, paths| async move {
+                tmrw::daemon::sessions::background(&cli, &paths, &mut io::stdout(), &mut io::stderr())
+                    .await
+            })
+            .await
+        }
         None => session(cli).await,
     }
 }
 
+/// Runs a command of the daemon's sessions with the folders of tmrw and the daemon's paths.
+async fn daemon_command<F, Fut>(command: F) -> ExitCode
+where
+    F: FnOnce(tmrw_config::Dirs, tmrw::daemon::DaemonPaths) -> Fut,
+    Fut: std::future::Future<Output = i32>,
+{
+    let Some(dirs) = dirs() else {
+        return ExitCode::FAILURE;
+    };
+    let paths = tmrw::daemon::DaemonPaths::from_dirs(&dirs, None);
+    ExitCode::from(command(dirs, paths).await as u8)
+}
+
 /// A session: `-p`, or the terminal client.
 async fn session(cli: Cli) -> ExitCode {
+    if let Some(id) = cli.resume.as_deref().filter(|id| !id.is_empty())
+        && let Some(dirs) = tmrw_config::Dirs::from_env().ok()
+    {
+        let paths = tmrw::daemon::DaemonPaths::from_dirs(&dirs, None);
+        if let Some(message) = tmrw::daemon::sessions::running_in_background(&paths, id).await {
+            eprintln!("{message}");
+            return ExitCode::FAILURE;
+        }
+    }
     // `-C/--cd`: the session starts there, as if launched in it.
     if let Some(dir) = &cli.cd
         && let Err(error) = std::env::set_current_dir(dir)

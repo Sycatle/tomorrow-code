@@ -5,20 +5,24 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use fs4::{FileExt, TryLockError};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 
 use super::DaemonPaths;
+use super::jobs::{Jobs, Launch, Report, short};
 use super::log::DaemonLog;
 use super::protocol::{
-    self, DaemonStatus, INVALID_REQUEST, METHOD_NOT_FOUND, Origin, Request, Response, RpcError,
+    self, DaemonStatus, INVALID_REQUEST, METHOD_NOT_FOUND, Origin, REFUSED, Request, Response,
+    RpcError,
 };
+use super::worktree;
 
 /// Why the supervisor could not start.
 #[derive(Debug)]
@@ -62,6 +66,10 @@ struct State {
     uid: u32,
     log: DaemonLog,
     stop: watch::Sender<bool>,
+    jobs: Arc<Jobs>,
+    connections: AtomicU64,
+    /// Whether the workers outlive the daemon, as the `stop` call said.
+    keep_workers: std::sync::atomic::AtomicBool,
 }
 
 impl Supervisor {
@@ -103,6 +111,7 @@ impl Supervisor {
             origin.name(),
             paths.socket().display()
         ));
+        let jobs = Jobs::open(paths.jobs());
         Ok(Self {
             paths,
             _lock: lock,
@@ -113,6 +122,9 @@ impl Supervisor {
                 uid,
                 log,
                 stop,
+                jobs,
+                connections: AtomicU64::new(0),
+                keep_workers: std::sync::atomic::AtomicBool::new(false),
             }),
         })
     }
@@ -173,6 +185,8 @@ impl Supervisor {
             }
         };
         let _ = std::fs::remove_file(self.paths.socket());
+        let keep = self.state.keep_workers.load(Ordering::Relaxed);
+        self.state.jobs.shutdown(keep).await;
         self.state.log.line(&format!("[daemon] exit: {reason}"));
     }
 }
@@ -211,28 +225,107 @@ impl Connection {
             let _ = Self::send(&mut write, Response::error(Value::Null, refusal)).await;
             return;
         }
+        let connection = state.connections.fetch_add(1, Ordering::Relaxed);
+        let mut outbox = state.jobs.subscribe(connection);
         let mut lines = BufReader::new(read).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        loop {
+            let line = tokio::select! {
+                line = lines.next_line() => match line {
+                    Ok(Some(line)) => line,
+                    _ => break,
+                },
+                Some(note) = outbox.recv() => {
+                    if Self::send_line(&mut write, note).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+            };
             if line.trim().is_empty() {
                 continue;
             }
-            let (response, stop) = match serde_json::from_str::<Request>(&line) {
-                Ok(request) => Self::answer(&state, request),
-                Err(error) => (
-                    Response::error(
+            let request = match serde_json::from_str::<Request>(&line) {
+                Ok(request) => request,
+                Err(error) => {
+                    let response = Response::error(
                         Value::Null,
                         RpcError::new(INVALID_REQUEST, error.to_string()),
-                    ),
-                    false,
-                ),
+                    );
+                    if Self::send(&mut write, response).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
             };
+            if request.method == protocol::JOB_ATTACH {
+                Self::attach(&state, request, write, lines.into_inner()).await;
+                state.jobs.disconnect(connection);
+                return;
+            }
+            let (response, stop) = Self::answer(&state, connection, request).await;
             let sent = Self::send(&mut write, response).await;
             // The answer goes out before the daemon stops.
             if stop {
                 let _ = state.stop.send(true);
             }
             if sent.is_err() {
+                break;
+            }
+        }
+        state.jobs.disconnect(connection);
+    }
+
+    /// The connection becomes the terminal of a worker: its screen so far, then bytes both ways
+    /// until one side goes.
+    async fn attach(
+        state: &State,
+        request: Request,
+        mut write: tokio::net::unix::OwnedWriteHalf,
+        mut read: BufReader<tokio::net::unix::OwnedReadHalf>,
+    ) {
+        let params = &request.params;
+        let size = (
+            params["cols"].as_u64().map_or(120, |n| n.clamp(1, 1000)) as u16,
+            params["rows"].as_u64().map_or(40, |n| n.clamp(1, 1000)) as u16,
+        );
+        let target = params["target"].as_str().unwrap_or_default();
+        let attachment = state
+            .jobs
+            .resolve(target)
+            .and_then(|id| state.jobs.attach(&id, size));
+        let mut attachment = match attachment {
+            Ok(attachment) => attachment,
+            Err(error) => {
+                let _ = Self::send(&mut write, Response::error(request.id, error)).await;
                 return;
+            }
+        };
+        let answer = Response::ok(request.id, json!({ "card": attachment.card.public() }));
+        if Self::send(&mut write, answer).await.is_err()
+            || write.write_all(&attachment.replay).await.is_err()
+        {
+            return;
+        }
+        let mut buf = vec![0u8; 4096];
+        loop {
+            tokio::select! {
+                chunk = attachment.output.recv() => match chunk {
+                    Ok(bytes) => {
+                        if write.write_all(&bytes).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                },
+                typed = read.read(&mut buf) => match typed {
+                    Ok(0) | Err(_) => return,
+                    Ok(read) => {
+                        if attachment.pty.write_all(&buf[..read]).await.is_err() {
+                            return;
+                        }
+                    }
+                },
             }
         }
     }
@@ -257,38 +350,132 @@ impl Connection {
     }
 
     /// The response, and whether the daemon stops once it is sent.
-    fn answer(state: &State, request: Request) -> (Response, bool) {
-        match request.method.as_str() {
-            protocol::HELLO | protocol::STATUS => {
-                (Response::ok(request.id, json!(state.status())), false)
-            }
+    async fn answer(state: &State, connection: u64, request: Request) -> (Response, bool) {
+        let id = request.id.clone();
+        let params = &request.params;
+        let outcome: Result<Value, RpcError> = match request.method.as_str() {
+            protocol::HELLO | protocol::STATUS => Ok(json!(state.status())),
             protocol::STOP => {
-                let keep_workers = request.params["keep_workers"].as_bool().unwrap_or(false);
+                let keep_workers = params["keep_workers"].as_bool().unwrap_or(false);
+                state.keep_workers.store(keep_workers, Ordering::Relaxed);
                 state.log.line(&format!(
                     "[daemon] stop requested (keep_workers={keep_workers})"
                 ));
-                (
-                    Response::ok(request.id, json!({ "pid": std::process::id() })),
+                return (
+                    Response::ok(id, json!({ "pid": std::process::id() })),
                     true,
-                )
+                );
             }
-            method => (
-                Response::error(
-                    request.id,
-                    RpcError::new(METHOD_NOT_FOUND, format!("unknown method: {method}")),
-                ),
-                false,
-            ),
+            protocol::JOB_SPAWN => Self::spawn(state, params),
+            protocol::JOB_LIST => Ok(Value::Array(
+                state.jobs.list().iter().map(|card| card.public()).collect(),
+            )),
+            protocol::JOB_LOGS => Self::target(state, params)
+                .and_then(|id| state.jobs.logs(&id))
+                .map(|text| json!({ "text": text })),
+            protocol::JOB_STOP => Self::target(state, params)
+                .and_then(|id| state.jobs.stop(&id))
+                .map(|card| card.public()),
+            protocol::JOB_RM => Self::remove(state, params),
+            protocol::JOB_RESPAWN => Self::respawn(state, params).await,
+            protocol::JOB_STATE => serde_json::from_value::<Report>(params.clone())
+                .map_err(|error| RpcError::new(INVALID_REQUEST, error.to_string()))
+                .map(|report| {
+                    state.jobs.publish(connection, report);
+                    json!({})
+                }),
+            protocol::JOB_BEAT => {
+                state.jobs.beat(params["id"].as_str().unwrap_or_default());
+                Ok(json!({}))
+            }
+            method => Err(RpcError::new(
+                METHOD_NOT_FOUND,
+                format!("unknown method: {method}"),
+            )),
+        };
+        let response = match outcome {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
+        };
+        (response, false)
+    }
+
+    fn target(state: &State, params: &Value) -> Result<String, RpcError> {
+        state.jobs.resolve(params["target"].as_str().unwrap_or_default())
+    }
+
+    fn spawn(state: &State, params: &Value) -> Result<Value, RpcError> {
+        let launch: Launch = serde_json::from_value(params.clone())
+            .map_err(|error| RpcError::new(INVALID_REQUEST, error.to_string()))?;
+        let card = state.jobs.spawn(launch)?;
+        state.log.line(&format!(
+            "[daemon] session {} started pid={}",
+            short(&card.id),
+            card.pid.unwrap_or_default()
+        ));
+        Ok(card.public())
+    }
+
+    fn remove(state: &State, params: &Value) -> Result<Value, RpcError> {
+        let id = Self::target(state, params)?;
+        let card = state
+            .jobs
+            .list()
+            .into_iter()
+            .find(|card| card.id == id)
+            .ok_or_else(|| RpcError::new(REFUSED, "no such session"))?;
+        let discard = params["discard_unpushed"].as_bool().unwrap_or(false);
+        let force = params["force_remove_worktree"].as_bool().unwrap_or(false);
+        let tree = worktree::check(&card.cwd, discard, force)
+            .map_err(|message| RpcError::new(REFUSED, message))?;
+        let card = state.jobs.remove(&id)?;
+        let removed = match tree {
+            Some(path) => {
+                worktree::remove(&path).map_err(|message| RpcError::new(REFUSED, message))?;
+                Some(path.display().to_string())
+            }
+            None => None,
+        };
+        state
+            .log
+            .line(&format!("[daemon] session {} removed", short(&card.id)));
+        Ok(json!({ "id": card.id, "worktree": removed }))
+    }
+
+    async fn respawn(state: &State, params: &Value) -> Result<Value, RpcError> {
+        let exe = params["exe"]
+            .as_str()
+            .map_or_else(|| std::env::current_exe().unwrap_or_default(), Into::into);
+        let ids = if params["target"].is_null() {
+            let ids = state.jobs.running(None);
+            if ids.is_empty() {
+                return Err(RpcError::new(REFUSED, "no running sessions to restart"));
+            }
+            ids
+        } else {
+            vec![Self::target(state, params)?]
+        };
+        let mut cards = Vec::new();
+        for id in ids {
+            cards.push(state.jobs.respawn(&id, exe.clone()).await?.public());
         }
+        Ok(Value::Array(cards))
     }
 
     async fn send(
         write: &mut tokio::net::unix::OwnedWriteHalf,
         response: Response,
     ) -> io::Result<()> {
-        let mut line = serde_json::to_vec(&response).map_err(io::Error::other)?;
-        line.push(b'\n');
-        write.write_all(&line).await?;
+        let line = serde_json::to_string(&response).map_err(io::Error::other)?;
+        Self::send_line(write, line).await
+    }
+
+    async fn send_line(
+        write: &mut tokio::net::unix::OwnedWriteHalf,
+        mut line: String,
+    ) -> io::Result<()> {
+        line.push('\n');
+        write.write_all(line.as_bytes()).await?;
         write.flush().await
     }
 }

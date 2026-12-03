@@ -68,6 +68,12 @@ impl ProtectedPaths {
             .chain(home.map(|home| home.join(".claude.json")))
             .chain(home.map(|home| home.join(".agents")))
             .chain(home.map(|home| home.join(".config").join("tmrw")))
+            // The daemon's cards and its configuration: it alone writes them, so that a session
+            // cannot edit what runs the other sessions (as Claude Code's jobs and daemon.json).
+            .chain(home.map(|home| home.join(".claude").join("jobs")))
+            .chain(home.map(|home| home.join(".claude").join("daemon.json")))
+            .chain(home.map(|home| home.join(".local").join("state").join("tmrw").join("jobs")))
+            .chain(home.map(|home| home.join(".local").join("state").join("tmrw").join("daemon.json")))
             .collect::<Vec<_>>();
         Ok(Self {
             paths: absolute_all(&paths)?,
