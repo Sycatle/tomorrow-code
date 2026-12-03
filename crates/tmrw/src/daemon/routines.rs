@@ -98,6 +98,48 @@ impl Routines {
         projects.insert(root, Project { task, triggers });
     }
 
+    /// The routines of the watched projects, as the web client shows them.
+    pub(super) fn listing(&self) -> Vec<tmrw_web_types::Routine> {
+        let zone = TimeZone::system();
+        let jitter = Jitter::default();
+        let mut roots: Vec<PathBuf> = self.lock().keys().cloned().collect();
+        roots.sort();
+        let mut routines = Vec::new();
+        for root in roots {
+            let paused = self.paused(&root);
+            let mut scheduler = Scheduler::new("remote", &root, zone.clone(), jitter.clone());
+            let Ok(jobs) = scheduler.list() else { continue };
+            routines.extend(jobs.iter().map(|job| {
+                let paused = paused.iter().any(|id| id == job.id());
+                tmrw_web_types::Routine {
+                    id: job.id().to_owned(),
+                    project: root.display().to_string(),
+                    cron: job.cron().human(),
+                    prompt: job.prompt().to_owned(),
+                    recurring: job.recurring(),
+                    paused,
+                    next_fire: job
+                        .next_fire(&zone, &jitter)
+                        .filter(|_| !paused)
+                        .map(|at| at / 1000),
+                    runs: Vec::new(),
+                }
+            }));
+        }
+        routines
+    }
+
+    /// `op` (run, pause, resume or rm) on the routine `id`, in the watched project that has it.
+    pub(super) fn act(self: &Arc<Self>, id: &str, op: &str) -> Result<(), String> {
+        let routine = self
+            .listing()
+            .into_iter()
+            .find(|routine| routine.id == id)
+            .ok_or_else(|| format!("no routine {id}"))?;
+        self.manage(&json!({ "root": routine.project, "op": op, "id": id }))
+            .map(drop)
+    }
+
     /// A routine call from a client of another host: `op` is add, list, rm or run, on the routines
     /// of the project at `root`. The daemon hosts that project afterwards.
     pub(super) fn manage(self: &Arc<Self>, params: &Value) -> Result<Value, String> {

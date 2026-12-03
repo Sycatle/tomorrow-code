@@ -13,7 +13,7 @@ use tmrw_web::{
     Terminals, WebServer, WebSettings,
 };
 use tmrw_web_types::{
-    Change, Command, Delta, DetailDelta, PermissionMode, Reply, Session, SessionDetail,
+    Change, Command, Delta, DetailDelta, PermissionMode, Reply, Routine, Session, SessionDetail,
     SessionState, Snapshot,
 };
 use tokio::sync::broadcast;
@@ -111,15 +111,26 @@ impl DaemonBackend {
     async fn follow_cards(self: Arc<Self>) {
         let mut changes = self.jobs.changes();
         loop {
-            let deltas = self.vue().refresh(&self.jobs.list());
-            for delta in deltas {
-                let _ = self.live.send(delta);
-            }
+            self.sync();
             if changes.changed().await.is_err() {
                 break;
             }
         }
         self.terminals.shutdown();
+    }
+
+    /// Puts the Vue in line with the cards and the routines, and sends the deltas it took.
+    fn sync(&self) {
+        let deltas = self.vue().refresh(&self.jobs.list(), self.routines.listing());
+        for delta in deltas {
+            let _ = self.live.send(delta);
+        }
+    }
+
+    fn routine(&self, id: &str, op: &str) -> Result<Option<Reply>, Rejected> {
+        self.routines.act(id, op).map_err(Rejected::new)?;
+        self.sync();
+        Ok(None)
     }
 
     fn card(&self, id: &str) -> Option<Card> {
@@ -160,6 +171,7 @@ impl Backend for DaemonBackend {
         Snapshot {
             seq: vue.seq,
             sessions: vue.rows.values().cloned().collect(),
+            routines: vue.routines.values().cloned().collect(),
             ..Snapshot::default()
         }
     }
@@ -277,6 +289,11 @@ impl Backend for DaemonBackend {
                 self.jobs.respawn(&id, exe()).await.map_err(refused)?;
                 Ok(None)
             }
+            Command::RunRoutine { id } => self.routine(&id, "run"),
+            Command::PauseRoutine { id, paused } => {
+                self.routine(&id, if paused { "pause" } else { "resume" })
+            }
+            Command::DeleteRoutine { id } => self.routine(&id, "rm"),
             Command::RevokeDevice { name } => {
                 Devices::new(&self.data)
                     .revoke_named(&name)
@@ -308,12 +325,13 @@ impl Backend for DaemonBackend {
 struct Vue {
     seq: u64,
     rows: BTreeMap<String, Session>,
+    routines: BTreeMap<String, Routine>,
     kept: VecDeque<Delta>,
 }
 
 impl Vue {
     /// Puts the rows in line with the cards; the deltas it took.
-    fn refresh(&mut self, cards: &[Card]) -> Vec<Delta> {
+    fn refresh(&mut self, cards: &[Card], routines: Vec<Routine>) -> Vec<Delta> {
         let rows: BTreeMap<String, Session> = cards
             .iter()
             .map(|card| (card.id.clone(), row(card)))
@@ -330,6 +348,25 @@ impl Vue {
                 .map(|(_, row)| Change::SessionUpsert { value: row.clone() }),
         );
         self.rows = rows;
+        let routines: BTreeMap<String, Routine> = routines
+            .into_iter()
+            .map(|routine| (routine.id.clone(), routine))
+            .collect();
+        changes.extend(
+            self.routines
+                .keys()
+                .filter(|id| !routines.contains_key(*id))
+                .map(|id| Change::RoutineRemove { id: id.clone() }),
+        );
+        changes.extend(
+            routines
+                .iter()
+                .filter(|(id, routine)| self.routines.get(*id) != Some(routine))
+                .map(|(_, routine)| Change::RoutineUpsert {
+                    value: routine.clone(),
+                }),
+        );
+        self.routines = routines;
         changes
             .into_iter()
             .map(|change| {
