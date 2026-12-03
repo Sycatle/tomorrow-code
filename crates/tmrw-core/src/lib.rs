@@ -7,6 +7,7 @@ mod allowed;
 mod ansi;
 mod aside;
 mod autonomy;
+pub mod best_of_n;
 mod chapter;
 mod checkout;
 mod clock;
