@@ -1021,6 +1021,7 @@ impl Harness {
         Arc::new(ScreenMcp {
             control: self.services.mcp_control(),
             updates,
+            resources: Arc::default(),
         })
     }
 
@@ -1073,7 +1074,12 @@ impl Harness {
 struct ScreenMcp {
     control: tmrw_mcp::Control,
     updates: mpsc::UnboundedSender<Update>,
+    /// The resources of the `@` menu as last listed, and when the next listing may start.
+    resources: Arc<std::sync::Mutex<(Vec<(String, String)>, Option<std::time::Instant>)>>,
 }
+
+/// How long the `@` menu shows the resources it has before it lists them again.
+const RESOURCES_FRESH: Duration = Duration::from_secs(5);
 
 impl McpServers for ScreenMcp {
     fn command(&self, args: String) {
@@ -1095,6 +1101,26 @@ impl McpServers for ScreenMcp {
     ) -> futures::future::BoxFuture<'static, Option<Result<String, String>>> {
         let control = self.control.clone();
         Box::pin(async move { control.read_resource(&server, &uri).await })
+    }
+
+    fn resources(&self) -> Vec<(String, String)> {
+        let mut held = self
+            .resources
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        if held.1.is_none_or(|next| now >= next) {
+            held.1 = Some(now + RESOURCES_FRESH);
+            let (control, resources) = (self.control.clone(), self.resources.clone());
+            tokio::spawn(async move {
+                let listed = control.mentionable_resources().await;
+                resources
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0 = listed;
+            });
+        }
+        held.0.clone()
     }
 }
 

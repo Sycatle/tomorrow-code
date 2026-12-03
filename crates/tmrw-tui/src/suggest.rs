@@ -38,10 +38,22 @@ pub(crate) type CommandInfo = MenuCommand;
 impl Suggestions {
     /// What fits the word before the cursor: a command on the first line, a file anywhere. `None`
     /// when the cursor is not in such a word or nothing fits it.
+    #[cfg(test)]
     pub fn compute(
         composer: &Composer,
         commands: &[CommandInfo],
         files: Option<&FileIndex>,
+    ) -> Option<Self> {
+        Self::compute_with(composer, commands, files, &[])
+    }
+
+    /// [`Self::compute`], with the MCP resources (`server:uri` and name) that `@` offers after
+    /// the files.
+    pub fn compute_with(
+        composer: &Composer,
+        commands: &[CommandInfo],
+        files: Option<&FileIndex>,
+        resources: &[(String, String)],
     ) -> Option<Self> {
         let (row, _) = composer.cursor();
         let before = composer.before_cursor();
@@ -69,7 +81,31 @@ impl Suggestions {
         if !ends_word {
             return None;
         }
-        Self::files(word, query, files?)
+        let mut items = files.map_or_else(Vec::new, |files| Self::files(query, files));
+        items.extend(Self::resources(query, resources, SHOWN - items.len()));
+        Self::of(items, word)
+    }
+
+    /// The MCP resources that fit `query`, best first, `limit` at most.
+    fn resources(query: &str, resources: &[(String, String)], limit: usize) -> Vec<Suggestion> {
+        let query = Query::new(query);
+        let mut fits: Vec<(i32, &(String, String))> = resources
+            .iter()
+            .filter_map(|resource| {
+                let score = query.score(&crate::fuzzy::lower(&resource.0))?;
+                Some((score, resource))
+            })
+            .collect();
+        fits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        fits.into_iter()
+            .take(limit)
+            .map(|(_, (mention, name))| Suggestion {
+                insert: format!("{} ", mentions::token(mention)),
+                detail: name.clone(),
+                label: mention.clone(),
+                origin: Some(Origin::Mcp),
+            })
+            .collect()
     }
 
     fn commands(typed: &str, name: &str, commands: &[CommandInfo]) -> Option<Self> {
@@ -92,8 +128,8 @@ impl Suggestions {
         Self::of(items, typed)
     }
 
-    fn files(typed: &str, query: &str, files: &FileIndex) -> Option<Self> {
-        let items: Vec<Suggestion> = files
+    fn files(query: &str, files: &FileIndex) -> Vec<Suggestion> {
+        files
             .matching(&Query::new(query), SHOWN)
             .into_iter()
             .map(|path| Suggestion {
@@ -102,8 +138,7 @@ impl Suggestions {
                 label: path,
                 origin: None,
             })
-            .collect();
-        Self::of(items, typed)
+            .collect()
     }
 
     fn of(items: Vec<Suggestion>, typed: &str) -> Option<Self> {

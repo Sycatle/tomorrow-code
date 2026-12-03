@@ -407,6 +407,12 @@ impl Control {
         )
     }
 
+    /// The resources of the connected servers that a prompt may mention (`@server:uri`), with
+    /// their names.
+    pub async fn mentionable_resources(&self) -> Vec<(String, String)> {
+        crate::resources::mentionable(&self.inner.roster).await
+    }
+
     /// The prompts of the servers, which the user runs as commands.
     pub fn roster(&self) -> Roster {
         self.inner.roster.clone()

@@ -2822,8 +2822,17 @@ impl App {
             .as_ref()
             .map(|commands| commands.menu())
             .unwrap_or_default();
-        self.suggestions =
-            Suggestions::compute(&self.composer, &slash::catalog(hosted), self.files.as_ref());
+        let resources = self
+            .mcp
+            .as_ref()
+            .map(|mcp| mcp.resources())
+            .unwrap_or_default();
+        self.suggestions = Suggestions::compute_with(
+            &self.composer,
+            &slash::catalog(hosted),
+            self.files.as_ref(),
+            &resources,
+        );
     }
 
     /// Enter, or Ctrl+Q (`after_turn`): during a turn, the input waits for its end instead of

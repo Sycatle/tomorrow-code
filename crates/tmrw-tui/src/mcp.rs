@@ -15,6 +15,12 @@ pub trait McpServers: Send + Sync {
         server: String,
         uri: String,
     ) -> BoxFuture<'static, Option<Result<String, String>>>;
+
+    /// The resources the `@` menu offers, `server:uri` with their names, as last listed: the
+    /// host lists them again in the background, so the menu never waits.
+    fn resources(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 impl std::fmt::Debug for dyn McpServers {

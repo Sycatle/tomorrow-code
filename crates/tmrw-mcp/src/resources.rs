@@ -103,6 +103,31 @@ impl ListMcpResources {
     }
 }
 
+/// The resources a prompt may mention, as `server:uri` with the name of each, of the servers
+/// connected now: a server that starts on first use is not started for the list.
+pub(crate) async fn mentionable(roster: &Roster) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for server in roster.each() {
+        if !server.offers_resources() {
+            continue;
+        }
+        let Ok(peer) = server.peer() else {
+            continue;
+        };
+        let listed = peer.list_all_resources().await.unwrap_or_default();
+        found.extend(
+            listed
+                .iter()
+                .filter(|resource| !is_app_interface(resource))
+                .map(|resource| {
+                    let mention = format!("{}:{}", server.name(), resource.uri);
+                    (mention, resource.name.clone())
+                }),
+        );
+    }
+    found
+}
+
 /// An MCP Apps interface: a `ui://` resource, or HTML with the `mcp-app` profile.
 fn is_app_interface(resource: &Resource) -> bool {
     let uri = &resource.uri;
