@@ -51,7 +51,7 @@ pub fn render(report: &Report) -> String {
         ]
         .map(String::from),
     ];
-    for harness in [Harness::Tmrw, Harness::Claude] {
+    for harness in [Harness::Tmrw, Harness::TmrwB, Harness::Claude] {
         let runs = report
             .runs
             .iter()
@@ -63,6 +63,14 @@ pub fn render(report: &Report) -> String {
     }
     out.push_str("\nTotals\n");
     out.push_str(&table(&totals, 1));
+
+    let ab = ab_rows(report);
+    if ab.len() > 1 {
+        out.push_str(
+            "\nPrompt A/B (tmrw = A, tmrw-b = B; over-tooling = re-reads and tool errors per 100 calls)\n",
+        );
+        out.push_str(&table(&ab, 1));
+    }
 
     let cache = cache_rows(report);
     if cache.len() > 1 {
@@ -129,6 +137,53 @@ fn metrics_cells(metrics: Option<&Metrics>) -> [String; 7] {
         metrics.tool_errors.to_string(),
         percent(metrics.cache_hit_rate()),
     ]
+}
+
+/// The two versions of the prompt side by side: success, cost, warm cache hit and over-tooling.
+/// Empty but for the header unless both versions ran. The first row is the header.
+fn ab_rows(report: &Report) -> Vec<[String; 5]> {
+    let mut rows = vec![["version", "passed", "cost", "hit", "over-tooling"].map(String::from)];
+    let versions = [Harness::Tmrw, Harness::TmrwB];
+    let ran = |harness: Harness| report.runs.iter().any(|run| run.harness == harness);
+    if !versions.into_iter().all(ran) {
+        return rows;
+    }
+    for harness in versions {
+        let runs = report
+            .runs
+            .iter()
+            .filter(|run| run.harness == harness)
+            .collect::<Vec<_>>();
+        let measured = runs
+            .iter()
+            .filter_map(|run| run.metrics.as_ref())
+            .collect::<Vec<_>>();
+        let passed = runs
+            .iter()
+            .filter(|run| run.passed && run.error.is_none())
+            .count();
+        let calls: u64 = measured.iter().map(|m| m.tool_calls).sum();
+        let waste: u64 = measured.iter().map(|m| m.rereads + m.tool_errors).sum();
+        let warm = measured
+            .iter()
+            .flat_map(|m| m.warm_calls().iter().copied())
+            .collect::<Vec<_>>();
+        rows.push([
+            harness.name().into(),
+            format!("{passed}/{}", runs.len()),
+            cost(
+                measured.iter().map(|m| m.cost_usd).sum(),
+                measured.iter().any(|m| m.cost_estimated),
+            ),
+            percent(warm_hit_rate(&warm)),
+            if calls == 0 {
+                "-".into()
+            } else {
+                format!("{:.1}", waste as f64 * 100.0 / calls as f64)
+            },
+        ]);
+    }
+    rows
 }
 
 fn total_row(harness: Harness, runs: &[&TaskRun]) -> [String; 10] {

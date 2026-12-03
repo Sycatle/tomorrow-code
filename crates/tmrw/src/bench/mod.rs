@@ -64,6 +64,14 @@ pub struct Args {
     #[arg(long, value_name = "SECONDS", default_value_t = 1800)]
     pub timeout: u64,
 
+    /// The tmrw of the B version of the prompt, for the `tmrw-b` harness [default: --tmrw-bin]
+    #[arg(long)]
+    pub tmrw_bin_b: Option<String>,
+
+    /// Text appended to the system prompt of the `tmrw-b` harness: the B version of the A/B
+    #[arg(long, value_name = "FILE")]
+    pub prompt_b_file: Option<PathBuf>,
+
     /// The tmrw to measure; this binary by default
     #[arg(long)]
     pub tmrw_bin: Option<String>,
@@ -160,6 +168,8 @@ fn collect(args: &Args) -> Result<Report, String> {
             .into_owned(),
     };
     let config = runner::Config {
+        tmrw_bin_b: args.tmrw_bin_b.clone().unwrap_or_else(|| tmrw_bin.clone()),
+        prompt_b_file: args.prompt_b_file.clone(),
         tmrw_bin,
         claude_bin: args.claude_bin.clone(),
         model: args.model.clone(),

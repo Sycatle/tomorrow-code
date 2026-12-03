@@ -85,6 +85,16 @@ Les résultats de `claude -p` sont mis en cache dans `$XDG_CACHE_HOME/tmrw/bench
 
 Perf de `tmrw` (sans bloquer, `--no-perf` pour l'omettre) : `tmrw -p` est lancé avec un stdin ouvert ; le temps jusqu'à ce qu'il attende sa première saisie (premier lancement, puis médiane de `--perf-runs`) et sa mémoire anonyme (`RssAnon`, ce que coûte une session de plus) sont comparés à 50 ms et 10 Mo ; le pic résident (`VmHWM`) est affiché pour information, car il compte les pages du binaire partagées par toutes les sessions. Mesurer un build release (`cargo run --release -p tmrw -- bench`) : un build debug gonfle les deux. Linux uniquement. C'est une mesure du processus seul, pas encore de l'interface interactive ni de plusieurs sessions concurrentes.
 
+## A/B de version de prompt
+
+`tmrw bench --harness tmrw,tmrw-b --prompt-b-file <texte>` rejoue le corpus avec deux versions du prompt
+système : `tmrw` (A) et `tmrw-b` (B, texte ajouté par `--append-system-prompt-file`, ou autre binaire par
+`--tmrw-bin-b`). Les empreintes des deux versions sont au journal (table `prompt_versions`). Le rapport
+met côte à côte réussite, coût, hit du cache et sur-outillage (relectures et erreurs d'outil pour 100 appels).
+
+Règle : un changement de prompt sans rapport A/B est refusé. Toute PR qui modifie le prompt de base ou
+une couche par modèle joint le rapport du banc.
+
 ## Garde de performance (avant fusion)
 
 `bench/perf.sh` (crate `tmrw-perf`) : la version bloquante des cibles de perf (décision du 28/11). Elle compile en release, puis mesure et compare à `bench/baseline/perf.json`.

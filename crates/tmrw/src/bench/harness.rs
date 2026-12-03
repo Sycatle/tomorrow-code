@@ -9,6 +9,9 @@ use tmrw_provider::Usage;
 #[serde(rename_all = "snake_case")]
 pub enum Harness {
     Tmrw,
+    /// tmrw again with the other version of the prompt: `--tmrw-bin-b`, `--prompt-b-file`.
+    #[value(name = "tmrw-b")]
+    TmrwB,
     Claude,
 }
 
@@ -16,6 +19,7 @@ impl Harness {
     pub fn name(self) -> &'static str {
         match self {
             Self::Tmrw => "tmrw",
+            Self::TmrwB => "tmrw-b",
             Self::Claude => "claude",
         }
     }

@@ -8,6 +8,10 @@ use super::harness::{self, Harness};
 
 pub struct Config {
     pub tmrw_bin: String,
+    /// The binary of the B version of the prompt; `tmrw_bin` by default.
+    pub tmrw_bin_b: String,
+    /// Appended to the prompt of the B version (`--append-system-prompt-file`).
+    pub prompt_b_file: Option<PathBuf>,
     pub claude_bin: String,
     pub model: Option<String>,
     pub max_turns: Option<u32>,
@@ -58,9 +62,13 @@ fn execute(
 
     let bin = match harness {
         Harness::Tmrw => &config.tmrw_bin,
+        Harness::TmrwB => &config.tmrw_bin_b,
         Harness::Claude => &config.claude_bin,
     };
-    let command = harness::command(bin, config.model.as_deref(), config.max_turns);
+    let mut command = harness::command(bin, config.model.as_deref(), config.max_turns);
+    if let (Harness::TmrwB, Some(file)) = (harness, &config.prompt_b_file) {
+        command.arg("--append-system-prompt-file").arg(file);
+    }
     let agent = exec::run(
         command,
         &dir,
