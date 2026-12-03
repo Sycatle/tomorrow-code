@@ -1,5 +1,6 @@
-//! How the terminal client looks and answers: its theme, its keys and the command of its status
-//! line. Each comes from a setting of tmrw (`theme`, `keybindings`, `statusLine`, in `tmrw.jsonc`)
+//! How the terminal client looks and answers: its language, its theme, its keys and the command of
+//! its status line. Each comes from a setting of tmrw (`lang`, `theme`, `keybindings`, `statusLine`,
+//! in `tmrw.jsonc`)
 //! and, under it, from the file of Claude Code that says the same thing (ADR 0019: tmrw reads
 //! those and writes none). Read once, when the client starts.
 
@@ -7,13 +8,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tmrw_config::{Origin, Scope, SettingsStore};
+use tmrw_config::{Lang, Origin, Scope, SettingsStore};
 
 use crate::trust::FolderTrust;
 use tmrw_tui::{Keymap, StatusCommand, Theme};
 
 /// What the screen is given at the start.
 pub struct Interface {
+    /// The `lang` setting, else the locale of the run.
+    pub lang: Lang,
     pub theme: Theme,
     pub keymap: Keymap,
     pub status_command: Option<StatusCommand>,
@@ -88,6 +91,10 @@ impl Interface {
                 _ => Some(value),
             }
         };
+        let lang = Lang::chosen(
+            own("lang", &mut warnings).as_ref().and_then(Value::as_str),
+            |var| vars.get(var).cloned(),
+        );
         let theme = Self::theme(own("theme", &mut warnings), &claude, &mut warnings);
         let keymap = Self::keymap(own("keybindings", &mut warnings), &claude, &mut warnings);
         let status_command = Self::status_command(
@@ -98,6 +105,7 @@ impl Interface {
             &mut warnings,
         );
         Self {
+            lang,
             theme,
             keymap,
             status_command,
@@ -271,6 +279,26 @@ mod tests {
             .unwrap();
 
         assert_eq!(setup.load().theme, Theme::named("dark-daltonized").unwrap());
+    }
+
+    #[test]
+    fn the_language_follows_the_locale_until_the_lang_setting_forces_it() {
+        let setup = Setup::new();
+        let vars = HashMap::from([("LANG".to_owned(), "fr_FR.UTF-8".to_owned())]);
+        let load = || {
+            Interface::load(
+                &vars,
+                setup.project.path(),
+                Some(&setup.store()),
+                &FolderTrust::default(),
+            )
+        };
+        assert_eq!(load().lang, Lang::Fr);
+        assert_eq!(setup.load().lang, Lang::En);
+
+        setup.store().set("lang", "en", &Scope::User).unwrap();
+
+        assert_eq!(load().lang, Lang::En);
     }
 
     #[test]

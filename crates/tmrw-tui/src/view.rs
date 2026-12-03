@@ -21,21 +21,12 @@ use crate::narration;
 use crate::permission::{CallChoice, Choice, EnterChoice, PlanChoice};
 use crate::shell::ShellOutput;
 use crate::theme::Theme;
+use crate::words;
 use crate::wrap;
 
 const PROMPT: &str = "› ";
 /// Rows the input grows to before it scrolls.
 const MAX_INPUT_ROWS: usize = 8;
-/// What the dialog says when the model asks to plan, in Claude Code's words.
-const ENTER_PLAN: [&str; 7] = [
-    "The model wants to enter plan mode to explore and design an implementation approach.",
-    "In plan mode, the model will:",
-    " · Explore the codebase thoroughly",
-    " · Identify existing patterns",
-    " · Design an implementation strategy",
-    " · Present a plan for your approval",
-    "No code changes will be made until you approve the plan.",
-];
 
 pub fn render(app: &mut App, frame: &mut Frame) {
     app.begin_frame();
@@ -462,7 +453,7 @@ fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
         lines.push(Line::from(""));
     }
     if let Some(point) = app.resume_point() {
-        lines.push(dim(format!("  {}", narration::resume(lang)), theme));
+        lines.push(dim(format!("  {}", words::welcome::resume(lang)), theme));
         for (at, session) in point.sessions().iter().enumerate() {
             let chosen = at == point.selected();
             let age = narration::age(lang, now, session.last_active_ms);
@@ -477,20 +468,7 @@ fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
         }
         lines.push(Line::from(""));
     }
-    lines.extend([
-        dim(
-            "  Enter sends · Shift+Enter or Alt+Enter adds a line · Esc interrupts · Ctrl+C twice quits",
-            theme,
-        ),
-        dim(
-            "  Shift+Tab changes the permission mode: default, acceptEdits, plan",
-            theme,
-        ),
-        dim(
-            "  / commands (/help) · @ mentions a file · ! runs a shell command · Ctrl+V pastes an image",
-            theme,
-        ),
-    ]);
+    lines.extend(words::welcome::help(lang).map(|line| dim(format!("  {line}"), theme)));
     lines
 }
 
@@ -576,7 +554,7 @@ fn recap_spans(turn: &Turn, theme: Theme, lang: Lang) -> Vec<Span<'static>> {
     );
     let failed = turn.recap().tests().is_some_and(|(_, failed)| failed > 0);
     let mut spans = match turn.outcome() {
-        Outcome::Interrupted => vec![Span::styled(narration::interrupted(lang), dim)],
+        Outcome::Interrupted => vec![Span::styled(words::interruption::interrupted(lang), dim)],
         _ if failed => vec![Span::styled("✕", Style::new().fg(theme.error))],
         _ => vec![Span::styled("✓", Style::new().fg(theme.ok))],
     };
@@ -742,7 +720,7 @@ fn interrupted_line(
 ) -> Line<'static> {
     const LEAD: &str = "  ⎿  ";
     let cut: Vec<String> = cut.iter().map(|call| clean(call)).collect();
-    let mut parts = narration::interruption(lang, interruption, &cut).into_iter();
+    let mut parts = words::interruption::left_behind(lang, interruption, &cut).into_iter();
     let head = parts.next().unwrap_or_default();
     let tail: String = parts.map(|part| format!(" · {part}")).collect();
     let room = width.saturating_sub(LEAD.width() + head.width()).max(1);
@@ -1132,19 +1110,23 @@ fn dialog_rows(
     let Some(question) = dialog.question() else {
         return (Vec::new(), None);
     };
+    let lang = app.lang();
     let (place, total) = dialog.position();
     let topic = &question.topic;
     let mut title = match topic {
         Topic::Call { .. } => question.tool.clone(),
-        Topic::EnterPlan => "Enter plan mode?".to_owned(),
-        Topic::ExitPlan { .. } => "Ready to code?".to_owned(),
+        Topic::EnterPlan => words::permission::enter_plan_title(lang).to_owned(),
+        Topic::ExitPlan { .. } => words::permission::exit_plan_title(lang).to_owned(),
         Topic::Inquiry(_) => question.tool.clone(),
     };
     if let Some(agent) = &question.agent {
-        title.push_str(&format!(" · asked by the {agent} agent"));
+        title.push_str(&format!(" · {}", words::permission::asked_by(lang, agent)));
     }
     if total > 1 {
-        title.push_str(&format!(" · {place} of {total}"));
+        title.push_str(&format!(
+            " · {}",
+            words::permission::place(lang, place, total)
+        ));
     }
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let full = width.max(1);
@@ -1158,18 +1140,25 @@ fn dialog_rows(
     let mut tail = Vec::new();
     for (at, choice) in dialog.choices().into_iter().enumerate() {
         let label = match choice {
-            Choice::Call(CallChoice::Yes) => "Yes".to_owned(),
+            Choice::Call(CallChoice::Yes) => words::permission::yes(lang).to_owned(),
             Choice::Call(CallChoice::Always) => always_label(
+                lang,
                 dialog.rule().unwrap_or_default(),
                 dialog.scope(),
                 &app.header().cwd,
             ),
-            Choice::Call(CallChoice::No) => "No, and tell tmrw what to do differently".to_owned(),
-            Choice::EnterPlan(EnterChoice::Enter) => "Yes, enter plan mode".to_owned(),
-            Choice::EnterPlan(EnterChoice::Decline) => "No, start implementing now".to_owned(),
-            Choice::ExitPlan(PlanChoice::AcceptEdits) => "Yes, auto-accept edits".to_owned(),
-            Choice::ExitPlan(PlanChoice::Manual) => "Yes, manually approve edits".to_owned(),
-            Choice::ExitPlan(PlanChoice::KeepPlanning) => "No, keep planning".to_owned(),
+            Choice::Call(CallChoice::No) => words::permission::no(lang).to_owned(),
+            Choice::EnterPlan(EnterChoice::Enter) => words::permission::enter_plan(lang).to_owned(),
+            Choice::EnterPlan(EnterChoice::Decline) => {
+                words::permission::decline_plan(lang).to_owned()
+            }
+            Choice::ExitPlan(PlanChoice::AcceptEdits) => {
+                words::permission::accept_edits(lang).to_owned()
+            }
+            Choice::ExitPlan(PlanChoice::Manual) => words::permission::manual(lang).to_owned(),
+            Choice::ExitPlan(PlanChoice::KeepPlanning) => {
+                words::permission::keep_planning(lang).to_owned()
+            }
         };
         let (mark, style) = match at == dialog.selected() {
             true => ("❯", Style::new().fg(theme.accent)),
@@ -1182,45 +1171,28 @@ fn dialog_rows(
     }
     let mut cursor = None;
     if let Some(draft) = dialog.draft() {
-        let lead = "  Rule: ";
+        let lead = format!("  {}", words::permission::rule(lang));
         let typed = wrap::truncate(draft, width.saturating_sub(lead.width() + 1).max(1));
         cursor = Some((tail.len(), lead.width() + typed.width()));
         tail.push(Line::from(format!("{lead}{typed}")));
-        tail.push(dim(line(&scope_label(dialog.scope())), theme));
         tail.push(dim(
-            "  Tab changes where it is saved · Enter saves · Esc goes back",
+            line(words::permission::scope(lang, dialog.scope())),
             theme,
         ));
+        tail.push(dim(line(words::permission::rule_keys(lang)), theme));
     } else if let Some(instruction) = dialog.instruction() {
-        let lead = match topic {
-            Topic::ExitPlan { .. } => "  Tell tmrw what to change: ",
-            _ => "  Tell tmrw what to do instead: ",
-        };
+        let plan = matches!(topic, Topic::ExitPlan { .. });
+        let lead = format!("  {}", words::permission::instruction(lang, plan));
         let typed = wrap::truncate(instruction, width.saturating_sub(lead.width() + 1).max(1));
         cursor = Some((tail.len(), lead.width() + typed.width()));
         tail.push(Line::from(format!("{lead}{typed}")));
-        tail.push(dim("  Enter sends · Esc refuses without a word", theme));
+        tail.push(dim(line(words::permission::instruction_keys(lang)), theme));
     } else if matches!(topic, Topic::ExitPlan { .. }) {
-        tail.push(dim(
-            "  ↑/↓ or a number choose · Enter confirms · PgUp/PgDn scroll the plan · Esc keeps \
-             planning",
-            theme,
-        ));
+        tail.push(dim(line(words::permission::plan_keys(lang)), theme));
     } else {
-        let rule = match dialog.choices().contains(&Choice::Call(CallChoice::Always)) {
-            true => " · Tab edits the rule",
-            false => "",
-        };
-        let rewrite = match app.proposal() {
-            Some(_) => format!(" · {}", narration::rewrite_key(app.lang())),
-            None => String::new(),
-        };
-        tail.push(dim(
-            line(&format!(
-                "↑/↓ choose{rule}{rewrite} · Enter confirms · Esc says no"
-            )),
-            theme,
-        ));
+        let rule = dialog.choices().contains(&Choice::Call(CallChoice::Always));
+        let keys = words::permission::call_keys(lang, rule, app.proposal().is_some());
+        tail.push(dim(line(&keys), theme));
     }
     let mut body = Vec::new();
     match topic {
@@ -1244,19 +1216,16 @@ fn dialog_rows(
             }
             body.push(dim(line(&clean(reason)), theme));
         }
-        Topic::EnterPlan => body.extend(ENTER_PLAN.iter().map(|text| dim(line(text), theme))),
+        Topic::EnterPlan => {
+            body.extend(words::permission::enter_plan_body(lang).map(|text| dim(line(text), theme)))
+        }
         Topic::ExitPlan { plan, file } => {
-            let lead = dim(
-                line(
-                    "The model has written up a plan and is ready to execute. Would you like to \
-                     proceed?",
-                ),
-                theme,
-            );
+            let lead = dim(line(words::permission::exit_plan_lead(lang)), theme);
             // The rows the plan has: what the title, the two lines around it and the tail leave.
             let room = height.saturating_sub(tail.len() + 4).max(1);
-            body.push(Line::from(line("Here is the plan:")));
+            body.push(Line::from(line(words::permission::here_is_the_plan(lang))));
             body.extend(plan_rows(
+                lang,
                 plan.as_deref(),
                 file.as_deref(),
                 inner,
@@ -1278,6 +1247,7 @@ fn dialog_rows(
 /// At most `room` rows of the plan, wrapped to `width`, from row `scroll`. When the plan has
 /// more, the last row says how many and where the plan file is.
 fn plan_rows(
+    lang: Lang,
     plan: Option<&str>,
     file: Option<&str>,
     width: usize,
@@ -1285,9 +1255,10 @@ fn plan_rows(
     scroll: usize,
 ) -> Vec<Line<'static>> {
     let Some(plan) = plan else {
-        return vec![Line::from(
-            "  No plan found. Please write your plan to the plan file first.",
-        )];
+        return vec![Line::from(format!(
+            "  {}",
+            words::permission::no_plan(lang)
+        ))];
     };
     let wrapped = plan
         .lines()
@@ -1305,11 +1276,9 @@ fn plan_rows(
             let rest = wrapped.len() - start - window.min(wrapped.len() - start);
             let mut shown = wrapped[start..start + window.min(wrapped.len() - start)].to_vec();
             if rest > 0 || start > 0 {
-                let place = file.map_or_else(|| "the plan file".to_owned(), clean);
-                shown.push(match rest {
-                    0 => format!("… {start} lines above · {place}"),
-                    rest => format!("… {rest} more lines in {place}"),
-                });
+                let place =
+                    file.map_or_else(|| words::permission::the_plan_file(lang).to_owned(), clean);
+                shown.push(words::permission::plan_rest(lang, start, rest, &place));
             }
             shown
         }
@@ -1381,7 +1350,7 @@ fn form_rows(
         let label = format!("{check}{}. {}", at + 1, clean(inquiry::bare_label(option)));
         let rec = recommended.is_some_and(|recommended| std::ptr::eq(recommended, option));
         let tail = match rec {
-            true => format!("  {}", narration::recommended(lang)),
+            true => format!("  {}", words::question::recommended(lang)),
             false => String::new(),
         };
         let room = column.saturating_sub(2 + tail.width()).max(1);
@@ -1421,7 +1390,7 @@ fn form_rows(
             true => Style::new().fg(theme.accent),
             false => Style::new(),
         };
-        let label = narration::next(lang, !form.has_tabs());
+        let label = words::question::next(lang, !form.has_tabs());
         list.push(Line::styled(format!("{mark}{}. {label}", at + 1), style));
     }
     let typed = form.typed();
@@ -1429,7 +1398,7 @@ fn form_rows(
     let field = match typed.is_empty() {
         true => Line::from(vec![
             Span::raw(lead),
-            Span::styled(narration::type_something(lang), dim_style),
+            Span::styled(words::question::type_something(lang), dim_style),
         ]),
         false => Line::from(format!(
             "{lead}{}",
@@ -1458,7 +1427,7 @@ fn form_rows(
         .and_then(|option| option.preview.as_deref())
         .unwrap_or_default();
     let keys = dim(
-        narration::form_keys(lang, form.has_tabs(), form.noting(), form.recommendations()),
+        words::question::form_keys(lang, form.has_tabs(), form.noting(), form.recommendations()),
         theme,
     );
     let offset = rows.len();
@@ -1527,7 +1496,7 @@ fn tab_bar(form: &Form, width: usize, theme: Theme, lang: Lang) -> Line<'static>
         spans.push(Span::raw(" "));
     }
     if form.has_tabs() {
-        let text = format!(" ✔ {} ", narration::submit(lang));
+        let text = format!(" ✔ {} ", words::question::submit(lang));
         spans.push(match form.on_review() {
             true => Span::styled(text, current),
             false => Span::styled(text, dim_style),
@@ -1557,7 +1526,7 @@ fn origin_line(app: &App, form: &Form, width: usize) -> Line<'static> {
     let conversation = app.conversation();
     let dim_style = Style::new().fg(theme.dim);
     let mut spans = vec![Span::styled(
-        format!("{} ", narration::asked_by(lang)),
+        format!("{} ", words::question::asked_by(lang)),
         dim_style,
     )];
     let task = match form.asker() {
@@ -1565,7 +1534,7 @@ fn origin_line(app: &App, form: &Form, width: usize) -> Line<'static> {
             spans.push(Span::styled("● ", Style::new().fg(theme.working)));
             spans.push(Span::styled(clean(agent), Style::new().bold()));
             spans.push(Span::styled(
-                format!(" {}", narration::subagent(lang)),
+                format!(" {}", words::question::subagent(lang)),
                 dim_style,
             ));
             conversation
@@ -1574,7 +1543,7 @@ fn origin_line(app: &App, form: &Form, width: usize) -> Line<'static> {
                 .map(|(_, task)| task.to_owned())
         }
         None => {
-            spans.push(Span::styled(narration::the_session(lang), dim_style));
+            spans.push(Span::styled(words::question::the_session(lang), dim_style));
             conversation
                 .plan()
                 .and_then(|plan| plan.current())
@@ -1585,10 +1554,10 @@ fn origin_line(app: &App, form: &Form, width: usize) -> Line<'static> {
     if let Some(task) = task {
         tail.push_str(&format!(
             " · {}",
-            narration::while_doing(lang, &clean(&task))
+            words::question::while_doing(lang, &clean(&task))
         ));
     }
-    tail.push_str(&format!(" · {}", narration::context_key(lang)));
+    tail.push_str(&format!(" · {}", words::question::context_key(lang)));
     let used: usize = spans.iter().map(|span| span.content.width()).sum();
     spans.push(Span::styled(
         wrap::truncate(&tail, width.saturating_sub(used).max(1)),
@@ -1601,7 +1570,10 @@ fn origin_line(app: &App, form: &Form, width: usize) -> Line<'static> {
 /// cancel.
 fn review_rows(form: &Form, width: usize, theme: Theme, lang: Lang) -> Vec<Line<'static>> {
     let dim_style = Style::new().fg(theme.dim);
-    let mut rows = vec![Line::styled(narration::review(lang), Style::new().bold())];
+    let mut rows = vec![Line::styled(
+        words::question::review(lang),
+        Style::new().bold(),
+    )];
     for reviewed in form.review() {
         rows.push(Line::raw(wrap::truncate(
             &format!("● {}", clean(reviewed.question)),
@@ -1615,7 +1587,10 @@ fn review_rows(form: &Form, width: usize, theme: Theme, lang: Lang) -> Vec<Line<
             Some(tmrw_core::Reply::Wrote(text)) => {
                 Line::raw(wrap::truncate(&format!("  → {}", clean(text)), width))
             }
-            None => Line::styled(format!("  → {}", narration::not_answered(lang)), dim_style),
+            None => Line::styled(
+                format!("  → {}", words::question::not_answered(lang)),
+                dim_style,
+            ),
         };
         rows.push(answer);
         if let Some(note) = reviewed.note {
@@ -1628,14 +1603,17 @@ fn review_rows(form: &Form, width: usize, theme: Theme, lang: Lang) -> Vec<Line<
     rows.push(Line::default());
     if !form.complete() {
         rows.push(Line::styled(
-            format!("⚠ {}", narration::not_all(lang)),
+            format!("⚠ {}", words::question::not_all(lang)),
             Style::new().fg(theme.warn),
         ));
     }
-    rows.push(Line::raw(narration::ready(lang)));
-    for (at, label) in [narration::submit_answers(lang), narration::cancel(lang)]
-        .into_iter()
-        .enumerate()
+    rows.push(Line::raw(words::question::ready(lang)));
+    for (at, label) in [
+        words::question::submit_answers(lang),
+        words::question::cancel(lang),
+    ]
+    .into_iter()
+    .enumerate()
     {
         rows.push(match at == form.selected() {
             true => Line::styled(
@@ -1646,7 +1624,7 @@ fn review_rows(form: &Form, width: usize, theme: Theme, lang: Lang) -> Vec<Line<
         });
     }
     rows.push(Line::default());
-    rows.push(dim(narration::review_keys(lang), theme));
+    rows.push(dim(words::question::review_keys(lang), theme));
     rows
 }
 
@@ -1802,8 +1780,8 @@ fn announce_rows(form: &Form, width: usize, theme: Theme, lang: Lang) -> Vec<Lin
         .into_iter()
         .map(|(agent, count)| {
             let agent = agent.map_or_else(|| narration::main_agent(lang).to_owned(), clean);
-            let asks = narration::asks(lang, &agent, count);
-            let hint = format!(" · {}", narration::open_questions(lang));
+            let asks = words::question::asks(lang, &agent, count);
+            let hint = format!(" · {}", words::question::open_questions(lang));
             let room = width.saturating_sub(2).max(1);
             let asks = wrap::truncate(&asks, room);
             let hint = wrap::truncate(&hint, room.saturating_sub(asks.width()).max(1));
@@ -1844,7 +1822,7 @@ fn wait_line(app: &App, width: usize) -> Line<'static> {
     let lang = app.lang();
     let doing = narration::doing(lang, app.conversation().doing(), app.dialog().is_open());
     let elapsed = app.elapsed().map(narration::precise).unwrap_or_default();
-    let tail = format!(" · {elapsed} · {}", narration::interrupt(lang));
+    let tail = format!(" · {elapsed} · {}", words::footer::interrupt(lang));
     let room = width.saturating_sub(tail.width() + 2).max(1);
     Line::from(vec![
         Span::styled(
@@ -1888,12 +1866,12 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         left.push(Span::styled(format!(" {}", ModeBadge::cycle(lang)), dim));
     }
     let hint = match app.hint() {
-        Some(Hint::QuitArmed) => Some("Press Ctrl+C again to quit"),
-        Some(Hint::TurnRunning) => Some("A turn is running: wait for it or press Esc"),
-        Some(Hint::FilesBusy) => Some("The files are being read: wait for /undo or /diff"),
-        Some(Hint::ShellRunning) => Some("A ! command is running: wait for it or press Esc"),
-        Some(Hint::Preparing) => Some(narration::preparing(lang)),
-        Some(Hint::TurnUnchanged) => Some(narration::turn_unchanged(lang)),
+        Some(Hint::QuitArmed) => Some(words::footer::quit_armed(lang)),
+        Some(Hint::TurnRunning) => Some(words::footer::turn_running(lang)),
+        Some(Hint::FilesBusy) => Some(words::footer::files_busy(lang)),
+        Some(Hint::ShellRunning) => Some(words::footer::shell_running(lang)),
+        Some(Hint::Preparing) => Some(words::footer::preparing(lang)),
+        Some(Hint::TurnUnchanged) => Some(words::review::turn_unchanged(lang)),
         None => None,
     };
     // Claude Code parts the mode from what follows with a grey middle dot.
@@ -1907,7 +1885,7 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         )]
     } else if app.shows_transcript() {
         vec![Span::styled(
-            wrap::truncate(narration::transcript_keys(lang), room),
+            wrap::truncate(words::footer::transcript_keys(lang), room),
             dim,
         )]
     } else if app.is_running() {
@@ -1916,7 +1894,7 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         match app.dialog().is_open() {
             true => Vec::new(),
             false => vec![Span::styled(
-                wrap::truncate(narration::queue_key(lang), room),
+                wrap::truncate(words::footer::queue_key(lang), room),
                 dim,
             )],
         }
@@ -1924,7 +1902,7 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         vec![Span::styled(wrap::truncate(keys, room), dim)]
     } else if app.resume_armed() {
         vec![Span::styled(
-            wrap::truncate(narration::resume_keys(lang), room),
+            wrap::truncate(words::welcome::resume_keys(lang), room),
             dim,
         )]
     } else if let Some(text) = app.status_text() {
@@ -1954,9 +1932,12 @@ fn waiting_label(app: &App) -> Option<String> {
         [] => None,
         [one] => Some(format!(
             "● {}",
-            narration::session_waits(lang, &clean(one.title()))
+            words::footer::session_waits(lang, &clean(one.title()))
         )),
-        many => Some(format!("● {}", narration::sessions_wait(lang, many.len()))),
+        many => Some(format!(
+            "● {}",
+            words::footer::sessions_wait(lang, many.len())
+        )),
     }
 }
 
@@ -2029,7 +2010,7 @@ fn notice_style(level: Level, theme: Theme) -> Style {
 /// The choice that keeps `rule` in `scope`, worded as Claude Code: a Bash prefix rule names its
 /// commands and the folder it holds for, any other rule is shown as written; the user settings
 /// hold in any project, the session only for itself.
-fn always_label(rule: &str, scope: RuleScope, cwd: &str) -> String {
+fn always_label(lang: Lang, rule: &str, scope: RuleScope, cwd: &str) -> String {
     let prefix = rule
         .strip_prefix("Bash(")
         .and_then(|rest| rest.strip_suffix(')'))
@@ -2040,32 +2021,11 @@ fn always_label(rule: &str, scope: RuleScope, cwd: &str) -> String {
         })
         .filter(|prefix| !prefix.trim().is_empty() && !prefix.contains('*'));
     let what = match prefix {
-        Some(prefix) => format!("{} commands", clean(prefix)),
+        Some(prefix) => words::permission::commands(lang, &clean(prefix)),
         None => clean(rule),
     };
-    match (scope, prefix) {
-        (RuleScope::LocalSettings, Some(_)) => format!(
-            "Yes, and don't ask again for {what} in {}",
-            clean(&home_relative(cwd))
-        ),
-        (RuleScope::LocalSettings, None) => format!("Yes, and don't ask again for {what}"),
-        (RuleScope::UserSettings, _) => {
-            format!("Yes, and don't ask again for {what} in any project (user settings)")
-        }
-        (RuleScope::Session, _) => {
-            format!("Yes, and don't ask again for {what} during this session")
-        }
-    }
-}
-
-/// Where a rule of the scope is kept, in the words of Claude Code's rule dialog.
-fn scope_label(scope: RuleScope) -> String {
-    match scope {
-        RuleScope::LocalSettings => "Project settings (local) · Saved in .tmrw/tmrw.local.jsonc",
-        RuleScope::UserSettings => "User settings · Saved in ~/.config/tmrw/tmrw.jsonc",
-        RuleScope::Session => "This session only · Not saved",
-    }
-    .to_owned()
+    let project = prefix.map(|_| clean(&home_relative(cwd)));
+    words::permission::always(lang, &what, scope, project.as_deref())
 }
 
 /// `cwd` with the home folder written `~`, as Claude Code shows it.
@@ -2176,15 +2136,26 @@ mod tests {
     #[test]
     fn the_choice_to_keep_a_rule_is_worded_as_in_claude_code() {
         assert_eq!(
-            always_label("Bash(npm run:*)", RuleScope::LocalSettings, "/srv/app"),
+            always_label(
+                Lang::En,
+                "Bash(npm run:*)",
+                RuleScope::LocalSettings,
+                "/srv/app"
+            ),
             "Yes, and don't ask again for npm run commands in /srv/app"
         );
         assert_eq!(
-            always_label("Bash(git push *)", RuleScope::LocalSettings, "/srv/app"),
+            always_label(
+                Lang::En,
+                "Bash(git push *)",
+                RuleScope::LocalSettings,
+                "/srv/app"
+            ),
             "Yes, and don't ask again for git push commands in /srv/app"
         );
         assert_eq!(
             always_label(
+                Lang::En,
                 "WebFetch(domain:docs.rs)",
                 RuleScope::LocalSettings,
                 "/srv/app"
@@ -2192,11 +2163,17 @@ mod tests {
             "Yes, and don't ask again for WebFetch(domain:docs.rs)"
         );
         assert_eq!(
-            always_label("Bash(npm run build)", RuleScope::LocalSettings, "/srv/app"),
+            always_label(
+                Lang::En,
+                "Bash(npm run build)",
+                RuleScope::LocalSettings,
+                "/srv/app"
+            ),
             "Yes, and don't ask again for Bash(npm run build)"
         );
         assert_eq!(
             always_label(
+                Lang::En,
                 "WebFetch(domain:docs.rs)",
                 RuleScope::UserSettings,
                 "/srv/app"
@@ -2204,7 +2181,7 @@ mod tests {
             "Yes, and don't ask again for WebFetch(domain:docs.rs) in any project (user settings)"
         );
         assert_eq!(
-            always_label("Bash(npm run:*)", RuleScope::Session, "/srv/app"),
+            always_label(Lang::En, "Bash(npm run:*)", RuleScope::Session, "/srv/app"),
             "Yes, and don't ask again for npm run commands during this session"
         );
     }

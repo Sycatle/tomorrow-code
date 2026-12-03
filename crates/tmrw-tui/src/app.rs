@@ -32,7 +32,6 @@ use crate::links::Hyperlinks;
 use crate::login::Login;
 use crate::mcp::McpServers;
 use crate::mentions;
-use crate::narration;
 use crate::pager::Pager;
 use crate::permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
@@ -51,6 +50,7 @@ use crate::theme::Theme;
 use crate::transcript::Transcript;
 use crate::viewport::Viewport;
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
+use crate::words;
 
 /// The rows PgUp and PgDn move a plan to approve by.
 const PLAN_PAGE: usize = 10;
@@ -490,6 +490,13 @@ impl App {
         self.conversation.finish_command(output);
     }
 
+    /// The language of the words of the screen: the `lang` setting, else the locale.
+    #[must_use]
+    pub fn with_lang(mut self, lang: Lang) -> Self {
+        self.lang = lang;
+        self
+    }
+
     /// Gives `/config` the settings files to work on, and the language of their labels.
     #[must_use]
     pub fn with_settings(mut self, settings: Arc<SettingsStore>, lang: Lang) -> Self {
@@ -563,7 +570,7 @@ impl App {
 
     /// What the last interruption leaves to choose is now `choices`.
     fn offer(&mut self, choices: Choices) {
-        let keys = narration::interruption_keys(self.lang(), choices.undo(), choices.stop());
+        let keys = words::interruption::keys(self.lang(), choices.undo(), choices.stop());
         self.interrupted = Some((choices, keys));
     }
 
@@ -1261,7 +1268,10 @@ impl App {
                     choices.stopped();
                     self.offer(choices);
                 }
-                self.notice(Level::Info, narration::stopped_tasks(self.lang(), *count));
+                self.notice(
+                    Level::Info,
+                    words::interruption::stopped_tasks(self.lang(), *count),
+                );
             }
             Event::TurnStarted { .. } => self.interrupted = None,
             Event::Error { .. } | Event::PromptStopped { .. } => {
@@ -1814,7 +1824,7 @@ impl App {
             Some(_) => {}
             None if !asked => {}
             None if review.is_empty() => {
-                self.notice(Level::Info, crate::narration::no_review(self.lang))
+                self.notice(Level::Info, words::review::no_review(self.lang))
             }
             None => {
                 self.review = Some(Review::new(review.clone(), snapshot.map(str::to_owned)));
@@ -1885,7 +1895,7 @@ impl App {
             return None;
         }
         self.conversation
-            .say(narration::resumed(self.lang()).to_owned());
+            .say(words::interruption::resumed(self.lang()).to_owned());
         self.turn_started = Some(Instant::now());
         self.viewport.follow();
         Some(Command::Resume)

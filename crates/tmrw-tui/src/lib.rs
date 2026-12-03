@@ -45,6 +45,7 @@ mod trust;
 mod view;
 mod viewport;
 mod welcome_panel;
+mod words;
 mod wrap;
 
 pub use app::{Action, App, Header, Hint, Update};

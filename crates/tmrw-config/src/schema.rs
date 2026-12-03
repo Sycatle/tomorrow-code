@@ -28,8 +28,14 @@ impl Lang {
         }
     }
 
-    pub fn from_env() -> Self {
-        Self::detect(|var| std::env::var(var).ok())
+    /// The language the `lang` setting forces (`fr`, `en`); with `auto` or no value, the one of
+    /// the locale.
+    pub fn chosen(setting: Option<&str>, lookup: impl Fn(&str) -> Option<String>) -> Self {
+        match setting {
+            Some("fr") => Self::Fr,
+            Some("en") => Self::En,
+            _ => Self::detect(lookup),
+        }
     }
 
     /// `fr` in French, `en` in English.
@@ -41,7 +47,7 @@ impl Lang {
     }
 }
 
-/// A text in both languages.
+/// A text in both languages. A `{}` in it is a place for a value, filled by [`Self::fill`].
 #[derive(Debug, Clone, Copy)]
 pub struct Localized {
     fr: &'static str,
@@ -58,6 +64,15 @@ impl Localized {
             Lang::Fr => self.fr,
             Lang::En => self.en,
         }
+    }
+
+    /// The text in `lang`, each `{}` replaced by the next of `values`, in order.
+    pub fn fill(&self, lang: Lang, values: &[&dyn fmt::Display]) -> String {
+        values
+            .iter()
+            .fold(self.get(lang).to_owned(), |text, value| {
+                text.replacen("{}", &value.to_string(), 1)
+            })
     }
 }
 
@@ -438,7 +453,7 @@ const USER: &[ScopeKind] = &[ScopeKind::User];
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 11] = [
+static SETTINGS: [Setting; 12] = [
     Setting::new(
         "account",
         Group::Accounts,
@@ -587,6 +602,24 @@ static SETTINGS: [Setting; 11] = [
             "Terminal colours: dark, light, or a colour-blind variant (blue and orange instead of \
              green and red). With no value, the `theme` of `~/.claude.json` applies, then \
              `dark`. Read at the next start.",
+        ),
+    ),
+    Setting::new(
+        "lang",
+        Group::Interface,
+        Kind::Choice {
+            options: &["auto", "en", "fr"],
+            default: "auto",
+        },
+        USER_AND_PROJECT,
+        Localized::new("Langue", "Language"),
+        Localized::new(
+            "Langue de l'écran et des commandes de tmrw : `auto` suit la locale du système \
+             (français pour `fr`, anglais sinon), `en` ou `fr` la force. Le `language` de Claude \
+             Code règle celle des réponses. Pris en compte au prochain démarrage.",
+            "Language of tmrw's screen and commands: `auto` follows the system locale (French for \
+             `fr`, English otherwise), `en` or `fr` forces it. Claude Code's `language` sets the \
+             one of the answers. Read at the next start.",
         ),
     ),
     Setting::new(
@@ -841,5 +874,25 @@ mod tests {
         assert_eq!(with(&[("LC_ALL", "en_US"), ("LANG", "fr_FR")]), Lang::En);
         assert_eq!(with(&[("LC_ALL", ""), ("LANG", "fr_FR")]), Lang::Fr);
         assert_eq!(with(&[]), Lang::En);
+    }
+
+    #[test]
+    fn the_lang_setting_forces_the_language_and_auto_follows_the_locale() {
+        let french = |name: &str| (name == "LANG").then(|| "fr_FR.UTF-8".to_owned());
+        assert_eq!(Lang::chosen(Some("en"), french), Lang::En);
+        assert_eq!(Lang::chosen(Some("fr"), |_| None), Lang::Fr);
+        assert_eq!(Lang::chosen(Some("auto"), french), Lang::Fr);
+        assert_eq!(Lang::chosen(None, |_| None), Lang::En);
+        assert!(setting("lang").parse("de").is_err());
+    }
+
+    #[test]
+    fn a_text_fills_its_places_in_order() {
+        let text = Localized::new("{} pose {} questions", "{} asks {} questions");
+        assert_eq!(
+            text.fill(Lang::En, &[&"tests", &2]),
+            "tests asks 2 questions"
+        );
+        assert_eq!(text.fill(Lang::Fr, &[&"tests"]), "tests pose {} questions");
     }
 }

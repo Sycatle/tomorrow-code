@@ -4,10 +4,11 @@
 //! Like [`ConfigPanel`](crate::config_panel::ConfigPanel), the panel knows neither the terminal nor
 //! the keyboard: [`App`](crate::App) feeds it [`Action`]s and the view draws its [`Screen`].
 
-use tmrw_config::{Lang, Localized, Report};
+use tmrw_config::{Lang, Report};
 
 use crate::app::Action;
 use crate::config_panel::{Emphasis, Screen};
+use crate::words::welcome;
 
 /// What the person chose.
 #[derive(Debug, PartialEq, Eq)]
@@ -18,22 +19,6 @@ pub(crate) enum Choice {
     /// Look at the settings.
     Adjust,
 }
-
-const TITLE: Localized = Localized::new("Bienvenue dans tmrw", "Welcome to tmrw");
-const KEYS: Localized = Localized::new(
-    "Entrée accepte · c ajuste dans /config · Échap ferme",
-    "Enter accepts · c adjusts in /config · Esc closes",
-);
-const NOTES: [Localized; 2] = [
-    Localized::new(
-        "Les valeurs « auto » sont recalculées à chaque démarrage.",
-        "The `auto` values are worked out again at each start.",
-    ),
-    Localized::new(
-        "Une valeur posée à la main l'emporte. `tmrw doctor` redonne ce profil.",
-        "A value set by hand wins. `tmrw doctor` shows this profile again.",
-    ),
-];
 
 #[derive(Debug)]
 pub(crate) struct WelcomePanel {
@@ -60,11 +45,7 @@ impl WelcomePanel {
             );
             lines.push((String::new(), Emphasis::Plain));
         }
-        lines.extend(
-            NOTES
-                .iter()
-                .map(|note| (note.get(lang).to_owned(), Emphasis::Dim)),
-        );
+        lines.extend(welcome::notes(lang).map(|note| (note.to_owned(), Emphasis::Dim)));
         Self { lang, lines }
     }
 
@@ -78,10 +59,10 @@ impl WelcomePanel {
 
     pub(crate) fn screen(&self) -> Screen {
         Screen {
-            title: TITLE.get(self.lang).to_owned(),
+            title: welcome::title(self.lang).to_owned(),
             lines: self.lines.clone(),
             focus: 0,
-            keys: KEYS.get(self.lang),
+            keys: welcome::panel_keys(self.lang),
         }
     }
 }

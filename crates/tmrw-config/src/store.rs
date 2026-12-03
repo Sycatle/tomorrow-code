@@ -13,7 +13,7 @@ use crate::config::{FILE, project_file};
 use crate::jsonc;
 use crate::jsonc_edit::{Document, EditError};
 use crate::machine::Machine;
-use crate::schema::{Group, Schema, Scope, Setting, ValueError};
+use crate::schema::{Group, Lang, Schema, Scope, Setting, ValueError};
 use crate::tuning::Tuning;
 
 /// Why a setting could not be read or written.
@@ -208,6 +208,16 @@ impl SettingsStore {
             .position(|effective| effective.setting.key() == setting.key())
             .ok_or_else(|| SettingsError::UnknownKey(key.to_owned()))?;
         Ok(all.swap_remove(at))
+    }
+
+    /// The language of tmrw's words: the one the `lang` setting forces, else the one of the
+    /// locale `lookup` reads. A file that cannot be read leaves it to the locale.
+    pub fn lang(&self, lookup: impl Fn(&str) -> Option<String>) -> Lang {
+        let effective = self.get("lang", None).ok();
+        let chosen = effective
+            .as_ref()
+            .and_then(|effective| effective.value()?.as_str());
+        Lang::chosen(chosen, lookup)
     }
 
     /// Every setting with its effective value, by group.
@@ -814,6 +824,17 @@ mod tests {
             "user only"
         );
         assert!(store.set("workers", "3", &Scope::User).is_ok());
+    }
+
+    #[test]
+    fn the_lang_setting_wins_over_the_locale() {
+        let dirs = Dirs::new();
+        let store = dirs.store(Schema::builtin());
+        let french = |name: &str| (name == "LANG").then(|| "fr_FR.UTF-8".to_owned());
+
+        assert_eq!(store.lang(french), Lang::Fr);
+        store.set("lang", "en", &Scope::User).unwrap();
+        assert_eq!(store.lang(french), Lang::En);
     }
 
     #[test]

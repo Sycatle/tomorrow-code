@@ -11,7 +11,7 @@ use tmrw::interactive;
 use tmrw::login::LoginSettings;
 use tmrw::session::Preflight;
 use tmrw::{doctor, settings};
-use tmrw_config::{Lang, Probe, Schema, SettingsStore};
+use tmrw_config::{Probe, Schema, SettingsStore};
 use tmrw_provider::{
     ANTHROPIC, AccountRegistry, AnthropicConfig, AnthropicProvider, COMPAT, CompatConfig,
     CompatProvider, FallbackProvider, GEMINI, GeminiConfig, GeminiProvider, OPENAI, OpenAiConfig,
@@ -140,13 +140,8 @@ async fn run() -> ExitCode {
             let machine = Probe::new(dirs.data()).full();
             let store =
                 SettingsStore::open(Schema::builtin(), &cwd, dirs.config()).with_machine(machine);
-            let code = settings::run(
-                command,
-                &store,
-                Lang::from_env(),
-                &mut io::stdout(),
-                &mut io::stderr(),
-            );
+            let lang = store.lang(|var| std::env::var(var).ok());
+            let code = settings::run(command, &store, lang, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
         Some(Command::Doctor) => {
@@ -154,13 +149,9 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let cwd = std::env::current_dir().unwrap_or_default();
-            let code = doctor::run(
-                &cwd,
-                &dirs,
-                Lang::from_env(),
-                &mut io::stdout(),
-                &mut io::stderr(),
-            );
+            let lang = SettingsStore::open(Schema::builtin(), &cwd, dirs.config())
+                .lang(|var| std::env::var(var).ok());
+            let code = doctor::run(&cwd, &dirs, lang, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
         Some(Command::Exec(args)) => session(cli.exec(args)).await,

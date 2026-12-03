@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use std::time::Duration;
 
-use tmrw_config::{FirstRun, Lang, Probe, Report, Schema, SettingsStore};
+use tmrw_config::{FirstRun, Probe, Report, Schema, SettingsStore};
 use tmrw_provider::{AuthStore, Message, Provider};
 use tmrw_tui::{App, FileIndex, Header, Level, PermissionControl, TrustAnswer, Update};
 use tokio::sync::{mpsc, watch};
@@ -138,6 +138,7 @@ pub async fn run(
         .with_control(Arc::new(Controls(harness.permissions())))
         .with_host(harness.host())
         .with_files(FileIndex::start(PathBuf::from(&info.cwd)))
+        .with_lang(interface.lang)
         .with_theme(interface.theme)
         .with_keymap(interface.keymap)
         .with_shell(harness.shell())
@@ -162,7 +163,7 @@ pub async fn run(
         app = app.with_status_command(command);
     }
     if let Some(dirs) = &dirs {
-        let lang = Lang::from_env();
+        let lang = interface.lang;
         let machine = match machine {
             Some(read) => tokio::time::timeout(MACHINE_WAIT, read).await.ok(),
             None => None,

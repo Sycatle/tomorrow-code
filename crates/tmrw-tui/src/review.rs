@@ -11,6 +11,7 @@ use crate::app::Action;
 use crate::narration;
 use crate::theme::Theme;
 use crate::view::clean;
+use crate::words;
 use crate::wrap;
 
 /// The widest the column of the files gets.
@@ -143,7 +144,7 @@ impl Review {
         let review = &self.review;
         let mut title = vec![
             Span::styled(
-                narration::review_title(lang, self.review.earlier()).to_owned(),
+                words::review::title(lang, self.review.earlier()).to_owned(),
                 Style::new().add_modifier(Modifier::BOLD),
             ),
             Span::styled(
@@ -158,7 +159,7 @@ impl Review {
         ];
         if review.undone() > 0 {
             title.push(Span::styled(
-                format!(" · {}", narration::undone_count(lang, review.undone())),
+                format!(" · {}", words::review::undone_count(lang, review.undone())),
                 dim,
             ));
         }
@@ -175,7 +176,7 @@ impl Review {
             rows.push(Line::from(spans));
         }
         rows.push(Line::from(Span::styled(
-            wrap::truncate(narration::turn_review_keys(lang), width),
+            wrap::truncate(words::review::keys(lang), width),
             dim,
         )));
         rows
@@ -240,8 +241,8 @@ impl Review {
                 hunk.new_lines()
             );
             let (state, state_style) = match reviewed.undone() {
-                true => (narration::undone(lang), Style::new().fg(theme.error)),
-                false => (narration::kept(lang), Style::new().fg(theme.ok)),
+                true => (words::review::undone(lang), Style::new().fg(theme.error)),
+                false => (words::review::kept(lang), Style::new().fg(theme.ok)),
             };
             let header = wrap::truncate(&header, width.saturating_sub(state.chars().count() + 1));
             let pad = width.saturating_sub(header.chars().count() + state.chars().count());

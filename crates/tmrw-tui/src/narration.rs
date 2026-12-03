@@ -1,11 +1,12 @@
 //! The words of the story the conversation tells, in English and French: what the agent is
 //! doing, what a turn did, what a group of reads looked at. The view places them; the numbers come
-//! from the conversation and the core.
+//! from the conversation and the core. The words of the footer and of the dialogs are in the
+//! catalogue of `words`.
 
 use std::time::Duration;
 
 use tmrw_config::{Lang, Localized};
-use tmrw_core::{Activity, Interruption, QuotaWindow, Refusal, TurnRecap, WindowPace};
+use tmrw_core::{Activity, QuotaWindow, Refusal, TurnRecap, WindowPace};
 
 use crate::conversation::Doing;
 
@@ -20,7 +21,6 @@ const THINKING: Localized = Localized::new("Réfléchit", "Thinking");
 const WRITING: Localized = Localized::new("Écrit", "Writing");
 const WAITING: Localized = Localized::new("Attend le modèle", "Waiting for the model");
 const ASKING: Localized = Localized::new("Attend ta réponse", "Waits for your answer");
-const INTERRUPT: Localized = Localized::new("échap pour interrompre", "esc to interrupt");
 const FILES: Localized = Localized::new("{} fichiers", "{} files");
 const FILE: Localized = Localized::new("1 fichier", "1 file");
 const SEARCHES: Localized = Localized::new("{} recherches", "{} searches");
@@ -29,88 +29,15 @@ const EXPLORED: Localized = Localized::new("Exploré", "Explored");
 const TESTS_OK: Localized = Localized::new("{} tests ok", "{} tests ok");
 const PASSED: Localized = Localized::new("{} réussis", "{} passed");
 const FAILED: Localized = Localized::new("{} en échec", "{} failed");
-const INTERRUPTED: Localized = Localized::new("interrompu", "interrupted");
-const INTERRUPTED_HEAD: Localized = Localized::new("Interrompu", "Interrupted");
-const EDITS_KEPT: Localized = Localized::new("{} éditions gardées", "{} edits kept");
-const EDIT_KEPT: Localized = Localized::new("1 édition gardée", "1 edit kept");
-const RESULTS_KEPT: Localized = Localized::new("{} résultats gardés", "{} results kept");
-const RESULT_KEPT: Localized = Localized::new("1 résultat gardé", "1 result kept");
-const CUT: Localized = Localized::new("{} coupé", "{} stopped");
-const TASKS_RUNNING: Localized = Localized::new(
-    "{} tâches de fond encore actives",
-    "{} background tasks still running",
-);
-const ONE_STILL_RUNNING: Localized = Localized::new(
-    "1 tâche de fond encore active",
-    "1 background task still running",
-);
-const REWRITE_KEY: Localized =
-    Localized::new("e retoucher dans l'éditeur", "e edit in your editor");
-const RESUME_TURN: Localized = Localized::new("r reprendre", "r resume");
-const UNDO_TURN: Localized = Localized::new("u annuler ce tour", "u undo this turn");
-const STOP_TASKS: Localized = Localized::new(
-    "s arrêter aussi les tâches de fond",
-    "s stop the background tasks too",
-);
-const NEW_INSTRUCTION: Localized =
-    Localized::new("ou tape une nouvelle consigne", "or type a new instruction");
-const RESUMED: Localized = Localized::new("Reprends où tu en étais", "Go on where you were");
-const STOPPED_TASKS: Localized = Localized::new(
-    "{} tâches de fond arrêtées.",
-    "{} background tasks stopped.",
-);
-const STOPPED_TASK: Localized =
-    Localized::new("1 tâche de fond arrêtée.", "1 background task stopped.");
-const NO_TASK: Localized = Localized::new(
-    "Aucune tâche de fond ne tournait.",
-    "No background task was running.",
-);
 const CHANGED_LINES: Localized = Localized::new("{} lignes modifiées", "{} changed lines");
 const PLAN: Localized = Localized::new("Plan", "Plan");
-const TURN_REVIEW: Localized = Localized::new("Revue du dernier tour", "Review of the last turn");
-const EARLIER_REVIEW: Localized =
-    Localized::new("Revue d'un tour passé", "Review of an earlier turn");
-const TURN_REVIEW_KEYS: Localized = Localized::new(
-    "j k bloc · tab fichier · u annuler · U annuler le fichier · c commenter · échap",
-    "j k hunk · tab file · u undo · U undo file · c comment · esc",
-);
-const KEPT: Localized = Localized::new("gardé", "kept");
-const UNDONE: Localized = Localized::new("annulé", "undone");
-const UNDONE_COUNT: Localized = Localized::new("{} annulés", "{} undone");
-const NO_REVIEW: Localized = Localized::new(
-    "Aucun tour n'a changé de fichier : rien à revoir.",
-    "No turn changed files: nothing to review.",
-);
-const TURN_UNCHANGED: Localized = Localized::new(
-    "Ce tour n'a changé aucun fichier : rien à revoir.",
-    "This turn changed no files: nothing to review.",
-);
 const AT_WORK: Localized = Localized::new("au travail", "working");
 const WAITS: Localized = Localized::new("t'attend", "waits for you");
 const AGENTS: Localized = Localized::new("{} agents", "{} agents");
 const AGENT: Localized = Localized::new("1 agent", "1 agent");
 const QUEUED: Localized = Localized::new("en file : {}", "queued: {}");
 const QUEUED_AFTER: Localized = Localized::new("après le tour : {}", "after the turn: {}");
-const QUEUE_KEY: Localized = Localized::new(
-    "ctrl+q en file après le tour",
-    "ctrl+q queue after the turn",
-);
-const PREPARING: Localized = Localized::new(
-    "Un message se prépare : attends-le",
-    "A message is being prepared: wait for it",
-);
-const SESSION_WAITS: Localized = Localized::new("{} t'attend", "{} waits");
-const SESSIONS_WAIT: Localized = Localized::new("{} sessions t'attendent", "{} sessions wait");
 const CHANGED_FILES: Localized = Localized::new("{} modifiés", "{} changed");
-const RESUME: Localized = Localized::new("Reprendre", "Resume");
-const RESUME_KEYS: Localized = Localized::new(
-    "entrée reprend · ↑↓ choisit · /resume toutes",
-    "enter resume · ↑↓ choose · /resume all",
-);
-const TRANSCRIPT_KEYS: Localized = Localized::new(
-    "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · d revue · ctrl+o ferme",
-    "↑↓ j/k item · [ ] turns · n/N failures · enter folds · e edits · y copies · r reruns · d reviews · ctrl+o closes",
-);
 const BLOCKED: Localized = Localized::new("Bloqué", "Blocked");
 const ALLOWED: Localized = Localized::new("Autorisé", "Allowed");
 const BY_RULE: Localized = Localized::new(" par la règle ", " by rule ");
@@ -159,50 +86,10 @@ const NO_QUOTA: Localized = Localized::new(
 );
 /// The cells of the bar of a window of quota.
 const BAR: usize = 12;
-const ASKS_ONE: Localized = Localized::new("{} pose 1 question", "{} asks 1 question");
-const ASKS: Localized = Localized::new("{} pose {} questions", "{} asks {} questions");
-const OPEN_QUESTIONS: Localized = Localized::new(
-    "entrée sur une saisie vide pour répondre",
-    "enter on an empty input to answer",
-);
-const ASKED_BY: Localized = Localized::new("Demandé par", "Asked by");
-const SUBAGENT: Localized = Localized::new("(sous-agent)", "(subagent)");
-const THE_SESSION: Localized = Localized::new("la session", "the session");
-const WHILE: Localized = Localized::new("pendant : {}", "while {}");
-const CONTEXT_KEY: Localized = Localized::new("ctrl+o contexte", "ctrl+o context");
-const RECOMMENDED: Localized = Localized::new("recommandé", "recommended");
-const TYPE_SOMETHING: Localized = Localized::new("Écris ta réponse.", "Type something.");
-const NEXT: Localized = Localized::new("Suivant", "Next");
-const SUBMIT: Localized = Localized::new("Envoyer", "Submit");
-const FORM_SELECT: Localized = Localized::new("Entrée pour choisir", "Enter to select");
-const FORM_NAVIGATE: Localized = Localized::new("←/→ pour naviguer", "←/→ to navigate");
-const FORM_NOTE: Localized = Localized::new("tab ajoute une note", "tab to add a note");
-const FORM_NOTE_DONE: Localized = Localized::new("tab ferme la note", "tab to close the note");
-const FORM_ACCEPT_ONE: Localized = Localized::new(
-    "a accepte la recommandation",
-    "a to accept the recommendation",
-);
-const FORM_ACCEPT: Localized = Localized::new(
-    "a accepte les {} recommandations",
-    "a to accept the {} recommendations",
-);
-const FORM_CANCEL: Localized = Localized::new("Échap pour annuler", "Esc to cancel");
-const REVIEW: Localized = Localized::new("Relis tes réponses", "Review your answers");
-const NOT_ALL: Localized = Localized::new(
-    "Certaines questions restent sans réponse.",
-    "You have not answered all questions.",
-);
-const NOT_ANSWERED: Localized = Localized::new("sans réponse", "not answered");
-const READY: Localized = Localized::new(
-    "Prêt à envoyer tes réponses ?",
-    "Ready to submit your answers?",
-);
-const SUBMIT_ANSWERS: Localized = Localized::new("Envoyer les réponses", "Submit answers");
-const CANCEL: Localized = Localized::new("Annuler", "Cancel");
 const MORE_FAILURES: Localized = Localized::new("… {} autres", "… {} more");
 
 fn fill(template: Localized, lang: Lang, value: impl std::fmt::Display) -> String {
-    template.get(lang).replacen("{}", &value.to_string(), 1)
+    template.fill(lang, &[&value])
 }
 
 /// What the agent is doing, in a few words: the description the model gave its command, or what
@@ -229,10 +116,6 @@ pub fn doing(lang: Lang, doing: Doing<'_>, asking: bool) -> String {
         Doing::Writing => WRITING.get(lang).to_owned(),
         Doing::Waiting => WAITING.get(lang).to_owned(),
     }
-}
-
-pub fn interrupt(lang: Lang) -> &'static str {
-    INTERRUPT.get(lang)
 }
 
 /// `Explored`, then how many files and searches: `9 files, 2 searches`.
@@ -279,66 +162,6 @@ pub fn recap(
     parts
 }
 
-pub fn interrupted(lang: Lang) -> &'static str {
-    INTERRUPTED.get(lang)
-}
-
-/// What a turn cut short left behind, after `Interrupted`: `1 edit kept · cargo test stopped · 2
-/// background tasks still running`.
-pub fn interruption(lang: Lang, interruption: &Interruption, cut: &[String]) -> Vec<String> {
-    let mut parts = vec![INTERRUPTED_HEAD.get(lang).to_owned()];
-    match interruption.edits().len() {
-        0 => {}
-        1 => parts.push(EDIT_KEPT.get(lang).to_owned()),
-        count => parts.push(fill(EDITS_KEPT, lang, count)),
-    }
-    match interruption.results() {
-        0 => {}
-        1 => parts.push(RESULT_KEPT.get(lang).to_owned()),
-        count => parts.push(fill(RESULTS_KEPT, lang, count)),
-    }
-    parts.extend(cut.iter().map(|call| fill(CUT, lang, call)));
-    match interruption.background() {
-        0 => {}
-        1 => parts.push(ONE_STILL_RUNNING.get(lang).to_owned()),
-        count => parts.push(fill(TASKS_RUNNING, lang, count)),
-    }
-    parts
-}
-
-/// The keys after an interruption: `r resume · u undo this turn · s stop the background tasks too
-/// · or type a new instruction`, each only when it can do something.
-pub fn interruption_keys(lang: Lang, undo: bool, stop: bool) -> String {
-    let mut keys = vec![RESUME_TURN.get(lang)];
-    if undo {
-        keys.push(UNDO_TURN.get(lang));
-    }
-    if stop {
-        keys.push(STOP_TASKS.get(lang));
-    }
-    keys.push(NEW_INSTRUCTION.get(lang));
-    keys.join(" · ")
-}
-
-/// The key that opens the edit a question asks about in the user's editor.
-pub fn rewrite_key(lang: Lang) -> &'static str {
-    REWRITE_KEY.get(lang)
-}
-
-/// The prompt a resumed turn shows in place of the one the core sends.
-pub fn resumed(lang: Lang) -> &'static str {
-    RESUMED.get(lang)
-}
-
-/// How many background tasks a stop ended.
-pub fn stopped_tasks(lang: Lang, count: usize) -> String {
-    match count {
-        0 => NO_TASK.get(lang).to_owned(),
-        1 => STOPPED_TASK.get(lang).to_owned(),
-        count => fill(STOPPED_TASKS, lang, count),
-    }
-}
-
 /// `46 passed` and `2 failed`, the failed part only when some failed.
 pub fn tests(lang: Lang, passed: u32, failed: u32) -> (String, Option<String>) {
     (
@@ -363,39 +186,9 @@ pub fn queued(lang: Lang, text: &str, after_turn: bool) -> String {
     }
 }
 
-/// The key that holds the input for the end of the turn, while the agent works.
-pub fn queue_key(lang: Lang) -> &'static str {
-    QUEUE_KEY.get(lang)
-}
-
-/// A command or a prompt with mentions is still prepared: another one waits for it.
-pub fn preparing(lang: Lang) -> &'static str {
-    PREPARING.get(lang)
-}
-
-/// `fix the date parser waits`: another session waits for the user.
-pub fn session_waits(lang: Lang, title: &str) -> String {
-    fill(SESSION_WAITS, lang, title)
-}
-
-/// `2 sessions wait`.
-pub fn sessions_wait(lang: Lang, count: usize) -> String {
-    fill(SESSIONS_WAIT, lang, count)
-}
-
 /// `3 changed`: the files changed in the working copy.
 pub fn changed_files(lang: Lang, count: u32) -> String {
     fill(CHANGED_FILES, lang, count)
-}
-
-/// The title of the last sessions under the welcome.
-pub fn resume(lang: Lang) -> &'static str {
-    RESUME.get(lang)
-}
-
-/// The keys of the last sessions under the welcome.
-pub fn resume_keys(lang: Lang) -> &'static str {
-    RESUME_KEYS.get(lang)
 }
 
 /// The user's editor could not start, or ended with an error.
@@ -472,11 +265,6 @@ pub fn session_open(lang: Lang, steps: usize, agents: &[&str]) -> Option<String>
 /// The command that takes the session up again.
 pub fn resume_with(lang: Lang, session: &str) -> String {
     fill(RESUME_WITH, lang, session)
-}
-
-/// The keys of Ctrl+O, while it is open.
-pub fn transcript_keys(lang: Lang) -> &'static str {
-    TRANSCRIPT_KEYS.get(lang)
 }
 
 /// How long ago `then_ms` was, for a list: `just now`, `5 min ago`, `3 h ago`, `2 d ago`.
@@ -642,159 +430,12 @@ pub fn file_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// `tests asks 2 questions`.
-pub fn asks(lang: Lang, agent: &str, count: usize) -> String {
-    match count {
-        1 => fill(ASKS_ONE, lang, agent),
-        count => fill(ASKS, lang, agent).replacen("{}", &count.to_string(), 1),
-    }
-}
-
-pub fn open_questions(lang: Lang) -> &'static str {
-    OPEN_QUESTIONS.get(lang)
-}
-
-/// `Asked by tests (subagent) · while adding the zone cases · ctrl+o context`, without the
-/// agent: the view puts it in its colour.
-pub fn asked_by(lang: Lang) -> &'static str {
-    ASKED_BY.get(lang)
-}
-
-pub fn subagent(lang: Lang) -> &'static str {
-    SUBAGENT.get(lang)
-}
-
-pub fn the_session(lang: Lang) -> &'static str {
-    THE_SESSION.get(lang)
-}
-
-pub fn while_doing(lang: Lang, task: &str) -> String {
-    fill(WHILE, lang, task)
-}
-
-pub fn context_key(lang: Lang) -> &'static str {
-    CONTEXT_KEY.get(lang)
-}
-
-pub fn recommended(lang: Lang) -> &'static str {
-    RECOMMENDED.get(lang)
-}
-
-pub fn type_something(lang: Lang) -> &'static str {
-    TYPE_SOMETHING.get(lang)
-}
-
-/// The last choice of a question where several options may be checked: on to the next tab, or
-/// the send of a lone question.
-pub fn next(lang: Lang, last: bool) -> &'static str {
-    match last {
-        true => SUBMIT.get(lang),
-        false => NEXT.get(lang),
-    }
-}
-
-pub fn submit(lang: Lang) -> &'static str {
-    SUBMIT.get(lang)
-}
-
-/// The keys of the form: Claude Code's, then tmrw's.
-pub fn form_keys(lang: Lang, tabs: bool, noting: bool, recommendations: usize) -> String {
-    let mut keys = vec![FORM_SELECT.get(lang).to_owned()];
-    if tabs {
-        keys.push(FORM_NAVIGATE.get(lang).to_owned());
-    }
-    keys.push(
-        match noting {
-            true => FORM_NOTE_DONE,
-            false => FORM_NOTE,
-        }
-        .get(lang)
-        .to_owned(),
-    );
-    match recommendations {
-        0 => {}
-        1 => keys.push(FORM_ACCEPT_ONE.get(lang).to_owned()),
-        count => keys.push(fill(FORM_ACCEPT, lang, count)),
-    }
-    keys.push(FORM_CANCEL.get(lang).to_owned());
-    keys.join(" · ")
-}
-
-/// The keys of the review.
-pub fn review_keys(lang: Lang) -> String {
-    [FORM_SELECT, FORM_NAVIGATE, FORM_CANCEL]
-        .map(|key| key.get(lang))
-        .join(" · ")
-}
-
-pub fn review(lang: Lang) -> &'static str {
-    REVIEW.get(lang)
-}
-
-pub fn not_all(lang: Lang) -> &'static str {
-    NOT_ALL.get(lang)
-}
-
-pub fn not_answered(lang: Lang) -> &'static str {
-    NOT_ANSWERED.get(lang)
-}
-
-pub fn ready(lang: Lang) -> &'static str {
-    READY.get(lang)
-}
-
-pub fn submit_answers(lang: Lang) -> &'static str {
-    SUBMIT_ANSWERS.get(lang)
-}
-
-pub fn cancel(lang: Lang) -> &'static str {
-    CANCEL.get(lang)
-}
-
-/// The title of the review of a turn: the last one that changed files, or an `earlier` one.
-pub fn review_title(lang: Lang, earlier: bool) -> &'static str {
-    match earlier {
-        true => EARLIER_REVIEW.get(lang),
-        false => TURN_REVIEW.get(lang),
-    }
-}
-
-/// The keys of the review of a turn.
-pub fn turn_review_keys(lang: Lang) -> &'static str {
-    TURN_REVIEW_KEYS.get(lang)
-}
-
-/// A hunk of the review left as the turn wrote it.
-pub fn kept(lang: Lang) -> &'static str {
-    KEPT.get(lang)
-}
-
-/// A hunk of the review taken back.
-pub fn undone(lang: Lang) -> &'static str {
-    UNDONE.get(lang)
-}
-
-/// How many hunks of the review were taken back.
-pub fn undone_count(lang: Lang, count: usize) -> String {
-    fill(UNDONE_COUNT, lang, count)
-}
-
 /// How many files: `1 file`, `3 files`.
 pub fn files(lang: Lang, count: usize) -> String {
     match count {
         1 => FILE.get(lang).to_owned(),
         count => fill(FILES, lang, count),
     }
-}
-
-/// The review asked for while no turn changed files.
-pub fn no_review(lang: Lang) -> &'static str {
-    NO_REVIEW.get(lang)
-}
-
-/// `d` in Ctrl+O on a turn that took no snapshot.
-pub fn turn_unchanged(lang: Lang) -> &'static str {
-    TURN_UNCHANGED.get(lang)
 }
 
 #[cfg(test)]
