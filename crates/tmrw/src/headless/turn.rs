@@ -30,6 +30,8 @@ pub struct Turn {
     /// The last result of the turn was an accepted `StructuredOutput`, which ended it without
     /// another model call.
     answered: bool,
+    /// An interrupt ended the turn: the command that opened it was cancelled.
+    pub interrupted: bool,
     pub finished: bool,
 }
 
@@ -45,6 +47,7 @@ impl Turn {
             failure: None,
             stopped: None,
             answered: false,
+            interrupted: false,
             finished: false,
         }
     }
@@ -178,6 +181,7 @@ impl Turn {
             duration_api_ms: self.stats.api_ms,
             spent: self.stats.spent,
             permission_denials: self.denials,
+            interrupted: self.interrupted,
         }
     }
 }

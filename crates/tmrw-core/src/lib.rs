@@ -578,6 +578,8 @@ pub enum Event {
     Quota {
         session_id: SessionId,
         windows: Vec<WindowPace>,
+        /// The headers as the response gave them: `-p` prints them as a `rate_limit_event`.
+        quota: Box<tmrw_provider::Quota>,
     },
     /// The steps of the plan, each time a `TodoWrite` rewrites them or a `Task` delegates the
     /// step in progress: what the detailed plan shows.

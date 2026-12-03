@@ -1191,6 +1191,7 @@ impl Session {
                         self.emit(Event::Quota {
                             session_id: self.id.clone(),
                             windows: WindowPace::of(&quota, now),
+                            quota,
                         })
                         .await?
                     }

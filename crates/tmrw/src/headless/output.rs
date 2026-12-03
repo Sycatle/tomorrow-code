@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use tmrw_core::security::{JudgeDecision, JudgeOpinion};
 use tmrw_core::{PromptStop, SecurityEvent};
 use tmrw_hooks::HookLine;
-use tmrw_provider::{CacheTurn, ContentBlock, ErrorKind, StopReason, ToolContent, Usage};
+use tmrw_provider::{
+    CacheTurn, ContentBlock, ErrorKind, Quota, StopReason, ToolContent, Usage,
+};
 
 use crate::session::SessionInfo;
 
@@ -213,7 +215,71 @@ pub fn replay(session_id: &str, line: &Value) -> Value {
         "session_id": session_id,
         "parent_tool_use_id": null,
         "uuid": uuid,
+        "timestamp": timestamp(),
         "isReplay": true,
+    })
+}
+
+/// The time of a line as Claude Code writes it: ISO 8601 in UTC, to the millisecond.
+pub fn timestamp() -> String {
+    format!("{:.3}", jiff::Timestamp::now())
+}
+
+/// A `system/status` line: `requesting` as a request to the model goes, `null` with
+/// `compact_result` (and `compact_error`) once a compaction is over, or with `permissionMode`
+/// once the mode changes.
+pub fn status(session_id: &str, status: Option<&str>, fields: Value) -> Value {
+    let mut line = json!({
+        "type": "system",
+        "subtype": "status",
+        "status": status,
+        "uuid": crate::session::uuid(),
+        "session_id": session_id,
+    });
+    if let (Value::Object(line), Value::Object(fields)) = (&mut line, fields) {
+        line.extend(fields);
+    }
+    line
+}
+
+/// A `command_lifecycle` line: where the `user` message the client sent with the uuid
+/// `command_uuid` stands (`queued`, `started`, `completed`, `cancelled`).
+pub fn command_lifecycle(session_id: &str, command_uuid: &str, state: &str) -> Value {
+    json!({
+        "type": "command_lifecycle",
+        "command_uuid": command_uuid,
+        "state": state,
+        "uuid": crate::session::uuid(),
+        "session_id": session_id,
+    })
+}
+
+/// A `rate_limit_event` line: what the `anthropic-ratelimit-unified-*` headers of the last
+/// response said, with Claude Code's names. Resets are Unix seconds, as the headers give them.
+pub fn rate_limit_event(session_id: &str, quota: &Quota) -> Value {
+    let window = match quota.claim.as_deref() {
+        Some("seven_day") => quota.seven_day.as_ref(),
+        _ => quota.five_hour.as_ref(),
+    };
+    let mut info = json!({ "status": quota.status });
+    let reset = quota.reset.or_else(|| window.and_then(|window| window.reset));
+    if let Some(reset) = reset {
+        info["resetsAt"] = reset.into();
+    }
+    if let Some(claim) = &quota.claim {
+        info["rateLimitType"] = claim.clone().into();
+    }
+    if let Some(window) = window {
+        info["utilization"] = window.utilization.into();
+    }
+    if let Some(overage) = &quota.overage_status {
+        info["overageStatus"] = overage.clone().into();
+    }
+    json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": info,
+        "uuid": crate::session::uuid(),
+        "session_id": session_id,
     })
 }
 
@@ -249,6 +315,7 @@ pub fn user(session_id: &str, tool_use_id: &str, content: &ToolContent, is_error
         "parent_tool_use_id": null,
         "session_id": session_id,
         "uuid": crate::session::uuid(),
+        "timestamp": timestamp(),
     })
 }
 
@@ -373,6 +440,8 @@ pub struct Outcome {
     pub duration_api_ms: u128,
     pub spent: Spent,
     pub permission_denials: Vec<Value>,
+    /// An interrupt ended the turn.
+    pub interrupted: bool,
 }
 
 impl Outcome {
@@ -392,6 +461,7 @@ impl Outcome {
             duration_api_ms: 0,
             spent: Spent::new(model),
             permission_denials: Vec::new(),
+            interrupted: false,
         }
     }
 }

@@ -4428,6 +4428,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         app.on_event(&Event::Quota {
             session_id: session(),
             windows: tmrw_core::WindowPace::of(&quota, now),
+            quota: Box::new(quota.clone()),
         });
     }
 

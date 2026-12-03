@@ -60,7 +60,11 @@
 //!   stream-json` prints the `result` of every turn, the other formats the one of the last turn
 //!   (or of the failed one). Another type of line or another block ends the run in error (before
 //!   the model is called when it is the first line). `--replay-user-messages` prints each message
-//!   back as it is read, without `timestamp`.
+//!   back as it is read, with its `timestamp`. A message sent with a `uuid` is followed by
+//!   `command_lifecycle` lines (`queued`, `started`, then `completed` or `cancelled`).
+//! - `stream-json` prints a `system/status` line as each request goes (`requesting`) and when a
+//!   compaction ends (`compact_result`, `compact_error`), and a `rate_limit_event` from the
+//!   `anthropic-ratelimit-unified-*` headers of each response that has them.
 //! - Each `assistant` line follows its block once it is complete, with the usage announced at the
 //!   start of the message, when the provider marks where blocks end (Anthropic); with the others
 //!   the lines of a message follow its end, with its final usage.
@@ -84,10 +88,10 @@
 //! - Limits (`error_max_turns`, `error_max_budget_usd`, `error_max_structured_output_retries`)
 //!   exit 1 like every other error, as `claude -p` does; in text, their line goes to stdout with no
 //!   newline, as Claude Code prints it.
-//! - `total_cost_usd` and `costUSD` are 0 (no price list); `apiKeySource` is `none`;
-//!   `plugins` and `agents` are empty; `usage` holds
-//!   the four token counters only; `timestamp`, `tool_use_result` and `tool_result_meta` are
-//!   not printed; `rate_limit_event` and `thinking_tokens` lines are never emitted.
+//! - `total_cost_usd` and `costUSD` are list prices (0 for a model without one); `apiKeySource`
+//!   is `none`; `agents` is empty; `usage` holds the four token counters only; the `user` lines
+//!   of tool results carry their `timestamp` but no `tool_use_result` or `tool_result_meta`;
+//!   `thinking_tokens` lines are never emitted.
 //! - Subagents (`Task`): their messages are journaled under the session that launched them but
 //!   not printed, and `stream-json` carries no `parent_tool_use_id`; a background subagent's
 //!   report is announced by `Event::BackgroundResult` and the run waits for it before it ends.
@@ -117,7 +121,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tmrw_core::{Command, Event};
 use tmrw_provider::{ContentBlock, Provider, Usage};
 use tmrw_tools::Expansion;
@@ -315,8 +319,20 @@ async fn drive(
     // One turn per prompt, the next one read from stdin once the previous one has ended; the
     // first turn that fails ends the run.
     while let Some(request) = next.take() {
+        // A message the client sent with its `uuid` is followed as a command, as Claude Code does.
+        let command = request.line["uuid"].as_str().map(str::to_owned);
+        if let Some(uuid) = &command
+            && turns.format == OutputFormat::StreamJson
+        {
+            emit(out, &output::command_lifecycle(&info.id, uuid, "queued"))?;
+        }
         if options.replay_user_messages() {
             emit(out, &output::replay(&info.id, &request.line))?;
+        }
+        if let Some(uuid) = &command
+            && turns.format == OutputFormat::StreamJson
+        {
+            emit(out, &output::command_lifecycle(&info.id, uuid, "started"))?;
         }
         let expansion = match options.disable_slash_commands() {
             true => Expansion::Prompt(request.input.text),
@@ -374,6 +390,13 @@ async fn drive(
         // `stream-json` gives the result of every turn; the other formats, the one that ends the
         // run.
         if turns.format == OutputFormat::StreamJson {
+            if let Some(uuid) = &command {
+                let state = match outcome.interrupted {
+                    true => "cancelled",
+                    false => "completed",
+                };
+                emit(out, &output::command_lifecycle(&info.id, uuid, state))?;
+            }
             emit(out, &output::result(&outcome))?;
         }
         let failed = outcome.subtype.is_error();
@@ -525,6 +548,10 @@ impl Turns {
             let mut limit = None;
             match event {
                 Event::MessageStart { usage, .. } => {
+                    if stream {
+                        let requesting = output::status(&self.session_id, Some("requesting"), json!({}));
+                        emit(out, &requesting)?;
+                    }
                     self.reply.start(usage);
                     self.partial(out, |partial, model, reply| partial.start(model, reply))?;
                 }
@@ -571,8 +598,12 @@ impl Turns {
                 | Event::BackgroundStopped { .. }
                 | Event::AsideAnswer { .. }
                 | Event::Recap { .. } => {}
-                // The quota goes to the accounts file; `claude -p` prints none.
-                Event::Quota { .. } => {}
+                // What the `anthropic-ratelimit-unified-*` headers said, as Claude Code prints it.
+                Event::Quota { quota, .. } => {
+                    if stream {
+                        emit(out, &output::rate_limit_event(&self.session_id, &quota))?;
+                    }
+                }
                 Event::CacheTurn { turn: cached, .. } => {
                     if stream {
                         emit(out, &output::cache_turn(&self.session_id, &cached))?;
@@ -617,6 +648,10 @@ impl Turns {
                 }
                 // The summary request is billed like any call.
                 Event::Compacted { usage, .. } => {
+                    if stream {
+                        let done = json!({ "compact_result": "success" });
+                        emit(out, &output::status(&self.session_id, None, done))?;
+                    }
                     turn.billed(usage, &self.model);
                     if self.spend_own(usage) {
                         limit = Some(Subtype::ErrorMaxBudgetUsd);
@@ -632,10 +667,16 @@ impl Turns {
                         limit = Some(Subtype::ErrorMaxBudgetUsd);
                     }
                 }
-                Event::CompactionFailed { message, .. } => writeln!(
-                    err,
-                    "Warning: the conversation could not be compacted, going on with it as it is: {message}"
-                )?,
+                Event::CompactionFailed { message, .. } => {
+                    if stream {
+                        let failed = json!({ "compact_result": "failed", "compact_error": message });
+                        emit(out, &output::status(&self.session_id, None, failed))?;
+                    }
+                    writeln!(
+                        err,
+                        "Warning: the conversation could not be compacted, going on with it as it is: {message}"
+                    )?;
+                }
                 Event::ModelFallback { fallback, .. } => writeln!(
                     err,
                     "Warning: {} is busy or unavailable: {} answers this request.",
@@ -708,7 +749,10 @@ impl Turns {
                     false => writeln!(err, "Warning: {message}")?,
                 },
                 Event::Error { kind, message, .. } => turn.fail(Some(kind), message),
-                Event::Interrupted { .. } => turn.fail(None, "the run was interrupted".into()),
+                Event::Interrupted { .. } => {
+                    turn.interrupted = true;
+                    turn.fail(None, "the run was interrupted".into());
+                }
             }
             if let Some(error) = harness.journal_error() {
                 writeln!(err, "Warning: the journal stopped recording: {error}")?;
