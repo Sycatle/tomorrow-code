@@ -1120,6 +1120,14 @@ impl App {
         self.lines = LineCache::default();
     }
 
+    /// Tests that count the entries of a first prompt start with the depth already chosen, so its
+    /// announcement does not join the conversation.
+    #[cfg(test)]
+    pub(crate) fn with_depth(mut self, depth: tmrw_core::Depth) -> Self {
+        self.depth = Some(depth);
+        self
+    }
+
     /// `/depth`: switches between direct and autonomous, and says which one stands.
     pub(crate) fn toggle_depth(&mut self) {
         let depth = self.depth.unwrap_or(tmrw_core::Depth::Direct).toggled();
@@ -2760,10 +2768,9 @@ impl App {
                     self.notice(Level::Error, error.clone());
                 }
             }
-            Event::WorktreesCleaned { count, .. } => self.notice(
-                Level::Info,
-                format!("worktree pool: {count} places purged"),
-            ),
+            Event::WorktreesCleaned { count, .. } => {
+                self.notice(Level::Info, format!("worktree pool: {count} places purged"))
+            }
             Event::BackgroundStopped { count, .. } => {
                 if let Some((mut choices, _)) = self.interrupted.take() {
                     choices.stopped();
@@ -4250,6 +4257,7 @@ mod tests {
             cwd: "/work".into(),
             effort: None,
         })
+        .with_depth(tmrw_core::Depth::Direct)
     }
 
     fn type_text(app: &mut App, text: &str) {

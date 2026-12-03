@@ -55,7 +55,12 @@ impl Session {
             };
             let run = CALLER.scope(
                 caller,
-                forker.fork(&judge, "Review before delivery", TASK.into(), Steering::default()),
+                forker.fork(
+                    &judge,
+                    "Review before delivery",
+                    TASK.into(),
+                    Steering::default(),
+                ),
             );
             let report = match &self.approver {
                 Some(approver) => APPROVER.scope(approver.clone(), run).await,

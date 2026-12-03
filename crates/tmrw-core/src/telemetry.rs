@@ -426,11 +426,10 @@ impl Session {
         for (at, message) in self.history.request().iter().enumerate() {
             for (position, block) in message.message().content.iter().enumerate() {
                 let own = match block {
-                    ContentBlock::ToolUse { id, name, input } => {
-                        plugin_of_tool(name, Some(input)).inspect(|plugin| {
+                    ContentBlock::ToolUse { id, name, input } => plugin_of_tool(name, Some(input))
+                        .inspect(|plugin| {
                             owner.insert(id.clone(), plugin.clone());
-                        })
-                    }
+                        }),
                     ContentBlock::ToolResult { tool_use_id, .. } => {
                         owner.get(tool_use_id.as_str()).cloned()
                     }
@@ -476,7 +475,11 @@ impl Session {
                 tokens: bytes / BYTES_PER_TOKEN,
             })
             .collect();
-        plugins.sort_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| a.plugin.cmp(&b.plugin)));
+        plugins.sort_by(|a, b| {
+            b.tokens
+                .cmp(&a.tokens)
+                .then_with(|| a.plugin.cmp(&b.plugin))
+        });
         ContextReport {
             window: self.budget.window_tokens(),
             measured: self.cache.measured(),

@@ -470,9 +470,7 @@ async fn run() -> ExitCode {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
             };
-            let code = args
-                .run(&dirs, &mut io::stdout(), &mut io::stderr())
-                .await;
+            let code = args.run(&dirs, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
         Some(Command::Api {

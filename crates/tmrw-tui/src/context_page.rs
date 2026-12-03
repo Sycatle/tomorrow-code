@@ -104,12 +104,7 @@ impl fmt::Display for ContextPage<'_> {
         if !plugins.is_empty() {
             writeln!(f, "  Plugins (included above)")?;
             for entry in plugins {
-                writeln!(
-                    f,
-                    "    {:<36} {:>10}",
-                    entry.plugin,
-                    grouped(entry.tokens)
-                )?;
+                writeln!(f, "    {:<36} {:>10}", entry.plugin, grouped(entry.tokens))?;
             }
         }
         writeln!(f)?;

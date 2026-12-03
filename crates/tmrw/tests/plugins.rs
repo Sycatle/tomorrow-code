@@ -229,6 +229,8 @@ async fn bash_finds_the_bin_of_a_plugin_and_its_hook_runs() {
             StopReason::ToolUse,
         ),
         done(),
+        // The plugin's `reviewer` (role `reviewer`) judges the turn that ran a command.
+        reply(ContentBlock::text("VERDICT: ok"), StopReason::EndTurn),
     ]);
 
     let (code, _, err) = home

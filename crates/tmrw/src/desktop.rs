@@ -39,7 +39,12 @@ enum DesktopCommand {
 
 impl DesktopArgs {
     /// Returns the exit code.
-    pub async fn run(&self, dirs: &tmrw_config::Dirs, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    pub async fn run(
+        &self,
+        dirs: &tmrw_config::Dirs,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> i32 {
         let data = dirs.data();
         let result = match self.command {
             Some(DesktopCommand::Install) => install(data, out),

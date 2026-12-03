@@ -80,7 +80,10 @@ impl Executor {
             .filter_map(|node| node.worktree.clone())
             .collect();
         for node in self.graph.nodes() {
-            let Some(tree) = node.worktree.as_deref().filter(|tree| !busy.iter().any(|b| b == tree))
+            let Some(tree) = node
+                .worktree
+                .as_deref()
+                .filter(|tree| !busy.iter().any(|b| b == tree))
             else {
                 continue;
             };
@@ -367,7 +370,11 @@ impl Executor {
                 .map(|criterion| format!("- {}: {} (proof failed)", criterion.id, criterion.text))
                 .collect::<Vec<_>>()
                 .join("\n");
-            return self.retry(&pr, card, &format!("Delivery refused, a proof is red:\n{report}"));
+            return self.retry(
+                &pr,
+                card,
+                &format!("Delivery refused, a proof is red:\n{report}"),
+            );
         }
         for criterion in ledger.criteria(&mission)? {
             if criterion.proof_command.is_none() {
@@ -782,7 +789,9 @@ impl Executor {
         let reference = tmrw_work::TicketRef::parse(ticket.trim())?;
         let backlog = tmrw_work::BacklogFile::locate(&self.root, None)?;
         let source = tmrw_work::TicketSource::id(&backlog).to_owned();
-        let limit = journal.ticket_budget_usd(&source, reference.as_str()).ok()??;
+        let limit = journal
+            .ticket_budget_usd(&source, reference.as_str())
+            .ok()??;
         let earlier = journal
             .ticket_sessions(&source, reference.as_str(), 500)
             .unwrap_or_default();

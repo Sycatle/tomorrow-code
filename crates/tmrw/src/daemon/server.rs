@@ -250,7 +250,9 @@ impl Supervisor {
             self.state.jobs.clone(),
             self.state.routines.clone(),
             self.paths.journal.clone(),
-            move |line| log.log.line(line)).await;
+            move |line| log.log.line(line),
+        )
+        .await;
         let mut stopped = self.state.stop.subscribe();
         let mut terminate = signal(SignalKind::terminate()).ok();
         let reason = loop {

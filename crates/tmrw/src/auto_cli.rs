@@ -62,10 +62,7 @@ impl<'a> Auto<'a> {
             let run = self.iterate(iteration).await?;
             self.spent += run.cost_usd;
             self.session_id = run.session_id.or(self.session_id.take());
-            eprintln!(
-                "auto: iteration {iteration}, ${:.4} spent",
-                self.spent
-            );
+            eprintln!("auto: iteration {iteration}, ${:.4} spent", self.spent);
             if run.is_error {
                 return Ok(Stop::Failed);
             }
@@ -120,9 +117,9 @@ impl<'a> Auto<'a> {
             self.args.prompt.clone()
         } else {
             match &self.args.until {
-                Some(until) => format!(
-                    "Keep going on the task. It is done when this command exits 0: {until}"
-                ),
+                Some(until) => {
+                    format!("Keep going on the task. It is done when this command exits 0: {until}")
+                }
                 None => "Keep going on the task.".to_owned(),
             }
         };

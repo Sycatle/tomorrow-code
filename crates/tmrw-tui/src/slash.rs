@@ -2603,6 +2603,7 @@ mod tests {
             cwd: "/".into(),
             effort: None,
         })
+        .with_depth(tmrw_core::Depth::Direct)
     }
 
     /// The undo of the last turn that changed files, as the interruption dialog asks it.

@@ -31,7 +31,6 @@ mod interruption;
 mod masking;
 pub mod merge_queue;
 mod mission_board;
-mod worktree_pool;
 mod narrative;
 mod outputs;
 mod pace;
@@ -57,6 +56,7 @@ mod telemetry;
 mod waiting;
 mod work;
 mod workflow_run;
+mod worktree_pool;
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -98,7 +98,6 @@ pub use inbox::{
 };
 pub use interruption::Interruption;
 pub use merge_queue::{Landing, MergeHost, MergeQueue, QueuedUnit, Rebase};
-pub use worktree_pool::WorktreePool;
 pub use mission_board::{Gesture, MissionBoard, MissionNode};
 pub use narrative::{
     Activity, Change, DiffLine, EditDiff, FileChange, Plan, PlanStep, StepState, TestFailure,
@@ -129,6 +128,7 @@ pub use work::WorkEvent;
 pub use workflow_run::{
     AgentLauncher, CallLog, CallStatus, LaunchFailure, RecordedCall, WorkflowRunner,
 };
+pub use worktree_pool::WorktreePool;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

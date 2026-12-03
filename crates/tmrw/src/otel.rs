@@ -374,7 +374,12 @@ impl Otel {
         if self.console_metrics {
             let object: serde_json::Map<String, serde_json::Value> = attributes
                 .iter()
-                .map(|kv| (kv.key.to_string(), serde_json::Value::String(kv.value.to_string())))
+                .map(|kv| {
+                    (
+                        kv.key.to_string(),
+                        serde_json::Value::String(kv.value.to_string()),
+                    )
+                })
                 .collect();
             eprintln!(
                 "{}",

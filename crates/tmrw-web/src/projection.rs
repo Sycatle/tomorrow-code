@@ -894,17 +894,19 @@ impl SessionProjection {
                 })
                 .collect(),
             })
-            .chain((!report.plugins.is_empty()).then(|| ContextGroup {
-                name: "Extensions".into(),
-                class: 1,
-                items: report
-                    .plugins
-                    .iter()
-                    .map(|entry| ContextItem {
-                        name: entry.plugin.clone(),
-                        k: k(entry.tokens),
-                    })
-                    .collect(),
+            .chain((!report.plugins.is_empty()).then(|| {
+                ContextGroup {
+                    name: "Extensions".into(),
+                    class: 1,
+                    items: report
+                        .plugins
+                        .iter()
+                        .map(|entry| ContextItem {
+                            name: entry.plugin.clone(),
+                            k: k(entry.tokens),
+                        })
+                        .collect(),
+                }
             }))
             .collect(),
         };

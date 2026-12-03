@@ -102,9 +102,12 @@ impl Launch for Local {
         request: ClientSession,
     ) -> BoxFuture<'_, Result<(Started, Vec<Message>), String>> {
         Box::pin(async move {
-            let options =
-                self.options
-                    .for_client(request.choice, request.fork, request.mcp, request.add_dirs);
+            let options = self.options.for_client(
+                request.choice,
+                request.fork,
+                request.mcp,
+                request.add_dirs,
+            );
             let env = Env {
                 cwd: request.cwd,
                 journal: self.journal.clone(),
@@ -595,7 +598,10 @@ pub async fn serve(launch: Arc<dyn Launch>) -> Result<(), Error> {
                     let (state, peer) = (state.clone(), peer.clone());
                     tokio::spawn(async move { peer.respond(id, state.end(&params).await) });
                 }
-                "session/new" | "session/load" | "session/resume" | "session/fork"
+                "session/new"
+                | "session/load"
+                | "session/resume"
+                | "session/fork"
                 | "unstable_forkSession" => {
                     let (state, peer) = (state.clone(), peer.clone());
                     tokio::spawn(async move {
@@ -609,7 +615,9 @@ pub async fn serve(launch: Arc<dyn Launch>) -> Result<(), Error> {
                                     .await
                             }
                             "session/load" => state.open(&params, &peer, past, false, true).await,
-                            "session/resume" => state.open(&params, &peer, past, false, false).await,
+                            "session/resume" => {
+                                state.open(&params, &peer, past, false, false).await
+                            }
                             _ => state.open(&params, &peer, past, true, false).await,
                         };
                         let session = opened.as_ref().ok().map(|r| r["sessionId"].clone());

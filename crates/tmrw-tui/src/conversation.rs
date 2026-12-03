@@ -1206,7 +1206,7 @@ impl Conversation {
             Event::TaskCreated { .. }
             | Event::TaskStarted { .. }
             | Event::TaskFinished { .. }
-                | Event::TaskEstimated { .. }
+            | Event::TaskEstimated { .. }
             | Event::TaskParked { .. } => {}
             // The screen tells it in a notice.
             Event::Subtask { .. } => {}
@@ -1239,7 +1239,9 @@ impl Conversation {
             }),
             Event::WorktreeConflict { file, .. } => self.notice(
                 Level::Warning,
-                format!("{file} changed by two agents in separate worktrees: expect a merge conflict"),
+                format!(
+                    "{file} changed by two agents in separate worktrees: expect a merge conflict"
+                ),
             ),
             Event::Stagnation { stuck, .. } => self.notice(
                 Level::Info,

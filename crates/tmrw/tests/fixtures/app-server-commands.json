@@ -15,7 +15,8 @@
   },
   {
     "type": "run_deferred",
-    "id": "t1"
+    "id": "t1",
+    "answered": []
   },
   {
     "type": "fork",
@@ -32,6 +33,9 @@
   },
   {
     "type": "stop_background"
+  },
+  {
+    "type": "clean_worktrees"
   },
   {
     "type": "aside",

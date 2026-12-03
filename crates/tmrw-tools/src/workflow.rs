@@ -13,7 +13,7 @@ use tmrw_repl::{AgentRunner, StopSignal};
 
 use crate::task::{
     AgentDef, Background, CALLER, Caller, Finished, SubagentRun, SubagentRunner, brief_call,
-    finish_report, error_report,
+    error_report, finish_report,
 };
 use crate::{Tool, parse_input};
 
@@ -90,7 +90,9 @@ impl AgentRunner for Launcher<'_> {
                 .await?;
             let report = started.report.await;
             drop(slot);
-            report.map(|report| json!(finish_report(report))).map_err(error_report)
+            report
+                .map(|report| json!(finish_report(report)))
+                .map_err(error_report)
         })
     }
 

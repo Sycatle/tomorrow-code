@@ -195,9 +195,9 @@ pub(crate) fn insert_memory_write(
 impl Journal {
     /// The files the post-mortems wrote in the memory, newest first: `(file, motif)`, `limit` at most.
     pub fn memory_writes(&self, limit: i64) -> Result<Vec<(String, String)>, Error> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT file, motif FROM memory_writes ORDER BY seq DESC LIMIT ?1",
-        )?;
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT file, motif FROM memory_writes ORDER BY seq DESC LIMIT ?1")?;
         let rows = statement.query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

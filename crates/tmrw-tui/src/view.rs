@@ -2865,6 +2865,7 @@ mod tests {
             cwd: "/work".into(),
             effort: None,
         })
+        .with_depth(tmrw_core::Depth::Direct)
     }
 
     fn screen(app: &mut App, width: u16, height: u16) -> String {
@@ -4000,7 +4001,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let mut adjusted = build();
         adjusted.apply(Action::Insert('c'));
-        let shown = screen(&mut adjusted, 100, 24);
+        let shown = screen(&mut adjusted, 100, 80);
         assert!(shown.contains("Settings"), "{shown}");
         assert!(shown.contains("subagents = auto"), "{shown}");
     }

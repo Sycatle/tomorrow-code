@@ -50,8 +50,8 @@ use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
     Autocompact, Command, CompactTrigger, ContextChange, Event, Gesture, Inbox, Interruption,
-    Journal, MissionBoard, WorktreePool, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
-    ansi, interruption, masking,
+    Journal, MissionBoard, ResumedHistory, SessionId, SettledBy, ToolOutputBudget, WindowPace,
+    WorktreePool, ansi, interruption, masking,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 

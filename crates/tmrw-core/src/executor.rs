@@ -288,7 +288,9 @@ mod tests {
     fn reserved_prefixes_name_an_executor() {
         assert_eq!(executor_of("codex/gpt-5"), Some(("codex", "gpt-5")));
         assert_eq!(executor_of("ollama/qwen3:8b"), None);
-        assert!(Delegation::new(Some(Arc::new(Factory)), Arc::new(Nobody)).takes("claude-code/sonnet"));
+        assert!(
+            Delegation::new(Some(Arc::new(Factory)), Arc::new(Nobody)).takes("claude-code/sonnet")
+        );
         assert!(!Delegation::default().takes("claude-code/sonnet"));
     }
 }

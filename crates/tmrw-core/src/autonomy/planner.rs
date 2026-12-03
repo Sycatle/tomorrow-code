@@ -48,12 +48,7 @@ pub const CARD_MAX_BYTES: usize = 4096;
 pub struct NodeCard(String);
 
 impl NodeCard {
-    pub fn new(
-        spec: &str,
-        decisions: &[String],
-        files: &[String],
-        proofs: &[String],
-    ) -> Self {
+    pub fn new(spec: &str, decisions: &[String], files: &[String], proofs: &[String]) -> Self {
         let mut card = format!("# Task\n{}\n", spec.trim());
         for (title, items) in [
             ("Decisions", decisions),
@@ -118,10 +113,14 @@ impl NodeCard {
     }
 
     fn section_title(line: &str) -> Option<String> {
-        let line = line.trim_start_matches('#').trim_start().trim_start_matches("**");
+        let line = line
+            .trim_start_matches('#')
+            .trim_start()
+            .trim_start_matches("**");
         let digits = line.bytes().take_while(u8::is_ascii_digit).count();
         let rest = line[digits..].strip_prefix(['.', ')'])?;
-        (digits > 0).then(|| rest.trim().trim_matches('*').trim().to_string())
+        (digits > 0)
+            .then(|| rest.trim().trim_matches('*').trim().to_string())
             .filter(|title| !title.is_empty())
     }
 

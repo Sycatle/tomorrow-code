@@ -601,7 +601,8 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "TaskList",
             "TaskUpdate",
             "TeamCreate",
-            "TeamDelete"
+            "TeamDelete",
+            "Workflow"
         ])
     );
     assert_eq!(lines[0]["permissionMode"], "default");
@@ -996,7 +997,8 @@ async fn a_resume_takes_back_the_mode_the_session_was_left_in() {
     let run = |extra: &'static [&'static str]| {
         let args = [&stream[..], extra].concat();
         let (sandbox, provider) = (&sandbox, &provider);
-        async move { sandbox.run(&args, provider).await }
+        // Boxed: eight runs inlined in one future overflow the test thread's stack in debug.
+        Box::pin(async move { sandbox.run(&args, provider).await })
     };
 
     run(&["--permission-mode", "plan"]).await;
@@ -2767,6 +2769,8 @@ async fn the_deferred_tools_are_named_once_after_the_prompt_as_in_claude_code() 
         .strip_prefix("<system-reminder>\n")
         .and_then(|text| text.strip_suffix("\n</system-reminder>"))
         .unwrap();
+    // The reminders of a prompt share one block: the unattended note of `-p` comes first.
+    let notice = &notice[notice.find("The following deferred tools").unwrap()..];
     let (lead, names) = notice.split_once('\n').unwrap();
     assert_eq!(
         lead,
@@ -2887,7 +2891,8 @@ async fn without_mcp_servers_only_the_built_in_deferred_tools_are_deferred() {
             "TaskList",
             "TaskUpdate",
             "TeamCreate",
-            "TeamDelete"
+            "TeamDelete",
+            "Workflow"
         ]
     );
     assert!(tool_names(&strict.requests()[0]).contains(&"ToolSearch"));

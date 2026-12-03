@@ -1534,7 +1534,9 @@ impl Background {
                 by = stop.requested() => Err(by),
             };
             background.delist(&agent);
-            if let (Ok(_), Some((team, name)), Some(gate)) = (&ended, &teammate, background.idle.get()) {
+            if let (Ok(_), Some((team, name)), Some(gate)) =
+                (&ended, &teammate, background.idle.get())
+            {
                 gate.idle(&session, team, name).await;
             }
             let finished = match ended {
@@ -2104,7 +2106,11 @@ impl Forker for Task {
     fn judges(&self) -> Vec<String> {
         [AgentRole::Reviewer, AgentRole::Security]
             .into_iter()
-            .flat_map(|role| self.agents.iter().filter(move |agent| agent.role == Some(role)))
+            .flat_map(|role| {
+                self.agents
+                    .iter()
+                    .filter(move |agent| agent.role == Some(role))
+            })
             .map(|agent| agent.name.clone())
             .collect()
     }
