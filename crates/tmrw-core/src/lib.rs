@@ -15,6 +15,7 @@ mod effort;
 mod gauge;
 mod history;
 mod hooked;
+mod interruption;
 mod masking;
 mod narrative;
 mod outputs;
@@ -47,6 +48,7 @@ pub use edit::{CompactTrigger, ContextEdit, JournaledEdit};
 pub use gauge::{Gauge, QuotaWindow, Severity, WindowPace};
 pub use history::{HistoryError, INTERRUPTED, JournaledMessage, ResumedHistory, StaleAbandon};
 pub use hooked::{ModelSwitch, PromptStop, SessionStart};
+pub use interruption::Interruption;
 pub use narrative::{
     Activity, Change, DiffLine, EditDiff, FileChange, Plan, PlanStep, StepState, TestFailure,
     TestReport, TurnRecap,
@@ -108,6 +110,14 @@ pub enum Command {
         instructions: Option<String>,
     },
     Interrupt,
+    /// Goes on with the turn an `Interrupt` cut, where it was cut: a turn opens on a prompt of the
+    /// core that asks the model to go on. Queued like a prompt.
+    Resume,
+    /// Stops every task that runs in the background, at the person's request: the subagents,
+    /// the commands and the monitors of the session and of its subagents. Answered at once with
+    /// [`Event::BackgroundStopped`]; each task tells the model it was stopped with the next turn,
+    /// and starts none of its own.
+    StopBackground,
     /// A prompt sent while a turn runs: it waits in the queue the host shows
     /// ([`Event::Queue`]) and steers the turn at its next safe point, between two tool calls; one
     /// with images, or one the turn ends before, is the prompt of the next turn. Either way
@@ -491,9 +501,17 @@ pub enum Event {
         session_id: SessionId,
         review: Result<TurnReview, SnapshotError>,
     },
-    /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows.
+    /// Closes a turn cut short by `Command::Interrupt`; no `TurnEnd` follows. What the turn kept
+    /// and cut, and what still runs; empty when what was cut was no turn (a compaction, a hook).
     Interrupted {
         session_id: SessionId,
+        interruption: Interruption,
+    },
+    /// The answer to [`Command::StopBackground`]: how many tasks ran in the background and were
+    /// stopped.
+    BackgroundStopped {
+        session_id: SessionId,
+        count: usize,
     },
     Error {
         session_id: SessionId,

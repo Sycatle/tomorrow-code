@@ -17,6 +17,7 @@ mod fuzzy;
 mod host;
 mod images;
 mod inquiry;
+mod interrupted;
 mod keymap;
 mod links;
 mod login;

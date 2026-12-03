@@ -35,8 +35,8 @@ use crate::steering::TurnSteering;
 use crate::subagent::Spending;
 use crate::telemetry::CacheLedger;
 use crate::{
-    Autocompact, Command, CompactTrigger, ContextChange, Event, Journal, ResumedHistory, SessionId,
-    ToolOutputBudget, WindowPace, ansi, masking,
+    Autocompact, Command, CompactTrigger, ContextChange, Event, Interruption, Journal,
+    ResumedHistory, SessionId, ToolOutputBudget, WindowPace, ansi, interruption, masking,
 };
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -283,6 +283,7 @@ impl Core {
             warmer: None,
             caller,
             reported: 0,
+            turn_results: 0,
             steering: TurnSteering::new(self.skill_turns.clone()),
         };
         if let (Some(journal), Some(version)) = (&session.journal, &self.prompt_version) {
@@ -290,6 +291,9 @@ impl Core {
         }
         let spending = Spending::new(session.id.clone(), session.events.clone());
         let session_prompts = session.prompts.clone();
+        let background = session.tools.background().cloned();
+        let session_id = session.id.clone();
+        let events = session.events.clone();
         let checkout = self.repository.clone().map(|repository| {
             CheckoutWatch::new(repository, session.id.clone(), session.events.clone())
         });
@@ -300,6 +304,9 @@ impl Core {
                 desk,
                 prompts: session_prompts,
                 snapshots,
+                background,
+                events,
+                session: session_id,
             },
             self.start.clone(),
             checkout,
@@ -366,6 +373,8 @@ pub(crate) struct Session {
     pub(crate) hooks: SessionHooks,
     /// The turns that reports of monitors started since the last prompt.
     pub(crate) reported: u32,
+    /// The results of tool calls the turn in progress recorded: what an interrupt keeps.
+    pub(crate) turn_results: u32,
     /// The effort and the model the skills invoked in the turn ask for.
     pub(crate) steering: TurnSteering,
     /// The prompts sent while a turn runs, until they reach the model.
@@ -394,6 +403,8 @@ enum Queued {
         cut: bool,
     },
     Undo,
+    /// Goes on with the turn an interrupt cut.
+    Resume,
     /// Takes a hunk of a file back, or the whole file.
     Revert(String, Option<u32>),
     /// An `asyncRewake` hook woke the idle session: a turn on what it said.
@@ -404,8 +415,8 @@ enum Queued {
 
 impl Queued {
     /// What a command queues. `Interrupt` and `Permission` are the business of the turn in
-    /// progress and queue nothing; `Enqueue` and `Unqueue` go to the [`PromptQueue`], `Diff` and
-    /// `Review` are answered at once.
+    /// progress and queue nothing; `Enqueue` and `Unqueue` go to the [`PromptQueue`], `Diff`,
+    /// `Review` and `StopBackground` are answered at once.
     fn of(command: Command) -> Option<Self> {
         match command {
             Command::Prompt { text, images } => Some(Queued::Prompt(Prompt::Sent(text, images))),
@@ -416,8 +427,10 @@ impl Queued {
             Command::Effort { effort } => Some(Queued::Effort(effort)),
             Command::Full => Some(Queued::Full { cut: false }),
             Command::Undo => Some(Queued::Undo),
+            Command::Resume => Some(Queued::Resume),
             Command::Revert { path, hunk } => Some(Queued::Revert(path, hunk)),
             Command::Interrupt
+            | Command::StopBackground
             | Command::Permission { .. }
             | Command::Enqueue { .. }
             | Command::Unqueue { .. }
@@ -452,6 +465,10 @@ impl Queued {
             }
             Command::Review => {
                 routes.snapshots.review();
+                Ok(None)
+            }
+            Command::StopBackground => {
+                routes.stop_background().await?;
                 Ok(None)
             }
             Command::Permission { id, answer } => {
@@ -494,6 +511,25 @@ struct Routes {
     desk: Desk,
     prompts: PromptQueue,
     snapshots: Snapshots,
+    /// The tasks of the session tree that run in the background; `None` when it starts none.
+    background: Option<Arc<Background>>,
+    events: mpsc::Sender<Event>,
+    session: SessionId,
+}
+
+impl Routes {
+    /// Stops every task of the tree that runs in the background, and says how many ran.
+    async fn stop_background(&self) -> Result<(), Closed> {
+        let count = self
+            .background
+            .as_ref()
+            .map_or(0, |background| background.stop_all());
+        let stopped = Event::BackgroundStopped {
+            session_id: self.session.clone(),
+            count,
+        };
+        self.events.send(stopped).await.map_err(|_| Closed)
+    }
 }
 
 /// Runs `work` until it ends, or until an `Interrupt` cancels it (`None`): dropping it cancels
@@ -749,6 +785,25 @@ async fn run_session(
             }
             Queued::Context => Some(Ok(session.context_event())),
             Queued::Undo => Some(Ok(routes.snapshots.undo().await)),
+            // The turn goes on where it was cut: its snapshot stays the one it took.
+            Queued::Resume => {
+                if session.on_prompt().await.is_err() {
+                    return;
+                }
+                turn = true;
+                session.reported = 0;
+                session
+                    .record_prompt(interruption::RESUME.to_owned(), Vec::new())
+                    .await;
+                until_interrupted(
+                    session.run_turn(),
+                    &mut commands,
+                    &mut queued,
+                    &mut commands_open,
+                    &routes,
+                )
+                .await
+            }
             Queued::Revert(path, hunk) => Some(Ok(routes.snapshots.revert(path, hunk).await)),
             Queued::Autocompact(setting) => {
                 session.set_autocompact(setting);
@@ -806,12 +861,19 @@ async fn run_session(
             Some(Err(Closed)) => false,
             // Nothing is truncated: the next request answers the calls that never finished, as a
             // resume of the journal would.
-            None => session
-                .emit(Event::Interrupted {
-                    session_id: session.id.clone(),
-                })
-                .await
-                .is_ok(),
+            None => {
+                let interruption = match turn {
+                    true => session.interruption(&routes.snapshots).await,
+                    false => Interruption::default(),
+                };
+                session
+                    .emit(Event::Interrupted {
+                        session_id: session.id.clone(),
+                        interruption,
+                    })
+                    .await
+                    .is_ok()
+            }
         };
         if !sent {
             return;
@@ -842,6 +904,7 @@ impl Session {
             at,
         })
         .await?;
+        self.turn_results = 0;
         let mut usage = Usage::default();
         // The model called tools since a `Stop` hook last sent it back.
         let mut tools_since_stop = false;
@@ -1075,6 +1138,11 @@ impl Session {
                     text: NOT_ENDED.into(),
                 });
             }
+            let answered = results
+                .iter()
+                .filter(|block| matches!(block, ContentBlock::ToolResult { .. }))
+                .count();
+            self.turn_results += u32::try_from(answered).unwrap_or(u32::MAX);
             self.record(Message {
                 role: Role::User,
                 content: results,
@@ -1160,6 +1228,21 @@ impl Session {
         })
         .await;
         Ok(None)
+    }
+
+    /// What the turn an interrupt just cut leaves behind: the files it changed, the results it
+    /// kept, the calls it cut and the tasks that still run.
+    async fn interruption(&self, snapshots: &Snapshots) -> Interruption {
+        let background = self
+            .tools
+            .background()
+            .map_or(0, |background| background.running(&self.id.0));
+        Interruption::new(
+            snapshots.turn_edits().await,
+            self.turn_results,
+            self.history.pending(),
+            u32::try_from(background).unwrap_or(u32::MAX),
+        )
     }
 
     /// Whether the session can send `images`: the model reads them, each is a known format, valid

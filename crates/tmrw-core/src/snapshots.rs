@@ -75,6 +75,32 @@ impl Snapshots {
         }
     }
 
+    /// The files the turn in progress changed, as they stand: none when it took no snapshot, or
+    /// when the snapshots cannot tell.
+    pub(crate) async fn turn_edits(&self) -> Vec<String> {
+        if self
+            .checkpoints
+            .as_ref()
+            .is_none_or(|checkpoints| checkpoints.pending())
+        {
+            return Vec::new();
+        }
+        self.blocking(|checkpoints| {
+            checkpoints
+                .review()
+                .map(|review| {
+                    review
+                        .files()
+                        .iter()
+                        .map(|file| file.path().to_owned())
+                        .collect()
+                })
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     /// Puts the files back as they were before the last turn that changed them: the event that
     /// says what came of it.
     pub(crate) async fn undo(&self) -> Event {
@@ -264,6 +290,30 @@ mod tests {
         let review = reviewed(snapshots.revert("f.txt".into(), None).await);
         assert!(review.files()[0].undone());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "before\n");
+    }
+
+    #[tokio::test]
+    async fn the_edits_of_a_turn_are_those_it_made_since_its_own_snapshot() {
+        let project = tempfile::tempdir().unwrap();
+        let shadow = tempfile::tempdir().unwrap();
+        let file = project.path().join("f.txt");
+        std::fs::write(&file, "before\n").unwrap();
+        let checkpoints = Arc::new(Checkpoints::new(
+            ShadowRepo::for_project(shadow.path(), project.path()),
+            "s",
+        ));
+        let (snapshots, _events) = snapshots(Some(checkpoints.clone()));
+        snapshots.begin_turn();
+        checkpoints.before_mutation();
+        std::fs::write(&file, "after\n").unwrap();
+        assert_eq!(snapshots.turn_edits().await, ["f.txt"]);
+
+        snapshots.begin_turn();
+        assert!(
+            snapshots.turn_edits().await.is_empty(),
+            "a turn that took no snapshot changed nothing"
+        );
+        assert!(self::snapshots(None).0.turn_edits().await.is_empty());
     }
 
     #[tokio::test]

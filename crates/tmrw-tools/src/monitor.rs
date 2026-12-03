@@ -286,6 +286,11 @@ impl Watch {
                 }
                 () = sleep_until(grace) => break End::Exited(exited.flatten()),
                 () = tokio::time::sleep_until(deadline) => break End::Expired,
+                // A person stopped every task: the watch ends as on `TaskStop`, untold.
+                () = announce.halted() => {
+                    stopped.ask();
+                    break End::Stopped;
+                }
             }
             if stdout.is_none()
                 && let Some(code) = exited

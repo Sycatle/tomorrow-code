@@ -905,6 +905,38 @@ pub struct Background {
     between_turns: std::sync::atomic::AtomicBool,
     /// Wakes the sessions that wait between turns for a report.
     posted: Notify,
+    /// How many times a person stopped every task of the tree ([`Self::stop_all`]): a task
+    /// started before the last one is stopped.
+    stops: std::sync::atomic::AtomicU64,
+    /// Wakes the tasks when a person stops them all.
+    stopping: Notify,
+}
+
+/// What a background task watches to end when a person stops them all ([`Background::stop_all`]).
+pub(crate) struct Halt {
+    background: Arc<Background>,
+    /// The stops that came before the task started.
+    since: u64,
+}
+
+impl Halt {
+    /// Resolves once a person stopped every task after this one started.
+    pub(crate) async fn halted(&self) {
+        loop {
+            let stopping = self.background.stopping.notified();
+            tokio::pin!(stopping);
+            stopping.as_mut().enable();
+            if self.is_halted() {
+                return;
+            }
+            stopping.await;
+        }
+    }
+
+    /// Whether a person stopped every task after this one started.
+    pub(crate) fn is_halted(&self) -> bool {
+        self.background.stops() > self.since
+    }
 }
 
 /// What a running background task holds its session with.
@@ -937,6 +969,13 @@ struct Inbox {
     changed: Arc<Notify>,
 }
 
+impl Inbox {
+    /// The tasks that run for the session: subagents, commands and monitors.
+    fn running(&self) -> usize {
+        self.pending + self.watching
+    }
+}
+
 /// What a background subagent, command or monitor reports to the session that launched it: its
 /// end, or an event on the way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -949,6 +988,8 @@ pub struct Finished {
     notification: String,
     /// The text of a monitor's event, which a later event of the same monitor may join.
     event: Option<String>,
+    /// A person stopped the task: the report waits for the next turn and starts none.
+    quiet: bool,
 }
 
 /// What Claude Code puts before a notification of a background task: the model must not take it
@@ -1012,6 +1053,7 @@ impl Finished {
             outcome,
             notification,
             event: None,
+            quiet: false,
         }
     }
 
@@ -1038,6 +1080,7 @@ impl Finished {
             outcome,
             notification,
             event: None,
+            quiet: false,
         }
     }
 
@@ -1056,6 +1099,7 @@ impl Finished {
             outcome: Err(format!("[Command {MEMORY_PRESSURE}]")),
             notification,
             event: None,
+            quiet: false,
         }
     }
 
@@ -1069,6 +1113,7 @@ impl Finished {
             outcome: Ok(text.clone()),
             notification,
             event: Some(text),
+            quiet: false,
         }
     }
 
@@ -1110,7 +1155,31 @@ impl Finished {
             outcome,
             notification,
             event: None,
+            quiet: false,
         }
+    }
+
+    /// A subagent that a person stopped with every other task ([`Background::stop_all`]).
+    pub(crate) fn stopped_agent(id: String, description: String) -> Self {
+        let notification = format!(
+            "<task-notification>\n<task-id>{id}</task-id>\n<status>killed</status>\n\
+             <summary>Agent \"{description}\" was stopped by the user</summary>\n\
+             </task-notification>"
+        );
+        Self {
+            id,
+            description,
+            outcome: Err(STOPPED_BY_USER.into()),
+            notification,
+            event: None,
+            quiet: true,
+        }
+    }
+
+    /// The same report, of a task a person stopped: it starts no turn of its own.
+    pub(crate) fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
     }
 
     /// The message that tells the model about it.
@@ -1118,6 +1187,9 @@ impl Finished {
         &self.notification
     }
 }
+
+/// What the host shows of a subagent a person stopped.
+pub(crate) const STOPPED_BY_USER: &str = "Stopped by the user";
 
 /// A session at work, from its start to its wait for a prompt and during each turn: the session
 /// tree is not idle until dropped.
@@ -1160,6 +1232,8 @@ impl Background {
             limits,
             between_turns: std::sync::atomic::AtomicBool::new(false),
             posted: Notify::new(),
+            stops: std::sync::atomic::AtomicU64::new(0),
+            stopping: Notify::new(),
         })
     }
 
@@ -1191,6 +1265,34 @@ impl Background {
             return None;
         }
         state.rested.map(|at| at.elapsed())
+    }
+
+    /// How many tasks of `session` run in the background: subagents, commands and monitors.
+    pub fn running(&self, session: &str) -> usize {
+        self.lock().sessions.get(session).map_or(0, Inbox::running)
+    }
+
+    /// Stops every task of the tree that runs in the background, at a person's request: the
+    /// subagents, the commands and the monitors. Each one tells its session it was stopped
+    /// without starting a turn. Returns how many ran.
+    pub fn stop_all(&self) -> usize {
+        let running = self.lock().sessions.values().map(Inbox::running).sum();
+        self.stops
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.stopping.notify_waiters();
+        running
+    }
+
+    /// What a task that starts now watches to end with the others.
+    pub(crate) fn halt(self: &Arc<Self>) -> Halt {
+        Halt {
+            background: self.clone(),
+            since: self.stops(),
+        }
+    }
+
+    fn stops(&self) -> u64 {
+        self.stops.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Subagents that may run at once.
@@ -1288,7 +1390,7 @@ impl Background {
                 .lock()
                 .sessions
                 .get(session)
-                .is_some_and(|inbox| !inbox.finished.is_empty());
+                .is_some_and(|inbox| inbox.finished.iter().any(|report| !report.quiet));
             if unread {
                 return;
             }
@@ -1483,17 +1585,19 @@ impl Task {
         }
         self.background.launch(&session);
         let background = self.background.clone();
+        let halt = background.halt();
         let id = started.id.clone();
         tokio::spawn(async move {
-            let outcome = started
-                .report
-                .await
-                .map(finish_report)
-                .map_err(error_report);
-            background.finish(
-                &session,
-                Finished::agent(started.id, input.description, outcome),
-            );
+            // Stopped by a person, the subagent's session is dropped where it stands.
+            let finished = tokio::select! {
+                outcome = started.report => Finished::agent(
+                    started.id,
+                    input.description,
+                    outcome.map(finish_report).map_err(error_report),
+                ),
+                () = halt.halted() => Finished::stopped_agent(started.id, input.description),
+            };
+            background.finish(&session, finished);
             drop(slot);
         });
         Ok(format!(
@@ -2202,6 +2306,54 @@ mod tests {
         let (two, seven) = (spec(2), spec(7));
         assert_eq!(two.description, seven.description);
         assert_eq!(two.input_schema, seven.input_schema);
+    }
+
+    /// Starts subagents that never end on their own.
+    struct Endless;
+
+    impl SubagentRunner for Endless {
+        fn start(&self, _run: SubagentRun) -> Result<Started, String> {
+            Ok(Started {
+                id: "a1".into(),
+                report: Box::pin(std::future::pending()),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_person_who_stops_every_task_ends_a_background_subagent_untold() {
+        let background = Background::new();
+        background.wake_between_turns();
+        let task = Task::new(background.clone(), Arc::new(Endless), builtin_agents());
+        let caller = Caller {
+            session: "s".into(),
+            ..Caller::default()
+        };
+        let input = json!({"description": "dig", "prompt": "dig"});
+        let launched = CALLER.scope(caller, task.run(input)).await.unwrap();
+        assert!(launched.contains("agentId: a1"), "{launched}");
+        assert_eq!(background.running("s"), 1);
+
+        assert_eq!(background.stop_all(), 1);
+
+        let finished = background.wait("s", true).await;
+        assert_eq!(finished[0].outcome, Err(STOPPED_BY_USER.into()));
+        assert!(
+            finished[0]
+                .notification()
+                .contains("<status>killed</status>"),
+            "{}",
+            finished[0].notification()
+        );
+        assert_eq!(background.running("s"), 0);
+        let again = Task::new(background.clone(), Arc::new(Endless), builtin_agents());
+        let input = json!({"description": "dig", "prompt": "dig"});
+        again.run(input).await.unwrap();
+        let posted = tokio::time::timeout(Duration::from_millis(50), background.wait("", true));
+        assert!(
+            posted.await.is_err(),
+            "a stop does not end the tasks that start after it"
+        );
     }
 
     struct Unused;

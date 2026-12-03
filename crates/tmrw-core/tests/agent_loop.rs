@@ -7,8 +7,8 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tmrw_core::{
-    AgentConfig, Command, Core, Delivery, Event, INTERRUPTED, Journal, JournaledMessage, MAX_TURNS,
-    QueuedPrompt, ResumedHistory, SessionId,
+    AgentConfig, Command, Core, Delivery, Event, INTERRUPTED, Interruption, Journal,
+    JournaledMessage, MAX_TURNS, QueuedPrompt, ResumedHistory, SessionId,
 };
 use tmrw_provider::{
     AccountSwitch, CacheMiss, CacheMode, CacheTurn, Capabilities, ContentBlock, Effort, ErrorKind,
@@ -675,7 +675,13 @@ async fn interrupt_cancels_the_running_tool_and_keeps_history_valid() {
     assert!(matches!(core.next().await, Event::ToolCall { .. }));
     core.interrupt().await;
 
-    assert_eq!(core.next().await, Event::Interrupted { session_id: sid() });
+    assert_eq!(
+        core.next().await,
+        Event::Interrupted {
+            session_id: sid(),
+            interruption: Interruption::new(Vec::new(), 0, vec!["toolu_1".into()], 0),
+        }
+    );
 
     core.prompt("are you there?").await;
     let events = core.turn().await;
@@ -695,6 +701,62 @@ async fn interrupt_cancels_the_running_tool_and_keeps_history_valid() {
                 text: "are you there?".into()
             }
         ]
+    );
+}
+
+#[tokio::test]
+async fn an_interrupted_turn_says_what_it_kept_and_resumes_where_it_was_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        tool_reply("toolu_1", "Bash", json!({ "command": "true" }), usage(5, 5)),
+        tool_reply(
+            "toolu_2",
+            "Bash",
+            json!({ "command": "sleep 60" }),
+            usage(5, 5),
+        ),
+        text_reply("went on", 1, 1),
+    ]);
+    let mut core = Harness::start(provider.clone(), dir.path(), None);
+
+    core.prompt("work").await;
+    loop {
+        if let Event::ToolCall { id, .. } = core.next().await
+            && id == "toolu_2"
+        {
+            break;
+        }
+    }
+    core.interrupt().await;
+    let Event::Interrupted { interruption, .. } = core.next().await else {
+        panic!("the turn is interrupted");
+    };
+    assert_eq!(interruption.results(), 1, "the first call kept its result");
+    assert_eq!(interruption.cut(), ["toolu_2"]);
+
+    core.commands.send(Command::Resume).await.unwrap();
+    assert!(matches!(
+        core.turn().await.last(),
+        Some(Event::TurnEnd { .. })
+    ));
+    let history = sent(&provider.requests()[2]);
+    let last = history.last().unwrap();
+    assert!(matches!(
+        &last.content[0],
+        ContentBlock::ToolResult { tool_use_id, .. } if tool_use_id == "toolu_2"
+    ));
+    let ContentBlock::Text { text } = last.content.last().unwrap() else {
+        panic!("the resume follows the cut call: {last:?}");
+    };
+    assert!(text.contains("interrupted you"), "{text}");
+
+    core.commands.send(Command::StopBackground).await.unwrap();
+    assert_eq!(
+        core.next().await,
+        Event::BackgroundStopped {
+            session_id: sid(),
+            count: 0
+        }
     );
 }
 
@@ -785,7 +847,7 @@ async fn an_interrupted_session_resumes_from_its_journal() {
     first.prompt("sleep please").await;
     assert!(matches!(first.next().await, Event::ToolCall { .. }));
     first.interrupt().await;
-    assert_eq!(first.next().await, Event::Interrupted { session_id: sid() });
+    assert!(matches!(first.next().await, Event::Interrupted { .. }));
     drop(first);
 
     let journaled = journal.of(&sid());

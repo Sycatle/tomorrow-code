@@ -367,6 +367,7 @@ impl SubagentRunner for Subagents {
             steering: TurnSteering::new(self.skill_turns.clone()),
             caller,
             reported: 0,
+            turn_results: 0,
         };
         let parent = SessionId(run.parent.session.to_string());
         let prompt = run.prompt;

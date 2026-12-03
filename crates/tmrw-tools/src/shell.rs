@@ -18,7 +18,7 @@ use tmrw_provider::ToolSpec;
 use tokio::process::Command;
 
 use crate::output_cap::OutputCap;
-use crate::task::{Background, CALLER, Finished, Hold};
+use crate::task::{Background, CALLER, Finished, Halt, Hold};
 use crate::{Tool, parse_input};
 
 /// What the model asked for in `timeout` is capped here; without one, a command gets the default.
@@ -63,8 +63,8 @@ impl Stop {
     const ASKED: u8 = 1;
     const MEMORY_PRESSURE: u8 = 2;
 
-    /// `TaskStop`, `/clear` or the end of the session.
-    fn ask(&self) {
+    /// `TaskStop`, `/clear`, the end of the session, or a person who stops every task.
+    pub(crate) fn ask(&self) {
         self.0.store(Self::ASKED, Ordering::Relaxed);
     }
 
@@ -117,9 +117,21 @@ pub(crate) struct Announce {
     background: Arc<Background>,
     session: String,
     hold: Hold,
+    /// Ends the task when a person stops them all.
+    halt: Halt,
 }
 
 impl Announce {
+    /// Resolves once a person stopped every task of the tree, this one included.
+    pub(crate) async fn halted(&self) {
+        self.halt.halted().await;
+    }
+
+    /// Whether a person stopped every task since this one started.
+    pub(crate) fn was_halted(&self) -> bool {
+        self.halt.is_halted()
+    }
+
     /// Tells the session of an event while the task runs on.
     pub(crate) fn post(&self, report: Finished) {
         self.background.post(&self.session, report);
@@ -227,6 +239,7 @@ impl Shells {
         let announce = self.background.clone().map(|background| {
             background.hold(&session, hold);
             Announce {
+                halt: background.halt(),
                 background,
                 session,
                 hold,
@@ -278,8 +291,20 @@ impl Shells {
                 announce,
                 listed,
             } = spawned;
+            let halted = async {
+                match &announce {
+                    Some(announce) => announce.halted().await,
+                    None => std::future::pending().await,
+                }
+            };
             let status = tokio::select! {
                 status = child.wait() => Ok(status),
+                // A person stopped every task: told as a `TaskStop`, without starting a turn.
+                () = halted => {
+                    stopped.ask();
+                    kill_group(pid);
+                    Ok(child.wait().await)
+                }
                 () = tokio::time::sleep(limit) => {
                     kill_group(pid);
                     let _ = child.wait().await;
@@ -317,7 +342,12 @@ impl Shells {
             drop(listed);
             if let Some(announce) = announce {
                 let outcome = if success { Ok(end) } else { Err(end) };
-                announce.finish(Finished::command(id, label, outcome, &path));
+                let finished = Finished::command(id, label, outcome, &path);
+                let finished = match announce.was_halted() {
+                    true => finished.quiet(),
+                    false => finished,
+                };
+                announce.finish(finished);
             }
         });
         Ok(started)
@@ -677,6 +707,34 @@ mod tests {
             background.wait("s", true).await.is_empty(),
             "nothing left to wait for"
         );
+    }
+
+    #[tokio::test]
+    async fn a_person_who_stops_every_task_ends_the_commands_without_waking_their_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let background = Background::new();
+        background.wake_between_turns();
+        let shells = Shells::announced(dir.path().join("tasks"), background.clone());
+        let caller = Caller {
+            session: "s".into(),
+            ..Caller::default()
+        };
+        let started = CALLER
+            .scope(caller, async {
+                shells.start(bash("sleep 30"), "nap", DEFAULT_LIMIT, || None)
+            })
+            .await
+            .unwrap();
+        assert_eq!(background.running("s"), 1);
+
+        assert_eq!(background.stop_all(), 1);
+
+        output_of(&started, "[Command stopped]").await;
+        let posted = tokio::time::timeout(Duration::from_millis(200), background.posted("s"));
+        assert!(posted.await.is_err(), "a stopped command starts no turn");
+        let finished = background.wait("s", true).await;
+        assert_eq!(finished[0].outcome, Err("[Command stopped]".into()));
+        assert_eq!(background.running("s"), 0);
     }
 
     #[tokio::test]

@@ -875,6 +875,7 @@ mod tests {
         ));
         app.on_event(&tmrw_core::Event::Interrupted {
             session_id: tmrw_core::SessionId("s".into()),
+            interruption: tmrw_core::Interruption::default(),
         });
         let Some(tmrw_core::Command::Prompt { text, .. }) = submit(&mut app, "again") else {
             panic!("no prompt");

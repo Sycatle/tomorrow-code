@@ -159,8 +159,9 @@ impl History {
         (!pending.is_empty()).then(|| interrupted(&pending))
     }
 
-    /// The ids of the calls of the last message, when it is an assistant message.
-    fn pending(&self) -> Vec<String> {
+    /// The ids of the calls of the last message, when it is an assistant message: the calls the
+    /// conversation ends on with no result, those an interrupt cut.
+    pub(crate) fn pending(&self) -> Vec<String> {
         self.transcript
             .last()
             .filter(|message| message.role() == Role::Assistant)

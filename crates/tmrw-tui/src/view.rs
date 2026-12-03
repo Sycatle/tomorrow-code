@@ -676,6 +676,9 @@ fn entry_lines(
         Entry::Notice { level, text } => {
             lines.extend(block(text, width, "  ", notice_style(*level, theme)));
         }
+        Entry::Interrupted { interruption, cut } => {
+            lines.push(interrupted_line(interruption, cut, width, theme, lang));
+        }
         // Drawn from its turn.
         Entry::TurnEnd(_) => {}
         Entry::Chapter {
@@ -702,6 +705,28 @@ fn entry_lines(
         lines.push(Line::from(""));
     }
     lines
+}
+
+/// `⎿  Interrupted · 1 edit kept · cargo test stopped · 2 background tasks still running`, the
+/// word in amber, what follows in grey, cut to the width.
+fn interrupted_line(
+    interruption: &tmrw_core::Interruption,
+    cut: &[String],
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+) -> Line<'static> {
+    const LEAD: &str = "  ⎿  ";
+    let cut: Vec<String> = cut.iter().map(|call| clean(call)).collect();
+    let mut parts = narration::interruption(lang, interruption, &cut).into_iter();
+    let head = parts.next().unwrap_or_default();
+    let tail: String = parts.map(|part| format!(" · {part}")).collect();
+    let room = width.saturating_sub(LEAD.width() + head.width()).max(1);
+    Line::from(vec![
+        Span::styled(LEAD, Style::new().fg(theme.dim)),
+        Span::styled(head, Style::new().fg(theme.warn)),
+        Span::styled(wrap::truncate(&tail, room), Style::new().fg(theme.dim)),
+    ])
 }
 
 /// A `!` command and what it printed: the command in bold after `!`, then the output under it,
@@ -1852,6 +1877,8 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
                 dim,
             )],
         }
+    } else if let Some(keys) = app.interruption_keys() {
+        vec![Span::styled(wrap::truncate(keys, room), dim)]
     } else if app.resume_armed() {
         vec![Span::styled(
             wrap::truncate(narration::resume_keys(lang), room),
@@ -3056,6 +3083,78 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             "{screen}"
         );
         assert!(screen.contains("ctrl+q queue after the turn"), "{screen}");
+    }
+
+    #[test]
+    fn an_interruption_says_what_it_kept_and_offers_resume_undo_and_stop() {
+        let mut app = app();
+        app.send("go".into());
+        app.on_event(&tool_call(
+            "t1",
+            "Bash",
+            serde_json::json!({"command": "cargo test"}),
+        ));
+        let interruption =
+            tmrw_core::Interruption::new(vec!["a.rs".into()], 0, vec!["t1".into()], 2);
+        app.on_event(&Event::Interrupted {
+            session_id: session(),
+            interruption,
+        });
+
+        let shown = screen(&mut app, 150, 14);
+        assert!(
+            shown.contains(
+                "⎿  Interrupted · 1 edit kept · cargo test stopped · 2 background tasks still \
+                 running"
+            ),
+            "{shown}"
+        );
+        assert!(
+            shown.contains(
+                "r resume · u undo this turn · s stop the background tasks too · or type a new \
+                 instruction"
+            ),
+            "{shown}"
+        );
+        assert_eq!(
+            app.apply(Action::Insert('s')),
+            Some(Command::StopBackground)
+        );
+        app.on_event(&Event::BackgroundStopped {
+            session_id: session(),
+            count: 2,
+        });
+        let shown = screen(&mut app, 150, 14);
+        assert!(shown.contains("2 background tasks stopped."), "{shown}");
+        assert!(
+            shown.contains("r resume · u undo this turn · or type"),
+            "{shown}"
+        );
+        assert_eq!(app.apply(Action::Insert('u')), Some(Command::Undo));
+        app.on_event(&Event::Undone {
+            session_id: session(),
+            undo: Ok(tmrw_core::Undo::Restored {
+                paths: vec!["a.rs".into()],
+            }),
+        });
+        assert_eq!(app.apply(Action::Insert('r')), Some(Command::Resume));
+        assert!(app.is_running());
+        assert!(screen(&mut app, 150, 14).contains("Go on where you were"));
+    }
+
+    #[test]
+    fn typing_after_an_interruption_is_a_new_instruction() {
+        let mut app = app();
+        app.send("go".into());
+        app.on_event(&Event::Interrupted {
+            session_id: session(),
+            interruption: tmrw_core::Interruption::default(),
+        });
+        assert_eq!(app.apply(Action::Insert('f')), None);
+        assert_eq!(app.apply(Action::Insert('r')), None, "typed, not a choice");
+        let shown = screen(&mut app, 80, 10);
+        assert!(shown.contains("fr"), "{shown}");
+        assert!(!shown.contains("r resume"), "{shown}");
     }
 
     #[test]

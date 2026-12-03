@@ -25,11 +25,13 @@ use crate::files::FileIndex;
 use crate::host::{SessionHost, Switch};
 use crate::images::{self, Attachments};
 use crate::inquiry::{Input, Sent};
+use crate::interrupted::{Choice as AfterInterrupt, Choices};
 use crate::keymap::Keymap;
 use crate::links::Hyperlinks;
 use crate::login::Login;
 use crate::mcp::McpServers;
 use crate::mentions;
+use crate::narration;
 use crate::pager::Pager;
 use crate::permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
@@ -169,6 +171,9 @@ pub struct App {
     waiting: Vec<WaitingSession>,
     /// The last sessions of the folder, under the welcome.
     resume_point: Option<ResumePoint>,
+    /// What the last interruption left to choose, and its keys as the footer says them, until
+    /// the user types or a turn starts.
+    interrupted: Option<(Choices, String)>,
     /// The steps of the plan, as the core last told them.
     steps: Vec<PlanStep>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
@@ -302,6 +307,7 @@ impl App {
             checkout: None,
             waiting: Vec::new(),
             resume_point: None,
+            interrupted: None,
             steps: Vec::new(),
             details: false,
             transcript: None,
@@ -527,6 +533,26 @@ impl App {
         self.host = Some(host);
         self.context.set_window(self.window());
         self
+    }
+
+    /// The keys of what the last interruption left to choose, while they hold: the input is
+    /// empty and nothing runs or asks.
+    pub(crate) fn interruption_keys(&self) -> Option<&str> {
+        self.interrupted
+            .as_ref()
+            .filter(|_| {
+                self.composer.is_empty()
+                    && !self.is_running()
+                    && !self.dialog.is_open()
+                    && self.preparing.is_none()
+            })
+            .map(|(_, keys)| keys.as_str())
+    }
+
+    /// What the last interruption leaves to choose is now `choices`.
+    fn offer(&mut self, choices: Choices) {
+        let keys = narration::interruption_keys(self.lang(), choices.undo(), choices.stop());
+        self.interrupted = Some((choices, keys));
     }
 
     /// Whether Enter resumes a session of the welcome: the list is there and the input empty.
@@ -1162,7 +1188,20 @@ impl App {
                 slash::finish_diff(self, *scope, patch.clone());
             }
             Event::Review { review, .. } => self.reviewed(review),
-            Event::Interrupted { .. } | Event::Error { .. } | Event::PromptStopped { .. } => {
+            Event::Interrupted { interruption, .. } => {
+                self.turn_started = None;
+                self.dialog.clear();
+                self.offer(Choices::of(interruption));
+            }
+            Event::BackgroundStopped { count, .. } => {
+                if let Some((mut choices, _)) = self.interrupted.take() {
+                    choices.stopped();
+                    self.offer(choices);
+                }
+                self.notice(Level::Info, narration::stopped_tasks(self.lang(), *count));
+            }
+            Event::TurnStarted { .. } => self.interrupted = None,
+            Event::Error { .. } | Event::PromptStopped { .. } => {
                 self.turn_started = None;
                 self.dialog.clear();
             }
@@ -1266,6 +1305,9 @@ impl App {
         }
         if self.navigate(&action) || self.resume(&action) {
             return None;
+        }
+        if let Read::Taken(command) = self.after_interrupt(&action) {
+            return command;
         }
         let scrolls = matches!(
             action,
@@ -1722,6 +1764,66 @@ impl App {
             return None;
         }
         self.send(prompt)
+    }
+
+    /// A key of what the last interruption left to choose: `r` resumes the turn, `u` undoes it,
+    /// `s` stops the background tasks too. Any other key typed is a new instruction, and the
+    /// choices go.
+    fn after_interrupt(&mut self, action: &Action) -> Read {
+        if self.interruption_keys().is_none() {
+            return Read::Passed;
+        }
+        let Some((choices, _)) = self.interrupted.as_mut() else {
+            return Read::Passed;
+        };
+        let key = match action {
+            Action::Insert(key) => *key,
+            Action::Paste(_) | Action::PasteImage | Action::Newline => {
+                self.interrupted = None;
+                return Read::Passed;
+            }
+            _ => return Read::Passed,
+        };
+        let Some(choice) = choices.take(key) else {
+            self.interrupted = None;
+            return Read::Passed;
+        };
+        let choices = *choices;
+        match choice {
+            AfterInterrupt::Resume => {
+                self.interrupted = None;
+                Read::Taken(self.resume_turn())
+            }
+            AfterInterrupt::Undo => {
+                self.offer(choices);
+                self.ask_files(FilesRequest::Undo);
+                Read::Taken(self.asked.take())
+            }
+            AfterInterrupt::Stop => {
+                self.offer(choices);
+                Read::Taken(Some(Command::StopBackground))
+            }
+        }
+    }
+
+    /// Goes on with the turn the user interrupted: a turn opens on the core's own prompt.
+    fn resume_turn(&mut self) -> Option<Command> {
+        if self.stopped {
+            return None;
+        }
+        if self.busy.is_some() {
+            self.hint = Some(Hint::FilesBusy);
+            return None;
+        }
+        if self.shell_run.is_busy() {
+            self.hint = Some(Hint::ShellRunning);
+            return None;
+        }
+        self.conversation
+            .say(narration::resumed(self.lang()).to_owned());
+        self.turn_started = Some(Instant::now());
+        self.viewport.follow();
+        Some(Command::Resume)
     }
 
     /// The keys of the point of resumption, on an empty input: the arrows choose a session and

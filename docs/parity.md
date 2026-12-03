@@ -550,6 +550,7 @@ Chaque fonction du TUI, les données du core qui la portent et son état dans le
 | Questions de l'agent : onglets et relecture avant l'envoi, recommandation marquée et `a`, champ libre toujours présent, note par Tab, aperçus côte à côte dès 120 colonnes, ligne d'origine, annonce sans couper la frappe (Entrée sur une saisie vide, Ctrl+Entrée), questions de plusieurs agents dans un même formulaire | `Event::PermissionRequest` (`Topic::Inquiry`, `Question::agent`), `Answer::Replied` (`replies`, `notes`), `Event::Plan` et l'équipe du récit pour l'origine | à faire |
 | `/undo` et `/diff` (session, dernier tour) : les snapshots des fichiers vivent dans le core, qui marque les tours | `Command::Undo`, `Command::Diff` (`DiffScope`), `Event::Undone` (`Undo`, `SnapshotError`), `Event::Diff` | à faire |
 | Revue du dernier tour (`/diff`, `d` dans Ctrl+O) : fichiers et blocs en deux colonnes, `u` annule un bloc, `U` le fichier, `c` commente l'endroit, l'agent est informé de ce qui a été annulé | `Command::Review`, `Command::Revert`, `Event::Review` (`TurnReview`, `ReviewedFile`, `ReviewedHunk`) | à faire |
+| Interruption : ce que le tour a gardé (éditions, résultats) et coupé (appels, tâches de fond encore actives), puis `r` reprend le tour où il a été coupé, `u` l'annule, `s` arrête aussi les tâches de fond, ou une nouvelle consigne | `Event::Interrupted` (`Interruption`), `Command::Resume`, `Command::Undo`, `Command::StopBackground`, `Event::BackgroundStopped` | à faire |
 
 ## Intégrations
 

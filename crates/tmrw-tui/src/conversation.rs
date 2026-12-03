@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tmrw_core::{
-    Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Plan, Refusal,
-    TestReport, TurnRecap,
+    Activity, Autocompact, Change, ContextChange, Delivery, EditDiff, Event, Interruption, Plan,
+    Refusal, TestReport, TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
@@ -281,6 +281,12 @@ pub enum Entry {
         tokens_before: u64,
         tokens_after: u64,
         opaque: bool,
+    },
+    /// A turn was cut short: what it kept and what still runs, as the core told, and the calls
+    /// it cut by their summary.
+    Interrupted {
+        interruption: Interruption,
+        cut: Vec<String>,
     },
     /// A `!` command the user ran; `output` is `None` while it runs.
     Command {
@@ -809,11 +815,24 @@ impl Conversation {
                     ),
                 ),
             },
-            Event::Interrupted { .. } => {
+            Event::Interrupted { interruption, .. } => {
+                let cut = interruption
+                    .cut()
+                    .iter()
+                    .filter_map(|id| self.call(id))
+                    .map(|call| match call.summary() {
+                        "" => call.name().to_owned(),
+                        summary => summary.to_owned(),
+                    })
+                    .collect();
                 self.close_turn();
-                self.notice(Level::Info, "Interrupted");
+                self.push(Entry::Interrupted {
+                    interruption: interruption.clone(),
+                    cut,
+                });
                 self.end_turn(Outcome::Interrupted);
             }
+            Event::BackgroundStopped { .. } => {}
             // The prompt never reached the model: it ends like an error.
             Event::PromptStopped { message, .. } => {
                 self.close_turn();
@@ -947,6 +966,14 @@ impl Conversation {
         self.open = Open::Nothing;
         self.streamed = false;
         self.cancel_running();
+    }
+
+    /// The call `id`, the last one that has it.
+    fn call(&self, id: &str) -> Option<&ToolCall> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Tool(call) if call.id == id => Some(call),
+            _ => None,
+        })
     }
 
     fn cancel_running(&mut self) {
@@ -1212,9 +1239,11 @@ mod tests {
     fn an_interrupted_turn_leaves_no_call_running() {
         let mut conversation = Conversation::new("m");
         conversation.apply(&call("a", "Bash", json!({"command": "sleep 9"})), None);
+        let interruption = Interruption::new(vec!["a.rs".into()], 2, vec!["a".into()], 1);
         conversation.apply(
             &Event::Interrupted {
                 session_id: session(),
+                interruption: interruption.clone(),
             },
             None,
         );
@@ -1228,10 +1257,13 @@ mod tests {
         );
 
         assert_eq!(tool(&conversation, 0).state(), &ToolState::Cancelled);
-        assert!(matches!(
-            &conversation.entries()[1],
-            Entry::Notice { level: Level::Info, text } if text == "Interrupted"
-        ));
+        assert_eq!(
+            conversation.entries()[1],
+            Entry::Interrupted {
+                interruption,
+                cut: vec!["sleep 9".into()],
+            }
+        );
         assert!(matches!(
             &conversation.entries()[2],
             Entry::Notice { level: Level::Error, text } if text.contains("boom")
