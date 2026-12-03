@@ -1,0 +1,143 @@
+//! `tmrw debug`: what tmrw sees of the machine and the project, read from the real state.
+//! Nothing is written.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use tmrw_config::{Dirs, Schema, SettingsStore};
+use tmrw_tools::{ExtensionRoots, Skills};
+
+use crate::cli::DebugCommand;
+use crate::model_settings::ModelSettings;
+
+/// The folder a debug report is about, and the directories of tmrw.
+pub struct Debug {
+    cwd: PathBuf,
+    dirs: Dirs,
+    home: Option<PathBuf>,
+}
+
+impl Debug {
+    pub fn new(cwd: PathBuf, dirs: Dirs) -> Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Self { cwd, dirs, home }
+    }
+
+    /// Prints the report of `command`.
+    ///
+    /// # Errors
+    /// The report cannot be written, or a setting cannot be read.
+    pub fn run(&self, command: &DebugCommand, out: &mut impl Write) -> Result<(), String> {
+        let written = match command {
+            DebugCommand::Agent => self.agent(out),
+            DebugCommand::Config => return self.config(out),
+            DebugCommand::File { path } => self.file(path, out),
+            DebugCommand::Lsp => writeln!(out, "No language server: tmrw starts none."),
+            DebugCommand::Ripgrep => self.ripgrep(out),
+            DebugCommand::Skill => self.skill(out),
+            DebugCommand::Snapshot => self.snapshot(out),
+            DebugCommand::Startup => self.startup(out),
+        };
+        written.map_err(|error| error.to_string())
+    }
+
+    fn store(&self) -> SettingsStore {
+        SettingsStore::open(Schema::builtin(), &self.cwd, self.dirs.config())
+    }
+
+    fn user_dirs(&self) -> Vec<PathBuf> {
+        let home = self.home.iter();
+        std::iter::once(self.dirs.config().to_path_buf())
+            .chain(home.flat_map(|home| [home.join(".agents"), home.join(".claude")]))
+            .collect()
+    }
+
+    fn agent(&self, out: &mut impl Write) -> std::io::Result<()> {
+        let settings = ModelSettings::read(&self.cwd, self.dirs.config());
+        writeln!(out, "default model: {}", settings.default_model().unwrap_or("(none)"))?;
+        let project = [".tmrw", ".agents", ".claude"].map(|name| self.cwd.join(name));
+        for root in project.into_iter().chain(self.user_dirs()) {
+            let Ok(entries) = std::fs::read_dir(root.join("agents")) else {
+                continue;
+            };
+            for entry in entries.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")) {
+                writeln!(out, "agent {}: {}", entry.path().file_stem().unwrap_or_default().to_string_lossy(), entry.path().display())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn config(&self, out: &mut impl Write) -> Result<(), String> {
+        let all = self.store().list(None).map_err(|error| error.to_string())?;
+        for (_, settings) in all {
+            for setting in settings {
+                writeln!(out, "{} = {}", setting.setting().key(), setting.shown())
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn file(&self, path: &Path, out: &mut impl Write) -> std::io::Result<()> {
+        let path = self.cwd.join(path);
+        writeln!(out, "path: {}", path.display())?;
+        match std::fs::metadata(&path) {
+            Ok(meta) => writeln!(out, "size: {} bytes", meta.len())?,
+            Err(error) => writeln!(out, "unreadable: {error}")?,
+        }
+        let ignored = Command::new("git")
+            .current_dir(&self.cwd)
+            .args(["check-ignore", "-q"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|status| status.success());
+        writeln!(out, "ignored by git: {ignored}")
+    }
+
+    fn ripgrep(&self, out: &mut impl Write) -> std::io::Result<()> {
+        match Command::new("rg").arg("--version").output() {
+            Ok(found) => out.write_all(&found.stdout),
+            Err(error) => writeln!(out, "rg not found: {error}"),
+        }
+    }
+
+    fn skill(&self, out: &mut impl Write) -> std::io::Result<()> {
+        let skills = Skills::load(&ExtensionRoots::new(&self.cwd, &self.user_dirs()));
+        for def in skills.iter() {
+            let origin = if def.is_bundled() { "bundled".into() } else { def.file().display().to_string() };
+            writeln!(out, "{}: {origin}", def.name())?;
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self, out: &mut impl Write) -> std::io::Result<()> {
+        let git_dir = self.dirs.data().join("shadow");
+        writeln!(out, "shadow repository: {}", git_dir.display())?;
+        if !git_dir.exists() {
+            return writeln!(out, "absent: no turn changed files yet");
+        }
+        let tracked = Command::new("git")
+            .arg("--git-dir")
+            .arg(&git_dir)
+            .arg("--work-tree")
+            .arg(&self.cwd)
+            .arg("ls-files")
+            .output()?;
+        writeln!(out, "tracked files: {}", tracked.stdout.split(|b| *b == b'\n').filter(|l| !l.is_empty()).count())
+    }
+
+    fn startup(&self, out: &mut impl Write) -> std::io::Result<()> {
+        let step = |name: &str, out: &mut dyn Write, run: &dyn Fn()| {
+            let start = Instant::now();
+            run();
+            writeln!(out, "{name}: {:?}", start.elapsed())
+        };
+        step("settings", out, &|| drop(self.store().list(None)))?;
+        step("skills", out, &|| {
+            drop(Skills::load(&ExtensionRoots::new(&self.cwd, &self.user_dirs())));
+        })?;
+        step("journal", out, &|| drop(tmrw_store::Journal::open(self.dirs.journal())))
+    }
+}

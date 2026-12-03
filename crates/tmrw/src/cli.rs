@@ -556,6 +556,14 @@ pub enum Command {
     /// Run a prompt and exit, as `codex exec`: the same as `tmrw -p`, whose options go before
     /// `exec`
     Exec(ExecArgs),
+    /// List or delete the sessions of the journal
+    #[command(subcommand)]
+    Session(SessionCommand),
+    /// Show what tmrw sees of the machine and the project, to find why something does not work
+    #[command(subcommand)]
+    Debug(DebugCommand),
+    /// Run a message and exit, with the flags of `opencode run`
+    Run(RunArgs),
     /// Review code without a terminal, as `codex review`: runs `/code-review` with `-p`; add
     /// `--output-format json` for the findings in `tomorrow.findings`
     Review(ReviewArgs),
@@ -575,6 +583,98 @@ pub struct ExecArgs {
     pub command: Option<ExecCommand>,
     /// Your prompt; read from stdin when absent
     pub prompt: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SessionCommand {
+    /// The sessions of the current directory, most recent first
+    List {
+        /// At most this many
+        #[arg(short = 'n', long, default_value_t = 20)]
+        max_count: usize,
+    },
+    /// Erase a session of the journal, with its subagent sessions
+    Delete {
+        /// The session id
+        session: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DebugCommand {
+    /// The model, effort and agent a session would start with
+    Agent,
+    /// The settings of `tmrw.jsonc` once merged, as JSON
+    Config,
+    /// What a path is to the project: its trust, its ignores and its size
+    File { path: PathBuf },
+    /// The language servers the settings name
+    Lsp,
+    /// The search tool: the `rg` that is found
+    Ripgrep,
+    /// The skills a session loads, with where each comes from
+    Skill,
+    /// The shadow repository of the directory: where it is and what it tracks
+    Snapshot,
+    /// How long the start takes, by step
+    Startup,
+}
+
+/// The flags of `opencode run`.
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// The message; read from stdin when absent
+    pub message: Option<String>,
+    /// Continue the most recent session of the directory
+    #[arg(short = 'c', long = "continue", conflicts_with = "session")]
+    pub continue_session: bool,
+    /// The session to continue
+    #[arg(short = 's', long, value_name = "ID")]
+    pub session: Option<String>,
+    /// Fork the continued session instead of going on in it
+    #[arg(long)]
+    pub fork: bool,
+    /// The model
+    #[arg(short = 'm', long)]
+    pub model: Option<String>,
+    /// The agent to run as
+    #[arg(long, value_name = "AGENT")]
+    pub agent: Option<String>,
+    /// `default` for text, `json` for the events as JSON lines
+    #[arg(long, value_enum, default_value_t)]
+    pub format: RunFormat,
+    /// Files to send with the message (images)
+    #[arg(short = 'f', long, value_name = "FILE")]
+    pub file: Vec<PathBuf>,
+    /// The title of the session
+    #[arg(long)]
+    pub title: Option<String>,
+    /// Run in this directory
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+    /// The reasoning effort of the model, as `--effort`
+    #[arg(long, value_parser = effort_or_ultracode)]
+    pub variant: Option<Effort>,
+    /// Reasoning at high effort when `--variant` gives none
+    #[arg(long)]
+    pub thinking: bool,
+    /// Bypass the permissions, as `--dangerously-skip-permissions`
+    #[arg(long)]
+    pub yolo: bool,
+    /// Run in the terminal client with the message as the first prompt
+    #[arg(long)]
+    pub interactive: bool,
+    /// Start in the `auto` mode
+    #[arg(long, conflicts_with = "yolo")]
+    pub auto: bool,
+}
+
+/// `--format` of `opencode run`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RunFormat {
+    #[default]
+    Default,
+    Json,
 }
 
 #[derive(Debug, Args)]
@@ -827,6 +927,32 @@ impl Cli {
                 self
             }
         }
+    }
+
+    /// The run `tmrw run` stands for: `-p` of the message, or the terminal client with
+    /// `--interactive`; its flags are those of `opencode run`.
+    pub fn run(mut self, args: RunArgs) -> Self {
+        self.print = !args.interactive;
+        self.prompt = args.message.or(self.prompt);
+        self.continue_session = args.continue_session;
+        self.resume = args.session;
+        self.fork_session = args.fork;
+        self.model = args.model.or(self.model);
+        self.agent = args.agent.or(self.agent);
+        self.output_format = match args.format {
+            RunFormat::Default => self.output_format,
+            RunFormat::Json => OutputFormat::StreamJson,
+        };
+        self.image.extend(args.file);
+        self.name = args.title.or(self.name);
+        self.cd = args.dir.or(self.cd);
+        self.effort = args.variant.or(self.effort);
+        if args.thinking && self.effort.is_none() {
+            self.effort = Some(Effort::High);
+        }
+        self.dangerously_skip_permissions |= args.yolo;
+        self.enable_auto_mode |= args.auto;
+        self
     }
 
     /// The run `tmrw review` stands for: `-p` of the `/code-review` skill.

@@ -261,6 +261,37 @@ impl Journal {
         })
     }
 
+    /// Erases a session and every row that names it, its subagent sessions included. `false`
+    /// when the journal holds no such session.
+    pub fn delete_session(&self, id: &str) -> Result<bool, Error> {
+        if !self.has_session(id)? {
+            return Ok(false);
+        }
+        let mut doomed = vec![id.to_owned()];
+        let mut next = 0;
+        while let Some(parent) = doomed.get(next).cloned() {
+            doomed.extend(self.children(&parent)?);
+            next += 1;
+        }
+        let tables = self
+            .conn
+            .prepare(
+                "SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c
+                 WHERE m.type = 'table' AND c.name = 'session_id'",
+            )?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let tx = self.conn.unchecked_transaction()?;
+        for session in &doomed {
+            for table in &tables {
+                tx.execute(&format!("DELETE FROM \"{table}\" WHERE session_id = ?1"), [session])?;
+            }
+            tx.execute("DELETE FROM sessions WHERE id = ?1", [session])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Records a session once; opening a known id again changes nothing.
     pub fn open_session(&self, id: &str, cwd: &str) -> Result<(), Error> {
         self.open_session_as(id, cwd, None)
