@@ -537,6 +537,11 @@ impl Outcome {
             .collect()
     }
 
+    /// How many hooks failed: a non-blocking error or a blocking one each.
+    pub fn failures(&self) -> usize {
+        self.errors.len() + self.blocks.len()
+    }
+
     /// The title a hook gave the session (`sessionTitle`).
     pub fn session_title(&self) -> Option<&str> {
         self.session_title.as_deref()

@@ -253,6 +253,34 @@ impl Instructions {
         }
     }
 
+    /// The files of `dir`, a directory added while the session runs, as `--add-dir` reads them
+    /// with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`; `sources` gives the home and the
+    /// excludes.
+    pub fn of_added(sources: &Sources<'_>, dir: &Path) -> Self {
+        let mut reader = Reader::new(sources);
+        reader.additional_level(dir);
+        Self {
+            files: reader.take_files(),
+            conditional: reader.take_conditional(),
+            memory: None,
+            warnings: reader.warnings,
+        }
+    }
+
+    /// The files, each after its `Contents of` heading, as a reminder tells them mid-session;
+    /// `None` without any.
+    pub fn render_files(&self) -> Option<String> {
+        if self.files.is_empty() {
+            return None;
+        }
+        let mut text = String::from(PREAMBLE);
+        for file in &self.files {
+            text.push_str("\n\n");
+            render_file(&mut text, file);
+        }
+        Some(text)
+    }
+
     /// The files read, with their content.
     pub(crate) fn files(&self) -> &[InstructionFile] {
         &self.files

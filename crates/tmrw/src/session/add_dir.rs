@@ -20,6 +20,9 @@ pub struct DirectoryAdder {
     skills: Skills,
     source: SkillSource,
     hooks: Hooks,
+    /// `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`: the instruction files of an added
+    /// directory go to the model.
+    instructions: bool,
 }
 
 impl DirectoryAdder {
@@ -38,6 +41,15 @@ impl DirectoryAdder {
             skills,
             source,
             hooks,
+            instructions: false,
+        }
+    }
+
+    /// The same adder, telling the model the instruction files of each directory added.
+    pub fn with_instructions(self, on: bool) -> Self {
+        Self {
+            instructions: on,
+            ..self
         }
     }
 
@@ -46,10 +58,22 @@ impl DirectoryAdder {
         let typed = typed.trim();
         let absolute = match self.check(typed) {
             Ok(absolute) => absolute,
-            Err(refusal) => return refusal,
+            Err((refusal, within)) => {
+                // A folder inside a working directory adds nothing but its skills, as in
+                // Claude Code.
+                if let Some(within) = within
+                    && within.join(".claude").join("skills").is_dir()
+                {
+                    self.source.add_directory(&within, &self.skills);
+                }
+                return refusal;
+            }
         };
         self.permissions.add_directories([absolute.as_path()]);
         self.source.add_directory(&absolute, &self.skills);
+        if self.instructions {
+            self.tell_instructions(&absolute, session);
+        }
         let shown = absolute.display().to_string();
         let fire = Fire::new(HookEvent::DirectoryAdded, session)
             .target("slash_command")
@@ -61,6 +85,11 @@ impl DirectoryAdder {
             .iter()
             .map(|message| format!("DirectoryAdded hook: {message}"))
             .collect::<Vec<_>>();
+        let failed = match outcome.failures() {
+            0 => None,
+            1 => Some("1 DirectoryAdded hook failed".to_owned()),
+            count => Some(format!("{count} DirectoryAdded hooks failed")),
+        };
         // As in Claude Code, what the hooks say goes to the model too, with its next call.
         if !told.is_empty() {
             self.hooks.hold(session, told.join("\n"));
@@ -69,14 +98,33 @@ impl DirectoryAdder {
             "Added {shown} as a working directory for this session"
         ))
         .chain(told)
+        .chain(failed)
         .collect::<Vec<_>>()
         .join("\n")
     }
 
+    /// Tells the model, with its next call, the instruction files of `dir`, under the headings
+    /// of the context message.
+    fn tell_instructions(&self, dir: &Path, session: &str) {
+        let sources = tmrw_context::Sources {
+            managed: None,
+            user_dirs: &[],
+            home: self.home.as_deref(),
+            cwd: &self.cwd,
+            additional: &[],
+            excludes: &[],
+            memory: None,
+        };
+        if let Some(text) = tmrw_context::Instructions::of_added(&sources, dir).render_files() {
+            self.hooks.hold(session, text);
+        }
+    }
+
     /// The absolute path of `typed`, or why it cannot be added, in Claude Code's words.
-    fn check(&self, typed: &str) -> Result<PathBuf, String> {
+    /// A folder inside a working directory comes back with the refusal.
+    fn check(&self, typed: &str) -> Result<PathBuf, (String, Option<PathBuf>)> {
         if typed.is_empty() {
-            return Err("Give a directory path.".to_owned());
+            return Err(("Give a directory path.".to_owned(), None));
         }
         let expanded = match (typed.strip_prefix("~/"), &self.home) {
             (Some(rest), Some(home)) => home.join(rest),
@@ -85,11 +133,14 @@ impl DirectoryAdder {
         };
         let absolute = normalize(&self.cwd.join(expanded));
         match std::fs::metadata(&absolute) {
-            Err(_) => return Err(format!("Path {} was not found.", absolute.display())),
+            Err(_) => return Err((format!("Path {} was not found.", absolute.display()), None)),
             Ok(meta) if !meta.is_dir() => {
-                return Err(format!(
-                    "{typed} is not a directory. Did you mean to add the parent directory {}?",
-                    absolute.parent().unwrap_or(&absolute).display()
+                return Err((
+                    format!(
+                        "{typed} is not a directory. Did you mean to add the parent directory {}?",
+                        absolute.parent().unwrap_or(&absolute).display()
+                    ),
+                    None,
                 ));
             }
             Ok(_) => {}
@@ -99,7 +150,8 @@ impl DirectoryAdder {
             return Ok(absolute);
         };
         let original = *root == self.cwd;
-        Err(match (absolute == *root, original) {
+        let within = (absolute != *root).then(|| absolute.clone());
+        let refusal = match (absolute == *root, original) {
             (true, true) => format!("{typed} is already the current working directory."),
             (true, false) => format!("{typed} is already added as a working directory."),
             (false, original) => format!(
@@ -110,7 +162,8 @@ impl DirectoryAdder {
                 },
                 root.display()
             ),
-        })
+        };
+        Err((refusal, within))
     }
 }
 

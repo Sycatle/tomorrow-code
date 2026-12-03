@@ -672,6 +672,11 @@ impl Harness {
             skills.clone(),
             skill_source,
             guard.hooks().clone(),
+        )
+        .with_instructions(
+            judge_vars
+                .get("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")
+                .is_some_and(|value| truthy(value)),
         ))
         .with_dir(cd::SessionDir::new(
             home.clone(),
