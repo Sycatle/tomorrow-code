@@ -16,7 +16,7 @@ use tmrw_core::{
 use tmrw_mcp::{Manager, Settings, Status, WaitForMcpServers};
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
-    Advisor, AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed,
+    Advisor, AgentDef, ApplyPatch, AskUserQuestion, RequestUserInput, Background, Bash, CALLER, Checkpointed,
     Checkpoints, CronCreate, CronDelete, CronList, DeferredTools, Edit, ExtensionRoots, FileState,
     Forker, Glob, Grep, Injector, Isolation, KeptWorktree, ListAgents, Lsp, LspDiagnostics,
     LspShown, Monitor, NotebookEdit, Preloaded, Read, Repl, ReplTools, ReportFindings, SendMessage,
@@ -581,12 +581,19 @@ impl Host {
         }
         // Like `claude -p`, a session nobody watches does not offer it.
         if self.guard.permissions().offers_questions() {
-            let asking = AskUserQuestion::for_model(&active.model);
-            let asking = match self.guard.permissions().can_ask() {
-                true => asking,
-                false => asking.unattended(),
-            };
-            tools.register(Guarded::new(asking, &self.guard));
+            let attended = self.guard.permissions().can_ask();
+            match profile.edit_format() {
+                EditFormat::ApplyPatch => {
+                    let asking = RequestUserInput::new();
+                    let asking = if attended { asking } else { asking.unattended() };
+                    tools.register(Guarded::new(asking, &self.guard));
+                }
+                EditFormat::EditWrite => {
+                    let asking = AskUserQuestion::for_model(&active.model);
+                    let asking = if attended { asking } else { asking.unattended() };
+                    tools.register(Guarded::new(asking, &self.guard));
+                }
+            }
         }
         // The page reader calls the raw provider: its tokens stay out of the run's turn statistics.
         tools.register(Guarded::new(

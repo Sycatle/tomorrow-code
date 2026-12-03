@@ -159,6 +159,162 @@ impl Tool for AskUserQuestion {
     }
 }
 
+/// `request_user_input` of Codex: the same questions as `AskUserQuestion`, keyed by an id, with
+/// the answers returned as JSON.
+#[derive(Default)]
+pub struct RequestUserInput {
+    unattended: bool,
+}
+
+const REQUEST_NAME: &str = "request_user_input";
+
+impl RequestUserInput {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The questions of this one park in the inbox, and the model is told.
+    pub fn unattended(mut self) -> Self {
+        self.unattended = true;
+        self
+    }
+}
+
+#[derive(Deserialize)]
+struct RequestInput {
+    questions: Vec<RequestQuestion>,
+}
+
+#[derive(Deserialize)]
+struct RequestQuestion {
+    id: String,
+    header: String,
+    question: String,
+    options: Vec<RequestOption>,
+}
+
+#[derive(Deserialize)]
+struct RequestOption {
+    label: String,
+    description: String,
+}
+
+impl Tool for RequestUserInput {
+    fn spec(&self) -> ToolSpec {
+        let option = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "label": {"type": "string", "description": "User-facing label (1-5 words)."},
+                "description": {"type": "string", "description": "One short sentence explaining impact/tradeoff if selected."}
+            },
+            "required": ["label", "description"],
+            "additionalProperties": false
+        });
+        let mut description = "Request user input for one to three short questions and wait for the \
+            response. Put the recommended option first and suffix its label with \"(Recommended)\". \
+            Do not include an \"Other\" option: the client adds a free-form one."
+            .to_owned();
+        if self.unattended {
+            description.push_str(UNATTENDED);
+        }
+        ToolSpec {
+            defer_loading: false,
+            name: REQUEST_NAME.to_owned(),
+            description,
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {"questions": {
+                    "type": "array",
+                    "description": "Questions to show the user. Prefer 1 and do not exceed 3.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "description": "Stable identifier for mapping answers (snake_case)."},
+                            "header": {"type": "string", "description": "Short header label shown in the UI (12 or fewer chars)."},
+                            "question": {"type": "string", "description": "Single-sentence prompt shown to the user."},
+                            "options": {"type": "array", "description": "Provide 2-3 mutually exclusive choices.", "items": option}
+                        },
+                        "required": ["id", "header", "question", "options"],
+                        "additionalProperties": false
+                    }
+                }},
+                "required": ["questions"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            let input = parse_input::<RequestInput>(REQUEST_NAME, input)?;
+            if input.questions.len() > 3 {
+                return Err("InputValidationError: ask 1 to 3 questions".into());
+            }
+            let ids = input
+                .questions
+                .iter()
+                .map(|q| (q.question.clone(), q.id.clone()))
+                .collect::<BTreeMap<_, _>>();
+            let inquiry = Inquiry::new(
+                input
+                    .questions
+                    .into_iter()
+                    .map(|q| crate::approval::InquiryQuestion {
+                        question: q.question,
+                        header: q.header,
+                        multi_select: false,
+                        options: q
+                            .options
+                            .into_iter()
+                            .map(|o| crate::approval::InquiryOption {
+                                label: o.label,
+                                description: o.description,
+                                preview: None,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            )
+            .map_err(|why| format!("InputValidationError: {why}"))?;
+            let question = Question {
+                tool: NAME.to_owned(),
+                agent: None,
+                topic: Topic::Inquiry(inquiry.clone()),
+            };
+            if let Some(parked) = park_user(question.clone()).await {
+                return parked.map(|id| parked_text(&id));
+            }
+            match ask_user(question).await {
+                None => Err("No one can answer questions in this session: decide with what \
+                     you know, and say what you assumed."
+                    .into()),
+                Some(Answer::Replied { replies, notes }) => {
+                    let mut answers = serde_json::Map::new();
+                    for (text, id) in &ids {
+                        let mut given = match replies.get(text) {
+                            Some(Reply::Picked(labels)) => labels.clone(),
+                            Some(Reply::Wrote(said)) => vec![format!("user_note: {said}")],
+                            None => Vec::new(),
+                        };
+                        if let Some(note) = notes.get(text).filter(|n| !n.trim().is_empty()) {
+                            given.push(format!("user_note: {note}"));
+                        }
+                        answers.insert(id.clone(), serde_json::json!({ "answers": given }));
+                    }
+                    Ok(serde_json::json!({ "answers": answers }).to_string())
+                }
+                Some(Answer::Deny {
+                    instruction: Some(said),
+                }) if !said.trim().is_empty() => Err(format!("{REFUSED_SAYING}{said}")),
+                Some(Answer::Deny { .. } | Answer::AllowIn { .. } | Answer::Edited { .. }) => {
+                    Err(REFUSED.into())
+                }
+                Some(Answer::Allow) => Ok("The user did not answer the questions.".into()),
+            }
+        })
+    }
+}
+
 /// What the call returns when the questions went to the inbox: it names the decision, and the
 /// answer arrives later.
 fn parked_text(id: &str) -> String {
