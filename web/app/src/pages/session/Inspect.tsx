@@ -292,6 +292,21 @@ function Plan(props: { d: SessionDetail; onClose: () => void }) {
               <>
                 <p>{mate()?.what}</p>
                 <p class="muted num">{mate()?.role}</p>
+                <For
+                  each={(props.d.tasks ?? []).filter((x) => x.kind === "agent" && x.name === mate()?.name)}
+                >
+                  {(x) => (
+                    <div class="insp-row">
+                      <span
+                        class={`st ${x.state === "working" ? "run" : x.state === "failed" ? "bad" : "ok"}`}
+                      />{" "}
+                      {x.label}
+                      <pre class="muted" style="white-space:pre-wrap">
+                        {x.report || t("session.tasks_running")}
+                      </pre>
+                    </div>
+                  )}
+                </For>
                 <div class="row">
                   <input
                     class="input"

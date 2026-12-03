@@ -10,6 +10,7 @@ import { t } from "../../i18n";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { branchSession } from "./branch";
+import { answerText } from "./exportText";
 import { Rich } from "./Rich";
 import { StepView } from "./Step";
 
@@ -174,6 +175,20 @@ export function TurnView(props: {
       </div>
       <div class="agent">
         <For each={props.turn.blocks}>{(b) => <BlockView b={b} session={props.session} />}</For>
+        <Show when={answerText(props.turn)}>
+          {(text) => (
+            <button
+              class="linkish"
+              type="button"
+              title={t("session.copy_title")}
+              onClick={() =>
+                void navigator.clipboard?.writeText(text()).then(() => toast(t("session.insp.copied")))
+              }
+            >
+              {t("session.copy")}
+            </button>
+          )}
+        </Show>
         <Show when={props.turn.recap}>{(r) => <RecapView r={r()} />}</Show>
       </div>
       <Show when={props.last && props.waiting}>{(w) => <WaitingView w={w()} />}</Show>

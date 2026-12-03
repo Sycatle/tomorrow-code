@@ -21,6 +21,7 @@ import { Resume } from "../shared/Resume";
 import { AskForm } from "./AskForm";
 import { Queued, SessionComposer, Team } from "./Dock";
 import { exitSession } from "./exit";
+import { exportSession } from "./exportText";
 import { ExitCard, TurnView } from "./Feed";
 import { type Overlay, Overlays } from "./Inspect";
 import { Panel } from "./Panel";
@@ -203,6 +204,14 @@ export default function SessionPage() {
                       onClick={() => setOverlay("review")}
                     >
                       <span class="txt-sm">{t("session.review.btn")}</span>
+                    </button>
+                    <button
+                      class="btn"
+                      type="button"
+                      title={t("session.export_title")}
+                      onClick={() => exportSession(detail())}
+                    >
+                      <span class="txt-sm">{t("session.export")}</span>
                     </button>
                     <button
                       class="btn"
