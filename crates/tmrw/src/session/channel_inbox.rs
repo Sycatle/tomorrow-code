@@ -59,19 +59,18 @@ pub(super) fn relay_permissions(
     let channels = channels.clone();
     tokio::spawn(async move {
         while let Some(event) = events.recv().await {
-            if let Event::PermissionRequest { id, question, .. } = &event {
-                if let Topic::Call {
+            if let Event::PermissionRequest { id, question, .. } = &event
+                && let Topic::Call {
                     summary, reason, ..
                 } = &question.topic
-                {
-                    let request = PermissionRequest {
-                        request_id: id.clone(),
-                        tool_name: question.tool.clone(),
-                        description: reason.clone(),
-                        input_preview: summary.clone(),
-                    };
-                    channels.relay_permission(&request).await;
-                }
+            {
+                let request = PermissionRequest {
+                    request_id: id.clone(),
+                    tool_name: question.tool.clone(),
+                    description: reason.clone(),
+                    input_preview: summary.clone(),
+                };
+                channels.relay_permission(&request).await;
             }
             if sender.send(event).await.is_err() {
                 return;

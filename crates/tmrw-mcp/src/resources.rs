@@ -49,8 +49,12 @@ pub(crate) fn parse<T: DeserializeOwned>(tool: &str, input: Value) -> Result<T, 
 /// The server named `name`, or Claude Code's message naming those there are.
 fn find<'a>(roster: &'a Roster, name: &str) -> Result<&'a std::sync::Arc<Server>, String> {
     roster.server(name).ok_or_else(|| {
+        // The `ide` slot stays out of the list until an IDE is joined.
         let names = roster
             .each()
+            .filter(|server| {
+                server.name() != crate::ide::SERVER || server.status() != crate::Status::Disabled
+            })
             .map(|server| server.name())
             .collect::<Vec<_>>();
         format!(

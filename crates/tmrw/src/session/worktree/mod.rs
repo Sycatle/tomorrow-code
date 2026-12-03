@@ -585,24 +585,6 @@ impl Tool for ExitWorktree {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_follow_claude_code_s_rule_and_work_is_counted_in_its_words() {
-        assert!(check_name("feature/a-1.b_c").is_ok());
-        assert!(check_name("a b").is_err());
-        assert!(check_name("a//b").is_err());
-        assert!(check_name(&"x".repeat(65)).is_err());
-        assert_eq!(
-            described(1, 2),
-            ["2 commits".to_owned(), "1 uncommitted file".to_owned()]
-        );
-        assert!(described(0, 0).is_empty());
-    }
-}
-
 /// The worktree pool of the session's repository, as `CleanWorktrees` reaches it.
 pub(crate) struct PoolCleaner {
     service: Worktrees,
@@ -619,5 +601,23 @@ impl tmrw_core::WorktreePool for PoolCleaner {
     fn clean(&self) -> BoxFuture<'static, usize> {
         let (service, root) = (self.service.clone(), self.root.clone());
         Box::pin(async move { service.clean(&root).await })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_follow_claude_code_s_rule_and_work_is_counted_in_its_words() {
+        assert!(check_name("feature/a-1.b_c").is_ok());
+        assert!(check_name("a b").is_err());
+        assert!(check_name("a//b").is_err());
+        assert!(check_name(&"x".repeat(65)).is_err());
+        assert_eq!(
+            described(1, 2),
+            ["2 commits".to_owned(), "1 uncommitted file".to_owned()]
+        );
+        assert!(described(0, 0).is_empty());
     }
 }

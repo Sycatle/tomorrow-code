@@ -35,10 +35,6 @@ impl Sinks {
             console: has("console"),
         }
     }
-
-    fn any(self) -> bool {
-        self.otlp || self.console
-    }
 }
 
 fn flag(variable: &str) -> bool {

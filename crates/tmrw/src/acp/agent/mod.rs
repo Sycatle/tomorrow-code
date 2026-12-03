@@ -547,7 +547,7 @@ fn notify(client: &Peer, session: &str, update: Value) -> Result<(), Error> {
     )
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(_params: &Value) -> Value {
     json!({
         "protocolVersion": 1,
         "agentInfo": { "name": "tmrw", "title": "Tomorrow Code", "version": env!("CARGO_PKG_VERSION") },

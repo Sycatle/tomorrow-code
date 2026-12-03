@@ -74,9 +74,10 @@ pub use tmrw_tools::{
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use autonomy::{
-    Admission, Estimate, GoalPlan, Load, Mechanics, Method, MethodPhase, Phase, PhaseEstimate,
-    PlanError, PlannedCriterion, PlannedPr, PlannedQuestion, PluginMethod, SupervisorBrief,
-    SupervisorDecision, SupervisorDecisionError, SupervisorEvent, Wait,
+    Admission, CARD_MAX_BYTES, Estimate, FAILURES_BEFORE_STRONG, GoalPlan, Load, Mechanics, Method,
+    MethodPhase, ModelTier, NodeCard, Phase, PhaseEstimate, PlanError, PlannedCriterion, PlannedPr,
+    PlannedQuestion, PluginMethod, Role, RoleModels, SupervisorBrief, SupervisorDecision,
+    SupervisorDecisionError, SupervisorEvent, Wait,
 };
 pub use chapter::chapter_text;
 pub use checkout::{Checkout, Repository};
