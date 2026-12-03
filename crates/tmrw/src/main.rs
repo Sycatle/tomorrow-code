@@ -109,6 +109,9 @@ async fn run() -> ExitCode {
             ExitCode::from(code as u8)
         }
         Some(Command::Bench(args)) => tmrw::bench::run(*args),
+        Some(Command::Skill(tmrw::cli::SkillCommand::Eval(args))) => {
+            tmrw::bench::skill_eval::run(*args)
+        }
         Some(Command::Mcp(tmrw::cli::McpCommand::Serve {
             transport,
             port,

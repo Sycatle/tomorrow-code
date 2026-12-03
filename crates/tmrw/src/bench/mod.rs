@@ -18,6 +18,7 @@ mod harness;
 pub mod perf;
 mod report;
 mod runner;
+pub mod skill_eval;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

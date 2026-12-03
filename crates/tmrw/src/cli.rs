@@ -381,6 +381,9 @@ pub enum Command {
     Auth(AuthArgs),
     /// Run tmrw and `claude -p` on the bench corpus and report cost, cache and perf
     Bench(Box<crate::bench::Args>),
+    /// Evaluate a skill
+    #[command(subcommand)]
+    Skill(SkillCommand),
     /// Configure and inspect MCP servers
     #[command(subcommand)]
     Mcp(McpCommand),
@@ -1313,4 +1316,11 @@ fn effort_or_ultracode(text: &str) -> Result<Effort, String> {
 pub enum ExportFormat {
     Jsonl,
     Md,
+}
+
+/// `tmrw skill`
+#[derive(Debug, Subcommand)]
+pub enum SkillCommand {
+    /// Run the evals of a skill on the bench engine, with and without the skill
+    Eval(Box<crate::bench::skill_eval::Args>),
 }
