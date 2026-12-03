@@ -370,11 +370,35 @@ impl PluginHome {
         ordered::write(&path, &installed, Ending::Brace)?;
         let mut settings = self.settings()?;
         settings.enable(scope, &id, true)?;
+        // `userConfig` options with a default are saved as the user's values; those without one
+        // are left to `pluginConfigs`, and named so that they are not forgotten.
+        let manifest = read_json(&target.join(".claude-plugin/plugin.json"))?.unwrap_or_default();
+        let mut missing = Vec::new();
+        for (key, option) in manifest["userConfig"].as_object().into_iter().flatten() {
+            let default = match &option["default"] {
+                Value::String(text) => Some(Node::Scalar(text.as_str().into())),
+                Value::Bool(on) => Some(Node::Scalar((*on).into())),
+                Value::Number(number) => number.as_i64().map(|n| Node::Scalar(n.into())),
+                _ => None,
+            };
+            match default {
+                Some(default) => settings.default_option(scope, &id, key, default)?,
+                None if option["required"].as_bool() == Some(true) => missing.push(key.as_str()),
+                None => {}
+            }
+        }
         settings.save()?;
-        Ok(report.ok(format!(
+        let mut message = format!(
             "Successfully installed plugin: {id} (scope: {})",
             scope.name()
-        )))
+        );
+        if !missing.is_empty() {
+            message.push_str(&format!(
+                " — set its required options in pluginConfigs[\"{id}\"].options: {}",
+                missing.join(", ")
+            ));
+        }
+        Ok(report.ok(message))
     }
 }
 

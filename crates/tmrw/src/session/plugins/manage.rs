@@ -516,6 +516,28 @@ impl Settings {
         Ok(())
     }
 
+    /// Sets `pluginConfigs[id].options[key]` to `value` unless the file already gives it.
+    fn default_option(&mut self, id: &str, key: &str, value: Node) -> Result<(), String> {
+        let path = self.path.display().to_string();
+        let not_object = || format!("{path}: pluginConfigs is not an object");
+        let configs = self
+            .node
+            .entry("pluginConfigs")
+            .filter(|configs| matches!(configs, Node::Object(_)))
+            .ok_or_else(not_object)?;
+        let options = configs
+            .entry(id)
+            .filter(|config| matches!(config, Node::Object(_)))
+            .and_then(|config| config.entry("options"))
+            .filter(|options| matches!(options, Node::Object(_)))
+            .ok_or_else(not_object)?;
+        if options.get(key).is_none() {
+            options.set(key, value);
+            self.changed = true;
+        }
+        Ok(())
+    }
+
     /// Takes the ids `matches` keeps out of `enabledPlugins`.
     fn forget(&mut self, matches: &impl Fn(&str) -> bool) {
         let ids = self
@@ -631,6 +653,19 @@ impl SettingsSet {
     fn enable(&mut self, scope: PluginScope, id: &str, on: bool) -> Result<(), String> {
         match self.file_mut(scope) {
             Some(file) => file.enable(id, on),
+            None => Ok(()),
+        }
+    }
+
+    fn default_option(
+        &mut self,
+        scope: PluginScope,
+        id: &str,
+        key: &str,
+        value: Node,
+    ) -> Result<(), String> {
+        match self.file_mut(scope) {
+            Some(file) => file.default_option(id, key, value),
             None => Ok(()),
         }
     }
