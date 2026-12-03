@@ -162,6 +162,7 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     // The theme is fixed for the run: the cached lines never go stale for it.
     let theme = app.theme();
     let lang = app.lang();
+    let flat = app.spinner().flat();
     let cursor = app.transcript_cursor();
     let (conversation, cache, viewport, links) = app.render_parts();
     let raw = conversation.raw();
@@ -170,7 +171,7 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     for at in 0..conversation.entries().len() {
         starts.push(total);
         total += cache.fit(at, width, conversation.revision(at), |links| {
-            shown_lines(conversation.shown(at), width, theme, lang, raw, links)
+            shown_lines(conversation.shown(at), width, theme, lang, raw, flat, links)
         });
     }
     if let Some((at, true)) = cursor {
@@ -833,11 +834,12 @@ fn shown_lines(
     theme: Theme,
     lang: Lang,
     raw: bool,
+    flat: bool,
     links: &mut Vec<Link>,
 ) -> Vec<Line<'static>> {
     match shown {
         Shown::Hidden => Vec::new(),
-        Shown::Entry(entry) => entry_lines(entry, width, theme, lang, raw, links),
+        Shown::Entry(entry) => entry_lines(entry, width, theme, lang, raw, flat, links),
         Shown::Prompt(text, turn) => {
             let mut lines = block(text, width, "› ", Style::new().bold());
             if let (Some(at), Some(first)) = (turn.at(), lines.first_mut()) {
@@ -854,7 +856,7 @@ fn shown_lines(
         }
         Shown::Explored(entries) => explored_lines(entries, width, theme, lang),
         Shown::Judged(entry, reason) => {
-            let mut lines = entry_lines(entry, width, theme, lang, raw, links);
+            let mut lines = entry_lines(entry, width, theme, lang, raw, flat, links);
             lines.push(judged_line(reason, width, theme, lang));
             lines
         }
@@ -1017,6 +1019,7 @@ fn entry_lines(
     theme: Theme,
     lang: Lang,
     raw: bool,
+    flat: bool,
     links: &mut Vec<Link>,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
@@ -1038,7 +1041,7 @@ fn entry_lines(
         Entry::Thinking { chars, .. } => {
             lines.push(dim(format!("  ✻ thinking ({chars} characters)"), theme));
         }
-        Entry::Tool(call) => lines.extend(tool_lines(call, width, theme, lang, links)),
+        Entry::Tool(call) => lines.extend(tool_lines(call, width, theme, lang, flat, links)),
         Entry::Notice { level, text } => {
             lines.extend(block(text, width, "  ", notice_style(*level, theme)));
         }
@@ -1282,6 +1285,7 @@ fn tool_lines(
     width: usize,
     theme: Theme,
     lang: Lang,
+    flat: bool,
     links: &mut Vec<Link>,
 ) -> Vec<Line<'static>> {
     let (mark, color) = match call.state() {
@@ -1295,7 +1299,16 @@ fn tool_lines(
         "Edit" | "MultiEdit" => "Update",
         name => name,
     };
-    let head = format!("{name}({})", clean(call.summary()));
+    // A screen reader reads the dot as nothing: flat rendering says the state in a word.
+    let said = match (flat, call.state()) {
+        (false, _) => "",
+        (_, ToolState::Running) => "running: ",
+        (_, ToolState::Done(_)) => "done: ",
+        (_, ToolState::Failed(_)) => "failed: ",
+        (_, ToolState::Denied(_)) => "denied: ",
+        (_, ToolState::Cancelled) => "cancelled: ",
+    };
+    let head = format!("{said}{name}({})", clean(call.summary()));
     let diff = call.diff();
     let tests = call.tests();
     let tail = match call.state() {
