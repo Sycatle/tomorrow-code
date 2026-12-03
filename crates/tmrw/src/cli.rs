@@ -298,6 +298,14 @@ pub struct Cli {
     #[arg(short = 'C', long = "cd", value_name = "DIR")]
     pub cd: Option<PathBuf>,
 
+    /// Create a new git worktree for this session (optionally specify a name)
+    #[arg(short = 'w', long, value_name = "NAME", num_args = 0..=1, default_missing_value = "")]
+    pub worktree: Option<String>,
+
+    /// Create a tmux session for the worktree (requires --worktree)
+    #[arg(long, value_name = "MODE", num_args = 0..=1, default_missing_value = "", requires = "worktree")]
+    pub tmux: Option<String>,
+
     /// More directories the model can access, beside the working directory
     #[arg(long, value_name = "DIRECTORIES", num_args = 1..)]
     pub add_dir: Vec<PathBuf>,

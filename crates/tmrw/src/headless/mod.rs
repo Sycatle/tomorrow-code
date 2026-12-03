@@ -360,7 +360,11 @@ async fn drive(
         emit(out, &init)?;
     }
     // The call a hook deferred runs first, and the turn it was in goes on.
-    if let Some(call) = info.deferred_call.as_ref().filter(|_| !deferred_resume.disabled) {
+    if let Some(call) = info
+        .deferred_call
+        .as_ref()
+        .filter(|_| !deferred_resume.disabled)
+    {
         let available = info.tool_names.contains(&call.tool_name);
         let outcome = match available {
             true => {

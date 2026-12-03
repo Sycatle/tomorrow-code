@@ -12,10 +12,10 @@ mod agent_files;
 mod agent_worktree;
 mod cache_ttl;
 mod cd;
-mod effort_settings;
 mod checkout;
 pub(crate) mod code_mode;
 mod commands;
+mod effort_settings;
 mod elicitation_hooks;
 mod file_watch;
 mod gray_zone;
@@ -87,6 +87,7 @@ pub use services::{Progress, Services, Startup};
 use shell::{SkillShell, UserShell};
 use subagents::Recording;
 use switcher::{ActiveModel, Framing, ProfileRule, Setup, Switcher, SystemPrompt, Template};
+pub use worktree::LaunchWorktree;
 
 const DEFAULT_SYSTEM: &str = "You are Tomorrow Code, a coding agent running in a terminal. \
 Use the tools to read and search the code and to run commands, then answer concisely.";
@@ -267,12 +268,9 @@ impl Harness {
         let resumed = !matches!(options.session(), crate::options::SessionChoice::New(_));
         // A session started in Code Mode goes on only in it; one started without stays without.
         let code_mode = match plan.past_code_mode()? {
-            Some(was) => code_mode::resume(
-                plan.id(),
-                was,
-                code_mode::requested(&env.vars),
-                warnings,
-            )?,
+            Some(was) => {
+                code_mode::resume(plan.id(), was, code_mode::requested(&env.vars), warnings)?
+            }
             None => code_mode::requested(&env.vars),
         };
         let opened = plan.open(&env, &boards)?;
@@ -674,7 +672,10 @@ impl Harness {
             Services::start(settings, &guard, startup, subagents).await?;
         hook_mcp.install(services.mcp_control().roster());
         // The skills the servers serve join as `server:skill`.
-        services.mcp_control().roster().serve_skills_to(skills.clone());
+        services
+            .mcp_control()
+            .roster()
+            .serve_skills_to(skills.clone());
         // Not in `-p`, which ends with its commands.
         if audience == Audience::Terminal && !reap_disabled {
             services.reap_under_pressure();

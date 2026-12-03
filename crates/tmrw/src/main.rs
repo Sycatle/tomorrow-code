@@ -198,6 +198,90 @@ async fn session(cli: Cli) -> ExitCode {
         eprintln!("Error: cannot change to {}: {error}", dir.display());
         return ExitCode::FAILURE;
     }
+    // `-w/--worktree [name]`: the session works in a git worktree of its own, `--tmux` in a tmux
+    // session opened there.
+    let Some(name) = cli.worktree.clone() else {
+        return session_here(cli).await;
+    };
+    let launch = std::env::current_dir().unwrap_or_default();
+    let worktree = match tmrw::session::LaunchWorktree::open(&launch, &name).await {
+        Ok(worktree) => worktree,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if cli.tmux.is_some() {
+        return in_tmux(&worktree, cli.worktree.as_deref(), cli.tmux.as_deref());
+    }
+    if let Err(error) = std::env::set_current_dir(worktree.path()) {
+        eprintln!(
+            "Error: cannot change to {}: {error}",
+            worktree.path().display()
+        );
+        return ExitCode::FAILURE;
+    }
+    let code = session_here(cli).await;
+    eprintln!("{}", worktree.close().await);
+    code
+}
+
+/// `--tmux`: tmrw runs again in the worktree, in a new tmux session (a new window when already in
+/// tmux), with the same arguments but `-C`, `--tmux` and the worktree's, which names it.
+fn in_tmux(
+    worktree: &tmrw::session::LaunchWorktree,
+    given: Option<&str>,
+    mode: Option<&str>,
+) -> ExitCode {
+    let mut args = Vec::new();
+    let mut words = std::env::args().skip(1).peekable();
+    while let Some(word) = words.next() {
+        let value = match word.as_str() {
+            "--tmux" => mode,
+            "-w" | "--worktree" => given,
+            "-C" | "--cd" => {
+                words.next();
+                continue;
+            }
+            _ if word.starts_with("--tmux=")
+                || word.starts_with("--worktree=")
+                || word.starts_with("--cd=")
+                || (word.starts_with("-w") || word.starts_with("-C"))
+                    && !word.starts_with("--") =>
+            {
+                continue;
+            }
+            _ => {
+                args.push(word);
+                continue;
+            }
+        };
+        if let Some(value) = value.filter(|value| !value.is_empty())
+            && words.peek().is_some_and(|next| next == value)
+        {
+            words.next();
+        }
+    }
+    args.push(format!("--worktree={}", worktree.name()));
+    let exe = std::env::current_exe().unwrap_or_else(|_| "tmrw".into());
+    let session = format!("worktree-{}", worktree.name()).replace(['.', ':', '/'], "_");
+    let mut tmux = std::process::Command::new("tmux");
+    match std::env::var_os("TMUX").is_some() {
+        true => tmux.args(["new-window", "-n", &session]),
+        false => tmux.args(["new-session", "-s", &session]),
+    };
+    tmux.arg("-c").arg(worktree.path()).arg(exe).args(args);
+    match tmux.status() {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("Error: cannot run tmux: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn session_here(cli: Cli) -> ExitCode {
     let options = match RunOptions::from_cli(cli) {
         Ok(options) => options,
         Err(message) => {

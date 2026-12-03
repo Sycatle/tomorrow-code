@@ -107,10 +107,7 @@ impl EffortSettings {
     /// The level chosen for `model`: the environment's, else the model's, else the root one;
     /// `None` when none is chosen or the choice is `auto`, and the table of the core decides.
     pub fn chosen(&self, model: &str) -> Option<Effort> {
-        self.env
-            .or(self.of(model).level)
-            .or(self.level)
-            .flatten()
+        self.env.or(self.of(model).level).or(self.level).flatten()
     }
 
     /// `effort` brought down to the ceiling of `model`, the lower of the root `maxEffortLevel`

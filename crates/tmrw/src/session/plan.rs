@@ -249,7 +249,10 @@ impl SessionPlan {
         if self.rows.is_empty() {
             return Ok(None);
         }
-        let versions = self.journal.prompt_versions(&self.id).map_err(store_error)?;
+        let versions = self
+            .journal
+            .prompt_versions(&self.id)
+            .map_err(store_error)?;
         Ok(Some(super::code_mode::was_on(&versions)))
     }
 

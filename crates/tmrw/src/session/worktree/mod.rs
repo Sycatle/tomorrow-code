@@ -324,6 +324,95 @@ fn described(files: usize, commits: usize) -> Vec<String> {
     work
 }
 
+/// `-w/--worktree [name]`: the worktree a session is launched in, as Claude Code 2.1.330 makes
+/// it: `.claude/worktrees/<name>` of the repository, on the branch `worktree-<name>` from
+/// `origin/HEAD`, else `HEAD`; one already there is resumed. At the end, a worktree the session
+/// made and left unchanged is removed with its branch; one with changes is kept.
+pub struct LaunchWorktree {
+    root: PathBuf,
+    path: PathBuf,
+    name: String,
+    branch: String,
+    /// The commit it was made from; `None` when it was there before.
+    base: Option<String>,
+}
+
+impl LaunchWorktree {
+    /// Makes or resumes the worktree `name` (a random one when empty) of the repository of
+    /// `launch`.
+    ///
+    /// # Errors
+    /// Not in a git repository, an invalid name, or git failing.
+    pub async fn open(launch: &Path, name: &str) -> Result<Self, String> {
+        let (root, _) = repository(launch)
+            .await
+            .ok_or_else(|| NOT_IN_A_REPOSITORY.to_owned())?;
+        let name = match name.trim() {
+            "" => random_name(),
+            name => name.to_owned(),
+        };
+        check_name(&name)?;
+        let path = root.join(WORKTREES).join(&name);
+        let branch = format!("worktree-{}", name.replace('/', "+"));
+        let base = match path.is_dir() {
+            true => None,
+            false => {
+                let base = base(&root)
+                    .await
+                    .map_err(|error| format!("Cannot create worktree: {error}"))?;
+                let target = path.to_string_lossy().into_owned();
+                git(&root, &["worktree", "add", "-b", &branch, &target, &base])
+                    .await
+                    .map_err(|error| format!("Cannot create worktree: {error}"))?;
+                Some(base)
+            }
+        };
+        Ok(Self {
+            root,
+            path,
+            name,
+            branch,
+            base,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Removes the worktree and its branch when the session made it and left it unchanged;
+    /// what became of it, for the person.
+    pub async fn close(self) -> String {
+        let Some(base) = &self.base else {
+            return format!("Worktree kept at {}", self.path.display());
+        };
+        let (files, commits) = work(&self.path, base).await;
+        if files > 0 || commits > 0 {
+            return format!(
+                "Worktree kept at {} on branch {} ({})",
+                self.path.display(),
+                self.branch,
+                described(files, commits).join(", ")
+            );
+        }
+        let target = self.path.to_string_lossy().into_owned();
+        match git(&self.root, &["worktree", "remove", "--force", &target]).await {
+            Ok(_) => {
+                let _ = git(&self.root, &["branch", "-D", &self.branch]).await;
+                format!("Worktree {} removed: no changes", self.name)
+            }
+            Err(error) => format!(
+                "Cannot remove the worktree {}: {error}",
+                self.path.display()
+            ),
+        }
+    }
+}
+
 /// A name for a worktree the call names none: Claude Code picks words at random.
 fn random_name() -> String {
     let nanos = std::time::SystemTime::now()

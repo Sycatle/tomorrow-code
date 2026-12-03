@@ -47,7 +47,10 @@ impl Caveats {
 
 /// The servers the mode leaves out.
 pub(super) fn unused_servers() -> BTreeSet<String> {
-    UNUSED_SERVERS.iter().map(|name| (*name).to_owned()).collect()
+    UNUSED_SERVERS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 /// Claude Code's warning for a server the mode leaves out.
@@ -57,7 +60,9 @@ pub(super) fn unused_server_warning(name: &str) -> String {
 
 /// Whether the session, by the versions of the prompt it was opened with, was in the mode.
 pub(super) fn was_on(versions: &[String]) -> bool {
-    versions.iter().any(|version| version.ends_with(VERSION_MARK))
+    versions
+        .iter()
+        .any(|version| version.ends_with(VERSION_MARK))
 }
 
 /// What a resume does with the mode: `on` is whether this run asks for it, `was` whether the
@@ -66,7 +71,12 @@ pub(super) fn was_on(versions: &[String]) -> bool {
 ///
 /// # Errors
 /// Claude Code's refusal: a session started in the mode is resumed only with it on.
-pub(super) fn resume(id: &str, was: bool, on: bool, notices: &mut Vec<String>) -> Result<bool, String> {
+pub(super) fn resume(
+    id: &str,
+    was: bool,
+    on: bool,
+    notices: &mut Vec<String>,
+) -> Result<bool, String> {
     match (was, on) {
         (true, false) => Err(format!(
             "This session was started in Code Mode (experimental), which is off, so it can't be \
