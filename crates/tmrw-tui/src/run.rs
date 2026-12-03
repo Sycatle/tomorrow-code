@@ -98,6 +98,10 @@ async fn drive<W: Write>(
     let mut terminate = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
     let mut ticks = tokio::time::interval(TICK);
+    // The status line's `refreshInterval`, when it has one.
+    let refresh = app.status_refresh();
+    let mut refreshes = tokio::time::interval(refresh.unwrap_or(TICK));
+    refreshes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut agent_open = true;
     let mut host_open = true;
     let (done, mut finished) = mpsc::unbounded_channel();
@@ -191,6 +195,7 @@ async fn drive<W: Write>(
             _ = terminate.recv() => return Ok(()),
             _ = hangup.recv() => return Ok(()),
             _ = ticks.tick(), if app.is_running() => app.tick(),
+            _ = refreshes.tick(), if refresh.is_some() => app.refresh_status(),
         }
         for command in commands {
             if !agent_open {

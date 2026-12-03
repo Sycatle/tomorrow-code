@@ -22,11 +22,18 @@ use crate::wrap;
 /// How long the command has to answer.
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The `statusLine` setting: `{ "type": "command", "command": "~/bin/line.sh" }`.
+/// More spaces than a row has are no padding.
+const MAX_PADDING: usize = 40;
+
+/// The `statusLine` setting: `{ "type": "command", "command": "~/bin/line.sh" }`, with the
+/// `padding` (spaces before the line) and the `refreshInterval` (seconds between two runs while
+/// nothing changes) of Claude Code 2.1.330.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusCommand {
     command: String,
     timeout: Duration,
+    padding: usize,
+    refresh: Option<Duration>,
 }
 
 impl StatusCommand {
@@ -34,7 +41,19 @@ impl StatusCommand {
         Self {
             command: command.into(),
             timeout: TIMEOUT,
+            padding: 0,
+            refresh: None,
         }
+    }
+
+    /// Spaces before the line it prints.
+    pub(crate) fn padding(&self) -> usize {
+        self.padding
+    }
+
+    /// How long the line stays before the command runs again on its own.
+    pub(crate) fn refresh(&self) -> Option<Duration> {
+        self.refresh
     }
 
     #[cfg(test)]
@@ -49,7 +68,22 @@ impl StatusCommand {
             return None;
         }
         let command = value.get("command")?.as_str()?.trim();
-        (!command.is_empty()).then(|| Self::new(command))
+        if command.is_empty() {
+            return None;
+        }
+        let mut status = Self::new(command);
+        status.padding = value
+            .get("padding")
+            .and_then(Value::as_u64)
+            .and_then(|padding| usize::try_from(padding).ok())
+            .unwrap_or(0)
+            .min(MAX_PADDING);
+        status.refresh = value
+            .get("refreshInterval")
+            .and_then(Value::as_f64)
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map(|seconds| Duration::from_secs_f64(seconds.max(1.0)));
+        Some(status)
     }
 
     /// Runs the command with `payload` on its standard input and returns the first line it
@@ -351,6 +385,16 @@ impl StatusLine {
         self.text.as_ref()
     }
 
+    /// Spaces the command's `padding` asks before its line.
+    pub(crate) fn padding(&self) -> usize {
+        self.command.as_ref().map_or(0, |command| command.padding())
+    }
+
+    /// Every how long the command runs again without a change, if its `refreshInterval` says.
+    pub(crate) fn refresh(&self) -> Option<Duration> {
+        self.command.as_ref()?.refresh()
+    }
+
     /// The session changed: the command is to run again.
     pub(crate) fn invalidate(&mut self) {
         self.stale = true;
@@ -391,6 +435,10 @@ mod tests {
             StatusCommand::from_setting(&value),
             Some(StatusCommand::new("~/bin/line.sh"))
         );
+        let value = json!({ "type": "command", "command": "x", "padding": 2, "refreshInterval": 0.2 });
+        let status = StatusCommand::from_setting(&value).unwrap();
+        assert_eq!(status.padding(), 2);
+        assert_eq!(status.refresh(), Some(Duration::from_secs(1)));
         for value in [
             json!({ "type": "text", "command": "x" }),
             json!({ "type": "command" }),

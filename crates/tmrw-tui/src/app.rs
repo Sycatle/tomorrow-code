@@ -668,6 +668,21 @@ impl App {
         Some((command, payload))
     }
 
+    /// Every how long the status command runs again on its own (`refreshInterval`).
+    pub(crate) fn status_refresh(&self) -> Option<std::time::Duration> {
+        self.status_line.refresh()
+    }
+
+    /// Spaces before what the status command printed (`padding`).
+    pub(crate) fn status_padding(&self) -> usize {
+        self.status_line.padding()
+    }
+
+    /// The `refreshInterval` of the status command elapsed: it runs again.
+    pub(crate) fn refresh_status(&mut self) {
+        self.status_line.invalidate();
+    }
+
     /// The status command printed `text`.
     pub(crate) fn finish_status(&mut self, text: Option<Styled>) {
         self.status_line.finish(text);

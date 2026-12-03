@@ -36,15 +36,18 @@ enum Own {
     Doctor,
     /// `/debug [issue]` turns the debug log on and asks the model to read it.
     Debug,
+    /// `/statusline [what]` asks the model to set up the `statusLine` of the settings.
+    Statusline,
 }
 
 impl Own {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::List,
         Self::Reload,
         Self::Init,
         Self::Doctor,
         Self::Debug,
+        Self::Statusline,
     ];
 
     fn name(self) -> &'static str {
@@ -54,6 +57,7 @@ impl Own {
             Self::Init => "init",
             Self::Doctor => "skill-doctor",
             Self::Debug => "debug",
+            Self::Statusline => "statusline",
         }
     }
 
@@ -65,6 +69,7 @@ impl Own {
             Self::Init => "Initialize a new CLAUDE.md file with codebase documentation",
             Self::Doctor => "Report on skill usage and token cost",
             Self::Debug => "Enable debug logging for this session and help diagnose issues",
+            Self::Statusline => "Set up Claude Code's status line UI",
         }
     }
 
@@ -143,6 +148,20 @@ fn debug(args: &str) -> Expansion {
 
 /// The prompt of `/init`.
 const INIT_PROMPT: &str = include_str!("init.md");
+
+/// The prompt of `/statusline`, `{request}` what the person asks.
+const STATUSLINE_PROMPT: &str = include_str!("statusline.md");
+
+/// `/statusline [what]`: the model writes the `statusLine` of `~/.claude/settings.json`, from the
+/// shell's prompt when nothing more is asked, as Claude Code's command has its agent do.
+fn statusline(args: &str) -> Expansion {
+    let request = match args.trim() {
+        "" => "Configure my statusLine from my shell PS1 configuration",
+        request => request,
+    };
+    let prompt = STATUSLINE_PROMPT.replace("{request}", request);
+    Expansion::framed(Own::Statusline.name(), args, &prompt)
+}
 
 /// Where `/reload-skills` reads the skills again: the folders of the start, and the permissions
 /// that gate those that grant tools or add hooks.
@@ -477,6 +496,7 @@ impl SessionCommands {
                 Own::Init => Expansion::framed(own.name(), args, INIT_PROMPT),
                 Own::Doctor => Expansion::Local(self.doctor(session)),
                 Own::Debug => debug(args),
+                Own::Statusline => statusline(args),
             };
         }
         if self.skills.invoked(prompt).is_none()

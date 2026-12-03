@@ -2335,8 +2335,12 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
             dim,
         )]
     } else if let Some(text) = app.status_text() {
-        // What the user's status line printed, while nothing else has something to say.
-        text.spans(room)
+        // What the user's status line printed, while nothing else has something to say, after
+        // the spaces of its `padding`.
+        let padding = app.status_padding().min(room.saturating_sub(1));
+        let mut spans = vec![Span::raw(" ".repeat(padding))];
+        spans.extend(text.spans(room - padding));
+        spans
     } else if let Some(status) = app.status() {
         vec![Span::styled(wrap::truncate(&clean(status), room), dim)]
     } else {
