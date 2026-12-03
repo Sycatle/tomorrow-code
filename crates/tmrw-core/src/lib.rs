@@ -13,6 +13,7 @@ mod checkout;
 mod clock;
 mod context;
 mod cost;
+mod delivery;
 mod depth;
 mod desk;
 mod edit;
@@ -52,7 +53,6 @@ mod stagnation;
 mod steering;
 mod subagent;
 mod subtask;
-mod delivery;
 mod telemetry;
 mod waiting;
 mod work;
@@ -74,8 +74,8 @@ pub use tmrw_tools::{
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
 pub use autonomy::{
-    Admission, Estimate, GoalPlan, Load, Method, MethodPhase, Phase, PhaseEstimate, PlanError,
-    PlannedCriterion, PlannedPr, PlannedQuestion, PluginMethod, SupervisorBrief,
+    Admission, Estimate, GoalPlan, Load, Mechanics, Method, MethodPhase, Phase, PhaseEstimate,
+    PlanError, PlannedCriterion, PlannedPr, PlannedQuestion, PluginMethod, SupervisorBrief,
     SupervisorDecision, SupervisorDecisionError, SupervisorEvent, Wait,
 };
 pub use chapter::chapter_text;
@@ -116,7 +116,9 @@ pub use router::{Beta, Occupation, Router, RouterMode, Situation};
 pub use signals::{DeferredBrief, FirstStep, MaskCandidate, RouterSignals, Signal};
 pub use snapshots::{DiffScope, SnapshotError, Undo};
 pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
-pub use subagent::{Child, Inherited, SubagentHost, Subagents, bill_side_call, report_worktree_conflict};
+pub use subagent::{
+    Child, Inherited, SubagentHost, Subagents, bill_side_call, report_worktree_conflict,
+};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, RelaysLost};
 pub use tmrw_context::{
     Action, Autocompact, Candidate, ContextPolicy, CostInputs, Decision, Reason, RelayPolicy,

@@ -250,6 +250,14 @@ impl Plugins {
             .unwrap_or_default()
     }
 
+    /// The proofs and boundary commands of the first plugin that brings some (`tomorrow.proofs`,
+    /// `tomorrow.boundary`).
+    pub fn mechanics(&self, warnings: &mut Vec<String>) -> tmrw_core::Mechanics {
+        tmrw_core::Mechanics::first(self.loaded.iter().map(|plugin| {
+            tmrw_core::Mechanics::from_manifest(plugin.name(), &plugin.manifest, warnings)
+        }))
+    }
+
     /// The `plugins` of the `system/init` line: name, folder, `name@marketplace`, version.
     pub fn describe(&self) -> Vec<Value> {
         self.loaded.iter().map(LoadedPlugin::describe).collect()
@@ -261,13 +269,13 @@ impl Plugins {
     }
 }
 
-/// The method of the plugins the user has enabled, for the engine of the daemon, which has no
+/// The method and mechanics of the plugins the user has enabled, for the engine of the daemon, which has no
 /// session of its own. Warnings go to `warn`.
 pub(crate) fn method_of(
     vars: &HashMap<String, String>,
     root: &Path,
     warn: &mut Vec<String>,
-) -> tmrw_core::Method {
+) -> (tmrw_core::Method, tmrw_core::Mechanics) {
     let config_dir = vars
         .get("CLAUDE_CONFIG_DIR")
         .filter(|dir| !dir.is_empty())
@@ -278,7 +286,7 @@ pub(crate) fn method_of(
                 .map(|home| PathBuf::from(home).join(".claude"))
         });
     let layers = tmrw_policy::SettingLayers::default();
-    Plugins::load(
+    let plugins = Plugins::load(
         &PluginSources {
             config_dir: config_dir.as_deref(),
             tmrw_dir: None,
@@ -289,8 +297,8 @@ pub(crate) fn method_of(
         },
         &FolderTrust::default(),
         warn,
-    )
-    .method(warn)
+    );
+    (plugins.method(warn), plugins.mechanics(warn))
 }
 
 /// A plugin the session loads: where it is, its data folder, and its manifest.

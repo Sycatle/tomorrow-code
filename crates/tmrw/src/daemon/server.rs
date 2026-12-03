@@ -206,7 +206,8 @@ impl Supervisor {
             .flatten();
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let mut warnings = Vec::new();
-        let method = crate::session::method_of(&std::env::vars().collect(), &cwd, &mut warnings);
+        let (method, mechanics) =
+            crate::session::method_of(&std::env::vars().collect(), &cwd, &mut warnings);
         for warning in warnings {
             self.state.log.line(&format!("[daemon] {warning}"));
         }
@@ -223,6 +224,7 @@ impl Supervisor {
             tmrw_core::Admission::new(cores, configured),
             tmrw_provider::AccountRegistry::new(dirs.accounts_registry()),
             method,
+            mechanics,
             federation,
         );
         Some(tokio::spawn(executor.run()))

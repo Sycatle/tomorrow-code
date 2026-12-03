@@ -123,6 +123,26 @@ fn git(worktree: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// The commit the change of `worktree` starts from: its merge-base with the target branch.
+pub(super) fn merge_base(worktree: &Path) -> Option<String> {
+    git(worktree, &["merge-base", BASE, "HEAD"]).map(|out| out.trim().to_owned())
+}
+
+/// The first of `commands` that exits non-zero in `worktree`, run by the shell in order.
+pub(super) fn first_failing(commands: &[String], worktree: &Path) -> Option<String> {
+    commands
+        .iter()
+        .find(|command| {
+            !Command::new("sh")
+                .arg("-c")
+                .arg(command)
+                .current_dir(worktree)
+                .output()
+                .is_ok_and(|output| output.status.success())
+        })
+        .cloned()
+}
+
 /// Whether the diff of `worktree` since the base changes a lock file: a new dependency.
 pub(super) fn adds_dependency(worktree: &Path) -> bool {
     let range = format!("{BASE}...HEAD");
