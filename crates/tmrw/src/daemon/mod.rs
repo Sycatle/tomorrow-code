@@ -7,6 +7,7 @@ mod autonomy;
 pub mod batch;
 mod planning;
 mod review;
+mod channels;
 mod client;
 pub mod control;
 pub mod jobs;

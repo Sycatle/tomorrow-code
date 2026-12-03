@@ -1,7 +1,10 @@
 //! The channels of a session: servers that push messages into it (`--channels`), as in Claude
 //! Code. A server declares `experimental['claude/channel']`, then sends
 //! `notifications/claude/channel` with `{content, meta}`; with `claude/channel/permission` it
-//! also relays permission prompts to its own side and sends the answer back.
+//! also relays permission prompts to its own side and sends the answer back. The daemon adds an
+//! extension, `experimental['tomorrow/decision']`: the server gets each decision of the inbox
+//! (`notifications/tomorrow/decision_request`) and answers one with
+//! `notifications/tomorrow/decision` `{id, choice | text}`. Other harnesses ignore it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -17,6 +20,10 @@ const PERMISSION: &str = "claude/channel/permission";
 const MESSAGE: &str = "notifications/claude/channel";
 const PERMISSION_REQUEST: &str = "notifications/claude/channel/permission_request";
 const PERMISSION_ANSWER: &str = "notifications/claude/channel/permission";
+const DECISION: &str = "tomorrow/decision";
+const DECISION_REQUEST: &str = "notifications/tomorrow/decision_request";
+const DECISION_ANSWER: &str = "notifications/tomorrow/decision";
+const NOTICE: &str = "notifications/tomorrow/notice";
 const MAX_CONTENT: usize = 16 * 1024;
 const MAX_META_VALUE: usize = 256;
 const QUEUE: usize = 256;
@@ -31,6 +38,13 @@ pub enum Inbound {
         server: String,
         request_id: String,
         allow: bool,
+    },
+    /// The answer of a server to a decision of the inbox: the option chosen, or a free text.
+    Decision {
+        server: String,
+        id: String,
+        choice: Option<String>,
+        text: Option<String>,
     },
 }
 
@@ -101,6 +115,8 @@ struct Shared {
 struct Admitted {
     peer: Peer<RoleClient>,
     relays_permission: bool,
+    /// The server declared `tomorrow/decision`.
+    decides: bool,
 }
 
 impl Default for Channels {
@@ -181,6 +197,38 @@ impl Channels {
         told
     }
 
+    /// Sends a `tomorrow/` notification to every admitted server that declared the extension.
+    /// Returns how many were told.
+    pub async fn tell_deciders(&self, method: &'static str, params: &Value) -> usize {
+        let peers = lock(&self.shared.admitted)
+            .values()
+            .filter(|admitted| admitted.decides)
+            .map(|admitted| admitted.peer.clone())
+            .collect::<Vec<_>>();
+        let mut told = 0;
+        for peer in peers {
+            let notification = ClientNotification::CustomNotification(CustomNotification::new(
+                method,
+                Some(params.clone()),
+            ));
+            if peer.send_notification(notification).await.is_ok() {
+                told += 1;
+            }
+        }
+        told
+    }
+
+    /// A decision of the inbox, to the servers that take them.
+    pub async fn relay_decision(&self, request: &Value) -> usize {
+        self.tell_deciders(DECISION_REQUEST, request).await
+    }
+
+    /// A text for the people behind the servers that take decisions: a notification, or the help
+    /// answering a message nobody can act on.
+    pub async fn relay_notice(&self, params: &Value) -> usize {
+        self.tell_deciders(NOTICE, params).await
+    }
+
     /// Decides, as the server connects, whether it is a channel of the session.
     pub(crate) fn connected(
         &self,
@@ -194,7 +242,7 @@ impl Channels {
                 .as_ref()
                 .is_some_and(|experimental| experimental.contains_key(name))
         };
-        if !declared(CHANNEL) {
+        if !declared(CHANNEL) && !declared(DECISION) {
             // A server that declares nothing is no channel; it is only told when it was named.
             if self.names(server) {
                 self.refuse(server, "server did not declare claude/channel capability");
@@ -209,6 +257,7 @@ impl Channels {
                     Admitted {
                         peer,
                         relays_permission: declared(PERMISSION),
+                        decides: declared(DECISION),
                     },
                 );
             }
@@ -225,6 +274,7 @@ impl Channels {
         let inbound = match notification.method.as_str() {
             MESSAGE => params.and_then(|params| message(server, params)),
             PERMISSION_ANSWER => params.and_then(|params| answer(server, params)),
+            DECISION_ANSWER => params.and_then(|params| decision(server, params)),
             _ => None,
         };
         if let Some(inbound) = inbound {
@@ -337,6 +387,23 @@ fn answer(server: &str, params: &Value) -> Option<Inbound> {
         server: server.to_owned(),
         request_id,
         allow,
+    })
+}
+
+fn decision(server: &str, params: &Value) -> Option<Inbound> {
+    let id = params.get("id")?.as_str()?.to_owned();
+    let field = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(|text| truncated(text, MAX_CONTENT).to_owned())
+    };
+    let (choice, text) = (field("choice"), field("text"));
+    (choice.is_some() || text.is_some()).then(|| Inbound::Decision {
+        server: server.to_owned(),
+        id,
+        choice,
+        text,
     })
 }
 

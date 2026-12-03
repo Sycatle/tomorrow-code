@@ -169,6 +169,23 @@ impl Supervisor {
         Ok(file)
     }
 
+    /// Hosts the channels of `channels` in the user file: the servers that get the decisions of
+    /// the inbox, and the webhooks. Nothing starts without a journal or a declaration.
+    fn channels(&self) -> Option<tokio::task::JoinHandle<()>> {
+        let journal = self.paths.journal.as_ref()?;
+        let dirs = tmrw_config::Dirs::from_env().ok()?;
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let settings = tmrw_config::Config::load(&cwd, dirs.config())
+            .channels()
+            .ok()?;
+        let state = self.state.clone();
+        let log: super::channels::Logger = Arc::new(move |line| state.log.line(line));
+        let writer = tmrw_store::Writer::start(journal).ok()?;
+        let inbox = tmrw_core::Inbox::new(Arc::new(writer));
+        let host = super::channels::ChannelHost::start(settings, inbox, log)?;
+        Some(tokio::spawn(host.run()))
+    }
+
     /// Starts the executor of the task graph when the daemon has a journal to keep it in.
     fn executor(&self) -> Option<tokio::task::JoinHandle<()>> {
         let journal = self.paths.journal.as_ref()?;
@@ -208,6 +225,7 @@ impl Supervisor {
         self.state.jobs.recover();
         self.state.routines.resume();
         let executor = self.executor();
+        let channels = self.channels();
         let mut stopped = self.state.stop.subscribe();
         let mut terminate = signal(SignalKind::terminate()).ok();
         let reason = loop {
@@ -234,6 +252,9 @@ impl Supervisor {
         self.state.routines.shutdown();
         if let Some(executor) = executor {
             executor.abort();
+        }
+        if let Some(channels) = channels {
+            channels.abort();
         }
         self.state.jobs.shutdown(keep).await;
         self.state.log.line(&format!("[daemon] exit: {reason}"));

@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 33] = [
+static SETTINGS: [Setting; 34] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -979,6 +979,25 @@ static SETTINGS: [Setting; 33] = [
             "Key → action, for example `{ \"ctrl+e\": \"chat:lineEnd\", \"ctrl+d\": null }` \
              (`null` frees the key). Same action names as Claude Code's `keybindings.json`, which \
              is read too; these settings override it. Read at the next start.",
+        ),
+    ),
+    Setting::new(
+        "channels",
+        Group::Interface,
+        Kind::Section,
+        USER,
+        Localized::new("Canaux du daemon", "Daemon channels"),
+        Localized::new(
+            "`servers` : serveurs MCP de canal lancés par le daemon, qui y envoie les décisions de \
+             l'inbox (`tomorrow/decision`) et les notifications. `webhooks` : `[{url, events}]`, \
+             `${ENV}` permis dans l'URL. `notify` : `immediate`, `grouped` (toutes les 15 min) ou \
+             `never`. `quietHours` : `{from, to}` en HH:MM (22:00 → 08:00 par défaut), `false` \
+             pour aucune. Utilisateur seulement.",
+            "`servers`: channel MCP servers the daemon launches and sends the decisions of the \
+             inbox (`tomorrow/decision`) and the notifications to. `webhooks`: `[{url, events}]`, \
+             `${ENV}` allowed in the URL. `notify`: `immediate`, `grouped` (every 15 minutes) or \
+             `never`. `quietHours`: `{from, to}` as HH:MM (22:00 → 08:00 by default), `false` for \
+             none. User only.",
         ),
     ),
     Setting::new(

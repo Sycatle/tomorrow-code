@@ -247,6 +247,111 @@ impl WebSettings {
     }
 }
 
+/// How a decision or a notice reaches the channels (spec web 6.4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NotifyMode {
+    /// At once.
+    #[default]
+    Immediate,
+    /// In one digest every 15 minutes.
+    Grouped,
+    /// Never.
+    Never,
+}
+
+/// A webhook out of the daemon: where the payloads are posted, and which events.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebhookSettings {
+    /// As written: `${ENV}` is expanded when the daemon posts.
+    pub url: String,
+    /// `decision_request` and `notice`; empty is all.
+    pub events: Vec<String>,
+}
+
+/// `channels` of the user file: the channel servers the daemon hosts, its webhooks and when
+/// they are told.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChannelSettings {
+    /// Name to MCP server declaration, as in `.mcp.json`.
+    pub servers: Map<String, Value>,
+    pub webhooks: Vec<WebhookSettings>,
+    pub notify: NotifyMode,
+    /// The quiet hours, minutes since midnight: from, to. `None` is no quiet hours.
+    pub quiet: Option<(u16, u16)>,
+}
+
+impl ChannelSettings {
+    fn from_value(file: &Path, value: &Value) -> Result<Self, ConfigError> {
+        let invalid = |field: &str, expected| ConfigError::Context {
+            file: file.into(),
+            field: field.to_owned(),
+            expected,
+        };
+        let section = match &value["channels"] {
+            Value::Null => return Ok(Self::default()),
+            Value::Object(section) => section,
+            _ => return Err(invalid("channels", "an object")),
+        };
+        let servers = match section.get("servers") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(servers)) => servers.clone(),
+            Some(_) => return Err(invalid("channels.servers", "an object of MCP servers")),
+        };
+        let webhooks = match section.get("webhooks") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(hooks)) => hooks
+                .iter()
+                .map(|hook| {
+                    let url = hook["url"].as_str().filter(|url| !url.is_empty());
+                    let events = match &hook["events"] {
+                        Value::Null => Some(Vec::new()),
+                        Value::Array(events) => events
+                            .iter()
+                            .map(|event| event.as_str().map(str::to_owned))
+                            .collect::<Option<Vec<_>>>(),
+                        _ => None,
+                    };
+                    url.zip(events)
+                        .map(|(url, events)| WebhookSettings {
+                            url: url.to_owned(),
+                            events,
+                        })
+                        .ok_or_else(|| invalid("channels.webhooks", "a list of {url, events}"))
+                })
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err(invalid("channels.webhooks", "a list of {url, events}")),
+        };
+        let notify = match section.get("notify").and_then(Value::as_str) {
+            None | Some("immediate") => NotifyMode::Immediate,
+            Some("grouped") => NotifyMode::Grouped,
+            Some("never") => NotifyMode::Never,
+            Some(_) => return Err(invalid("channels.notify", "immediate, grouped or never")),
+        };
+        let quiet = match section.get("quietHours") {
+            None => Some((22 * 60, 8 * 60)),
+            Some(Value::Null | Value::Bool(false)) => None,
+            Some(hours) => {
+                let minutes = |key: &str| {
+                    let (hour, minute) = hours[key].as_str()?.split_once(':')?;
+                    let (hour, minute) = (hour.parse::<u16>().ok()?, minute.parse::<u16>().ok()?);
+                    (hour < 24 && minute < 60).then_some(hour * 60 + minute)
+                };
+                Some(
+                    minutes("from")
+                        .zip(minutes("to"))
+                        .ok_or_else(|| invalid("channels.quietHours", "{from, to} as HH:MM"))?,
+                )
+            }
+        };
+        Ok(Self {
+            servers,
+            webhooks,
+            notify,
+            quiet,
+        })
+    }
+}
+
 /// The `context` settings besides `tool_output` (ADR 0018). A field left out keeps its default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContextSettings {
@@ -480,6 +585,7 @@ struct Settings {
     tool_output: Result<ToolOutputSettings, ConfigError>,
     context: Result<ContextSettings, ConfigError>,
     web: Result<WebSettings, ConfigError>,
+    channels: Result<ChannelSettings, ConfigError>,
     router_mode: Result<Option<String>, ConfigError>,
     max_concurrent: Result<Option<usize>, ConfigError>,
     ssh_command: Result<Option<String>, ConfigError>,
@@ -499,6 +605,7 @@ impl Settings {
             tool_output: ToolOutputSettings::from_value(file, value),
             context: ContextSettings::from_value(file, value),
             web: WebSettings::from_value(file, value),
+            channels: ChannelSettings::from_value(file, value),
             max_concurrent: match &value["maxConcurrent"] {
                 Value::Null => Ok(None),
                 other => other
@@ -732,6 +839,14 @@ impl Config {
         match self.layers.last().filter(|_| self.user) {
             None => Ok(None),
             Some(layer) => Ok(layer.settings()?.ssh_command.as_ref()?.as_deref()),
+        }
+    }
+
+    /// The channels of the daemon, from the user file only.
+    pub fn channels(&self) -> Result<ChannelSettings, &ConfigError> {
+        match self.layers.last().filter(|_| self.user) {
+            None => Ok(ChannelSettings::default()),
+            Some(layer) => layer.settings()?.channels.as_ref().cloned(),
         }
     }
 

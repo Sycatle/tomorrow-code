@@ -87,6 +87,24 @@ tomorrow:
   **`cost_usd`** : prix catalogue de l'appel au petit modèle, `null` quand le backend ne le dit pas.
 - `tmrw bench` en compte, par tâche, les avis par décision, la latence totale et maximale et le coût.
 
+## Extension MCP `tomorrow/decision`
+
+Un serveur de canal du daemon (`channels.servers` de `tmrw.jsonc`) déclare `experimental['tomorrow/decision']` pour
+recevoir les décisions de l'inbox. Les autres harness ignorent l'extension ; un serveur qui ne déclare que
+`claude/channel` reste un canal de session.
+
+- **`notifications/tomorrow/decision_request`** (daemon vers serveur) : `{id, kind, title, context, options,
+  recommended, reversible, due_at, session, project}`. `options` et `recommended` valent `null` quand la décision n'en
+  a pas ; `due_at` est en millisecondes depuis l'époque, `null` si la recommandation ne s'applique jamais seule.
+- **`notifications/tomorrow/decision`** (serveur vers daemon) : `{id, choice}` ou `{id, text}`. Elle ne tranche que la
+  décision qu'elle cite ; un id inconnu ou déjà tranché est refusé par un `notifications/tomorrow/notice`.
+- **`notifications/tomorrow/notice`** (daemon vers serveur) : `{id, text, file, session, project}` pour une
+  notification, `{text}` seul pour une aide ou un refus. Un message libre (`notifications/claude/channel`) reçu par le
+  daemon est ignoré et reçoit l'aide en réponse.
+- Le webhook sortant (`channels.webhooks`) reçoit en POST JSON la même charge utile, avec `event` valant
+  `decision_request` ou `notice`. Mêmes règles de rythme : `channels.notify` (`immediate`, `grouped` toutes les
+  15 min, `never`) et `channels.quietHours` (`{from, to}`, 22:00 → 08:00 par défaut).
+
 ## Évolution
 
 Un champ ajouté sans changer le sens des autres garde la version 1. Un changement de sens ou un retrait passe à la
