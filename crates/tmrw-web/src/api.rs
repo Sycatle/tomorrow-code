@@ -7,19 +7,20 @@ use std::sync::Arc;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tmrw_provider::Effort;
 use tmrw_web_types::{
     Autonomy, Command, DecisionKind, DetailChange, NewSession, PermissionMode, Reply, SessionState,
-    StartWhen, Turn,
+    SettingValue, StartWhen, Turn,
 };
 
 use crate::backend::Follow;
 use crate::devices::Identity;
 use crate::server::{App, resume_from};
 use crate::sse;
+use crate::workspace::Workspace;
 
 /// The turns a page of messages holds when the client asks for none, and the most it may ask.
 const PAGE: usize = 50;
@@ -51,6 +52,22 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/model", post(model))
         .route("/sessions/{id}/effort", post(effort))
         .route("/sessions/{id}/mode", post(mode))
+        .route("/config", get(config))
+        .route("/config/{key}", put(set_config).delete(reset_config))
+        .route("/provider", get(providers))
+        .route("/model", get(models))
+        .route("/account", get(accounts))
+        .route("/agent", get(agents))
+        .route("/command", get(commands))
+        .route("/skill", get(skills))
+        .route("/mcp", get(mcp))
+        .route("/mcp/{name}/connect", post(mcp_connect))
+        .route("/mcp/{name}/disconnect", post(mcp_disconnect))
+        .route("/find", get(find_text))
+        .route("/find/file", get(find_files))
+        .route("/file", get(file))
+        .route("/vcs", get(vcs))
+        .route("/vcs/diff", get(vcs_diff))
 }
 
 async fn health() -> Response {
@@ -555,4 +572,155 @@ async fn mode(
 
 fn refused(why: String) -> Response {
     (StatusCode::UNPROCESSABLE_ENTITY, why).into_response()
+}
+
+/// The workspace of the daemon, or the answer that says it has none.
+fn workspace(app: &App) -> Result<Arc<Workspace>, Response> {
+    app.backend.workspace().ok_or_else(|| {
+        (StatusCode::NOT_IMPLEMENTED, "this daemon has no workspace to read").into_response()
+    })
+}
+
+fn json_of(read: Result<serde_json::Value, String>) -> Response {
+    match read {
+        Ok(value) => Json(value).into_response(),
+        Err(why) => (StatusCode::INTERNAL_SERVER_ERROR, why).into_response(),
+    }
+}
+
+fn text_of(read: Result<String, String>) -> Response {
+    match read {
+        Ok(text) => text.into_response(),
+        Err(why) => refused(why),
+    }
+}
+
+/// Answers one read of the workspace, 501 without one.
+macro_rules! read {
+    ($app:expr, |$w:ident| $body:expr) => {
+        match workspace(&$app) {
+            Ok($w) => $body,
+            Err(none) => none,
+        }
+    };
+}
+
+async fn config(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| json_of(w.config()))
+}
+
+#[derive(Deserialize)]
+struct ScopeQuery {
+    scope: String,
+}
+
+#[derive(Deserialize)]
+struct SetConfig {
+    scope: String,
+    value: SettingValue,
+}
+
+async fn set_config(
+    State(app): State<Arc<App>>,
+    Path(key): Path<String>,
+    Json(request): Json<SetConfig>,
+) -> Response {
+    let command = Command::SetSetting {
+        scope: request.scope,
+        key,
+        value: request.value,
+    };
+    match app.backend.execute(command).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(rejected) => refused(rejected.to_string()),
+    }
+}
+
+async fn reset_config(
+    State(app): State<Arc<App>>,
+    Path(key): Path<String>,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
+    let command = Command::ResetSetting {
+        scope: query.scope,
+        key,
+    };
+    match app.backend.execute(command).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(rejected) => refused(rejected.to_string()),
+    }
+}
+
+async fn providers(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| json_of(w.providers()))
+}
+
+async fn models(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| Json(w.models()).into_response())
+}
+
+async fn accounts(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| json_of(w.accounts()))
+}
+
+async fn agents(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| Json(w.agents()).into_response())
+}
+
+async fn commands(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| Json(w.skills(true)).into_response())
+}
+
+async fn skills(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| Json(w.skills(false)).into_response())
+}
+
+async fn mcp(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| Json(w.mcp()).into_response())
+}
+
+async fn mcp_connect(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+    read!(app, |w| match w.connect(&name).await {
+        Ok(Some(server)) => Json(server).into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(why) => refused(why),
+    })
+}
+
+async fn mcp_disconnect(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+    read!(app, |w| match w.disconnect(&name) {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(why) => refused(why),
+    })
+}
+
+#[derive(Deserialize)]
+struct PatternQuery {
+    pattern: String,
+}
+
+async fn find_text(State(app): State<Arc<App>>, Query(query): Query<PatternQuery>) -> Response {
+    read!(app, |w| text_of(w.find_text(&query.pattern).await))
+}
+
+async fn find_files(State(app): State<Arc<App>>, Query(query): Query<PatternQuery>) -> Response {
+    read!(app, |w| text_of(w.find_files(&query.pattern).await))
+}
+
+#[derive(Deserialize)]
+struct PathQuery {
+    path: String,
+}
+
+async fn file(State(app): State<Arc<App>>, Query(query): Query<PathQuery>) -> Response {
+    read!(app, |w| text_of(w.read(&query.path).await))
+}
+
+async fn vcs(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| json_of(w.status().await))
+}
+
+async fn vcs_diff(State(app): State<Arc<App>>) -> Response {
+    read!(app, |w| text_of(w.diff().await))
 }

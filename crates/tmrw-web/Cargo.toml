@@ -27,8 +27,11 @@ qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tmrw-config.workspace = true
 tmrw-core.workspace = true
+tmrw-mcp.workspace = true
 tmrw-provider.workspace = true
+tmrw-tools.workspace = true
 tmrw-web-types.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "macros", "process"] }
 tracing.workspace = true

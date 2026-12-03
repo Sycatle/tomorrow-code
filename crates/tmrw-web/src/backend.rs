@@ -6,6 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::terminal::Terminals;
+use crate::workspace::Workspace;
 use async_trait::async_trait;
 use tmrw_web_types::{Command, Delta, DetailDelta, Reply, SessionDetail, Snapshot};
 use tokio::sync::broadcast;
@@ -65,6 +66,11 @@ pub trait Backend: Send + Sync + 'static {
 
     /// The persistent terminals of the daemon; `None` when it has none.
     fn terminals(&self) -> Option<Arc<dyn Terminals>> {
+        None
+    }
+
+    /// What the API reads of the workspace; `None` when the daemon gives none.
+    fn workspace(&self) -> Option<Arc<Workspace>> {
         None
     }
 }

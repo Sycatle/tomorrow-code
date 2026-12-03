@@ -14,9 +14,11 @@ mod projection;
 mod server;
 mod sse;
 mod terminal;
+mod workspace;
 
 pub use backend::{Backend, Follow, Rejected};
 pub use devices::{CODE_TTL, Devices, qr_svg, qr_text};
 pub use projection::{SessionIdentity, SessionProjection};
 pub use server::{DEFAULT_PORT, WebServer, WebSettings};
 pub use terminal::{Attachment, PROGRAMS, Terminal, TerminalInfo, Terminals};
+pub use workspace::Workspace;
