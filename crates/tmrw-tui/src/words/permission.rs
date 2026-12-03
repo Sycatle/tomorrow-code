@@ -7,6 +7,7 @@ use tmrw_core::RuleScope;
 const ENTER_PLAN_TITLE: Localized = Localized::new("Passer en mode plan ?", "Enter plan mode?");
 const EXIT_PLAN_TITLE: Localized = Localized::new("Prêt à coder ?", "Ready to code?");
 const PLACE: Localized = Localized::new("{} sur {}", "{} of {}");
+const IRREVERSIBLE: Localized = Localized::new("Irréversible : {}", "Irreversible: {}");
 const YES: Localized = Localized::new("Oui", "Yes");
 const NO: Localized = Localized::new(
     "Non, et dire à tmrw quoi faire autrement",
@@ -137,6 +138,11 @@ pub(crate) fn exit_plan_title(lang: Lang) -> &'static str {
 /// `2 of 5`, after the title, when several requests wait.
 pub(crate) fn place(lang: Lang, place: usize, total: usize) -> String {
     PLACE.fill(lang, &[&place, &total])
+}
+
+/// `Irreversible: pushes to a remote`, under a call that cannot be taken back.
+pub(crate) fn irreversible(lang: Lang, why: &str) -> String {
+    IRREVERSIBLE.fill(lang, &[&why])
 }
 
 pub(crate) fn yes(lang: Lang) -> &'static str {

@@ -1,5 +1,6 @@
 //! Draws an [`App`] on a ratatui frame. Reads the state, changes only the scroll window.
 
+use std::path::Path;
 use std::time::Duration;
 
 use ratatui::Frame;
@@ -573,7 +574,10 @@ fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme();
     let lang = app.lang();
     let dim_style = Style::new().fg(theme.dim);
-    let mut place = vec![Span::raw(format!("  {} · {}", header.model, header.cwd))];
+    let mut place = vec![
+        Span::styled(format!(" {}", header.model), dim_style),
+        Span::raw(clean(&home_relative(&header.cwd))),
+    ];
     if let Some(checkout) = app.checkout() {
         place.push(Span::styled(" · ", dim_style));
         place.push(Span::raw(clean(checkout.branch().unwrap_or("HEAD"))));
@@ -590,13 +594,33 @@ fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
         }
         place.push(Span::styled(state, dim_style));
     }
+    // The Horizon mark: a t whose bar is the horizon, and a sun that rises in teal while an agent
+    // works, as in the web.
+    let (sun, sun_style) = match app.is_running() {
+        true => ("▄██▄", Style::new().fg(theme.working)),
+        false => (" ▄▄ ", dim_style),
+    };
+    let mut first = vec![
+        Span::raw("  █  "),
+        Span::styled(sun, sun_style),
+        Span::raw("  "),
+        Span::styled("tmrw", Style::new().add_modifier(Modifier::BOLD)),
+        Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), dim_style),
+    ];
+    let mut horizon = vec![Span::raw("▀▀█▀▀▀▀▀▀▀ ")];
+    horizon.push(place.remove(0));
+    let mut foot = vec![Span::raw("  ▀▄▄       ")];
+    foot.extend(place);
+    if width < 40 {
+        first.drain(..3);
+        horizon.remove(0);
+        foot.remove(0);
+    }
     let mut lines = vec![
         Line::from(""),
-        Line::from(Span::styled(
-            "  tmrw",
-            Style::new().add_modifier(Modifier::BOLD),
-        )),
-        Line::from(place),
+        Line::from(first),
+        Line::from(horizon),
+        Line::from(foot),
         Line::from(""),
     ];
     let now = narration::now_ms();
@@ -1403,12 +1427,36 @@ fn dialog_rows(
         Topic::Call {
             summary, reason, ..
         } => {
+            // What cannot be taken back shows in red, with why.
+            let irreversible = (question.tool == "Bash")
+                .then(|| {
+                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                    tmrw_policy::Irreversible::of_command(
+                        summary,
+                        Path::new(&app.header().cwd),
+                        home.as_deref(),
+                    )
+                })
+                .flatten();
+            let style = match irreversible {
+                Some(_) => Style::new().fg(theme.error),
+                None => Style::new(),
+            };
             body.extend(
                 wrap::words(&clean(summary), inner)
                     .into_iter()
                     .take(3)
-                    .map(|text| Line::from(format!("  {text}"))),
+                    .map(|text| Line::styled(format!("  {text}"), style)),
             );
+            if let Some(irreversible) = irreversible {
+                body.push(Line::styled(
+                    line(&format!(
+                        "▲ {}",
+                        words::permission::irreversible(lang, &irreversible.to_string())
+                    )),
+                    style.add_modifier(Modifier::BOLD),
+                ));
+            }
             // An edit tells how many lines it changes, in the colours of a diff.
             if let Some((_, Some(diff))) = app.proposal() {
                 body.push(Line::from(vec![

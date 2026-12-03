@@ -169,6 +169,17 @@ impl Command {
         Some((program.clone(), operands))
     }
 
+    /// The words of the command as it runs, wrappers and assignments put aside, quotes taken off.
+    pub(crate) fn words(&self) -> Vec<String> {
+        let Some(form) = self.deny_forms.last() else {
+            return Vec::new();
+        };
+        tokens(form)
+            .into_iter()
+            .map(|(start, end)| unquote(&form[start..end]))
+            .collect()
+    }
+
     /// The pattern matches a form an allow rule may see.
     pub(crate) fn matches_allow(&self, pattern: &str) -> bool {
         self.allow_forms.iter().any(|form| matches(pattern, form))
