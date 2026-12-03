@@ -142,6 +142,8 @@ pub struct SkillDef {
     /// `context: fork`: the agent its instructions run in, `agent` of the frontmatter, else
     /// general-purpose.
     fork: Option<String>,
+    /// The body when it is not in `file`: a `command` of `opencode.json`.
+    template: Option<String>,
 }
 
 impl SkillDef {
@@ -206,6 +208,7 @@ impl SkillDef {
             plugin: None,
             fork: (text_of("context").as_deref() == Some("fork"))
                 .then(|| text_of("agent").unwrap_or_else(|| "general-purpose".to_owned())),
+            template: None,
         }
     }
 
@@ -382,9 +385,12 @@ impl SkillDef {
             invoker,
             session,
         };
-        let text = tokio::fs::read_to_string(&self.file)
-            .await
-            .map_err(|err| format!("Cannot read the skill {}: {err}", self.name))?;
+        let text = match &self.template {
+            Some(template) => template.clone(),
+            None => tokio::fs::read_to_string(&self.file)
+                .await
+                .map_err(|err| format!("Cannot read the skill {}: {err}", self.name))?,
+        };
         let dir = self.dir().map(|dir| dir.display().to_string());
         let body = body::Body::new(split(&text).1)
             .with_arguments(args, &self.arguments)
@@ -414,13 +420,23 @@ pub struct ExtensionRoots {
     bundled: Option<PathBuf>,
     /// `disableBundledSkills` or `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS` turned them off.
     bundled_off: bool,
+    /// The `opencode.json` files, the least specific first: their `command` entries are commands.
+    opencode: Vec<PathBuf>,
 }
 
 impl ExtensionRoots {
     /// `user` holds the user's directories, the one that wins first.
     pub fn new(cwd: &Path, user: &[PathBuf]) -> Self {
         let project = [".tmrw", ".agents", ".claude"].map(|name| cwd.join(name));
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
         Self {
+            opencode: config
+                .map(|dir| dir.join("opencode").join("opencode.json"))
+                .into_iter()
+                .chain([cwd.join("opencode.json")])
+                .collect(),
             roots: user
                 .iter()
                 .rev()
@@ -460,6 +476,7 @@ impl ExtensionRoots {
             added: Vec::new(),
             bundled: None,
             bundled_off: false,
+            opencode: Vec::new(),
         }
     }
 
@@ -522,6 +539,7 @@ impl Skills {
     /// other of the same name, and a skill replaces a command of its name, as in Claude Code.
     pub fn load(roots: &ExtensionRoots) -> Self {
         let added = roots.added.iter().flat_map(|dir| read_skills(dir));
+        let opencode = roots.opencode.iter().flat_map(|file| read_opencode(file));
         let commands = roots.dirs("commands").flat_map(|dir| read_commands(&dir));
         let skills = roots.dirs("skills").flat_map(|dir| read_skills(&dir));
         let plugins = roots.plugins().iter().flat_map(plugin::read);
@@ -536,6 +554,7 @@ impl Skills {
             ..Self::from_defs(
                 bundled
                     .chain(added)
+                    .chain(opencode)
                     .chain(commands)
                     .chain(skills)
                     .chain(plugins)
@@ -797,6 +816,35 @@ fn read_skills(root: &Path) -> Vec<SkillDef> {
 }
 
 /// The `.md` files of `root` and of its subfolders, named by their path: `a/b.md` is `a:b`.
+/// The `command` entries of an `opencode.json` (`template`, `description`, `model`) as commands.
+fn read_opencode(file: &Path) -> Vec<SkillDef> {
+    let Some(config) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(entries) = config.get("command").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|(name, entry)| {
+            let template = entry.get("template")?.as_str()?;
+            let mut header = String::new();
+            for (key, field) in [("description", "description"), ("model", "model")] {
+                if let Some(value) = entry.get(field).and_then(Value::as_str) {
+                    header.push_str(&format!("{key}: {}\n", Value::from(value)));
+                }
+            }
+            let text = format!("---\n{header}---\n{template}");
+            let mut def = SkillDef::parse(&text, name, file.to_path_buf(), Form::Command);
+            def.template = Some(template.to_owned());
+            Some(def)
+        })
+        .collect()
+}
+
 fn read_commands(root: &Path) -> Vec<SkillDef> {
     let mut found = Vec::new();
     collect_commands(root, "", &mut found);
