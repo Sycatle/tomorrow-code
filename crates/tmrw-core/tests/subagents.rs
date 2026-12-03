@@ -16,8 +16,9 @@ use tmrw_provider::{
     Role, SharedMessage, StopReason, StreamEvent, ToolSpec, Usage,
 };
 use tmrw_tools::{
-    Answer, Background, CALLER, Caller, Question, SubagentLimits, SubagentRun, Task, Tool,
-    ToolRegistry, ask_user, builtin_agents,
+    AgentDef, Answer, Background, CALLER, Caller, ExtensionRoots, InjectionFailure, Injector,
+    Preloaded, Question, Skills, SubagentLimits, SubagentRun, Task, Tool, ToolRegistry, ask_user,
+    builtin_agents,
 };
 use tokio::sync::mpsc;
 
@@ -211,6 +212,19 @@ fn tool_names(request: &Request) -> Vec<&str> {
         .collect()
 }
 
+/// The `!` commands of the skills: none runs.
+struct NoShell;
+
+impl Injector for NoShell {
+    fn run<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a [String],
+    ) -> BoxFuture<'a, Result<String, InjectionFailure>> {
+        Box::pin(async { Err(InjectionFailure::Failed("no shell".into())) })
+    }
+}
+
 /// A `Bash` that asks the user before it answers, as the permission guard of a host does.
 struct AskingBash;
 
@@ -251,6 +265,8 @@ struct TestHost {
     parents: Mutex<Vec<String>>,
     /// The subagents whose run is over.
     closed: Mutex<Vec<String>>,
+    /// The skills every subagent preloads, by name.
+    preloads: Mutex<Option<(Skills, Vec<String>)>>,
     context: Option<String>,
     /// The `Bash` of the subagents asks the user.
     asking: bool,
@@ -293,6 +309,18 @@ impl SubagentHost for TestHost {
 
     fn close(&self, child: &str) {
         self.closed.lock().unwrap().push(child.to_owned());
+    }
+
+    fn preload<'a>(&'a self, agent: &'a AgentDef, child: &'a str) -> BoxFuture<'a, Vec<Preloaded>> {
+        Box::pin(async move {
+            let Some((skills, names)) = self.preloads.lock().unwrap().clone() else {
+                return Vec::new();
+            };
+            skills
+                .preload(&agent.name, &names, child, &NoShell)
+                .await
+                .loaded
+        })
     }
 }
 
@@ -425,6 +453,7 @@ impl Core {
             opened: AtomicUsize::new(0),
             parents: Mutex::default(),
             closed: Mutex::default(),
+            preloads: Mutex::default(),
             context: context.map(str::to_owned),
             asking,
             shares,
@@ -1157,4 +1186,52 @@ async fn allowed_tools_cut_the_registry_of_a_subagent_as_well() {
     let child = &router.children()[0];
     assert_eq!(tool_names(parent), ["Read", "Grep", "Task"]);
     assert_eq!(tool_names(child), ["Read", "Grep", "Task"]);
+}
+
+#[tokio::test]
+async fn the_skills_of_an_agent_follow_its_task_under_their_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let skill = dir.path().join(".claude/skills/style");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\ndescription: d\n---\nUse tabs.\n",
+    )
+    .unwrap();
+    let skills = Skills::load(&ExtensionRoots::new(dir.path(), &[]));
+    let router = Router::new(|request| {
+        let parent = &*request.system == "parent system";
+        Some(match (parent, request.messages.len()) {
+            (true, 1) => tool_call("toolu_1", "Task", task_input("Explore", "look")),
+            (true, _) => text("done"),
+            (false, _) => text("report"),
+        })
+    });
+    let mut core = Core::start(router.clone(), dir.path());
+    *core.host.preloads.lock().unwrap() = Some((skills, vec!["style".into()]));
+
+    core.prompt("go").await;
+    core.turn().await;
+
+    let child = &router.children()[0];
+    let messages = child
+        .messages
+        .iter()
+        .map(|message| message.message().content.clone())
+        .collect::<Vec<_>>();
+    // The request joins the messages of one role that follow each other.
+    let [message] = messages.as_slice() else {
+        panic!("{messages:?}");
+    };
+    let texts = message
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Text { text } => text.as_str(),
+            other => panic!("{other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    assert_eq!(texts[0], "look");
+    assert!(texts[1].starts_with("<command-message>style</command-message>"));
+    assert!(texts[2].ends_with("Use tabs.\n"), "{}", texts[2]);
 }

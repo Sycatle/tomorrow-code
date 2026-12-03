@@ -579,3 +579,55 @@ fn a_reload_takes_the_skills_of_the_disk_and_tells_the_new_ones_once() {
         "Reloaded skills: 2 skills available (none added or removed)."
     );
 }
+
+#[tokio::test]
+async fn an_agent_preloads_its_skills_once_each_under_the_frame_of_claude_code() {
+    let project = tempfile::tempdir().unwrap();
+    let local = project.path().join(".claude/skills");
+    write(
+        &local,
+        "style",
+        "---\ndescription: Style\n---\nUse tabs. !`date`\n",
+    );
+    command(
+        &project.path().join(".claude"),
+        "commands/check.md",
+        "Run the checks for $ARGUMENTS.\n",
+    );
+    let skills = Skills::load(&ExtensionRoots::new(project.path(), &[]));
+    let names = ["style", "missing", "check", "style"].map(String::from);
+
+    let preloads = skills.preload("reviewer", &names, "child", &Echo).await;
+
+    let blocks = preloads
+        .loaded
+        .iter()
+        .map(Preloaded::blocks)
+        .collect::<Vec<_>>();
+    assert_eq!(blocks.len(), 2, "{blocks:?}");
+    assert_eq!(
+        blocks[0][0],
+        "<command-message>style</command-message>\n<command-name>style</command-name>\n\
+         <skill-format>true</skill-format>"
+    );
+    assert!(blocks[0][1].starts_with("Base directory for this skill: "));
+    assert!(
+        blocks[0][1].ends_with("Use tabs. ran date\n"),
+        "{}",
+        blocks[0][1]
+    );
+    assert_eq!(blocks[1][1], "Run the checks for .\n");
+    assert_eq!(
+        preloads.warnings,
+        ["[Agent: reviewer] Warning: Skill 'missing' specified in frontmatter was not found"]
+    );
+
+    let many = (0..40).map(|n| format!("s{n}")).collect::<Vec<_>>();
+    let capped = skills.preload("reviewer", &many, "child", &Echo).await;
+    assert_eq!(
+        capped.warnings[0],
+        "[Agent: reviewer] Warning: the skills list has 40 different names; only the first 32 \
+         are preloaded"
+    );
+    assert_eq!(capped.warnings.len(), 33);
+}

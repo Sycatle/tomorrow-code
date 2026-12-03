@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
+use futures::future::BoxFuture;
 use serde_json::json;
 use tmrw_context::{AgentMemory, EditFormat, Environment, ToolSet};
 use tmrw_core::{
@@ -16,10 +17,10 @@ use tmrw_mcp::WaitForMcpServers;
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Bash, CALLER, Checkpointed, Checkpoints, DeferredTools,
-    Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Monitor, NotebookEdit, Read,
-    Shells, Skill, Skills, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
-    TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, agents_of_json,
-    load_agents,
+    Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Monitor, NotebookEdit,
+    Preloaded, Read, Shells, Skill, Skills, SubagentRun, Task, TaskBoards, TaskCreate, TaskGet,
+    TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch,
+    agents_of_json, load_agents,
 };
 
 use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
@@ -547,6 +548,22 @@ impl SubagentHost for Host {
             .permissions()
             .spawn(&id, &run.parent.session, declared);
         Ok(Child { id })
+    }
+
+    fn preload<'a>(&'a self, agent: &'a AgentDef, child: &'a str) -> BoxFuture<'a, Vec<Preloaded>> {
+        Box::pin(async move {
+            if agent.skills.is_empty() {
+                return Vec::new();
+            }
+            let preloads = self
+                .skills
+                .preload(&agent.name, &agent.skills, child, self.skill_shell.as_ref())
+                .await;
+            for warning in &preloads.warnings {
+                tracing::warn!("{warning}");
+            }
+            preloads.loaded
+        })
     }
 
     fn close(&self, child: &str) {

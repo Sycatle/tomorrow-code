@@ -134,6 +134,9 @@ pub struct AgentDef {
     /// `permissionMode` of the frontmatter, as written: the host reads it, within what the mode
     /// of the conversation that launches the agent allows.
     pub permission_mode: Option<String>,
+    /// `skills` of the frontmatter: the skills loaded into its context before its task, as
+    /// written.
+    pub skills: Vec<String>,
     /// Whether `Task` launches it: what Claude Code tells every agent it launches follows its
     /// prompt ([`Self::instructions`]).
     pub briefed: bool,
@@ -534,6 +537,7 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
         background: flag("background"),
         omit_claude_md: flag("omitClaudeMd"),
         permission_mode: text("permissionMode"),
+        skills: list("skills").unwrap_or_default(),
         ..AgentDef::default()
     }
     .remembering(text("memory").as_deref().and_then(MemoryScope::parse)))
@@ -617,6 +621,7 @@ impl<'a> AgentFile<'a> {
                 .filter(|turns| *turns > 0),
             background: self.flag("background"),
             permission_mode: self.text_of("permissionMode"),
+            skills: self.list_of("skills").unwrap_or_default(),
             prompt: self.prompt,
             ..AgentDef::default()
         }

@@ -7,11 +7,15 @@
 use std::future::Future;
 use std::sync::{Arc, OnceLock, Weak};
 
+use futures::future::BoxFuture;
 use tmrw_context::{AgentRole, ContextPolicy};
-use tmrw_provider::{ANTHROPIC, CacheMode, ClaudeModel, Effort, ErrorKind, Provider, Usage, route};
+use tmrw_provider::{
+    ANTHROPIC, CacheMode, ClaudeModel, ContentBlock, Effort, ErrorKind, Message, Provider, Role,
+    Usage, route,
+};
 use tmrw_tools::{
-    AgentDef, Background, OnBehalfOf, SkillTurns, Started, SubagentRun, SubagentRunner, Tool,
-    ToolRegistry, current_approver,
+    AgentDef, Background, OnBehalfOf, Preloaded, SkillTurns, Started, SubagentRun, SubagentRunner,
+    Tool, ToolRegistry, current_approver,
 };
 use tokio::sync::mpsc;
 
@@ -116,6 +120,16 @@ pub trait SubagentHost: Send + Sync {
     /// (`memory:` of its definition), read as it starts; none by default.
     fn memory(&self, _agent: &AgentDef) -> Option<String> {
         None
+    }
+
+    /// The skills `agent` names (`skills:` of its definition), loaded for its conversation
+    /// `child` before its task; none by default.
+    fn preload<'a>(
+        &'a self,
+        _agent: &'a AgentDef,
+        _child: &'a str,
+    ) -> BoxFuture<'a, Vec<Preloaded>> {
+        Box::pin(async { Vec::new() })
     }
 
     /// Names the session of a subagent.
@@ -339,9 +353,11 @@ impl SubagentRunner for Subagents {
             host: self.host.clone(),
             child: id.clone(),
         };
+        let definition = run.agent.clone();
         let run = async move {
             let _scoped = scoped;
-            let _closing = closing;
+            // Dropped with the run, which tells the host it is over.
+            let closing = closing;
             // Nobody follows the events of a subagent: the parent only gets the report.
             tokio::spawn(async move { while sink.recv().await.is_some() {} });
             if let Some(journal) = &session.journal {
@@ -351,7 +367,22 @@ impl SubagentRunner for Subagents {
                 session.warmer = stagger.enter(key).await;
             }
             session.hooks.subagent_start().await;
+            let preloaded = closing.host.preload(&definition, &session.id.0).await;
             session.record_prompt(prompt, Vec::new()).await;
+            // As in Claude Code, its skills follow its task, each in a message of its own.
+            for skill in preloaded {
+                let content = skill
+                    .blocks()
+                    .into_iter()
+                    .map(|text| ContentBlock::Text { text })
+                    .collect();
+                session
+                    .record(Message {
+                        role: Role::User,
+                        content,
+                    })
+                    .await;
+            }
             let outcome = session.run_turn().await;
             // Its one turn is over: what the skills it loaded asked for ends with it.
             session.steering.prompted(&session.id.0);
