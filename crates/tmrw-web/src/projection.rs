@@ -69,6 +69,9 @@ pub struct SessionProjection {
     asks: Vec<tmrw_web_types::Ask>,
     permissions: Vec<tmrw_web_types::Permission>,
     mission: Vec<tmrw_web_types::MissionNode>,
+    /// The calls that may launch a background task, by call id, until their result names it.
+    launching: BTreeMap<String, tmrw_web_types::BackgroundTask>,
+    tasks: Vec<tmrw_web_types::BackgroundTask>,
 }
 
 impl SessionProjection {
@@ -111,6 +114,8 @@ impl SessionProjection {
             asks: Vec::new(),
             permissions: Vec::new(),
             mission: Vec::new(),
+            launching: BTreeMap::new(),
+            tasks: Vec::new(),
         }
     }
 
@@ -183,6 +188,7 @@ impl SessionProjection {
             asks: self.asks.clone(),
             permissions: self.permissions.clone(),
             mission: self.mission.clone(),
+            tasks: self.tasks.clone(),
         }
     }
 
@@ -214,7 +220,12 @@ impl SessionProjection {
             }
             Event::ToolCall {
                 id, name, input, ..
-            } => self.tool_call(id, name, input, now, out),
+            } => {
+                if let Some(task) = launched_task(name, input, now) {
+                    self.launching.insert(id.clone(), task);
+                }
+                self.tool_call(id, name, input, now, out)
+            }
             Event::ToolProgress { id, lines, .. } => self.tool_progress(id, lines, out),
             Event::BashEditDiff { id, diff, .. } => self.bash_diff(id, diff, out),
             Event::Security { id, event, .. } => {
@@ -232,7 +243,51 @@ impl SessionProjection {
                 is_error,
                 refusal,
                 ..
-            } => self.tool_result(id, content, *is_error, refusal.as_ref(), out),
+            } => {
+                if let Some(mut task) = self.launching.remove(id)
+                    && !*is_error
+                    && let Some(launched) = launched_id(&content.text())
+                {
+                    task.id = launched;
+                    self.tasks.push(task);
+                    out.push(DetailChange::TasksSet {
+                        tasks: self.tasks.clone(),
+                    });
+                }
+                self.tool_result(id, content, *is_error, refusal.as_ref(), out)
+            }
+            Event::BackgroundResult {
+                id,
+                content,
+                is_error,
+                ..
+            } => {
+                if let Some(task) = self
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.ended_at.is_none() && task.id == *id)
+                {
+                    task.ended_at = Some(now as i64);
+                    task.state = if *is_error {
+                        SessionState::Failed
+                    } else {
+                        SessionState::Done
+                    };
+                    task.report = content.text();
+                    out.push(DetailChange::TasksSet {
+                        tasks: self.tasks.clone(),
+                    });
+                }
+            }
+            Event::BackgroundStopped { .. } => {
+                for task in self.tasks.iter_mut().filter(|task| task.ended_at.is_none()) {
+                    task.ended_at = Some(now as i64);
+                    task.state = SessionState::Paused;
+                }
+                out.push(DetailChange::TasksSet {
+                    tasks: self.tasks.clone(),
+                });
+            }
             Event::TurnEnd { usage, .. } => self.end_turn(usage, now, out),
             Event::ExecutorTurn { model, .. } => {
                 self.identity.model = model.clone();
@@ -958,6 +1013,53 @@ impl SessionProjection {
     }
 }
 
+/// The task a call launches in the background, before its result names it.
+fn launched_task(
+    name: &str,
+    input: &serde_json::Value,
+    now: u64,
+) -> Option<tmrw_web_types::BackgroundTask> {
+    let text = |key: &str| input.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let flag = input.get("run_in_background").and_then(|v| v.as_bool());
+    let (kind, name, label) = match name {
+        "Task" | "Agent" if flag != Some(false) => (
+            "agent",
+            text("subagent_type")
+                .filter(|agent| !agent.is_empty())
+                .unwrap_or_else(|| "general-purpose".to_owned()),
+            text("description").unwrap_or_default(),
+        ),
+        "Bash" if flag == Some(true) => {
+            let command = text("command").unwrap_or_default();
+            let label = text("description").unwrap_or_else(|| command.clone());
+            ("command", command, label)
+        }
+        _ => return None,
+    };
+    Some(tmrw_web_types::BackgroundTask {
+        id: String::new(),
+        kind: kind.into(),
+        name,
+        label,
+        state: SessionState::Working,
+        started_at: now as i64,
+        ended_at: None,
+        report: String::new(),
+    })
+}
+
+/// The id a background launch names in its result.
+fn launched_id(text: &str) -> Option<String> {
+    ["agentId: ", "with ID: "].iter().find_map(|marker| {
+        let rest = &text[text.find(marker)? + marker.len()..];
+        let id: String = rest
+            .chars()
+            .take_while(|ch| !ch.is_whitespace() && !matches!(ch, '.' | ',' | ')'))
+            .collect();
+        (!id.is_empty()).then_some(id)
+    })
+}
+
 fn permission(id: &str, question: &tmrw_tools::Question) -> tmrw_web_types::Permission {
     use tmrw_tools::Topic;
     let mut p = tmrw_web_types::Permission {
@@ -1005,6 +1107,8 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         ($($variant:ident),* $(,)?) => {
             match event {
                 $(Event::$variant { session_id, .. } => Some(session_id),)*
+                Event::BackgroundResult { session_id, .. }
+                | Event::BackgroundStopped { session_id, .. } => Some(session_id),
                 Event::TaskCreated { .. }
                 | Event::TaskStarted { .. }
                 | Event::TaskFinished { .. }
@@ -1030,7 +1134,6 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         Context,
         ContextChanged,
         ContextDecision,
-        BackgroundResult,
         PermissionRequest,
         InboundHeld,
         DecisionParked,
@@ -1061,7 +1164,6 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         Review,
         TurnSnapshot,
         Interrupted,
-        BackgroundStopped,
         MissionView,
         AsideAnswer,
         Recap,

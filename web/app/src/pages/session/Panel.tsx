@@ -1,9 +1,10 @@
 import { createEffect, For, Show } from "solid-js";
 import { send } from "../../data";
 import type { Autocompact } from "../../gen/Autocompact";
-import type { MissionNode } from "../../gen/MissionNode";
+import type { BackgroundTask } from "../../gen/BackgroundTask";
 import type { ContextMap } from "../../gen/ContextMap";
 import type { Mate } from "../../gen/Mate";
+import type { MissionNode } from "../../gen/MissionNode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
@@ -121,7 +122,8 @@ function Mission(props: { session: string; nodes: MissionNode[] }) {
       <div class="label">{t("session.mission")}</div>
       <For each={GROUPS}>
         {(group) => {
-          const members = () => props.nodes.filter((n) => (group.states as readonly string[]).includes(n.state));
+          const members = () =>
+            props.nodes.filter((n) => (group.states as readonly string[]).includes(n.state));
           return (
             <Show when={members().length > 0}>
               <div class="label">
@@ -131,7 +133,9 @@ function Mission(props: { session: string; nodes: MissionNode[] }) {
                 <For each={members()}>
                   {(n) => (
                     <div class="todo">
-                      <span class={`st ${n.state === "running" ? "run" : n.state === "parked" ? "pause" : "wait"}`} />
+                      <span
+                        class={`st ${n.state === "running" ? "run" : n.state === "parked" ? "pause" : "wait"}`}
+                      />
                       #{n.node} {n.title}
                       <Show when={n.depends_on.length > 0}>
                         <span class="dim"> ← {n.depends_on.map((id) => `#${id}`).join(" ")}</span>
@@ -169,6 +173,48 @@ function Mission(props: { session: string; nodes: MissionNode[] }) {
   );
 }
 
+function Tasks(props: { session: string; tasks: BackgroundTask[] }) {
+  const running = () => props.tasks.filter((x) => x.ended_at === null).length;
+  const took = (x: BackgroundTask) =>
+    `${Math.max(0, (x.ended_at ?? Math.floor(Date.now() / 1000)) - x.started_at)} s`;
+  const cls = (x: BackgroundTask) =>
+    x.state === "working" ? "run" : x.state === "failed" ? "bad" : x.state === "paused" ? "pause" : "ok";
+  return (
+    <section>
+      <div class="label">
+        {t("session.tasks")} <span class="n">{running()}</span>
+      </div>
+      <For each={props.tasks}>
+        {(x) => (
+          <details class="todo">
+            <summary>
+              <span class={`st ${cls(x)}`} />
+              {x.name}{" "}
+              <span class="dim">
+                {x.label} · {took(x)}
+              </span>
+            </summary>
+            <pre class="muted" style="white-space:pre-wrap;font-size:var(--fs-xs)">
+              {x.report || t("session.tasks_running")}
+            </pre>
+          </details>
+        )}
+      </For>
+      <Show when={running() > 0}>
+        <button
+          class="btn ghost"
+          type="button"
+          onClick={() =>
+            void send({ cmd: "session", session: props.session, command: { type: "stop_background" } })
+          }
+        >
+          {t("session.tasks_stop")}
+        </button>
+      </Show>
+    </section>
+  );
+}
+
 export function Panel(props: { d: SessionDetail; open: boolean; onClose: () => void }) {
   createEffect(() => {
     if (props.open)
@@ -198,6 +244,9 @@ export function Panel(props: { d: SessionDetail; open: boolean; onClose: () => v
       </section>
       <Show when={(props.d.mission?.length ?? 0) > 0}>
         <Mission session={props.d.head.id} nodes={props.d.mission ?? []} />
+      </Show>
+      <Show when={(props.d.tasks?.length ?? 0) > 0}>
+        <Tasks session={props.d.head.id} tasks={props.d.tasks ?? []} />
       </Show>
       <Show when={props.d.team.length > 0}>
         <section>

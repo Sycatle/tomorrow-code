@@ -1114,6 +1114,24 @@ pub struct MissionNode {
     pub cost_micro_usd: u32,
 }
 
+/// A subagent or a command the model launched with `run_in_background`, as `/tasks` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BackgroundTask {
+    pub id: String,
+    /// `agent` or `command`.
+    pub kind: String,
+    /// The agent's type, or the command.
+    pub name: String,
+    pub label: String,
+    /// `working` while it runs, then `done`, `failed` or `paused` when it was stopped.
+    pub state: SessionState,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    /// What it reported when it ended.
+    pub report: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ChangedFile {
@@ -1222,6 +1240,9 @@ pub struct SessionDetail {
     pub permissions: Vec<Permission>,
     #[serde(default)]
     pub mission: Vec<MissionNode>,
+    /// The tasks that run, or ran, in the background, in the order they started.
+    #[serde(default)]
+    pub tasks: Vec<BackgroundTask>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1282,6 +1303,9 @@ pub enum DetailChange {
     },
     MissionSet {
         mission: Vec<MissionNode>,
+    },
+    TasksSet {
+        tasks: Vec<BackgroundTask>,
     },
 }
 
