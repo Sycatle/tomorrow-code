@@ -56,14 +56,30 @@ impl Debug {
 
     fn agent(&self, out: &mut impl Write) -> std::io::Result<()> {
         let settings = ModelSettings::read(&self.cwd, self.dirs.config());
-        writeln!(out, "default model: {}", settings.default_model().unwrap_or("(none)"))?;
+        writeln!(
+            out,
+            "default model: {}",
+            settings.default_model().unwrap_or("(none)")
+        )?;
         let project = [".tmrw", ".agents", ".claude"].map(|name| self.cwd.join(name));
         for root in project.into_iter().chain(self.user_dirs()) {
             let Ok(entries) = std::fs::read_dir(root.join("agents")) else {
                 continue;
             };
-            for entry in entries.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")) {
-                writeln!(out, "agent {}: {}", entry.path().file_stem().unwrap_or_default().to_string_lossy(), entry.path().display())?;
+            for entry in entries
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+            {
+                writeln!(
+                    out,
+                    "agent {}: {}",
+                    entry
+                        .path()
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                    entry.path().display()
+                )?;
             }
         }
         Ok(())
@@ -106,7 +122,11 @@ impl Debug {
     fn skill(&self, out: &mut impl Write) -> std::io::Result<()> {
         let skills = Skills::load(&ExtensionRoots::new(&self.cwd, &self.user_dirs()));
         for def in skills.iter() {
-            let origin = if def.is_bundled() { "bundled".into() } else { def.file().display().to_string() };
+            let origin = if def.is_bundled() {
+                "bundled".into()
+            } else {
+                def.file().display().to_string()
+            };
             writeln!(out, "{}: {origin}", def.name())?;
         }
         Ok(())
@@ -125,7 +145,15 @@ impl Debug {
             .arg(&self.cwd)
             .arg("ls-files")
             .output()?;
-        writeln!(out, "tracked files: {}", tracked.stdout.split(|b| *b == b'\n').filter(|l| !l.is_empty()).count())
+        writeln!(
+            out,
+            "tracked files: {}",
+            tracked
+                .stdout
+                .split(|b| *b == b'\n')
+                .filter(|l| !l.is_empty())
+                .count()
+        )
     }
 
     fn startup(&self, out: &mut impl Write) -> std::io::Result<()> {
@@ -136,8 +164,13 @@ impl Debug {
         };
         step("settings", out, &|| drop(self.store().list(None)))?;
         step("skills", out, &|| {
-            drop(Skills::load(&ExtensionRoots::new(&self.cwd, &self.user_dirs())));
+            drop(Skills::load(&ExtensionRoots::new(
+                &self.cwd,
+                &self.user_dirs(),
+            )));
         })?;
-        step("journal", out, &|| drop(tmrw_store::Journal::open(self.dirs.journal())))
+        step("journal", out, &|| {
+            drop(tmrw_store::Journal::open(self.dirs.journal()))
+        })
     }
 }

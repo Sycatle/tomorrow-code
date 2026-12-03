@@ -192,6 +192,8 @@ impl Routines {
                 title,
                 ticket: None,
                 depends_on: Vec::new(),
+                worktree: None,
+                branch: None,
             })
             .map_err(|error| error.to_string())?;
         let session = crate::session::uuid();

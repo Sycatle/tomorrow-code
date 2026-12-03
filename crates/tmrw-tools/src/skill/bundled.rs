@@ -79,12 +79,13 @@ type Bundled = (
 );
 
 /// Each bundled skill.
-const SKILLS: [Bundled; 12] = [
+const SKILLS: [Bundled; 13] = [
     (
         "code-review",
         include_str!("bundled/code-review/SKILL.md"),
         &[],
     ),
+    ("batch", include_str!("bundled/batch/SKILL.md"), &[]),
     ("loop", include_str!("bundled/loop/SKILL.md"), &[]),
     ("simplify", include_str!("bundled/simplify/SKILL.md"), &[]),
     ("steward", include_str!("bundled/steward/SKILL.md"), &[]),

@@ -29,8 +29,14 @@ pub fn run(
                     .custom_title
                     .or(session.ai_title)
                     .unwrap_or_else(|| session.opening.first().cloned().unwrap_or_default());
-                writeln!(out, "{}\t{}\t{}", session.id, session.last_message_ms, title.replace('\n', " "))
-                    .map_err(|error| error.to_string())?;
+                writeln!(
+                    out,
+                    "{}\t{}\t{}",
+                    session.id,
+                    session.last_message_ms,
+                    title.replace('\n', " ")
+                )
+                .map_err(|error| error.to_string())?;
             }
             Ok(())
         }

@@ -193,7 +193,7 @@ impl Executor {
             .map_or_else(|| self.root.clone(), PathBuf::from);
         let launch = Launch {
             id: id.clone(),
-            name: Some(node.title.clone()),
+            name: node.title.lines().next().map(str::to_owned),
             cwd,
             exe: std::env::current_exe().unwrap_or_default(),
             args: node

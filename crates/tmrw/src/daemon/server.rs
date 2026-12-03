@@ -71,6 +71,7 @@ struct State {
     jobs: Arc<Jobs>,
     work: Work,
     routines: Arc<Routines>,
+    journal: Option<std::path::PathBuf>,
     connections: AtomicU64,
     /// Whether the workers outlive the daemon, as the `stop` call said.
     keep_workers: std::sync::atomic::AtomicBool,
@@ -116,6 +117,7 @@ impl Supervisor {
             paths.socket().display()
         ));
         let jobs = Jobs::open(paths.jobs());
+        let paths_journal = paths.journal.clone();
         let work = Work::new(paths.journal.clone(), paths.visits());
         let routines = Routines::new(paths.journal.clone(), jobs.clone());
         Ok(Self {
@@ -131,6 +133,7 @@ impl Supervisor {
                 jobs,
                 work,
                 routines,
+                journal: paths_journal,
                 connections: AtomicU64::new(0),
                 keep_workers: std::sync::atomic::AtomicBool::new(false),
             }),
@@ -453,6 +456,7 @@ impl Connection {
                 state.jobs.beat(params["id"].as_str().unwrap_or_default());
                 Ok(json!({}))
             }
+            protocol::BATCH_START => super::batch::start(state.journal.as_deref(), params).await,
             protocol::WORK_WATCH => Self::watch(state, params),
             protocol::TRIGGER_FIRE => Self::fire(state, params),
             protocol::WORK_SYNC => {

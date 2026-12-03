@@ -83,7 +83,9 @@ async fn run() -> ExitCode {
         Some(Command::Login {
             device_auth: true, ..
         }) => {
-            eprintln!("Login failed: --device-auth is the ChatGPT login without an account name: `tmrw login --provider openai --device-auth`.");
+            eprintln!(
+                "Login failed: --device-auth is the ChatGPT login without an account name: `tmrw login --provider openai --device-auth`."
+            );
             ExitCode::FAILURE
         }
         // The ChatGPT and Google logins are native and experimental, like the Gemini CLI one.
@@ -451,6 +453,12 @@ async fn run() -> ExitCode {
             daemon_command(|_, paths| async move {
                 tmrw::daemon::sessions::remove(&paths, args, &mut io::stdout(), &mut io::stderr())
                     .await
+            })
+            .await
+        }
+        Some(Command::Batch(args)) => {
+            daemon_command(|_, paths| async move {
+                tmrw::daemon::batch::run(&paths, args, &mut io::stdout(), &mut io::stderr()).await
             })
             .await
         }
@@ -1019,7 +1027,9 @@ async fn login_native(provider: LoginProvider, account: Option<&str>) -> ExitCod
 /// `tmrw login --provider openai --device-auth`: the code is typed on a page, on any machine.
 async fn login_device() -> ExitCode {
     let announce = |page: &str, code: &str| {
-        println!("Open {page} on any device and enter this code:\n\n  {code}\n\nWaiting for approval...");
+        println!(
+            "Open {page} on any device and enter this code:\n\n  {code}\n\nWaiting for approval..."
+        );
     };
     match tmrw_provider::login_device_chatgpt(announce).await {
         Ok(()) => {

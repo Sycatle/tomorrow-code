@@ -551,6 +551,9 @@ pub enum Command {
     Stop(crate::daemon::sessions::TargetArgs),
     /// Remove an exited background session from the list, and its worktree when that is safe
     Rm(crate::daemon::sessions::RmArgs),
+    /// File the units of a /batch (a JSON array of {title, prompt} on stdin): one worktree and one
+    /// pull request each, run by the daemon
+    Batch(crate::daemon::batch::BatchArgs),
     /// Restart background sessions on the current binary
     Respawn(crate::daemon::sessions::RespawnArgs),
     /// List the live sessions, interactive and in the background

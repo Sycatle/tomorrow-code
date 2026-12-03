@@ -134,7 +134,10 @@ impl AppServer {
     /// The reply to one message, none for a notification.
     async fn handle(&mut self, line: &str) -> Option<Value> {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return Some(reply(Value::Null, Err(Failure::new(PARSE_ERROR, "parse error"))));
+            return Some(reply(
+                Value::Null,
+                Err(Failure::new(PARSE_ERROR, "parse error")),
+            ));
         };
         let id = message.get("id").cloned();
         let method = message.get("method").and_then(Value::as_str);
@@ -161,10 +164,17 @@ impl AppServer {
     }
 
     async fn start(&mut self, params: &Value) -> Result<Value, Failure> {
-        let cwd = params["cwd"].as_str().map(PathBuf::from).unwrap_or_default();
+        let cwd = params["cwd"]
+            .as_str()
+            .map(PathBuf::from)
+            .unwrap_or_default();
         let Started {
             harness,
-            connection: Connection { commands, mut events },
+            connection:
+                Connection {
+                    commands,
+                    mut events,
+                },
             info,
             ..
         } = self

@@ -4,6 +4,7 @@
 mod agents_view;
 pub mod attach;
 mod autonomy;
+pub mod batch;
 mod client;
 pub mod control;
 pub mod jobs;

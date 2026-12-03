@@ -168,6 +168,9 @@ pub struct NewNode {
     pub title: String,
     pub ticket: Option<String>,
     pub depends_on: Vec<NodeId>,
+    /// The worktree and branch the node runs in, when they are made before it starts.
+    pub worktree: Option<String>,
+    pub branch: Option<String>,
 }
 
 /// The graph of tasks, written to the journal and projected in memory.
@@ -249,15 +252,15 @@ impl TaskGraph {
         let tx = self.conn.transaction()?;
         let now = now_ms();
         tx.execute(
-            "INSERT INTO task_node_events (node_id, kind, title, ticket, state, attempt, created_at)
-             VALUES (0, ?1, ?2, ?3, 'pending', 0, ?4)",
-            params![new.kind.name(), new.title, new.ticket, now],
+            "INSERT INTO task_node_events (node_id, kind, title, ticket, state, attempt, worktree, branch, created_at)
+             VALUES (0, ?1, ?2, ?3, 'pending', 0, ?4, ?5, ?6)",
+            params![new.kind.name(), new.title, new.ticket, new.worktree, new.branch, now],
         )?;
         let id = tx.last_insert_rowid();
         // The first row names the node by its own place.
         tx.execute(
-            "INSERT INTO task_node_events (node_id, kind, title, ticket, state, attempt, created_at)
-             SELECT ?1, kind, title, ticket, state, attempt, created_at
+            "INSERT INTO task_node_events (node_id, kind, title, ticket, state, attempt, worktree, branch, created_at)
+             SELECT ?1, kind, title, ticket, state, attempt, worktree, branch, created_at
              FROM task_node_events WHERE seq = ?1",
             [id],
         )?;
@@ -279,8 +282,8 @@ impl TaskGraph {
                 ticket: new.ticket,
                 state: NodeState::Pending,
                 attempt: 0,
-                worktree: None,
-                branch: None,
+                worktree: new.worktree,
+                branch: new.branch,
                 session_id: None,
             },
         );
@@ -436,6 +439,8 @@ mod tests {
             title: title.into(),
             ticket: None,
             depends_on,
+            worktree: None,
+            branch: None,
         }
     }
 
