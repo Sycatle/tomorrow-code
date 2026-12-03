@@ -914,7 +914,11 @@ fn tool_lines(
     let tests = call.tests();
     let tail = match call.state() {
         ToolState::Done(_) if diff.is_some() || tests.is_some() => String::new(),
-        ToolState::Running => String::new(),
+        // A call that runs counts its time, so that a long one does not look stuck.
+        ToolState::Running => call
+            .running_for()
+            .filter(|ran| ran.as_secs() >= 1)
+            .map_or(String::new(), |ran| format!(" · {}", narration::short(ran))),
         ToolState::Done(text) => format!(" — {text}"),
         ToolState::Failed(text) => format!(" — error: {text}"),
         ToolState::Denied(_) => " — denied".to_owned(),

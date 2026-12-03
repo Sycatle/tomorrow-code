@@ -1,7 +1,7 @@
 //! What the conversation shows: the entries the core's events and the journal's messages make,
 //! one after the other. The model of the screen, with no knowledge of the terminal.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tmrw_core::{
@@ -73,7 +73,21 @@ pub struct ToolCall {
     proposal: Option<Box<Proposal>>,
     /// Why the judge let the call run by itself, which only Ctrl+O shows.
     judged: Option<Box<str>>,
+    /// When the screen learned of the call: the counter of its line runs from there.
+    started: Started,
 }
+
+/// An instant that two calls never differ by: equal calls are equal whenever they began.
+#[derive(Debug, Clone, Copy)]
+struct Started(Instant);
+
+impl PartialEq for Started {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Started {}
 
 impl ToolCall {
     fn new(id: &str, name: &str, input: &Value) -> Self {
@@ -87,7 +101,13 @@ impl ToolCall {
             tests: None,
             proposal: Proposal::of(name, input).map(Box::new),
             judged: None,
+            started: Started(Instant::now()),
         }
+    }
+
+    /// How long the call has run, while it runs.
+    pub fn running_for(&self) -> Option<Duration> {
+        (self.state == ToolState::Running).then(|| self.started.0.elapsed())
     }
 
     /// Why the judge let the call run by itself.
@@ -448,7 +468,12 @@ impl Conversation {
 
     /// How many times the entry `at` changed since it was added.
     pub fn revision(&self, at: usize) -> u64 {
-        self.revisions[at]
+        // A call that runs shows its counter: its line is drawn again each second.
+        let seconds = match &self.entries[at] {
+            Entry::Tool(call) => call.running_for().map_or(0, |ran| ran.as_secs()),
+            _ => 0,
+        };
+        self.revisions[at].wrapping_add(seconds << 32)
     }
 
     pub fn is_empty(&self) -> bool {
