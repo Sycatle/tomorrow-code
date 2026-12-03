@@ -308,7 +308,17 @@ pub(crate) fn show_task(app: &mut App, at: usize) {
         text.push_str(&format!("\n{}\n", task.report));
     }
     let title = task.name.clone();
+    let reopen = (task.kind == crate::tasks::Kind::Agent
+        && task.ending().is_some()
+        && !task.id.is_empty())
+    .then(|| format!("Send a message to agent {} to continue: ", task.id));
+    if reopen.is_some() {
+        text.push_str("\nThe prompt is ready to write to it: SendMessage reopens it from its journal.\n");
+    }
     app.show(Pager::new(&title, &text));
+    if let Some(draft) = reopen {
+        app.prefill(&draft);
+    }
 }
 
 /// `/keybindings` opens the `keybindings.json` of Claude Code in the user's editor, written with

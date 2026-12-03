@@ -1906,6 +1906,11 @@ impl App {
         &self.conversation
     }
 
+    /// Puts `text` in the composer, its cursor at the end, for the user to finish.
+    pub(crate) fn prefill(&mut self, text: &str) {
+        self.composer.set_text(text, text.chars().count());
+    }
+
     pub fn composer(&self) -> &Composer {
         &self.composer
     }
