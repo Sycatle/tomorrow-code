@@ -60,6 +60,13 @@ impl PluginParts {
         &self.name
     }
 
+    /// Whether the plugin has the skill `plugin:skill`, by its folder or its own `name`.
+    pub fn has_skill(&self, name: &str) -> bool {
+        crate::skill::plugin_skill_names(self)
+            .iter()
+            .any(|known| known == name)
+    }
+
     pub(crate) fn vars(&self) -> &Arc<PluginVars> {
         &self.vars
     }

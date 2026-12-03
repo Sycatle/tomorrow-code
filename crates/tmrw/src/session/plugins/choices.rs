@@ -12,7 +12,11 @@ use serde_json::Value;
 /// an id, not its place.
 #[derive(Debug, Default)]
 pub struct PluginChoices {
-    enabled: Vec<(String, bool)>,
+    /// Each id, whether it is on, and the rank of the last file that set it (the later, the
+    /// more specific).
+    enabled: Vec<(String, bool, usize)>,
+    /// The files added so far.
+    files: usize,
     /// The marketplaces declared with a `directory` or `file` source: known without being added.
     local_markets: HashSet<String>,
 }
@@ -20,14 +24,15 @@ pub struct PluginChoices {
 impl PluginChoices {
     /// Adds the choices of the settings file `json`, a more specific one than those added before.
     pub fn add(&mut self, json: &str) {
+        self.files += 1;
         let Ok(Settings { enabled, markets }) = serde_json::from_str::<Settings>(json) else {
             return;
         };
         for (id, on) in enabled.map(|ordered| ordered.0).unwrap_or_default() {
             let Some(on) = on.as_bool() else { continue };
-            match self.enabled.iter_mut().find(|(known, _)| *known == id) {
-                Some(entry) => entry.1 = on,
-                None => self.enabled.push((id, on)),
+            match self.enabled.iter_mut().find(|(known, ..)| *known == id) {
+                Some(entry) => (entry.1, entry.2) = (on, self.files),
+                None => self.enabled.push((id, on, self.files)),
             }
         }
         for (name, market) in markets.unwrap_or_default() {
@@ -45,10 +50,19 @@ impl PluginChoices {
         let mut names = HashSet::new();
         self.enabled
             .iter()
-            .filter(|(_, on)| *on)
-            .map(|(id, _)| id.as_str())
+            .filter(|(_, on, _)| *on)
+            .map(|(id, ..)| id.as_str())
             .filter(|id| names.insert(id.split('@').next().unwrap_or(id)))
             .collect()
+    }
+
+    /// How specific the settings file that enables `id` is: the higher, the closer to the
+    /// project.
+    pub(super) fn closeness(&self, id: &str) -> usize {
+        self.enabled
+            .iter()
+            .find(|(known, ..)| known == id)
+            .map_or(0, |(.., file)| *file)
     }
 
     /// Whether `extraKnownMarketplaces` declares `market` from a folder or a file.

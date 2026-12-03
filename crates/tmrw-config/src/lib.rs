@@ -9,6 +9,7 @@ mod machine;
 mod probe;
 mod schema;
 mod store;
+mod tomorrow;
 mod tuning;
 
 pub use config::{
@@ -25,6 +26,7 @@ pub use schema::{
     AUTO, Group, Kind, Lang, Localized, Schema, Scope, ScopeKind, Setting, ValueError,
 };
 pub use store::{Effective, Origin, SettingsError, SettingsStore};
+pub use tomorrow::{AgentRole, Boundary, Method, Phase, PluginFields, PluginMethods, Size};
 pub use tuning::Tuning;
 
 /// The model of Claude Code's `sonnet` alias, its default outside the Max and Team premium plans.

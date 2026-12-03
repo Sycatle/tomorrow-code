@@ -2,7 +2,7 @@
 //! Claude Code installed (`enabledPlugins` of the settings, `~/.claude/plugins`). Each brings its
 //! skills, commands and agents (`plugin:name`), its hooks, its MCP servers
 //! (`plugin:<plugin>:<server>`), its language servers (named the same way) and its `bin` folder, which Bash adds to `PATH`. Its manifest may
-//! hold other fields, `tomorrow.*` among them (spec 3): they are not read here, and say nothing.
+//! hold a `tomorrow` block (spec 3): it is read here, typed, and ranked as decision D7 ranks it.
 
 mod archive;
 mod catalog;
@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use tmrw_config::{PluginFields, PluginMethods};
 use tmrw_hooks::Plugin;
 use tmrw_policy::{SettingsFiles, Source};
 use tmrw_tools::PluginParts;
@@ -47,6 +48,12 @@ pub struct Plugins {
     loaded: Vec<LoadedPlugin>,
     /// The plugins that did not load: the `plugin_errors` of the `system/init` line.
     errors: Vec<PluginError>,
+    /// Their `tomorrow` blocks, the plugin enabled in the closest scope first.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by the delivery guard, P4-3 PR5 to PR9")
+    )]
+    tomorrow: PluginMethods,
 }
 
 /// A plugin that did not load, as the `plugin_errors` of Claude Code's `system/init` line give
@@ -117,7 +124,11 @@ impl Plugins {
                 .collect::<HashSet<_>>();
             let choices = Self::choices(sources, trust, warnings);
             let installed = catalog::Installed::new(&plugins_dir, sources.root);
-            loaded.extend(installed.load(&choices, &taken, warnings, &mut errors));
+            let mut more = installed.load(&choices, &taken, warnings, &mut errors);
+            for plugin in &mut more {
+                plugin.closeness = choices.closeness(plugin.id());
+            }
+            loaded.extend(more);
         }
         for plugin in &loaded {
             let data = plugin.hooks_plugin().data();
@@ -129,7 +140,46 @@ impl Plugins {
                 ));
             }
         }
-        Self { loaded, errors }
+        let tomorrow = Self::tomorrow_of(&loaded, warnings);
+        Self {
+            loaded,
+            errors,
+            tomorrow,
+        }
+    }
+
+    /// The `tomorrow` blocks of `loaded`, each method skill checked against the plugin's
+    /// skills, ranked by decision D7: the closest scope first, then the order of
+    /// `enabledPlugins`.
+    fn tomorrow_of(loaded: &[LoadedPlugin], warnings: &mut Vec<String>) -> PluginMethods {
+        let mut ranked = loaded.iter().collect::<Vec<_>>();
+        ranked.sort_by_key(|plugin| std::cmp::Reverse(plugin.closeness));
+        let mut quiet = Vec::new();
+        let blocks = ranked
+            .into_iter()
+            .filter_map(|plugin| {
+                let parts =
+                    PluginParts::new(plugin.name(), plugin.vars(), plugin.folders(&mut quiet));
+                let fields = PluginFields::read(
+                    plugin.manifest.get("tomorrow"),
+                    plugin.name(),
+                    |skill| parts.has_skill(skill),
+                    warnings,
+                )?;
+                Some((plugin.name().to_owned(), fields))
+            })
+            .collect();
+        PluginMethods::new(blocks, warnings)
+    }
+
+    /// Their `tomorrow` blocks (spec 3), typed and ranked: the method kept, the proofs and the
+    /// boundaries.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by the delivery guard, P4-3 PR5 to PR9")
+    )]
+    pub fn tomorrow(&self) -> &PluginMethods {
+        &self.tomorrow
     }
 
     /// The plugin choices of the settings files, the least specific first, as far as the folder
@@ -257,6 +307,9 @@ struct LoadedPlugin {
     name: String,
     /// `.claude-plugin/plugin.json`, or `null` when it has none.
     manifest: Value,
+    /// How close the scope that enables it is: the higher, the closer; `--plugin-dir` is the
+    /// closest.
+    closeness: usize,
 }
 
 impl LoadedPlugin {
@@ -299,6 +352,7 @@ impl LoadedPlugin {
             name: id.split('@').next().unwrap_or(id).to_owned(),
             plugin,
             manifest,
+            closeness: usize::MAX,
         })
     }
 
