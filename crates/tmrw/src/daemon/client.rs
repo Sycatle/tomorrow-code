@@ -5,9 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::process::Child;
 
 use super::protocol::{self, DaemonStatus, Request, Response, RpcError};
 
@@ -37,11 +37,18 @@ impl From<io::Error> for CallError {
     }
 }
 
+/// The read half of a connection to the daemon.
+pub type Reader = Box<dyn AsyncRead + Send + Unpin>;
+/// The write half of a connection to the daemon.
+pub type Writer = Box<dyn AsyncWrite + Send + Unpin>;
+
 /// A connection to the daemon.
 pub struct Client {
-    lines: Lines<BufReader<OwnedReadHalf>>,
-    write: OwnedWriteHalf,
+    lines: Lines<BufReader<Reader>>,
+    write: Writer,
     next_id: u64,
+    /// The `ssh` that carries a remote connection, killed with it.
+    _bridge: Option<Child>,
 }
 
 impl Client {
@@ -54,11 +61,24 @@ impl Client {
                 _ => CallError::Io(error),
             })?;
         let (read, write) = stream.into_split();
-        Ok(Self {
+        Ok(Self::over(Box::new(read), Box::new(write), None))
+    }
+
+    /// A connection over the pipes of a bridge process (`ssh <host> tmrw daemon connect`).
+    pub fn bridged(mut bridge: Child) -> Result<Self, CallError> {
+        let (Some(stdin), Some(stdout)) = (bridge.stdin.take(), bridge.stdout.take()) else {
+            return Err(CallError::Io(io::Error::other("the bridge has no pipes")));
+        };
+        Ok(Self::over(Box::new(stdout), Box::new(stdin), Some(bridge)))
+    }
+
+    fn over(read: Reader, write: Writer, bridge: Option<Child>) -> Self {
+        Self {
             lines: BufReader::new(read).lines(),
             write,
             next_id: 1,
-        })
+            _bridge: bridge,
+        }
     }
 
     /// The handshake: the daemon's pid, version and uptime.
@@ -86,7 +106,7 @@ impl Client {
     }
 
     /// The two halves of the connection, for a call that turns it into a raw stream.
-    pub fn into_stream(self) -> (BufReader<OwnedReadHalf>, OwnedWriteHalf) {
+    pub fn into_stream(self) -> (BufReader<Reader>, Writer) {
         (self.lines.into_inner(), self.write)
     }
 

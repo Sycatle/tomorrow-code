@@ -482,6 +482,7 @@ struct Settings {
     web: Result<WebSettings, ConfigError>,
     router_mode: Result<Option<String>, ConfigError>,
     max_concurrent: Result<Option<usize>, ConfigError>,
+    ssh_command: Result<Option<String>, ConfigError>,
 }
 
 impl Settings {
@@ -509,6 +510,15 @@ impl Settings {
                         field: "maxConcurrent".into(),
                         expected: "a whole number from 1 to 64",
                     }),
+            },
+            ssh_command: match &value["remote"]["ssh_command"] {
+                Value::Null => Ok(None),
+                Value::String(command) if !command.trim().is_empty() => Ok(Some(command.clone())),
+                _ => Err(ConfigError::Context {
+                    file: file.into(),
+                    field: "remote.ssh_command".into(),
+                    expected: "a non-empty command line",
+                }),
             },
             router_mode: match &value["router"]["mode"] {
                 Value::Null => Ok(None),
@@ -713,6 +723,15 @@ impl Config {
         match self.layers.last().filter(|_| self.user) {
             None => Ok(WebSettings::default()),
             Some(layer) => layer.settings()?.web.as_ref().cloned(),
+        }
+    }
+
+    /// `remote.ssh_command` of the user file only (a repository never picks what runs): the
+    /// command line that stands for `ssh`, `None` for the `ssh` of the PATH.
+    pub fn ssh_command(&self) -> Result<Option<&str>, &ConfigError> {
+        match self.layers.last().filter(|_| self.user) {
+            None => Ok(None),
+            Some(layer) => Ok(layer.settings()?.ssh_command.as_ref()?.as_deref()),
         }
     }
 

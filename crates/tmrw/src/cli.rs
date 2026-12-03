@@ -543,6 +543,8 @@ pub enum Command {
     Queue(crate::queue::QueueArgs),
     /// Run and control the supervisor of background sessions
     Daemon(crate::daemon::DaemonArgs),
+    /// Add, list and remove the hosts whose daemon this one reaches over SSH
+    Remote(crate::remote::RemoteArgs),
     /// Open the terminal of a background session (Ctrl+Z to detach)
     Attach(crate::daemon::sessions::TargetArgs),
     /// Print the recent terminal output of a background session

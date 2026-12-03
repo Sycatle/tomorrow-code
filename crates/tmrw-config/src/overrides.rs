@@ -12,13 +12,14 @@ use crate::{Schema, jsonc};
 static ACTIVE: OnceLock<Overrides> = OnceLock::new();
 
 /// The top levels that `Config` reads and the settings schema does not list.
-const OTHER_KEYS: [&str; 7] = [
+const OTHER_KEYS: [&str; 8] = [
     "account",
     "endpoints",
     "executors",
     "context",
     "web",
     "router",
+    "remote",
     "objectives",
 ];
 

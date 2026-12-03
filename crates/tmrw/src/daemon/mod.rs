@@ -52,6 +52,8 @@ enum DaemonCommand {
         #[arg(long, value_enum, default_value = "foreground", hide = true)]
         origin: Origin,
     },
+    /// Bridge stdin and stdout to the daemon's socket (what `ssh <host> tmrw daemon connect` runs)
+    Connect,
     /// Install and start the systemd user service
     Install,
     /// Stop and remove the systemd user service
@@ -162,6 +164,7 @@ pub async fn run(
     };
     match command {
         DaemonCommand::Run { origin } => run_supervisor(paths, origin, err).await,
+        DaemonCommand::Connect => connect_bridge(&paths, err).await,
         DaemonCommand::Install => service_call(dirs, out, err, |service, out| {
             service.install(log_file.as_deref(), out)
         }),
@@ -182,6 +185,27 @@ pub async fn run(
             stop(&paths, any, keep_workers, out, err).await
         }
     }
+}
+
+/// Copies stdin to the socket and the socket to stdout until either side closes. The socket
+/// is the daemon's own, 0600, so the uid of the SSH login is the whole authentication.
+async fn connect_bridge(paths: &DaemonPaths, err: &mut impl Write) -> i32 {
+    let stream = match tokio::net::UnixStream::connect(paths.socket()).await {
+        Ok(stream) => stream,
+        Err(error) => {
+            let _ = writeln!(err, "no daemon at {}: {error}", paths.socket().display());
+            return 1;
+        }
+    };
+    let (mut read, mut write) = stream.into_split();
+    let mut stdin = tokio::io::stdin();
+    let mut stdout = tokio::io::stdout();
+    tokio::select! {
+        _ = tokio::io::copy(&mut stdin, &mut write) => {}
+        _ = tokio::io::copy(&mut read, &mut stdout) => {}
+    }
+    let _ = tokio::io::AsyncWriteExt::flush(&mut stdout).await;
+    0
 }
 
 async fn run_supervisor(paths: DaemonPaths, origin: Origin, err: &mut impl Write) -> i32 {

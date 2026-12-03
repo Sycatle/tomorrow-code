@@ -140,7 +140,7 @@ Hôte → projet → objectif → ticket → session.
 - **Hôte :** une machine où tourne le daemon `tmrw`, par exemple le poste local, un VPS ou une machine
   sur Tailscale.
   - Elle a des places d'agents, et ses ressources sont surveillées.
-  - Elle rejoint la flotte par un code à 6 chiffres (`tmrw daemon --join`).
+  - Elle rejoint la flotte par `tmrw remote add <hôte>` (pont SSH, sans code ni jeton).
 - **Projet :** un dossier local sur un hôte, avec ou sans git ni GitHub.
   - Un projet sans GitHub fonctionne entièrement : tickets dans un fichier du dépôt, livraisons en
     branches locales.
@@ -681,7 +681,7 @@ toujours globale.
   - processeur, mémoire, disque, places d'agents, version (mise à jour disponible) ;
   - nettoyage des worktrees de sessions fusionnées ;
   - un hôte hors ligne garde ses sessions en pause, sans rien perdre ;
-  - ajout par `tmrw daemon --join` et un code à 6 chiffres.
+  - ajout par `tmrw remote add <hôte>` (SSH ; aucun code à saisir).
 - **Appareils** (authentification décidée le 2026-12-03) :
   - `tmrw web` ouvre `http://127.0.0.1:<port>/pair#<code>` : lien d'appairage à usage unique, valable 5 min ;
   - le téléphone suit le même chemin par QR code (`tmrw web pair` dans le terminal, ou ici) ;
