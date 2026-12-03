@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use tmrw_sandbox::EnvScrub;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -77,6 +78,9 @@ impl CommandHook {
                 command.env_remove(name);
             }
         }
+        // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` withholds the credentials of tmrw's environment. The hook's own
+        // variables, set next, stay.
+        EnvScrub::process().apply(&mut command);
         command
             .current_dir(&launch.cwd)
             .envs(launch.env.iter().map(|(name, value)| (name, value)))

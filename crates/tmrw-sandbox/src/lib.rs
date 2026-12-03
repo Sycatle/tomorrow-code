@@ -8,6 +8,7 @@
 //! the command. A tool that ignores them fails instead of reaching the network.
 
 mod config;
+mod env_scrub;
 mod helper;
 mod mounts;
 mod protected;
@@ -26,6 +27,7 @@ use tokio::sync::OnceCell;
 use tokio::task::JoinHandle;
 
 pub use config::Config;
+pub use env_scrub::EnvScrub;
 pub use protected::ProtectedPaths;
 pub use scope::NotAbsolute;
 

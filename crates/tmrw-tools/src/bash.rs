@@ -8,7 +8,7 @@ use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tmrw_provider::{ToolContent, ToolSpec};
-use tmrw_sandbox::Sandbox;
+use tmrw_sandbox::{EnvScrub, Sandbox};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
@@ -245,6 +245,8 @@ impl Bash {
             }
         };
         command.current_dir(cwd);
+        // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` withholds the credentials of tmrw's environment.
+        EnvScrub::process().apply(&mut command);
         let command = match &self.memory {
             Some(cap) => cap.confine(command),
             None => command,
