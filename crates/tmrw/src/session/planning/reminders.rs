@@ -9,6 +9,7 @@ use std::sync::Arc;
 use tmrw_core::{Recalled, Reminders, Step};
 
 use super::Plans;
+use super::super::permissions::Permissions;
 
 /// The prompts of the person between two reminders, as Claude Code
 /// (`TURNS_BETWEEN_ATTACHMENTS`).
@@ -163,6 +164,41 @@ impl Reminders for PlanReminders {
             false => self.left(),
         };
         (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+}
+
+/// What a subagent is told while the session that launched it is in plan mode: Claude Code's
+/// sub-agent rules once, then the short reminder every fifth step.
+pub struct SubagentPlanReminders {
+    permissions: Permissions,
+    steps: u32,
+}
+
+impl SubagentPlanReminders {
+    pub fn new(permissions: Permissions) -> Self {
+        Self {
+            permissions,
+            steps: 0,
+        }
+    }
+}
+
+impl Reminders for SubagentPlanReminders {
+    fn after(&mut self, _step: Step<'_>) -> Option<String> {
+        if !self.permissions.planning() {
+            self.steps = 0;
+            return None;
+        }
+        let first = self.steps == 0;
+        self.steps = (self.steps + 1) % PROMPTS_BETWEEN;
+        match first {
+            true => Some(format!(
+                "{ACTIVE} Answer the question you were given comprehensively by reading and \
+searching, and report what you found: the plan is the main agent's to write."
+            )),
+            false if self.steps == 0 => Some(STILL_ACTIVE.to_owned()),
+            false => None,
+        }
     }
 }
 

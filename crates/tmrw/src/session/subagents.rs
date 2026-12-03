@@ -340,6 +340,7 @@ pub fn registry(
             hooks: tmrw_hooks::Hooks::default(),
             skill_turns: None,
             router: tmrw_core::RouterMode::Off,
+            reminders: None,
         },
     ));
     if target.tasks == TaskTools::Board {
@@ -375,6 +376,14 @@ pub fn registry(
             hooks: guard.hooks().clone(),
             skill_turns: Some(guard.permissions().skill_turns()),
             router: target.router,
+            reminders: {
+                let permissions = guard.permissions().clone();
+                Some(Arc::new(move || {
+                    Some(Box::new(super::planning::SubagentPlanReminders::new(
+                        permissions.clone(),
+                    )) as _)
+                }))
+            },
         },
     );
     let agents = extensions.agents;

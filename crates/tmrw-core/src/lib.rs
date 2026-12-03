@@ -113,7 +113,7 @@ pub use switchover::{ParityMatrix, Switchover};
 pub use postmortem::{Failure, Motif, Postmortem};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
-pub use reminders::{Recalled, ReminderFactory, Reminders, Step};
+pub use reminders::{Recalled, ReminderFactory, Reminders, Step, SubagentReminders};
 pub use route::{CellTally, RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
 pub use router::{Beta, Occupation, Router, RouterMode, Situation};
 pub use signals::{DeferredBrief, FirstStep, MaskCandidate, RouterSignals, Signal};

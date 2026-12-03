@@ -60,3 +60,25 @@ pub enum Recalled {
 /// Gives each main conversation its own reminders, from what its past holds; subagents get
 /// none.
 pub type ReminderFactory = Arc<dyn Fn(&SessionId, &[Recalled]) -> Box<dyn Reminders> + Send + Sync>;
+
+/// Gives each subagent its reminders, besides the `criticalSystemReminder_EXPERIMENTAL` of its
+/// agent; `None` when it has nothing to be told.
+pub type SubagentReminders = Arc<dyn Fn() -> Option<Box<dyn Reminders>> + Send + Sync>;
+
+/// Two sets of reminders told one after the other, in one message.
+pub(crate) struct Joined(pub(crate) Box<dyn Reminders>, pub(crate) Box<dyn Reminders>);
+
+impl Reminders for Joined {
+    fn after(&mut self, step: Step<'_>) -> Option<String> {
+        let (first, second) = (self.0.after(step), self.1.after(step));
+        match (first, second) {
+            (Some(first), Some(second)) => Some(format!("{first}\n\n{second}")),
+            (first, second) => first.or(second),
+        }
+    }
+
+    fn summarized(&mut self) {
+        self.0.summarized();
+        self.1.summarized();
+    }
+}

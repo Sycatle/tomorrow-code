@@ -251,6 +251,8 @@ pub struct Subagents {
     skill_turns: Option<SkillTurns>,
     /// With `On`, subagents take the effort of their role and the pair of the Router.
     router: RouterMode,
+    /// What the host tells each subagent as its turns go on, besides its critical reminder.
+    reminders: Option<crate::SubagentReminders>,
 }
 
 /// What subagents take from the sessions that launch them, beyond their host.
@@ -268,6 +270,8 @@ pub struct Inherited {
     pub skill_turns: Option<SkillTurns>,
     /// [`crate::AgentConfig::with_router`]: subagents are routed only when it is `On`.
     pub router: RouterMode,
+    /// What the host tells each subagent as its turns go on (plan mode).
+    pub reminders: Option<crate::SubagentReminders>,
 }
 
 impl Subagents {
@@ -288,6 +292,7 @@ impl Subagents {
             hooks,
             skill_turns,
             router,
+            reminders,
         } = inherited;
         Arc::new(Self {
             host,
@@ -305,6 +310,7 @@ impl Subagents {
             max_turns,
             skill_turns,
             router,
+            reminders,
         })
     }
 
@@ -569,11 +575,19 @@ impl Subagents {
             thinking: tmrw_provider::Thinking::default(),
             fast: false,
             spending: spending.clone(),
-            reminders: run
-                .agent
-                .critical_reminder
-                .clone()
-                .map(|text| Box::new(crate::reminders::Critical(text)) as _),
+            reminders: {
+                let critical = run
+                    .agent
+                    .critical_reminder
+                    .clone()
+                    .map(|text| Box::new(crate::reminders::Critical(text)) as Box<dyn crate::Reminders>);
+                match (critical, self.reminders.as_ref().and_then(|make| make())) {
+                    (Some(first), Some(second)) => {
+                        Some(Box::new(crate::reminders::Joined(first, second)) as _)
+                    }
+                    (first, second) => first.or(second),
+                }
+            },
             hooks: SessionHooks::new(
                 self.hooks.clone(),
                 run.parent.session.to_string(),
