@@ -12,6 +12,7 @@ mod pty;
 mod server;
 mod service;
 pub mod sessions;
+pub mod terminals;
 mod work;
 mod worktree;
 

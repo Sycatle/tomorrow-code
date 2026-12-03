@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Extension, Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
@@ -22,6 +23,7 @@ use crate::backend::Backend;
 use crate::devices::{COOKIE, Devices, Identity};
 use crate::gate::Gate;
 use crate::sse;
+use crate::terminal::{self, Binding, PROGRAMS, ProjectQuery, TerminalQuery};
 
 /// The port when `web.port` says none: fixed, so that the origin of the PWA and of its cookies
 /// stays the same from one start to the next.
@@ -105,6 +107,9 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/session", get(session))
         .route("/api/session/events", get(session_events))
         .route("/api/commands", post(command))
+        .route("/api/terminal", get(terminal))
+        .route("/api/terminals", get(terminals))
+        .route("/api/terminals/session", post(terminal_session))
         .route("/api/pair", post(pair))
         .route("/api/pairing", get(pairing))
         .route("/api/devices", get(devices))
@@ -285,6 +290,40 @@ async fn front(
             .into_response();
     }
     app.front.respond(uri.path(), &headers)
+}
+
+async fn terminal(
+    State(app): State<Arc<App>>,
+    Query(query): Query<TerminalQuery>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let Some(terminals) = app.backend.terminals() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !PROGRAMS.contains(&query.program.as_str()) {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "unknown program").into_response();
+    }
+    match terminals.open(&query.id, &query.program, &query.p).await {
+        Ok(terminal) => upgrade.on_upgrade(move |socket| terminal::bridge(socket, terminal)),
+        Err(rejected) => (StatusCode::UNPROCESSABLE_ENTITY, rejected.to_string()).into_response(),
+    }
+}
+
+async fn terminals(State(app): State<Arc<App>>, Query(query): Query<ProjectQuery>) -> Response {
+    match app.backend.terminals() {
+        Some(terminals) => Json(terminals.list(&query.p)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn terminal_session(State(app): State<Arc<App>>, Json(binding): Json<Binding>) -> Response {
+    let Some(terminals) = app.backend.terminals() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match terminals.bind(&binding.id, binding.session) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(rejected) => (StatusCode::UNPROCESSABLE_ENTITY, rejected.to_string()).into_response(),
+    }
 }
 
 #[cfg(test)]

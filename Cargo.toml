@@ -13,7 +13,7 @@ publish = false
 [workspace.dependencies]
 async-trait = "0.1.89"
 # The web server of the daemon, on the runtime of the core; only what it serves.
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 base64 = "0.23.1"
 # The front compressed at build, decompressed only for a client without `br`.
 brotli = "8.0.4"

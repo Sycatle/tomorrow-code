@@ -18,6 +18,8 @@ web = ["tmrw-web/front"]
 
 [dependencies]
 agent-client-protocol.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 fancy-regex.workspace = true
