@@ -158,6 +158,24 @@ impl SessionsCost {
 }
 
 impl Journal {
+    /// What each plugin put in the requests of `sessions`, summed over their calls, the heaviest
+    /// first.
+    pub fn plugin_tokens(&self, sessions: &[String]) -> Result<Vec<(String, u64)>, Error> {
+        let sessions = &sessions[..sessions.len().min(MAX_SESSIONS)];
+        if sessions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks = vec!["?"; sessions.len()].join(",");
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT plugin, SUM(tokens) AS total FROM plugin_usage
+             WHERE session_id IN ({marks}) GROUP BY plugin ORDER BY total DESC"
+        ))?;
+        let rows = statement.query_map(params_from_iter(sessions), |row| {
+            Ok((row.get(0)?, u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0)))
+        })?;
+        rows.collect::<Result<_, _>>().map_err(Error::from)
+    }
+
     /// Records a ticket as a synchronisation saw it, and returns its number. The caller writes
     /// only the changes: two equal observations in a row are two rows.
     pub fn record_ticket_observation(&self, ticket: &TicketObservation) -> Result<i64, Error> {

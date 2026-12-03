@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use tmrw_store::{Journal, SessionsCost};
+use tmrw_store::Journal;
 use tmrw_work::TicketState;
 
 /// The most rows one journal read asks for.
@@ -46,19 +46,18 @@ impl Cockpit {
             .count()
     }
 
-    fn cost(&self, journal: &Journal) -> SessionsCost {
-        let sessions: Vec<String> = self
-            .tickets
+    fn sessions(&self, journal: &Journal) -> Vec<String> {
+        self.tickets
             .keys()
             .filter_map(|(source, reference)| journal.ticket_sessions(source, reference, PAGE).ok())
             .flatten()
-            .collect();
-        journal.sessions_cost(&sessions).unwrap_or_default()
+            .collect()
     }
 
     /// The page: `digest` is what `work.visit` returned, when the daemon answered.
     pub(super) fn render(&self, journal: &Journal, digest: Option<&serde_json::Value>) -> String {
-        let cost = self.cost(journal);
+        let sessions = self.sessions(journal);
+        let cost = journal.sessions_cost(&sessions).unwrap_or_default();
         let mut text = format!(
             "To decide {} · In progress {} · Delivered {} · ${:.2} · cache hit {}",
             self.count(TicketState::Waiting),
@@ -78,6 +77,16 @@ impl Cockpit {
         }
         for (objective, (done, total)) in objectives {
             let _ = write!(text, "\n  {objective}: {done}/{total} delivered");
+        }
+        // The share of the input cost each plugin's tokens account for, at the average price.
+        let plugins = journal.plugin_tokens(&sessions).unwrap_or_default();
+        for (plugin, tokens) in plugins.iter().filter(|_| cost.cache_input_tokens > 0) {
+            let share = *tokens as f64 / cost.cache_input_tokens as f64;
+            let _ = write!(
+                text,
+                "\n  plugin {plugin}: {tokens} tokens, ~${:.2}",
+                share * cost.cost_micro_usd as f64 / 1_000_000.0,
+            );
         }
         if let Some(digest) = digest.filter(|digest| digest["since"].is_i64()) {
             let number = |key: &str| digest[key].as_u64().unwrap_or(0);
