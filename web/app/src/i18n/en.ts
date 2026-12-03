@@ -36,6 +36,7 @@ export const en: Record<CoreKey, string> = {
   "theme.dark": "Dark",
   "theme.light": "Light",
   "theme.contrast": "High contrast",
+  "theme.colorblind": "Colorblind (blue and orange)",
   "ctx.title": "Switch project",
   "ctx.all": "All projects",
   "ctx.summary": "{projects} projects · {hosts} hosts online",

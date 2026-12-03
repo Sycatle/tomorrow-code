@@ -35,6 +35,7 @@ export const fr = {
   "theme.dark": "Sombre",
   "theme.light": "Clair",
   "theme.contrast": "Contraste élevé",
+  "theme.colorblind": "Daltonien (bleu et orange)",
   "ctx.title": "Changer de projet",
   "ctx.all": "Tous les projets",
   "ctx.summary": "{projects} projets · {hosts} hôtes",

@@ -79,7 +79,7 @@
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]):not([data-theme="contrast"]) {
+  :root:not([data-theme="dark"]):not([data-theme="contrast"]):not([data-theme="colorblind"]) {
     --bg: #fafafa;
     --surface: #ffffff;
     --surface-2: #f4f4f5;
@@ -171,6 +171,18 @@
   --p1: #f9a8d4;
   --p2: #fdba74;
   --p3: #7dd3fc;
+  color-scheme: dark;
+}
+
+:root[data-theme="colorblind"] {
+  --ok: #60a5fa;
+  --bad: #fb923c;
+  --warn: #facc15;
+  --ok-bg: rgba(96, 165, 250, 0.12);
+  --bad-bg: rgba(251, 146, 60, 0.12);
+  --warn-bg: rgba(250, 204, 21, 0.12);
+  --run: #c4b5fd;
+  --run-bg: rgba(196, 181, 253, 0.12);
   color-scheme: dark;
 }
 

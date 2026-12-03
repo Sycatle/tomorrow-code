@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 
-export type Theme = "system" | "dark" | "light" | "contrast";
-export const THEMES: Theme[] = ["system", "dark", "light", "contrast"];
+export type Theme = "system" | "dark" | "light" | "contrast" | "colorblind";
+export const THEMES: Theme[] = ["system", "dark", "light", "contrast", "colorblind"];
 
 const STORAGE = "tmrw.theme";
 const saved = localStorage.getItem(STORAGE);
