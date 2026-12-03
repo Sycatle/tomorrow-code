@@ -478,6 +478,13 @@ impl Harness {
             &env.vars,
             crate::settings::subagent_limit(&env.cwd, &env.vars),
         );
+        // The web search budget is read once the background of the tree exists.
+        let search_vars = env
+            .vars
+            .iter()
+            .filter(|(key, _)| key.contains("WEB_SEARCH"))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         let cache_ttl = cache_ttl::read(
             &project_root,
             config_dir.as_deref(),
@@ -690,6 +697,7 @@ impl Harness {
             Arc::new(Guarded::new(session_worktrees.exit_tool(), &guard)),
         ]);
         // `claude -p` disables the plan tools: nobody is there to approve.
+        services.background().searches().configure(&search_vars);
         let disabled = match audience {
             Audience::Terminal => {
                 // A person may prompt: a turn ends while monitors run, and what they report

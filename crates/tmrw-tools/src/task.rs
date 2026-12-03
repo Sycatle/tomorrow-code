@@ -13,12 +13,13 @@ use std::time::{Duration, Instant};
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tmrw_provider::{Effort, PromptCacheTtl, ToolSpec};
+use tmrw_provider::{Effort, PromptCacheTtl, ToolSpec, ToolSpecs};
 use tokio::sync::Notify;
 
 use crate::agent_memory::MemoryScope;
 use crate::agent_runs::{AgentRuns, AgentStop, StopCause, StoppedBy};
 use crate::send_message::{Addressbook, Launch};
+use crate::websearch::SearchBudget;
 use crate::isolation::{Isolation, Report};
 use crate::plugin::PluginParts;
 use crate::shell::MEMORY_PRESSURE;
@@ -956,6 +957,8 @@ pub struct Background {
     book: Addressbook,
     /// What resumes an ended subagent, once the host installed it ([`Self::serve`]).
     runner: OnceLock<Weak<dyn SubagentRunner>>,
+    /// The web searches every agent of the tree shares.
+    searches: SearchBudget,
 }
 
 /// What a background task watches to end when a person stops them all ([`Background::stop_all`]).
@@ -1294,7 +1297,31 @@ impl Background {
             agents: AgentRuns::default(),
             book: Addressbook::default(),
             runner: OnceLock::new(),
+            searches: SearchBudget::default(),
         })
+    }
+
+    /// The web searches every agent of the tree shares.
+    pub fn searches(&self) -> &SearchBudget {
+        &self.searches
+    }
+
+    /// The API ran `count` web searches for an agent of the tree.
+    pub fn spend_searches(&self, count: u64) {
+        if count > 0 {
+            self.searches.spend(count, self.wakes_between_turns());
+        }
+    }
+
+    /// What `session` is told, once, when the tree's web searches are used up.
+    pub fn search_refusal(&self, session: &str) -> Option<String> {
+        self.searches.refusal(session, self.wakes_between_turns())
+    }
+
+    /// The tools a request of the tree carries: `specs`, without `WebSearch` while its web
+    /// searches are used up.
+    pub fn offered(&self, specs: &ToolSpecs) -> ToolSpecs {
+        self.searches.offered(specs, self.wakes_between_turns())
     }
 
     /// `runner` resumes the ended subagents `SendMessage` writes to. Held weakly: the runner

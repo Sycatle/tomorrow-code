@@ -1060,6 +1060,16 @@ impl Session {
             }
             self.calls += 1;
             self.refresh_specs();
+            // The searches of the tree are used up: the tool leaves the request, and the model
+            // learns why, once.
+            let refusal = self
+                .tools
+                .background()
+                .and_then(|background| background.search_refusal(&self.id.0));
+            if let Some(refusal) = refusal {
+                self.notice(SystemNotice::text(refusal, ClearAt::Never))
+                    .await;
+            }
             let started = Instant::now();
             // The provider's own compaction would skip `PreCompact` hooks: they keep the session's.
             let compaction = match self.hooks.hears_compaction() {
@@ -1176,6 +1186,9 @@ impl Session {
                 self.effort.summarized();
             }
             self.budget.observe(&call_usage, self.history.bytes(), sent);
+            if let Some(background) = self.tools.background() {
+                background.spend_searches(call_usage.web_search_requests);
+            }
             self.cache_call(&call_usage).await?;
             self.emit(Event::AssistantMessage {
                 session_id: self.id.clone(),

@@ -968,7 +968,11 @@ impl Session {
             model: self.model.clone(),
             system: self.system.clone(),
             messages,
-            tools: self.specs.clone(),
+            // Without `WebSearch` while the searches of the session tree are used up.
+            tools: match self.tools.background() {
+                Some(background) => background.offered(&self.specs),
+                None => self.specs.clone(),
+            },
             max_tokens: MAX_TOKENS,
             effort: self.effort.request(),
             // One prefix is one cache key: the sessions that open with it share its entry.

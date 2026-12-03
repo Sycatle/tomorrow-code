@@ -108,7 +108,7 @@ pub use tasks::{
 pub use todo::{Todo, TodoList, TodoStatus, TodoWrite};
 pub use tool_search::ToolSearch;
 pub use webfetch::WebFetch;
-pub use websearch::WebSearch;
+pub use websearch::{SearchBudget, WebSearch};
 pub use workdir::WorkingDirs;
 pub use write::Write;
 
