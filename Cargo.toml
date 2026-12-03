@@ -11,8 +11,6 @@ repository = "https://github.com/Sycatle/tomorrow-code"
 publish = false
 
 [workspace.dependencies]
-# The literals of the secret formats, scanned in one pass; already in the tree through `regex`.
-aho-corasick = "1.1.5"
 async-trait = "0.1.89"
 base64 = "0.23.1"
 bytes = "1.12.2"
