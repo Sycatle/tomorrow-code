@@ -474,6 +474,19 @@ impl Drop for Published {
     }
 }
 
+/// The host of this process: its socket is bound once, and the sessions a `/clear` or a `/resume`
+/// opens join it.
+fn process_host(dirs: &tmrw_config::Dirs) -> io::Result<Arc<PeerHost>> {
+    static HOST: std::sync::Mutex<Option<Arc<PeerHost>>> = std::sync::Mutex::new(None);
+    let mut held = HOST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(host) = held.as_ref().filter(|host| !host.accept.is_finished()) {
+        return Ok(host.clone());
+    }
+    let host = PeerHost::start(PeerHost::directory(dirs))?;
+    *held = Some(host.clone());
+    Ok(host)
+}
+
 /// Publishes the session a client of this process starts, and passes its events on through
 /// [`Published::relay`], with the desk of the messages held for its user. Without a runtime
 /// folder or a socket, the session runs unpublished and the events come as they are.
@@ -487,7 +500,7 @@ pub fn publish_session(
     let Ok(dirs) = tmrw_config::Dirs::from_env() else {
         return (events, None);
     };
-    let published = PeerHost::start(PeerHost::directory(&dirs)).and_then(|host| {
+    let published = process_host(&dirs).and_then(|host| {
         let card = PeerCard::new(
             session,
             None,

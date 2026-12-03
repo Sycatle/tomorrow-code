@@ -1010,6 +1010,19 @@ impl SessionHost for Switcher {
                 (None, None) => core,
             };
             let (commands, events) = core.open(SessionId(id.clone()), history);
+            // A session that is not the one on the screen takes its place in the directory.
+            let events = if start.is_some() {
+                crate::peers::publish_session(
+                    SessionId(id.clone()),
+                    std::path::PathBuf::from(&inner.cwd),
+                    inner.permissions.mode().name(),
+                    &commands,
+                    events,
+                )
+                .0
+            } else {
+                events
+            };
             let events = Switcher {
                 inner: inner.clone(),
             }
