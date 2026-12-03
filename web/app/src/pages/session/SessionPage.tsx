@@ -18,6 +18,7 @@ import { href, param } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { Resume } from "../shared/Resume";
+import { AskForm } from "./AskForm";
 import { Queued, SessionComposer, Team } from "./Dock";
 import { ExitCard, TurnView } from "./Feed";
 import { type Overlay, Overlays } from "./Inspect";
@@ -255,6 +256,7 @@ export default function SessionPage() {
                 <div class="dock">
                   <div class="dock-in">
                     <Team team={detail().team} />
+                    <AskForm d={detail()} />
                     <Queued d={detail()} />
                     <SessionComposer d={detail()} />
                   </div>

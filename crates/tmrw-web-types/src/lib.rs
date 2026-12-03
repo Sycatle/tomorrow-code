@@ -958,6 +958,35 @@ pub struct DiffSheet {
     pub error: Option<String>,
 }
 
+/// Questions an agent puts to the person (`AskUserQuestion`): the answer goes back with `id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Ask {
+    pub id: String,
+    /// The subagent that asks; `None` for the main conversation.
+    pub agent: Option<String>,
+    pub questions: Vec<AskQuestion>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AskQuestion {
+    pub question: String,
+    pub header: String,
+    pub multi_select: bool,
+    pub options: Vec<AskOption>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AskOption {
+    pub label: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview: Option<String>,
+}
+
 /// One finding of a code review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -1136,6 +1165,9 @@ pub struct SessionDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub diff: Option<DiffSheet>,
+    /// Questions of the agents that wait for an answer, oldest first.
+    #[serde(default)]
+    pub asks: Vec<Ask>,
     #[serde(default)]
     pub mission: Vec<MissionNode>,
 }
@@ -1189,6 +1221,9 @@ pub enum DetailChange {
     },
     DiffSet {
         diff: DiffSheet,
+    },
+    AsksSet {
+        asks: Vec<Ask>,
     },
     MissionSet {
         mission: Vec<MissionNode>,

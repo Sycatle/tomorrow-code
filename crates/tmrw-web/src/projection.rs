@@ -66,6 +66,7 @@ pub struct SessionProjection {
     checkout: Option<CheckoutInfo>,
     review: Option<ReviewSummary>,
     diff: Option<tmrw_web_types::DiffSheet>,
+    asks: Vec<tmrw_web_types::Ask>,
     mission: Vec<tmrw_web_types::MissionNode>,
 }
 
@@ -106,6 +107,7 @@ impl SessionProjection {
             checkout: None,
             review: None,
             diff: None,
+            asks: Vec::new(),
             mission: Vec::new(),
         }
     }
@@ -176,6 +178,7 @@ impl SessionProjection {
             checkout: self.checkout.clone(),
             review: self.review.clone(),
             diff: self.diff.clone(),
+            asks: self.asks.clone(),
             mission: self.mission.clone(),
         }
     }
@@ -245,7 +248,34 @@ impl SessionProjection {
                 );
                 self.add_block(Block::Intent { text }, out);
             }
-            Event::PermissionRequest { question, .. } => {
+            Event::PermissionRequest { id, question, .. } => {
+                if let tmrw_tools::Topic::Inquiry(inquiry) = &question.topic {
+                    self.asks.push(tmrw_web_types::Ask {
+                        id: id.clone(),
+                        agent: question.agent.clone(),
+                        questions: inquiry
+                            .questions()
+                            .iter()
+                            .map(|q| tmrw_web_types::AskQuestion {
+                                question: q.question.clone(),
+                                header: q.header.clone(),
+                                multi_select: q.multi_select,
+                                options: q
+                                    .options
+                                    .iter()
+                                    .map(|o| tmrw_web_types::AskOption {
+                                        label: o.label.clone(),
+                                        description: o.description.clone(),
+                                        preview: o.preview.clone(),
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
+                    });
+                    out.push(DetailChange::AsksSet {
+                        asks: self.asks.clone(),
+                    });
+                }
                 self.state = SessionState::Waiting;
                 self.status = format!("attend une réponse pour {}", question.tool);
                 self.waiting = Some(Waiting {
@@ -392,6 +422,13 @@ impl SessionProjection {
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
             _ => {}
+        }
+    }
+
+    fn clear_asks(&mut self, out: &mut Vec<DetailChange>) {
+        if !self.asks.is_empty() {
+            self.asks.clear();
+            out.push(DetailChange::AsksSet { asks: Vec::new() });
         }
     }
 
@@ -673,6 +710,7 @@ impl SessionProjection {
             self.state = SessionState::Working;
             self.status = "travaille".into();
             self.waiting = None;
+            self.clear_asks(out);
             out.push(DetailChange::WaitingSet { waiting: None });
             out.push(DetailChange::HeadSet { head: self.head() });
         }
@@ -706,6 +744,7 @@ impl SessionProjection {
         self.state = SessionState::Done;
         self.status = "terminé".into();
         self.waiting = None;
+        self.clear_asks(out);
         out.push(DetailChange::WaitingSet { waiting: None });
         out.push(DetailChange::HeadSet { head: self.head() });
     }
@@ -724,6 +763,7 @@ impl SessionProjection {
         self.state = SessionState::Paused;
         self.status = "interrompu".into();
         self.waiting = None;
+        self.clear_asks(out);
         out.push(DetailChange::WaitingSet { waiting: None });
         out.push(DetailChange::HeadSet { head: self.head() });
     }

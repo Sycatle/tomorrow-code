@@ -219,6 +219,7 @@ export function detailFor(s: Session): SessionDetail {
   return {
     seq: 1,
     mission: [],
+    asks: [],
     head: {
       id: s.id,
       budget_pct: null,

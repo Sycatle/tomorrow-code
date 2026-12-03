@@ -579,3 +579,34 @@
   margin-left: 0.75rem;
   color: inherit;
 }
+.ask-form {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 8px;
+}
+.ask-cols {
+  display: grid;
+  gap: 0.75rem;
+}
+@media (min-width: 120ch) {
+  .ask-cols {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.ask-options {
+  display: grid;
+  gap: 0.4rem;
+}
+.ask-options .btn[aria-pressed="true"] {
+  font-weight: 600;
+}
+.ask-options small {
+  display: block;
+  opacity: 0.7;
+}
+.ask-preview {
+  margin: 0;
+  overflow: auto;
+}

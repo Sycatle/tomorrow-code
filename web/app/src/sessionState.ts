@@ -41,6 +41,9 @@ export function applyDetailChange(d: SessionDetail, c: DetailChange): void {
     case "waiting_set":
       d.waiting = c.waiting;
       break;
+    case "asks_set":
+      d.asks = c.asks;
+      break;
     case "diff_set":
       d.diff = c.diff;
       break;
