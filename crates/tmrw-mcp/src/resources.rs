@@ -128,6 +128,28 @@ pub(crate) async fn mentionable(roster: &Roster) -> Vec<(String, String)> {
     found
 }
 
+/// The resource templates of the connected servers (`resources/templates/list`), as
+/// `server:uriTemplate` with the name of each, for the `@` menu to complete.
+pub(crate) async fn mentionable_templates(roster: &Roster) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for server in roster.each() {
+        if !server.offers_resources() {
+            continue;
+        }
+        let Ok(peer) = server.peer() else {
+            continue;
+        };
+        let listed = peer.list_all_resource_templates().await.unwrap_or_default();
+        found.extend(listed.iter().map(|template| {
+            (
+                format!("{}:{}", server.name(), template.uri_template),
+                template.name.clone(),
+            )
+        }));
+    }
+    found
+}
+
 /// An MCP Apps interface: a `ui://` resource, or HTML with the `mcp-app` profile.
 fn is_app_interface(resource: &Resource) -> bool {
     let uri = &resource.uri;

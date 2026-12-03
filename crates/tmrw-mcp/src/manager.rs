@@ -456,6 +456,11 @@ impl Control {
         crate::resources::mentionable(&self.inner.roster).await
     }
 
+    /// The resource templates of the connected servers, with their names.
+    pub async fn mentionable_templates(&self) -> Vec<(String, String)> {
+        crate::resources::mentionable_templates(&self.inner.roster).await
+    }
+
     /// The prompts of the servers, which the user runs as commands.
     pub fn roster(&self) -> Roster {
         self.inner.roster.clone()
