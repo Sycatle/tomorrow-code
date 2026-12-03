@@ -2271,6 +2271,11 @@ impl App {
         (self.totals, self.cost)
     }
 
+    /// The turns that ended in this session.
+    pub fn turns_ended(&self) -> usize {
+        self.turns_ended
+    }
+
     /// The spinner frame to show.
     pub fn frame(&self) -> usize {
         self.frame

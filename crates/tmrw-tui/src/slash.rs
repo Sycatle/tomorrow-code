@@ -51,6 +51,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Branch,
     &Fork,
     &Cost,
+    &Stats,
     &Usage,
     &Insights,
     &Share,
@@ -2034,6 +2035,45 @@ impl SlashCommand for Cost {
             format!(
                 "{} in · {} out · {} read from cache · {cost}",
                 usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens
+            ),
+        );
+    }
+}
+
+/// `/stats` sums up the activity of the session: turns, time, tokens and the share read from
+/// the cache.
+struct Stats;
+
+impl SlashCommand for Stats {
+    fn name(&self) -> &'static str {
+        "stats"
+    }
+
+    fn summary(&self) -> &'static str {
+        "usage statistics of the session: turns, time, tokens, cache hit rate"
+    }
+
+    fn run(&self, app: &mut App, _args: &str) {
+        let (usage, cost) = app.totals();
+        let read = usage.cache_read_input_tokens;
+        let sent = usage.input_tokens + usage.cache_creation_input_tokens + read;
+        let rate = if sent == 0 {
+            "n/a".to_owned()
+        } else {
+            format!("{:.0}%", read as f64 * 100.0 / sent as f64)
+        };
+        let secs = app.open_for().as_secs();
+        let cost = cost.map_or("n/a".to_owned(), |cost| format!("${cost:.4}"));
+        app.notice(
+            Level::Info,
+            format!(
+                "{} turns · {}h{:02}m{:02}s open · {} in · {} out · cache hit {rate} · {cost}",
+                app.turns_ended(),
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60,
+                usage.input_tokens,
+                usage.output_tokens
             ),
         );
     }
