@@ -4,6 +4,7 @@
 //! sessions write through one [`Writer`] thread that commits by group. Secret masking and
 //! retention come later.
 
+mod graph;
 mod inbox;
 mod route;
 mod stagnation;
@@ -21,6 +22,7 @@ pub use tmrw_core::INTERRUPTED;
 use tmrw_core::{
     ContextEdit, Decision, JournaledEdit, JournaledMessage, SecurityEvent, SubagentEnd,
 };
+pub use graph::{NewNode, NodeId, NodeKind, NodeState, TaskGraph, TaskNode, TaskRun};
 pub use transfer::{EXPORT_VERSION, SessionFile};
 pub use work::{ObservedTicket, SessionWork, SessionsCost, TicketObservation};
 pub use writer::Writer;
@@ -69,6 +71,7 @@ pub enum Error {
 /// the Router (`route.rs`): `step_outcomes`, how each step ended, `route_decisions`, the decisions
 /// of the Router with their calculation, and `route_cells`, the count of each cell, kept for good.
 /// Version 18 adds `stagnations` (`stagnation.rs`), the thresholds of stagnation a session reached.
+/// Version 19 adds the durable graph of tasks (`graph.rs`): `task_node_events`, `task_edges`, `task_runs`.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -1178,6 +1181,7 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     conn.execute_batch(inbox::SCHEMA)?;
     conn.execute_batch(route::SCHEMA)?;
     conn.execute_batch(stagnation::SCHEMA)?;
+    conn.execute_batch(graph::SCHEMA)?;
     migrate(&mut conn)?;
     Ok(conn)
 }
@@ -1291,6 +1295,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     if version < 18 {
         // `stagnations` is created with the schema.
         conn.pragma_update(None, "user_version", 18)?;
+    }
+    if version < 19 {
+        // The tables of the task graph are created with the schema.
+        conn.pragma_update(None, "user_version", 19)?;
     }
     // `session_prs` is created with the schema.
     // `--continue` looks the sessions of a directory up, without the subagents.
