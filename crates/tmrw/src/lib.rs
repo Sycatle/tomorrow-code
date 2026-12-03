@@ -15,7 +15,6 @@ pub mod jev;
 pub mod login;
 pub mod options;
 pub mod peers;
-pub mod retention;
 pub mod schedule_host;
 pub mod session;
 pub mod settings;

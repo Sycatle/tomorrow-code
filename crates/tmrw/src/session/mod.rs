@@ -12,7 +12,6 @@ mod agent_files;
 mod agent_worktree;
 mod cache_ttl;
 mod cd;
-mod reasoning_settings;
 mod checkout;
 pub(crate) mod code_mode;
 mod commands;
@@ -35,6 +34,7 @@ mod permissions;
 mod plan;
 mod planning;
 mod plugins;
+mod reasoning_settings;
 pub use plugins::PluginHome;
 mod prompt_history;
 mod prompt_tool;
@@ -69,8 +69,8 @@ use tmrw_core::{
 };
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
-use tmrw_store::Writer;
 use tmrw_schedule::{Jitter, Schedule, Scheduler};
+use tmrw_store::Writer;
 use tmrw_tools::{
     Checkpoints, DeferredAnnouncer, Expansion, ExtensionRoots, MemoryCap, ShadowRepo, Skills,
     StructuredOutput, TaskBoards, Tool,
@@ -866,41 +866,44 @@ impl Harness {
                 &project_root,
                 config_dir.as_deref(),
             ))
-            .with_memory(commands::MemoryFiles::new(
-                config_dir.as_ref().map(|dir| dir.join("CLAUDE.md")),
-                env.cwd.join("CLAUDE.md"),
-                instructions.loaded().map(|file| {
-                    (
-                        file.memory_type,
-                        file.path.to_path_buf(),
-                        file.parent.map(Path::to_path_buf),
-                    )
-                }),
-                auto_memory
-                    .as_ref()
-                    .map(|memory| memory.dir().to_path_buf()),
-            )
-            .for_dialog(
-                home.clone(),
-                extensions
-                    .agents
-                    .iter()
-                    .filter_map(|agent| {
-                        let scope = agent.memory?;
-                        let name = match scope {
-                            tmrw_tools::MemoryScope::User => "user",
-                            tmrw_tools::MemoryScope::Project => "project",
-                            tmrw_tools::MemoryScope::Local => "local",
-                        };
-                        let dir = scope.dir(&agent.name, config_dir.as_deref(), &project_root)?;
-                        Some((agent.name.clone(), name, dir))
-                    })
-                    .collect(),
-                config_dir.as_ref().map(|dir| dir.join("settings.json")),
-                (discovery == Discovery::Safe).then(|| {
-                    "off in safe mode · restart without --safe-mode to re-enable".to_owned()
-                }),
-            )),
+            .with_memory(
+                commands::MemoryFiles::new(
+                    config_dir.as_ref().map(|dir| dir.join("CLAUDE.md")),
+                    env.cwd.join("CLAUDE.md"),
+                    instructions.loaded().map(|file| {
+                        (
+                            file.memory_type,
+                            file.path.to_path_buf(),
+                            file.parent.map(Path::to_path_buf),
+                        )
+                    }),
+                    auto_memory
+                        .as_ref()
+                        .map(|memory| memory.dir().to_path_buf()),
+                )
+                .for_dialog(
+                    home.clone(),
+                    extensions
+                        .agents
+                        .iter()
+                        .filter_map(|agent| {
+                            let scope = agent.memory?;
+                            let name = match scope {
+                                tmrw_tools::MemoryScope::User => "user",
+                                tmrw_tools::MemoryScope::Project => "project",
+                                tmrw_tools::MemoryScope::Local => "local",
+                            };
+                            let dir =
+                                scope.dir(&agent.name, config_dir.as_deref(), &project_root)?;
+                            Some((agent.name.clone(), name, dir))
+                        })
+                        .collect(),
+                    config_dir.as_ref().map(|dir| dir.join("settings.json")),
+                    (discovery == Discovery::Safe).then(|| {
+                        "off in safe mode · restart without --safe-mode to re-enable".to_owned()
+                    }),
+                ),
+            ),
             Audience::Headless => slash_commands,
         }
         .with_style(style.clone())
@@ -1016,7 +1019,9 @@ impl Harness {
         guard.hooks().on_session_crons({
             let schedule = schedule.clone();
             move || {
-                let jobs = schedule.with(|scheduler| scheduler.list()).unwrap_or_default();
+                let jobs = schedule
+                    .with(|scheduler| scheduler.list())
+                    .unwrap_or_default();
                 jobs.iter().map(tmrw_tools::cron_entry).collect()
             }
         });
@@ -1400,52 +1405,52 @@ fn context_policy(
     match tmrw_config::Config::load(cwd, user_dir).context() {
         Ok(settings) => (
             ContextPolicy {
-            autocompact: match settings.autocompact {
-                None | Some(AutocompactSetting::On) => Autocompact::On,
-                Some(AutocompactSetting::Off) => Autocompact::Off,
-                Some(AutocompactSetting::Quality(tokens)) => Autocompact::Quality(tokens),
-            },
-            quality_tokens: settings.quality_tokens,
-            hard_percent: settings.hard_percent,
-            margin: settings.margin,
-            quality_weight: settings.quality_weight,
-            latency_weight: settings.latency_weight,
-            horizon_turns: settings.horizon_turns,
-            cold_cleanup: settings.cold_cleanup.unwrap_or(defaults.cold_cleanup),
-            interactive,
-            prices: PriceOverride {
-                read: settings.prices.read,
-                write: settings.prices.write,
-                output: settings.prices.output,
-                ttl: settings.prices.ttl_secs.map(Duration::from_secs),
-            },
-            relay: RelayPolicy {
-                enabled: settings.relay.enabled.unwrap_or(defaults.relay.enabled),
-                margin: settings
-                    .relay
-                    .margin_secs
-                    .map_or(defaults.relay.margin, Duration::from_secs),
-                max_prepare: settings
-                    .relay
-                    .max_prepare
-                    .map_or(defaults.relay.max_prepare, |count| {
-                        u32::try_from(count).unwrap_or(u32::MAX)
-                    }),
-                max_pings: match settings.keepalive.enabled {
-                    Some(false) => 0,
-                    _ => settings
-                        .keepalive
-                        .max_pings
-                        .map_or(defaults.relay.max_pings, |count| {
+                autocompact: match settings.autocompact {
+                    None | Some(AutocompactSetting::On) => Autocompact::On,
+                    Some(AutocompactSetting::Off) => Autocompact::Off,
+                    Some(AutocompactSetting::Quality(tokens)) => Autocompact::Quality(tokens),
+                },
+                quality_tokens: settings.quality_tokens,
+                hard_percent: settings.hard_percent,
+                margin: settings.margin,
+                quality_weight: settings.quality_weight,
+                latency_weight: settings.latency_weight,
+                horizon_turns: settings.horizon_turns,
+                cold_cleanup: settings.cold_cleanup.unwrap_or(defaults.cold_cleanup),
+                interactive,
+                prices: PriceOverride {
+                    read: settings.prices.read,
+                    write: settings.prices.write,
+                    output: settings.prices.output,
+                    ttl: settings.prices.ttl_secs.map(Duration::from_secs),
+                },
+                relay: RelayPolicy {
+                    enabled: settings.relay.enabled.unwrap_or(defaults.relay.enabled),
+                    margin: settings
+                        .relay
+                        .margin_secs
+                        .map_or(defaults.relay.margin, Duration::from_secs),
+                    max_prepare: settings
+                        .relay
+                        .max_prepare
+                        .map_or(defaults.relay.max_prepare, |count| {
                             u32::try_from(count).unwrap_or(u32::MAX)
                         }),
+                    max_pings: match settings.keepalive.enabled {
+                        Some(false) => 0,
+                        _ => settings
+                            .keepalive
+                            .max_pings
+                            .map_or(defaults.relay.max_pings, |count| {
+                                u32::try_from(count).unwrap_or(u32::MAX)
+                            }),
+                    },
                 },
+                stagger: settings
+                    .stagger_ms
+                    .map_or(defaults.stagger, Duration::from_millis),
+                cache_ttl: defaults.cache_ttl,
             },
-            stagger: settings
-                .stagger_ms
-                .map_or(defaults.stagger, Duration::from_millis),
-            cache_ttl: defaults.cache_ttl,
-        },
             stagnation_thresholds(&settings.stagnation),
         ),
         Err(error) => {

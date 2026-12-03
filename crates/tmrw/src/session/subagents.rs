@@ -17,12 +17,12 @@ use tmrw_mcp::{Manager, Settings, Status, WaitForMcpServers};
 use tmrw_provider::{Effort, Provider, ToolSpecs};
 use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
-    DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation,
-    KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit, Preloaded, Read, Repl,
-    CronCreate, CronDelete, CronList, ReplTools, ReportFindings, SendMessage, Shells, Skill, Skills,
+    CronCreate, CronDelete, CronList, DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob,
+    Grep, Injector, Isolation, KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit,
+    Preloaded, Read, Repl, ReplTools, ReportFindings, SendMessage, Shells, Skill, Skills,
     SubagentRun, SubagentRunner, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
-    TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry,
-    WebFetch, WebSearch, agents_of_json, load_agents,
+    TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry, WebFetch, WebSearch, agents_of_json,
+    load_agents,
 };
 
 use tmrw_schedule::Schedule;
@@ -569,9 +569,18 @@ impl Host {
             TaskStop::new(self.shells.clone()).with_agents(self.background.clone()),
             &self.guard,
         ));
-        tools.register(Guarded::new(CronCreate::new(self.schedule.clone()), &self.guard));
-        tools.register(Guarded::new(CronDelete::new(self.schedule.clone()), &self.guard));
-        tools.register(Guarded::new(CronList::new(self.schedule.clone()), &self.guard));
+        tools.register(Guarded::new(
+            CronCreate::new(self.schedule.clone()),
+            &self.guard,
+        ));
+        tools.register(Guarded::new(
+            CronDelete::new(self.schedule.clone()),
+            &self.guard,
+        ));
+        tools.register(Guarded::new(
+            CronList::new(self.schedule.clone()),
+            &self.guard,
+        ));
         tools.register(Guarded::new(
             SendMessage::new(self.background.clone()),
             &self.guard,
@@ -706,7 +715,10 @@ impl SubagentHost for Host {
             let Some(config) = agent.own_servers() else {
                 return Vec::new();
             };
-            let mut settings = Settings::new(self.cwd.clone(), tmrw_config::Env::from_process().into_vars());
+            let mut settings = Settings::new(
+                self.cwd.clone(),
+                tmrw_config::Env::from_process().into_vars(),
+            );
             settings.config = vec![config.to_string()];
             settings.strict = true;
             let manager = match Manager::start(settings).await {
