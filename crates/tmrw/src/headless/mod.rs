@@ -175,7 +175,8 @@ pub async fn run_cli(
     err: &mut impl Write,
 ) -> i32 {
     match RunOptions::from_cli(cli) {
-        Ok(options) => run(&options, env, provider, out, err).await,
+        // Boxed: the run future outgrows a 2 MiB test thread stack in debug builds.
+        Ok(options) => Box::pin(run(&options, env, provider, out, err)).await,
         Err(message) => fail(err, &message).unwrap_or(1),
     }
 }

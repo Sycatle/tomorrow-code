@@ -107,6 +107,20 @@ impl HookEvent {
         )
     }
 
+    /// Whether the input carries `permission_mode`: Claude Code 2.1.332 leaves it out of these.
+    pub(crate) fn carries_permission_mode(self) -> bool {
+        use HookEvent::*;
+        !matches!(
+            self,
+            SessionStart
+                | SessionEnd
+                | SubagentStart
+                | InstructionsLoaded
+                | CwdChanged
+                | FileChanged
+        )
+    }
+
     /// The `timeout` of a `command`, `http` or `mcp_tool` hook that sets none.
     pub(crate) fn default_timeout(self) -> Duration {
         use HookEvent::*;

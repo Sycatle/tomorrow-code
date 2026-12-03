@@ -392,10 +392,14 @@ mod tests {
             lines[4],
             "  local_model = auto  [default]  Recommended local model"
         );
-        assert_eq!(lines[5], "  fastMode = false  [default]  Fast mode");
-        assert_eq!(lines[6], "Context");
-        assert!(lines[7].starts_with("  context = "), "{out}");
-        assert_eq!(lines[8], "Agents and parallelism");
+        assert_eq!(
+            lines[5],
+            "  alwaysThinkingEnabled = true  [default]  Thinking"
+        );
+        assert_eq!(lines[6], "  fastMode = false  [default]  Fast mode");
+        assert_eq!(lines[7], "Context");
+        assert!(lines[8].starts_with("  context = "), "{out}");
+        assert_eq!(lines[9], "Agents and parallelism");
         assert!(
             out.contains("  workers = auto  [default]  Worker threads"),
             "{out}"

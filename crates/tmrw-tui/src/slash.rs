@@ -3181,7 +3181,7 @@ mod tests {
         assert_eq!(app.apply(Action::Submit), None);
 
         assert!(app.picker().is_none());
-        assert_eq!(app.take_switch(), Some(Switch::Model("haiku".into())));
+        assert_eq!(app.take_switch(), Some(Switch::Picked("haiku".into())));
     }
 
     #[test]

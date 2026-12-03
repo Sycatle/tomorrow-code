@@ -996,6 +996,7 @@ async fn the_inputs_recorded_from_claude_code_come_back_whole_on_stdin() {
                     | "effort"
                     | "transcript_path"
                     | "cwd"
+                    | "permission_mode"
                     | "agent_transcript_path"
                     | "background_tasks"
                     | "session_crons"

@@ -124,12 +124,15 @@ impl RunOptions {
                 cli.ignore_user_config,
             )?;
             if let Some(settings) = cli.settings.as_deref().and_then(|raw| {
-                SettingLayers::parse(None, Some(raw), &std::env::current_dir().unwrap_or_default())
-                    .ok()
-            }) {
-                if let Some(json) = settings.flag_json() {
-                    overrides = overrides.with_interface_of(json);
-                }
+                SettingLayers::parse(
+                    None,
+                    Some(raw),
+                    &std::env::current_dir().unwrap_or_default(),
+                )
+                .ok()
+            }) && let Some(json) = settings.flag_json()
+            {
+                overrides = overrides.with_interface_of(json);
             }
             overrides.install(&std::env::current_dir().unwrap_or_default(), dirs.config())?;
         }

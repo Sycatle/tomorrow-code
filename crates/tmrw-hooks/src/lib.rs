@@ -538,7 +538,9 @@ impl Hooks {
         let cwd = fire.cwd.unwrap_or_else(|| engine.cwd.clone());
         input.insert("cwd".into(), cwd.into());
         let scope = fire.scope;
-        if let Some(mode) = &engine.mode {
+        if let Some(mode) = &engine.mode
+            && fire.event.carries_permission_mode()
+        {
             let mode = mode.permission_mode(scope.as_deref());
             input.insert("permission_mode".into(), mode.into());
         }

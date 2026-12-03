@@ -238,11 +238,10 @@ impl Backend for DaemonBackend {
                 self.spawn(&session.project, session.text, args).map(Some)
             }
             Command::Intent {
-                text,
-                autonomous,
-                ..
-            } if autonomous
-                .unwrap_or_else(|| tmrw_core::Depth::choose(&text) == tmrw_core::Depth::Autonomous) =>
+                text, autonomous, ..
+            } if autonomous.unwrap_or_else(|| {
+                tmrw_core::Depth::choose(&text) == tmrw_core::Depth::Autonomous
+            }) =>
             {
                 let journal = self.data.join("journal.db");
                 let launched = super::intent::launch(
