@@ -624,11 +624,36 @@ pub enum Command {
         /// The session id or name
         session: String,
     },
+    /// Run one command in the sandbox, as `codex sandbox`
+    Sandbox(SandboxArgs),
     /// Print the completion script of a shell
     Completion {
         #[arg(value_enum, default_value_t = Shell::Bash)]
         shell: Shell,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SandboxRun {
+    ReadOnly,
+    WorkspaceWrite,
+    DangerFullAccess,
+}
+
+#[derive(Debug, Args)]
+pub struct SandboxArgs {
+    /// What the command may write: nothing, the working directory, or everything (no sandbox)
+    #[arg(long, value_enum, default_value = "workspace-write")]
+    pub mode: SandboxRun,
+    /// Let the command reach the network
+    #[arg(long)]
+    pub network: bool,
+    /// Another writable directory
+    #[arg(long, value_name = "DIR")]
+    pub add_dir: Vec<PathBuf>,
+    /// The command and its arguments
+    #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    pub command: Vec<String>,
 }
 
 #[derive(Debug, Args)]

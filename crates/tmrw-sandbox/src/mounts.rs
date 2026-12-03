@@ -199,6 +199,7 @@ fn writable_roots(scope: &FilesystemScope) -> Vec<PathBuf> {
     let temporary = temporary.into_iter().flatten().filter(|_| scope.temporary);
     let candidates = [scope.cwd.clone()]
         .into_iter()
+        .filter(|_| scope.cwd_writable)
         .chain(scope.write_roots.iter().cloned())
         .chain(scope.allow_write.iter().cloned())
         .chain(temporary);

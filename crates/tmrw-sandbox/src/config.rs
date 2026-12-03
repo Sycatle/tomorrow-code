@@ -47,6 +47,18 @@ impl Config {
         })
     }
 
+    /// The read-only mode: the working directory is no writable root.
+    pub fn read_only(mut self) -> Self {
+        self.fs.cwd_writable = false;
+        self
+    }
+
+    /// Lets every connection through the proxy, for a command the person runs on purpose.
+    pub fn open_network(mut self) -> Self {
+        self.gate = Arc::new(Online);
+        self
+    }
+
     /// `sandbox.network.tlsTerminate`: the proxy reads the TLS tunnels with a CA the commands
     /// trust.
     pub fn tls_terminate(mut self, tls: TlsTerminate) -> Self {
@@ -114,6 +126,14 @@ impl Config {
     pub fn allow_nested_userns(mut self, allow: bool) -> Self {
         self.seccomp = self.seccomp.allow_nested_userns(allow);
         self
+    }
+}
+
+struct Online;
+
+impl crate::Gate for Online {
+    fn check<'a>(&'a self, _host: &'a str, _port: u16) -> crate::Checking<'a> {
+        Box::pin(std::future::ready(crate::Verdict::Allow))
     }
 }
 

@@ -538,6 +538,13 @@ async fn run() -> ExitCode {
             })
             .await
         }
+        Some(Command::Sandbox(args)) => match tmrw::sandbox_run::run(&args).await {
+            Ok(code) => ExitCode::from(code),
+            Err(error) => {
+                eprintln!("Error: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Some(Command::Serve(_)) => serve(cli).await,
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
         Some(Command::Debug(command)) => {

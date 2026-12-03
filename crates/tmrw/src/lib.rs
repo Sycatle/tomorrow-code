@@ -31,6 +31,7 @@ pub mod presence;
 pub mod prompt_audit;
 pub mod queue;
 pub mod remote;
+pub mod sandbox_run;
 pub mod schedule_cli;
 pub mod schedule_host;
 pub mod serve;
