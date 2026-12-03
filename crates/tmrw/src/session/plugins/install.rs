@@ -413,7 +413,12 @@ impl PluginHome {
             };
             match default {
                 Some(default) => settings.default_option(scope, &id, key, default)?,
-                None if option["required"].as_bool() == Some(true) => missing.push(key.as_str()),
+                None if option["required"].as_bool() == Some(true) => {
+                    match ask_option(&id, key, option) {
+                        Some(value) => settings.default_option(scope, &id, key, value)?,
+                        None => missing.push(key.as_str()),
+                    }
+                }
                 None => {}
             }
         }
@@ -563,6 +568,36 @@ impl Drop for Staged {
 }
 
 /// Whether `text` is one plain path component: not empty, no separator, not `.` nor `..`.
+/// The value of a required `userConfig` option asked on the terminal; `None` when nobody can
+/// answer (no terminal) or the answer is empty.
+fn ask_option(id: &str, key: &str, option: &Value) -> Option<Node> {
+    use std::io::{IsTerminal, Write};
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        return None;
+    }
+    let title = option["title"].as_str().unwrap_or(key);
+    let mut line = format!("{id}: {title}");
+    if let Some(about) = option["description"].as_str() {
+        line.push_str(&format!(" ({about})"));
+    }
+    eprint!("{line}: ");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    stdin.read_line(&mut answer).ok()?;
+    let answer = answer.trim();
+    if answer.is_empty() {
+        return None;
+    }
+    Some(match option["type"].as_str() {
+        Some("number") => answer
+            .parse::<i64>()
+            .map_or_else(|_| Node::Scalar(answer.into()), |n| Node::Scalar(n.into())),
+        Some("boolean") => Node::Scalar(matches!(answer, "true" | "yes" | "y" | "1").into()),
+        _ => Node::Scalar(answer.into()),
+    })
+}
+
 fn one_component(text: &str) -> bool {
     !text.is_empty() && !text.contains(['/', '\\', '\0']) && text != "." && text != ".."
 }
