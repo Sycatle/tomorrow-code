@@ -120,6 +120,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     /// The models the session's provider serves, to choose from.
     fn models(&self) -> Vec<String>;
 
+    /// The signed-in accounts as `(provider, name)`, the default of each provider first; empty when
+    /// the host keeps none.
+    fn accounts(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     /// The sessions of the project that hold messages, the most recent first.
     ///
     /// # Errors

@@ -27,6 +27,7 @@ const WORKS: Localized = Localized::new("travaille", "works");
 const DONE: Localized = Localized::new("finie", "done");
 const DONE_TODAY: Localized = Localized::new("{} finies aujourd'hui", "{} finished today");
 const UNFOLD: Localized = Localized::new("entrée déplie", "enter unfolds");
+const ACCOUNT_KIND: Localized = Localized::new("compte · /login", "account · /login");
 const MODEL_KIND: Localized = Localized::new("modèle", "model");
 const PENDING: Localized = Localized::new(
     "{} pressé : attend la touche suivante…",
@@ -89,6 +90,11 @@ pub(crate) fn done_today(lang: Lang, count: usize) -> String {
 /// What Enter does on the folded row.
 pub(crate) fn unfold(lang: Lang) -> &'static str {
     UNFOLD.get(lang)
+}
+
+/// An account of the palette.
+pub(crate) fn account_kind(lang: Lang) -> &'static str {
+    ACCOUNT_KIND.get(lang)
 }
 
 /// A model of the palette.

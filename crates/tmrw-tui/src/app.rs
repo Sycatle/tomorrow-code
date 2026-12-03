@@ -3167,6 +3167,10 @@ impl App {
             .and_then(|host| host.sessions().ok())
             .unwrap_or_default();
         let models = host.as_ref().map(|host| host.models()).unwrap_or_default();
+        let accounts = host
+            .as_ref()
+            .map(|host| host.accounts())
+            .unwrap_or_default();
         let sessions = crate::palette::Sessions::group(
             self.lang,
             &self.header.session_id,
@@ -3183,6 +3187,7 @@ impl App {
             sessions,
             slash::catalog(hosted),
             models,
+            accounts,
         );
         self.pick(Picker::new(
             crate::words::keys::palette_title(self.lang),

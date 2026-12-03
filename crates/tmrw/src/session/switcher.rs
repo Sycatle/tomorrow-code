@@ -705,6 +705,21 @@ impl Inner {
 }
 
 impl SessionHost for Switcher {
+    fn accounts(&self) -> Vec<(String, String)> {
+        let Ok(dirs) = tmrw_config::Dirs::from_env() else {
+            return Vec::new();
+        };
+        let Ok(registry) = tmrw_provider::AccountRegistry::new(dirs.accounts_registry()).load()
+        else {
+            return Vec::new();
+        };
+        registry
+            .accounts
+            .iter()
+            .map(|account| (account.provider.clone(), account.name.clone()))
+            .collect()
+    }
+
     fn models(&self) -> Vec<String> {
         let all: Vec<String> = catalog(self.inner.provider)
             .iter()

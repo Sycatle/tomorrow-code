@@ -127,6 +127,7 @@ pub(crate) fn items(
     sessions: Sessions,
     commands: Vec<CommandInfo>,
     models: Vec<String>,
+    accounts: Vec<(String, String)>,
 ) -> Vec<Item> {
     let Sessions { waiting, rest } = sessions;
     let mut items = waiting;
@@ -148,6 +149,13 @@ pub(crate) fn items(
             true => item.current(),
             false => item,
         }
+    }));
+    items.extend(accounts.into_iter().map(|(provider, name)| {
+        Item::new(
+            Choice::Command("login".to_owned()),
+            format!("{name} ({provider})"),
+            words::keys::account_kind(lang),
+        )
     }));
     items
 }
@@ -194,6 +202,7 @@ mod tests {
                 origin: Origin::BuiltIn,
             }],
             vec!["opus".into(), "haiku".into()],
+            Vec::new(),
         );
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(
