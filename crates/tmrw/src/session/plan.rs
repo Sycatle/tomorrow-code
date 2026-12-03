@@ -1,6 +1,7 @@
 //! Which session a run starts or resumes. Reading is all [`SessionPlan::resolve`] does: a client
 //! can show the past of the session before anything else of the session is wired.
 
+use clap::ValueEnum;
 use tmrw_context::{Environment, Instructions};
 use tmrw_core::{JournaledEdit, JournaledMessage, ResumedHistory, SessionId};
 use tmrw_provider::{ContentBlock, Message, Role};
@@ -10,7 +11,7 @@ use tmrw_tools::TaskBoards;
 
 use super::switcher::Opening;
 use super::{Env, uuid};
-use crate::cli::Cli;
+use crate::cli::{Cli, PermissionMode};
 
 /// The session to start or resume, and what the journal holds of it.
 pub struct SessionPlan {
@@ -21,6 +22,8 @@ pub struct SessionPlan {
     rows: Vec<JournaledMessage>,
     /// The context edits of the resumed session, in the order they were made.
     edits: Vec<JournaledEdit>,
+    /// The permission mode the resumed session was last in, if it recorded one this version knows.
+    left_mode: Option<PermissionMode>,
 }
 
 fn open_journal(path: &std::path::Path) -> Result<Journal, String> {
@@ -29,6 +32,12 @@ fn open_journal(path: &std::path::Path) -> Result<Journal, String> {
 
 fn store_error(error: tmrw_store::Error) -> String {
     format!("cannot read the journal: {error}")
+}
+
+/// The mode `id` was last in, as [`SessionPlan::left_mode`] gives it.
+fn left_mode(journal: &Journal, id: &str) -> Result<Option<PermissionMode>, String> {
+    let mode = journal.permission_mode(id).map_err(store_error)?;
+    Ok(mode.and_then(|mode| PermissionMode::from_str(&mode, false).ok()))
 }
 
 /// What a plan becomes once the session is opened in the journal.
@@ -96,12 +105,14 @@ impl SessionPlan {
         };
         let rows = journal.messages(&id).map_err(store_error)?;
         let edits = journal.context_edits(&id).map_err(store_error)?;
+        let left_mode = left_mode(&journal, &id)?;
         Ok(Self {
             id,
             cwd,
             journal,
             rows,
             edits,
+            left_mode,
         })
     }
 
@@ -117,6 +128,7 @@ impl SessionPlan {
             journal,
             rows: Vec::new(),
             edits: Vec::new(),
+            left_mode: None,
         })
     }
 
@@ -140,6 +152,7 @@ impl SessionPlan {
                 journal,
                 rows: Vec::new(),
                 edits: Vec::new(),
+                left_mode: None,
             });
         };
         if !journal.has_session(id).map_err(store_error)? {
@@ -147,17 +160,25 @@ impl SessionPlan {
         }
         let rows = journal.messages(id).map_err(store_error)?;
         let edits = journal.context_edits(id).map_err(store_error)?;
+        let left_mode = left_mode(&journal, id)?;
         Ok(Self {
             id: id.to_owned(),
             cwd: cwd.to_owned(),
             journal,
             rows,
             edits,
+            left_mode,
         })
     }
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// The permission mode the resumed session was left in; `None` for a new session, or one
+    /// journaled before the modes were, or whose mode this version does not know.
+    pub fn left_mode(&self) -> Option<PermissionMode> {
+        self.left_mode
     }
 
     /// The messages of the resumed session without the context message and the notices the
@@ -236,6 +257,7 @@ impl SessionPlan {
             journal,
             rows,
             edits,
+            ..
         } = self;
         let calls = task_calls(&rows);
         boards.replay(

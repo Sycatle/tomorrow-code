@@ -20,7 +20,10 @@ use tmrw_store::{Journal, SessionSummary};
 use tmrw_tools::{Checkpoints, Shells, TaskBoards};
 use tmrw_tui::{Header, Opened, SessionEntry, SessionHost, Switch};
 
+use super::mode_record::ModeRecord;
+use super::permissions::Permissions;
 use super::plan::SessionPlan;
+use crate::cli::PermissionMode;
 
 /// Sessions the selector lists.
 const LISTED: usize = 50;
@@ -278,7 +281,8 @@ struct Inner {
     journal: PathBuf,
     cwd: String,
     account: Option<String>,
-    permission_mode: String,
+    /// Whose mode the header shows, which a resumed session takes back and each session notes.
+    permissions: Permissions,
     /// The provider that serves the session.
     provider: &'static str,
     /// `--provider` named it: any model name goes to it.
@@ -303,7 +307,7 @@ pub(super) struct Setup {
     pub journal: PathBuf,
     pub cwd: String,
     pub account: Option<String>,
-    pub permission_mode: String,
+    pub permissions: Permissions,
     pub provider: &'static str,
     pub chosen: bool,
     pub active: ActiveModel,
@@ -321,7 +325,7 @@ impl Switcher {
                 journal: setup.journal,
                 cwd: setup.cwd,
                 account: setup.account,
-                permission_mode: setup.permission_mode,
+                permissions: setup.permissions,
                 provider: setup.provider,
                 chosen: setup.chosen,
                 active: setup.active,
@@ -404,6 +408,8 @@ struct Prepared {
     past: Vec<tmrw_provider::Message>,
     opening: Opening,
     start: Option<SessionStart>,
+    /// The mode a resumed session was left in.
+    left_mode: Option<PermissionMode>,
 }
 
 impl Inner {
@@ -485,6 +491,7 @@ impl Inner {
             plan.past()
         };
         let opening = plan.opening();
+        let left_mode = plan.left_mode();
         let (id, history) = plan.begin(self.account.as_deref(), &self.boards)?;
         Ok(Prepared {
             id,
@@ -493,6 +500,7 @@ impl Inner {
             past,
             opening,
             start,
+            left_mode,
         })
     }
 }
@@ -556,7 +564,19 @@ impl SessionHost for Switcher {
                 past,
                 opening,
                 start,
+                left_mode,
             } = prepared;
+            // `/clear` goes on in the mode of the screen, `/resume` in the one it was left in;
+            // `/model` goes on with the same conversation.
+            if start.is_some() {
+                if let Some(left) = left_mode {
+                    inner.permissions.restore(left);
+                }
+                inner.permissions.record_in(ModeRecord::new(
+                    inner.template.journal.clone(),
+                    SessionId(id.clone()),
+                ));
+            }
             // What the session builds when it opens (its tools) reads the model: tell it first.
             inner.active.use_model(&model);
             let core = inner.template.core(&model, opening);
@@ -583,7 +603,7 @@ impl SessionHost for Switcher {
                     effort: inner.template.framing.effort(&model),
                     model,
                     session_id: id,
-                    permission_mode: inner.permission_mode.clone(),
+                    permission_mode: inner.permissions.mode().name().to_owned(),
                     cwd: inner.cwd.clone(),
                 },
                 past,

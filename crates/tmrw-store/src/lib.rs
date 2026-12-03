@@ -45,7 +45,9 @@ pub enum Error {
 /// once per opening (a start, a resume, a change of model). Version 9 adds `security_events`, the
 /// security decisions of a session (the judge's opinions first), each a JSON object named by its
 /// `kind`. Version 10 adds `subagent_ends`, how the run of a subagent ended, filed under its
-/// `status`: a subagent session without one never ended in the process that ran it.
+/// `status`: a subagent session without one never ended in the process that ran it. Version 11
+/// adds `permission_modes`, the permission mode of a session at each opening and each change,
+/// which a resume takes back: `after_messages` counts as in `context_edits`.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -150,6 +152,18 @@ CREATE INDEX IF NOT EXISTS subagent_ends_by_session ON subagent_ends(session_id,
 CREATE TRIGGER IF NOT EXISTS subagent_ends_no_update BEFORE UPDATE ON subagent_ends
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS subagent_ends_no_delete BEFORE DELETE ON subagent_ends
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TABLE IF NOT EXISTS permission_modes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    after_messages INTEGER NOT NULL,
+    mode TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS permission_modes_by_session ON permission_modes(session_id, seq);
+CREATE TRIGGER IF NOT EXISTS permission_modes_no_update BEFORE UPDATE ON permission_modes
+    BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS permission_modes_no_delete BEFORE DELETE ON permission_modes
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS context_edits_no_update BEFORE UPDATE ON context_edits
     BEGIN SELECT RAISE(ABORT, 'the journal is append-only'); END;
@@ -464,6 +478,18 @@ impl Journal {
         Ok(events)
     }
 
+    /// The permission mode `session` was last in, if it recorded one.
+    pub fn permission_mode(&self, session_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT mode FROM permission_modes WHERE session_id = ?1 ORDER BY seq DESC LIMIT 1",
+                [session_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// The cache turns of a session, oldest first. A cause this version does not know reads as
     /// `unknown`.
     pub fn cache_turns(&self, session_id: &str) -> Result<Vec<CacheTurn>, Error> {
@@ -662,6 +688,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         // `subagent_ends` is created with the schema.
         conn.pragma_update(None, "user_version", 10)?;
     }
+    if version < 11 {
+        // `permission_modes` is created with the schema.
+        conn.pragma_update(None, "user_version", 11)?;
+    }
     // `--continue` looks the sessions of a directory up, without the subagents.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS sessions_by_cwd ON sessions(cwd, parent_id)",
@@ -678,6 +708,16 @@ fn insert_prompt_version(conn: &Connection, session_id: &str, version: &str) -> 
         "INSERT INTO prompt_versions (session_id, version, created_at) VALUES (?1, ?2, ?3)",
     )?
     .execute(params![session_id, version, now_ms()])?;
+    Ok(())
+}
+
+/// Inserts a permission mode, after the messages `session_id` has committed.
+fn insert_permission_mode(conn: &Connection, session_id: &str, mode: &str) -> Result<(), Error> {
+    conn.prepare_cached(
+        "INSERT INTO permission_modes (session_id, after_messages, mode, created_at)
+         VALUES (?1, (SELECT COUNT(*) FROM messages WHERE session_id = ?1), ?2, ?3)",
+    )?
+    .execute(params![session_id, mode, now_ms()])?;
     Ok(())
 }
 

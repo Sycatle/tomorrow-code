@@ -20,6 +20,7 @@ mod interface;
 mod judge;
 mod main_agent;
 mod memory;
+mod mode_record;
 mod output_style;
 mod permissions;
 mod plan;
@@ -210,6 +211,7 @@ impl Harness {
             None => None,
         };
         let boards = TaskBoards::default();
+        let left_mode = plan.left_mode();
         let opened = plan.open(&env, &boards)?;
         let session_id = opened.id;
         let writer = opened.writer;
@@ -226,10 +228,18 @@ impl Harness {
             &env,
             audience,
         );
-        let mode = permissions.mode();
         if cli.allow_dangerously_skip_permissions {
             permissions.offer_bypass();
         }
+        // A resumed session goes on in the mode it was left in, unless the command line names one.
+        if let Some(left) = left_mode.filter(|_| cli.mode().is_none()) {
+            permissions.restore(left);
+        }
+        permissions.record_in(mode_record::ModeRecord::new(
+            Arc::new(writer.clone()),
+            SessionId(session_id.clone()),
+        ));
+        let mode = permissions.mode();
         warnings.extend(permissions.warnings().iter().cloned());
         let bash = permissions.bash(env.cwd.clone(), warnings)?;
         // Read from the run's variables, not the process's, so that a test has its own skills.
@@ -700,7 +710,7 @@ impl Harness {
             journal: env.journal.clone(),
             cwd: cwd.clone(),
             account: env.account.clone(),
-            permission_mode: mode.name().to_owned(),
+            permissions: permissions.clone(),
             provider: provider_name,
             chosen: cli.provider.is_some(),
             active,

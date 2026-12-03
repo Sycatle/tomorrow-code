@@ -965,6 +965,36 @@ async fn the_settings_name_the_mode_to_start_in_unless_a_flag_does() {
     assert_eq!(from_flag.lines()[0]["permissionMode"], "plan");
 }
 
+/// A resumed session goes on in the mode it was left in, unless the command line names one; a
+/// `bypassPermissions` it was left in needs what allows it in this run too.
+#[tokio::test]
+async fn a_resume_takes_back_the_mode_the_session_was_left_in() {
+    let sandbox = Sandbox::new();
+    let provider = Scripted::new((0..8).map(|_| text_reply("ok")).collect());
+    let stream = ["hi", "--output-format", "stream-json", "--verbose"];
+    let mode = |outcome: &Outcome| outcome.lines()[0]["permissionMode"].clone();
+    let run = |extra: &'static [&'static str]| {
+        let args = [&stream[..], extra].concat();
+        let (sandbox, provider) = (&sandbox, &provider);
+        async move { sandbox.run(&args, provider).await }
+    };
+
+    run(&["--permission-mode", "plan"]).await;
+    assert_eq!(mode(&run(&["--continue"]).await), "plan");
+    run(&["--continue", "--permission-mode", "acceptEdits"]).await;
+    assert_eq!(mode(&run(&["--continue"]).await), "acceptEdits");
+
+    run(&["--continue", "--dangerously-skip-permissions"]).await;
+    assert_eq!(
+        mode(&run(&["--continue"]).await),
+        "default",
+        "a bypass is not taken back without what allows it"
+    );
+    run(&["--continue", "--dangerously-skip-permissions"]).await;
+    let allowed = run(&["--continue", "--allow-dangerously-skip-permissions"]).await;
+    assert_eq!(mode(&allowed), "bypassPermissions");
+}
+
 #[tokio::test]
 async fn max_turns_stops_after_the_tools_ran_with_exit_one() {
     let sandbox = Sandbox::new();

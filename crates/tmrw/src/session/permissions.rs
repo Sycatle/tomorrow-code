@@ -28,6 +28,7 @@ use super::Env;
 use super::gray_zone::{Call as JudgedCall, Consulted, GrayZone, Ruling};
 use super::hooks::{CallHooks, ToolHooks, cwd_changed, replaced_output, with_reminders};
 use super::hosts::{HostAnswer, HostQuestions};
+use super::mode_record::ModeRecord;
 use super::prompt_tool::PromptTool;
 use super::rule_secret::RuleSecret;
 use super::rules::{RuleFile, rule_for, summarize};
@@ -71,6 +72,8 @@ struct Live {
     planning: Arc<AtomicBool>,
     /// The mode of each subagent, which follows `mode` unless its definition sets one.
     subagents: SubagentModes,
+    /// Where each change of `mode` is noted, once the session is open in the journal.
+    record: Option<ModeRecord>,
 }
 
 impl Live {
@@ -79,11 +82,14 @@ impl Live {
         self.subagents.mode_of(session, self.mode)
     }
 
-    /// Changes the mode of every check from now on, and remembers the mode plan mode is entered
-    /// from.
+    /// Changes the mode of every check from now on, remembers the mode plan mode is entered from,
+    /// and notes the change in the journal.
     fn switch(&mut self, mode: PermissionMode) {
         if mode == PermissionMode::Plan && self.mode != PermissionMode::Plan {
             self.before_plan = self.mode;
+        }
+        if let Some(record) = self.record.as_ref().filter(|_| mode != self.mode) {
+            record.write(mode);
         }
         self.mode = mode;
         self.planning
@@ -274,6 +280,7 @@ impl Permissions {
                 before_plan: PermissionMode::Default,
                 planning: planning.clone(),
                 subagents: SubagentModes::default(),
+                record: None,
             })),
             sandbox: SandboxState::Off,
             warnings: Vec::new(),
@@ -416,6 +423,34 @@ impl Permissions {
         };
         live.switch(next);
         next
+    }
+
+    /// Takes back `left`, the mode a resumed session was left in, unless it is
+    /// `bypassPermissions` and nothing of this run allows it (`--dangerously-skip-permissions`,
+    /// `--allow-dangerously-skip-permissions`, a `defaultMode` of the user settings): the session
+    /// then stays in its mode, as in Claude Code. A session that started in `bypassPermissions`
+    /// keeps it within Shift+Tab's reach.
+    pub fn restore(&self, left: PermissionMode) {
+        let mut live = self.write();
+        if live.mode == PermissionMode::BypassPermissions {
+            live.bypass_offered = true;
+        }
+        if left == PermissionMode::BypassPermissions && !live.bypass_offered {
+            tracing::debug!(
+                "[sessionRestore] transitionPermissionMode rejected restored mode {}",
+                left.name()
+            );
+            return;
+        }
+        live.switch(left);
+    }
+
+    /// Notes the mode of the main conversation through `record` from now on, the one it is in
+    /// first: the session it names has just opened.
+    pub(super) fn record_in(&self, record: ModeRecord) {
+        let mut live = self.write();
+        record.write(live.mode);
+        live.record = Some(record);
     }
 
     /// The mode of the main conversation: the one the person sees and switches.
@@ -1061,8 +1096,7 @@ impl Permissions {
                     {
                         continue;
                     }
-                    live.mode = mode;
-                    live.policy.set_mode(policy_mode(mode));
+                    live.switch(mode);
                 }
                 PermissionUpdate::AddDirectories(directories) => {
                     self.add_directories(directories.iter().map(Path::new));

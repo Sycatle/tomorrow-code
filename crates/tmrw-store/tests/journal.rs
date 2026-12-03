@@ -560,7 +560,7 @@ fn a_version_3_journal_gains_the_context_edits_and_keeps_its_rows() {
     let version: i64 = rusqlite_connection(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
     assert_eq!(
         Journal::open(&path).unwrap().output("old", 1).unwrap(),
         None,
@@ -1101,4 +1101,38 @@ fn processes_that_open_an_old_journal_together_migrate_it_once() {
     for open in opened {
         open.join().unwrap().unwrap();
     }
+}
+
+#[tokio::test]
+async fn the_last_permission_mode_of_a_session_is_read_back_after_its_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path).unwrap();
+    journal.open_session("s1", "/work").unwrap();
+    journal.open_session("s2", "/work").unwrap();
+    let writer = Writer::start(&path).unwrap();
+    let id = SessionId("s1".into());
+    writer.permission_mode(&id, "default").await;
+    writer.append(&id, &user("hello")).await;
+    writer.permission_mode(&id, "plan").await;
+
+    assert_eq!(
+        journal.permission_mode("s1").unwrap().as_deref(),
+        Some("plan")
+    );
+    assert_eq!(journal.permission_mode("s2").unwrap(), None);
+    let raw = rusqlite_connection(&path);
+    let after: Vec<i64> = raw
+        .prepare("SELECT after_messages FROM permission_modes ORDER BY seq")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(after, [0, 1]);
+    assert!(
+        raw.execute("UPDATE permission_modes SET mode = 'x'", [])
+            .is_err()
+    );
+    assert!(raw.execute("DELETE FROM permission_modes", []).is_err());
 }

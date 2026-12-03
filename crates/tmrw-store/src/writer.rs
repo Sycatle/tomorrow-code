@@ -13,8 +13,8 @@ use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
-    Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_prompt_version,
-    insert_security, insert_subagent_end, now_ms, role_name,
+    Error, Journal, connect, edit_json, insert_cache_turn, insert_decision, insert_permission_mode,
+    insert_prompt_version, insert_security, insert_subagent_end, now_ms, role_name,
 };
 
 /// Rows waiting for the thread; a session that finds it full waits for room.
@@ -82,6 +82,10 @@ enum Op {
     SubagentEnd {
         session: String,
         end: SubagentEnd,
+    },
+    PermissionMode {
+        session: String,
+        mode: String,
     },
     /// Writes nothing: resolves once what is queued before it is committed.
     Barrier,
@@ -235,6 +239,8 @@ fn commit(conn: &mut Connection, batch: &[Pending]) -> Result<(), Error> {
             }
             Op::Security { session, event } => insert_security(&tx, session, event)?,
             Op::SubagentEnd { session, end } => insert_subagent_end(&tx, session, end)?,
+            // Counted at commit, as an edit is.
+            Op::PermissionMode { session, mode } => insert_permission_mode(&tx, session, mode)?,
             Op::Barrier => {}
         }
     }
@@ -392,6 +398,13 @@ impl tmrw_core::Journal for Writer {
         self.send(Op::Security {
             session: session.0.clone(),
             event: event.clone(),
+        })
+    }
+
+    fn permission_mode(&self, session: &SessionId, mode: &str) -> BoxFuture<'static, ()> {
+        self.send(Op::PermissionMode {
+            session: session.0.clone(),
+            mode: mode.to_owned(),
         })
     }
 

@@ -277,6 +277,11 @@ pub trait Journal: Send + Sync {
     fn security(&self, _session: &SessionId, _event: &SecurityEvent) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
+    /// Records the permission mode `session` is in from now on: at each opening and each change,
+    /// for a resume to take it back. A journal that keeps none is the default.
+    fn permission_mode(&self, _session: &SessionId, _mode: &str) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
     /// Resolves once every row queued before the call is committed: the barrier before a read of
     /// the journal that must see what the sessions did. A journal that commits at once is the
     /// default.
