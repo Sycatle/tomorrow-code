@@ -178,6 +178,12 @@ impl DaemonPaths {
     }
 }
 
+/// Runs the supervisor in the foreground, which serves the web API on 127.0.0.1; what
+/// `tmrw serve --http` is.
+pub async fn serve_http(dirs: &tmrw_config::Dirs, err: &mut impl Write) -> i32 {
+    run_supervisor(DaemonPaths::from_dirs(dirs, None), Origin::Foreground, err).await
+}
+
 /// Runs a `tmrw daemon` command; returns the exit code.
 pub async fn run(
     args: DaemonArgs,

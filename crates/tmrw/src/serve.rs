@@ -16,8 +16,17 @@ use crate::session::{Audience, Harness, SessionPlan, Started, Startup};
 #[derive(Debug, Args)]
 pub struct ServeArgs {
     /// Speak the protocol on stdin and stdout
-    #[arg(long, required = true)]
+    #[arg(long, conflicts_with = "http", required_unless_present = "http")]
     stdio: bool,
+    /// Serve the HTTP API (`/api/v1`) of the daemon on 127.0.0.1 in the foreground, with its token
+    #[arg(long)]
+    http: bool,
+}
+
+impl ServeArgs {
+    pub fn http(&self) -> bool {
+        self.http
+    }
 }
 
 /// Runs the session until the client closes stdin; returns the exit code.

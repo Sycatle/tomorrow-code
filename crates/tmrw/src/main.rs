@@ -569,6 +569,12 @@ async fn run() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Serve(args)) if args.http() => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            ExitCode::from(tmrw::daemon::serve_http(&dirs, &mut io::stderr()).await as u8)
+        }
         Some(Command::Serve(_)) => serve(cli).await,
         Some(Command::Exec(args)) => session(cli.exec(args)).await,
         Some(Command::Debug(command)) => {
