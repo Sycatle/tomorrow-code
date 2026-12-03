@@ -19,11 +19,13 @@ use tmrw_tools::{
     AgentDef, ApplyPatch, AskUserQuestion, Background, Bash, CALLER, Checkpointed, Checkpoints,
     DeferredTools, Edit, ExtensionRoots, FileState, Forker, Glob, Grep, Injector, Isolation,
     KeptWorktree, Lsp, LspDiagnostics, LspShown, Monitor, NotebookEdit, Preloaded, Read, Repl,
-    ReplTools, ReportFindings, SendMessage, Shells, Skill, Skills, SubagentRun, SubagentRunner,
-    Task, TaskBoards,
-    TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry,
+    CronCreate, CronDelete, CronList, ReplTools, ReportFindings, SendMessage, Shells, Skill, Skills,
+    SubagentRun, SubagentRunner, Task, TaskBoards, TaskCreate, TaskGet, TaskList, TaskStop,
+    TaskUpdate, TodoList, TodoWrite, Tool, ToolRegistry,
     WebFetch, WebSearch, agents_of_json, load_agents,
 };
+
+use tmrw_schedule::Schedule;
 
 use super::agent_worktree::AgentWorktrees;
 use super::hooks::{ScopedSkill, TaskEvents, ToolHooks};
@@ -72,6 +74,8 @@ pub struct Target {
     pub tasks: TaskTools,
     /// The boards of the task tools, one per conversation, which a resumed session refills.
     pub boards: TaskBoards,
+    /// The scheduled prompts of the session, which `CronCreate` and its siblings act on.
+    pub schedule: Schedule,
     /// The session's `Glob`: the subagents' globs share the folders it keeps.
     pub glob: Glob,
     /// The user's configuration folder, where an agent of `memory: user` keeps its memory.
@@ -261,6 +265,7 @@ pub fn registry(
         disabled: target.disabled,
         tasks: target.tasks,
         boards: target.boards.clone(),
+        schedule: target.schedule,
         glob: target.glob,
         config_dir: target.config_dir,
         servers: AgentServers::default(),
@@ -431,6 +436,7 @@ struct Host {
     tasks: TaskTools,
     /// A subagent is put on the board of the conversation that launches it.
     boards: TaskBoards,
+    schedule: Schedule,
     glob: Glob,
     /// What runs the `context: fork` skills, once `Task` is built; weak, as `Task` holds the host.
     forker: Arc<OnceLock<Weak<dyn Forker>>>,
@@ -563,6 +569,9 @@ impl Host {
             TaskStop::new(self.shells.clone()).with_agents(self.background.clone()),
             &self.guard,
         ));
+        tools.register(Guarded::new(CronCreate::new(self.schedule.clone()), &self.guard));
+        tools.register(Guarded::new(CronDelete::new(self.schedule.clone()), &self.guard));
+        tools.register(Guarded::new(CronList::new(self.schedule.clone()), &self.guard));
         tools.register(Guarded::new(
             SendMessage::new(self.background.clone()),
             &self.guard,

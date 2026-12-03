@@ -34,6 +34,7 @@ use crate::keymap::Keymap;
 use crate::links::Hyperlinks;
 use crate::login::Login;
 use crate::mcp::McpServers;
+use crate::memory_panel::{MemoryOutcome, MemoryPanel};
 use crate::mentions;
 use crate::pager::Pager;
 use crate::permission::{
@@ -45,16 +46,15 @@ use crate::review::{Asked, Review};
 use crate::rewrite::Rewrite;
 use crate::shell::{self, Shell, ShellOutput, ShellRun};
 use crate::skills::{self, Expanded, SlashCommands};
-use crate::memory_panel::{MemoryOutcome, MemoryPanel};
 use crate::skills_panel::SkillsPanel;
 use crate::slash::{self, Dispatch};
 use crate::snapshots::FilesRequest;
+use crate::spinner::Spinner;
 use crate::statusline::{Context, Snapshot, StatusCommand, StatusLine, Styled};
 use crate::suggest::Suggestions;
 use crate::tasks::Tasks;
 use crate::theme::Theme;
 use crate::transcript::Transcript;
-use crate::spinner::Spinner;
 use crate::viewport::Viewport;
 use crate::vim::{Vim, VimMode};
 use crate::welcome_panel::{Choice as WelcomeChoice, WelcomePanel};
@@ -660,7 +660,9 @@ impl App {
     /// `scrollSpeed`.
     pub(crate) fn set_scroll_speed(&mut self, lines: usize) -> Result<(), String> {
         if !(1..=MAX_SCROLL_SPEED).contains(&lines) {
-            return Err(format!("Scroll speed must be between 1 and {MAX_SCROLL_SPEED}."));
+            return Err(format!(
+                "Scroll speed must be between 1 and {MAX_SCROLL_SPEED}."
+            ));
         }
         self.scroll_speed = lines;
         if let Some((store, _)) = &self.settings
@@ -1233,7 +1235,10 @@ impl App {
                         return true;
                     }
                 }
-                self.notice(Level::Info, format!("Opened memory file at {}", file.display()));
+                self.notice(
+                    Level::Info,
+                    format!("Opened memory file at {}", file.display()),
+                );
                 self.open_in_editor(&file);
             }
             MemoryOutcome::Open(dir) => {
@@ -2540,7 +2545,9 @@ impl App {
                 match name.map(|name| self.edit_custom_theme(&name)) {
                     Some(Ok(_)) => {}
                     Some(Err(error)) => self.notice(Level::Error, error),
-                    None => self.notice(Level::Info, "Pick a custom theme first: /theme edit <name>"),
+                    None => {
+                        self.notice(Level::Info, "Pick a custom theme first: /theme edit <name>")
+                    }
                 }
             }
             Action::SidePanel => self.side = Some(!self.shows_side()),

@@ -436,7 +436,13 @@ impl Setting {
                     from.push(at);
                 }
                 (Kind::List, Some(Value::Array(into)), Value::Array(items)) => {
-                    into.extend(items.iter().filter(|item| !into.contains(item)).cloned().collect::<Vec<_>>());
+                    into.extend(
+                        items
+                            .iter()
+                            .filter(|item| !into.contains(item))
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    );
                     from.push(at);
                 }
                 _ => {

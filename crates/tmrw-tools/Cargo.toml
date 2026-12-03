@@ -32,6 +32,7 @@ serde_json.workspace = true
 similar.workspace = true
 strip-ansi-escapes.workspace = true
 tmrw-provider.workspace = true
+tmrw-schedule.workspace = true
 tmrw-repl.workspace = true
 tmrw-sandbox.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "process", "rt", "sync", "time"] }

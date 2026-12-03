@@ -167,7 +167,11 @@ impl Theme {
             return Ok(theme);
         }
         let custom = name.strip_prefix("custom:").unwrap_or(name);
-        match dirs.iter().map(|dir| dir.join(format!("{custom}.json"))).find(|path| path.is_file()) {
+        match dirs
+            .iter()
+            .map(|dir| dir.join(format!("{custom}.json")))
+            .find(|path| path.is_file())
+        {
             Some(path) => Self::custom(&path),
             None => Err(format!("unknown theme `{name}`")),
         }
@@ -182,7 +186,8 @@ impl Theme {
             .flatten()
             .filter_map(|entry| {
                 let path = entry.path();
-                (path.extension()? == "json").then(|| path.file_stem()?.to_str().map(str::to_owned))?
+                (path.extension()? == "json")
+                    .then(|| path.file_stem()?.to_str().map(str::to_owned))?
             })
             .collect();
         names.sort();
@@ -195,8 +200,8 @@ impl Theme {
     /// `suggestion`, `diffAdded`, `diffRemoved`, `autoAccept`, `planMode`…); a colour is a
     /// name, `#rrggbb` or an index of the palette.
     pub fn custom(path: &Path) -> Result<Self, String> {
-        let text =
-            std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         let value: Value =
             serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         let base = value.get("base").and_then(Value::as_str).unwrap_or("dark");
@@ -209,7 +214,12 @@ impl Theme {
             let color = color
                 .as_str()
                 .and_then(parse_color)
-                .or_else(|| color.as_u64().and_then(|n| u8::try_from(n).ok()).map(Color::Indexed))
+                .or_else(|| {
+                    color
+                        .as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .map(Color::Indexed)
+                })
                 .ok_or_else(|| format!("{}: `{role}` is not a colour", path.display()))?;
             let slot = match role.as_str() {
                 "dim" | "subtle" | "inactive" => &mut theme.dim,

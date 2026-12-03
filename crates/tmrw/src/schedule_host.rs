@@ -1,0 +1,68 @@
+//! The host of the scheduled prompts of a session (decision D1): one task that sleeps until the
+//! next fire and queues the prompts that came due, after the turn that runs, so that a prompt
+//! only reaches the model while the session is idle.
+
+use tmrw_core::Command;
+use tmrw_schedule::{Fire, Schedule};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::{Duration, sleep};
+
+/// The task that fires the jobs of a [`Schedule`]; it stops with the host.
+pub struct ScheduleHost(JoinHandle<()>);
+
+impl ScheduleHost {
+    pub fn start(schedule: Schedule, commands: mpsc::Sender<Command>) -> Self {
+        let changed = schedule.with(|scheduler| scheduler.changed());
+        Self(tokio::spawn(async move {
+            loop {
+                let now = now_ms();
+                let next = schedule.with(|scheduler| scheduler.next_fire());
+                match next {
+                    None => changed.notified().await,
+                    Some(at) if at > now => {
+                        let wait = Duration::from_millis(u64::try_from(at - now).unwrap_or(0));
+                        tokio::select! {
+                            () = sleep(wait) => {}
+                            () = changed.notified() => continue,
+                        }
+                    }
+                    Some(_) => {}
+                }
+                let fires = schedule.with(|scheduler| scheduler.due(now_ms()));
+                for fire in fires {
+                    if commands.send(Self::prompt(fire)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }))
+    }
+
+    fn prompt(fire: Fire) -> Command {
+        let text = match fire.last {
+            true => format!(
+                "{}\n\n(This recurring task has expired: this is its last run.)",
+                fire.prompt
+            ),
+            false => fire.prompt,
+        };
+        Command::Enqueue {
+            text,
+            images: Vec::new(),
+            after_turn: true,
+            prepared: None,
+            now: false,
+        }
+    }
+}
+
+impl Drop for ScheduleHost {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}

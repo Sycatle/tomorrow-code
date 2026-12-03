@@ -1470,9 +1470,13 @@ fn input_rows(app: &App, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
             let mut spans = vec![Span::raw(prefix)];
             match selection {
                 Some((from, to)) => {
-                    let from = from.saturating_sub(line_offset).clamp(range.start, range.end);
+                    let from = from
+                        .saturating_sub(line_offset)
+                        .clamp(range.start, range.end);
                     let to = to.saturating_sub(line_offset).clamp(range.start, range.end);
-                    spans.push(Span::raw(chars[range.start..from].iter().collect::<String>()));
+                    spans.push(Span::raw(
+                        chars[range.start..from].iter().collect::<String>(),
+                    ));
                     spans.push(Span::styled(
                         chars[from..to].iter().collect::<String>(),
                         Style::new().add_modifier(Modifier::REVERSED),

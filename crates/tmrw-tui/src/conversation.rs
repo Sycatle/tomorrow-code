@@ -1155,9 +1155,10 @@ impl Conversation {
                 findings: findings.clone(),
                 zoom: FindingsZoom::Lines,
             }),
-            Event::Stagnation { stuck, .. } => {
-                self.notice(Level::Info, format!("stuck: {} · replanning", stuck.reason()))
-            }
+            Event::Stagnation { stuck, .. } => self.notice(
+                Level::Info,
+                format!("stuck: {} · replanning", stuck.reason()),
+            ),
             // As Claude Code: no turn was open, the person is told the compaction failed.
             Event::Error { message, .. } if self.compacting => {
                 self.compacting = false;

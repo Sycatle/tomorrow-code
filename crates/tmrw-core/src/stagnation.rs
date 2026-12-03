@@ -229,14 +229,26 @@ mod tests {
     fn the_same_call_with_the_same_result_three_times_is_a_loop() {
         let mut watch = Stagnation::new(StagnationThresholds::default());
         for (step, id) in ["a", "b"].iter().enumerate() {
-            watch.called(id, "Bash", &json!({ "command": "cargo test", "timeout": step }));
+            watch.called(
+                id,
+                "Bash",
+                &json!({ "command": "cargo test", "timeout": step }),
+            );
             assert_eq!(watch.answered(&[result(id, "1 failed", true)]), None);
         }
         watch.called("c", "Grep", &json!({ "pattern": "x" }));
         assert_eq!(watch.answered(&[result("c", "none", false)]), None);
-        watch.called("d", "Bash", &json!({ "timeout": 1, "command": " cargo test " }));
+        watch.called(
+            "d",
+            "Bash",
+            &json!({ "timeout": 1, "command": " cargo test " }),
+        );
         assert_eq!(watch.answered(&[result("d", "1 failed", true)]), None);
-        watch.called("e", "Bash", &json!({ "command": "cargo test", "timeout": 1 }));
+        watch.called(
+            "e",
+            "Bash",
+            &json!({ "command": "cargo test", "timeout": 1 }),
+        );
         let stuck = watch.answered(&[result("e", "1 failed", true)]).unwrap();
         assert_eq!(
             stuck.signal,

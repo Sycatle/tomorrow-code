@@ -56,7 +56,11 @@ struct Clock {
 
 impl Watch {
     pub(crate) fn begin(&self, bound: Duration, stop: StopSignal) {
-        *self.lock() = Clock { bound, stop: Some(stop), ..Clock::default() };
+        *self.lock() = Clock {
+            bound,
+            stop: Some(stop),
+            ..Clock::default()
+        };
     }
 
     /// The script's code starts or resumes: a new turn.
@@ -86,7 +90,9 @@ impl Watch {
     /// The interrupt handler: true stops the running code with an uncatchable error.
     pub(crate) fn tick(&self) -> bool {
         let mut clock = self.lock();
-        let Some(since) = clock.since else { return false };
+        let Some(since) = clock.since else {
+            return false;
+        };
         if clock.halt.is_some() {
             return true;
         }
@@ -104,6 +110,8 @@ impl Watch {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Clock> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }

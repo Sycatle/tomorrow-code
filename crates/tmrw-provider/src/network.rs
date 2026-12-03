@@ -25,10 +25,14 @@ pub(crate) fn client() -> reqwest::ClientBuilder {
             Err(error) => tracing::warn!(path, %error, "NODE_EXTRA_CA_CERTS left out"),
         }
     }
-    if let (Some(cert), Some(key)) = (var("CLAUDE_CODE_CLIENT_CERT"), var("CLAUDE_CODE_CLIENT_KEY"))
-    {
+    if let (Some(cert), Some(key)) = (
+        var("CLAUDE_CODE_CLIENT_CERT"),
+        var("CLAUDE_CODE_CLIENT_KEY"),
+    ) {
         if var("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE").is_some() {
-            tracing::warn!("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE: an encrypted key is not read, decrypt it first");
+            tracing::warn!(
+                "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE: an encrypted key is not read, decrypt it first"
+            );
         }
         match [cert, key]
             .iter()

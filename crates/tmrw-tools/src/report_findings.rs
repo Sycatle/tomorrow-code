@@ -104,7 +104,9 @@ impl Findings {
 
     /// The list carries the outcome of a fix: it is the report after `--fix`.
     pub fn after_fix(&self) -> bool {
-        self.findings.iter().any(|finding| finding.outcome.is_some())
+        self.findings
+            .iter()
+            .any(|finding| finding.outcome.is_some())
     }
 }
 

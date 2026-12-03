@@ -223,7 +223,10 @@ impl Changes {
     /// Follows the files `notice` delivered on demand, as the session read others: a change to
     /// one is told after the next prompt.
     pub fn follow(&mut self, notice: &str) {
-        for (path, content) in deliveries(notice).map(|(_, copies)| copies).unwrap_or_default() {
+        for (path, content) in deliveries(notice)
+            .map(|(_, copies)| copies)
+            .unwrap_or_default()
+        {
             let stamp = stamp(&path);
             self.deliver(path, content, stamp);
         }
@@ -250,9 +253,16 @@ impl Changes {
 
     /// Whose instructions a file delivered on demand holds, from where it is.
     fn scope_of(&self, path: &Path) -> Scope {
-        if path.file_name().is_some_and(|name| name == "CLAUDE.local.md") {
+        if path
+            .file_name()
+            .is_some_and(|name| name == "CLAUDE.local.md")
+        {
             Scope::Local
-        } else if self.managed.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+        } else if self
+            .managed
+            .as_ref()
+            .is_some_and(|dir| path.starts_with(dir))
+        {
             Scope::Managed
         } else if self.user_dirs.iter().any(|dir| path.starts_with(dir)) {
             Scope::User
@@ -298,14 +308,18 @@ impl Changes {
     fn take_up(&mut self, piece: &str) {
         if let Some(gone) = piece.strip_prefix(NO_LONGER_PRESENT) {
             self.known.retain(|file| file.path != Path::new(gone));
-            self.delivered.retain(|(file, _)| file.path != Path::new(gone));
+            self.delivered
+                .retain(|(file, _)| file.path != Path::new(gone));
             return;
         }
         let Some((line, body)) = piece.split_once("\n\n") else {
             return;
         };
         if let Some((path, scope)) = heading(line, "Contents of ") {
-            if let Some((file, _)) = self.delivered.iter_mut().find(|(file, _)| file.path == path)
+            if let Some((file, _)) = self
+                .delivered
+                .iter_mut()
+                .find(|(file, _)| file.path == path)
             {
                 file.content = body.to_owned();
                 return;

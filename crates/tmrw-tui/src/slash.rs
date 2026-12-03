@@ -570,7 +570,11 @@ impl SlashCommand for ThemeCommand {
                     _ => "",
                 };
                 let item = Item::new(Choice::Theme(name.clone()), name.clone(), detail);
-                if name == current { item.current() } else { item }
+                if name == current {
+                    item.current()
+                } else {
+                    item
+                }
             })
             .collect();
         app.pick(Picker::new("Theme", items));
@@ -626,7 +630,9 @@ impl SlashCommand for VimToggle {
 
     fn run(&self, app: &mut App, _args: &str) {
         let message = match app.toggle_vim() {
-            true => "Editor mode set to vim. Use Escape key to toggle between INSERT and NORMAL modes.",
+            true => {
+                "Editor mode set to vim. Use Escape key to toggle between INSERT and NORMAL modes."
+            }
             false => "Editor mode set to normal. Using standard (readline) keyboard bindings.",
         };
         app.notice(Level::Info, message);

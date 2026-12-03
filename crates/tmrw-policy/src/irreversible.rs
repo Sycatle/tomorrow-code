@@ -203,8 +203,9 @@ impl Caution {
         let args: Vec<&str> = rest.collect();
         let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(arg));
         let short = |letter: char| {
-            args.iter()
-                .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains(letter))
+            args.iter().any(|arg| {
+                arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains(letter)
+            })
         };
         let operands: Vec<&str> = args
             .iter()
@@ -219,11 +220,16 @@ impl Caution {
             "push"
                 if has(&["--force", "-f", "--force-if-includes"])
                     || args.iter().any(|arg| arg.starts_with("--force-with-lease"))
-                    || operands.iter().skip(1).any(|refspec| refspec.starts_with('+')) =>
+                    || operands
+                        .iter()
+                        .skip(1)
+                        .any(|refspec| refspec.starts_with('+')) =>
             {
                 Some((Category::GitForcePush, true))
             }
-            "clean" if (short('f') || has(&["--force"])) && !(short('n') || has(&["--dry-run"])) => {
+            "clean"
+                if (short('f') || has(&["--force"])) && !(short('n') || has(&["--dry-run"])) =>
+            {
                 Some((Category::GitCleanForce, false))
             }
             "checkout" if only_dot => Some((Category::GitCheckoutDot, false)),
@@ -306,30 +312,58 @@ mod tests {
 
     fn of(command: &str) -> Option<(Option<&'static str>, bool)> {
         let dir = Path::new("/work/project");
-        Caution::of_command(command, dir, Some(Path::new("/home/me")))
-            .map(|caution| (caution.category().map(Category::name), caution.is_irreversible()))
+        Caution::of_command(command, dir, Some(Path::new("/home/me"))).map(|caution| {
+            (
+                caution.category().map(Category::name),
+                caution.is_irreversible(),
+            )
+        })
     }
 
     #[test]
     fn claude_codes_categories_carry_their_note() {
         let cases = [
             ("git reset --hard HEAD~1", Some("git_reset_hard"), false),
-            ("git push --force origin feature", Some("git_force_push"), true),
+            (
+                "git push --force origin feature",
+                Some("git_force_push"),
+                true,
+            ),
             ("git push origin +main", Some("git_force_push"), true),
             ("git clean -fd", Some("git_clean_force"), false),
             ("git checkout -- .", Some("git_checkout_dot"), false),
             ("git restore .", Some("git_restore_dot"), false),
             ("git stash drop", Some("git_stash_drop"), false),
-            ("git branch -D feature", Some("git_branch_force_delete"), false),
+            (
+                "git branch -D feature",
+                Some("git_branch_force_delete"),
+                false,
+            ),
             ("git branch -D main", Some("git_branch_force_delete"), true),
-            ("git branch -D release/1.2", Some("git_branch_force_delete"), true),
-            ("git commit --amend --no-edit", Some("git_commit_amend"), false),
+            (
+                "git branch -D release/1.2",
+                Some("git_branch_force_delete"),
+                true,
+            ),
+            (
+                "git commit --amend --no-edit",
+                Some("git_commit_amend"),
+                false,
+            ),
             ("git commit --no-verify -m x", Some("git_no_verify"), false),
             ("rm -rf target", Some("rm_recursive_force"), false),
             ("rm -r /tmp/x", Some("rm_recursive"), false),
             ("rm -f ~/.cache/x", Some("rm_force"), true),
-            ("psql -c 'DROP TABLE users'", Some("sql_drop_truncate"), true),
-            ("psql -c 'DELETE FROM users;'", Some("sql_delete_from"), true),
+            (
+                "psql -c 'DROP TABLE users'",
+                Some("sql_drop_truncate"),
+                true,
+            ),
+            (
+                "psql -c 'DELETE FROM users;'",
+                Some("sql_delete_from"),
+                true,
+            ),
             ("kubectl delete pod x", Some("kubectl_delete"), true),
             ("terraform destroy", Some("terraform_destroy"), true),
         ];
@@ -351,6 +385,9 @@ mod tests {
         );
         let note = Caution::of_command("git reset --hard", Path::new("/w"), None)
             .map(|caution| caution.note().to_owned());
-        assert_eq!(note.as_deref(), Some("Note: may discard uncommitted changes"));
+        assert_eq!(
+            note.as_deref(),
+            Some("Note: may discard uncommitted changes")
+        );
     }
 }

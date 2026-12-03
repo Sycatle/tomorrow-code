@@ -68,7 +68,11 @@ impl Inbox {
 }
 
 fn joined(lines: Vec<String>) -> String {
-    if lines.is_empty() { String::new() } else { lines.join("\n") + "\n" }
+    if lines.is_empty() {
+        String::new()
+    } else {
+        lines.join("\n") + "\n"
+    }
 }
 
 /// Where the script's main promise stands after a turn.
@@ -88,7 +92,13 @@ impl Repl {
         let context = Context::full(&runtime)?;
         let inbox = Arc::new(Inbox::default());
         context.with(|ctx| Self::install(&ctx, &inbox))?;
-        Ok(Self { context, runtime, inbox, watch, tools: Vec::new() })
+        Ok(Self {
+            context,
+            runtime,
+            inbox,
+            watch,
+            tools: Vec::new(),
+        })
     }
 
     fn install(ctx: &Ctx<'_>, inbox: &Arc<Inbox>) -> rquickjs::Result<()> {
@@ -98,7 +108,11 @@ impl Repl {
             "log",
             Function::new(ctx.clone(), move |level: i32, text: String| {
                 let mut mailbox = logs.lock();
-                if level == 0 { mailbox.stdout.push(text) } else { mailbox.stderr.push(text) }
+                if level == 0 {
+                    mailbox.stdout.push(text)
+                } else {
+                    mailbox.stderr.push(text)
+                }
             })?,
         )?;
         let requests = Arc::clone(inbox);
@@ -124,7 +138,12 @@ impl Repl {
 
     /// Runs one script to its end, its stop or its time limit. Declarations, globals and values
     /// stay in the context for the next script.
-    pub async fn eval(&mut self, script: &Script, host: &dyn ToolHost, stop: &StopSignal) -> EvalOutput {
+    pub async fn eval(
+        &mut self,
+        script: &Script,
+        host: &dyn ToolHost,
+        stop: &StopSignal,
+    ) -> EvalOutput {
         self.install_tools(host);
         self.inbox.take_requests();
         self.watch.begin(script.timeout(), stop.clone());
@@ -153,7 +172,8 @@ impl Repl {
             return self.finish(code).failed(error);
         }
         let mut calls = CallLog::default();
-        let mut running: FuturesUnordered<BoxFuture<'_, (usize, f64, CallOutcome)>> = FuturesUnordered::new();
+        let mut running: FuturesUnordered<BoxFuture<'_, (usize, f64, CallOutcome)>> =
+            FuturesUnordered::new();
         loop {
             let progress = self.turn(|ctx| Self::progress(ctx, code));
             if let Some(halt) = self.watch.halt() {
@@ -168,7 +188,9 @@ impl Repl {
                 let index = calls.start(&request.tool);
                 let input = serde_json::from_str(&request.input).unwrap_or(serde_json::Value::Null);
                 let id = request.id;
-                running.push(Box::pin(async move { (index, id, host.call(request.tool, input).await) }));
+                running.push(Box::pin(async move {
+                    (index, id, host.call(request.tool, input).await)
+                }));
             }
             if running.is_empty() {
                 return self.finish(code).failed(NEVER_SETTLES.to_owned());
@@ -252,11 +274,17 @@ impl Repl {
         let described = Self::api(ctx)
             .and_then(|api| api.get::<_, Function>("describe"))
             .and_then(|describe| describe.call::<_, Vec<String>>((error,)));
-        let Ok(mut parts) = described else { return "Error".to_owned() };
+        let Ok(mut parts) = described else {
+            return "Error".to_owned();
+        };
         let stack = parts.pop().unwrap_or_default();
         let message = parts.pop().unwrap_or_default();
         let at = thrown_at(&stack, code);
-        if at.is_empty() { message } else { format!("{message}\n{at}") }
+        if at.is_empty() {
+            message
+        } else {
+            format!("{message}\n{at}")
+        }
     }
 
     fn settle(&self, id: f64, ok: bool, text: &str) {
@@ -270,7 +298,10 @@ impl Repl {
         match halt.message() {
             Some(error) => self.abandon(code).failed(error),
             None => {
-                let error = format!("The user interrupted this script, so it stopped. {}", calls.report());
+                let error = format!(
+                    "The user interrupted this script, so it stopped. {}",
+                    calls.report()
+                );
                 self.abandon(code).stopped(StoppedBy::User, error)
             }
         }
@@ -323,7 +354,8 @@ mod tests {
     }
 
     async fn run(repl: &mut Repl, code: &str, host: &dyn ToolHost) -> EvalOutput {
-        repl.eval(&Script::new(code, None), host, &StopSignal::new()).await
+        repl.eval(&Script::new(code, None), host, &StopSignal::new())
+            .await
     }
 
     #[tokio::test]
@@ -339,27 +371,60 @@ mod tests {
     #[tokio::test]
     async fn calls_tools_and_stops_on_a_refusal() {
         let mut repl = Repl::new().unwrap();
-        let echoed = run(&mut repl, "const { echo } = await Echo({ a: 1 })\necho.a", &Echo).await;
+        let echoed = run(
+            &mut repl,
+            "const { echo } = await Echo({ a: 1 })\necho.a",
+            &Echo,
+        )
+        .await;
         assert_eq!(echoed.result(), Some("1"));
-        let refused = run(&mut repl, "await Echo({})\nawait Refused({})\n'unreached'", &Echo).await;
+        let refused = run(
+            &mut repl,
+            "await Echo({})\nawait Refused({})\n'unreached'",
+            &Echo,
+        )
+        .await;
         assert_eq!(refused.stopped_by(), Some(StoppedBy::Refusal));
-        assert!(refused.error().unwrap().starts_with("The user declined the permission prompt for Refused"));
+        assert!(
+            refused
+                .error()
+                .unwrap()
+                .starts_with("The user declined the permission prompt for Refused")
+        );
     }
 
     #[tokio::test]
     async fn quotes_the_throwing_statement() {
         let mut repl = Repl::new().unwrap();
-        let out = run(&mut repl, "function f() {\n  throw new TypeError('bad')\n}\nf()", &NoTools).await;
+        let out = run(
+            &mut repl,
+            "function f() {\n  throw new TypeError('bad')\n}\nf()",
+            &NoTools,
+        )
+        .await;
         let error = out.error().unwrap();
         assert!(error.starts_with("TypeError: bad\nThrown at"), "{error}");
-        assert!(error.contains("in f: throw new TypeError('bad')"), "{error}");
+        assert!(
+            error.contains("in f: throw new TypeError('bad')"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
     async fn stops_an_endless_loop_on_its_clock() {
         let mut repl = Repl::new().unwrap();
-        let out = repl.eval(&Script::new("for (;;) {}", Some(50)), &NoTools, &StopSignal::new()).await;
-        assert!(out.error().unwrap().starts_with("REPL: the script ran past 50 ms"));
+        let out = repl
+            .eval(
+                &Script::new("for (;;) {}", Some(50)),
+                &NoTools,
+                &StopSignal::new(),
+            )
+            .await;
+        assert!(
+            out.error()
+                .unwrap()
+                .starts_with("REPL: the script ran past 50 ms")
+        );
         assert_eq!(run(&mut repl, "1 + 1", &NoTools).await.result(), Some("2"));
     }
 
@@ -368,8 +433,14 @@ mod tests {
         let mut repl = Repl::new().unwrap();
         let stop = StopSignal::new();
         stop.stop();
-        let out = repl.eval(&Script::new("for (;;) {}", None), &NoTools, &stop).await;
+        let out = repl
+            .eval(&Script::new("for (;;) {}", None), &NoTools, &stop)
+            .await;
         assert_eq!(out.stopped_by(), Some(StoppedBy::User));
-        assert!(out.error().unwrap().starts_with("The user interrupted this script, so it stopped."));
+        assert!(
+            out.error()
+                .unwrap()
+                .starts_with("The user interrupted this script, so it stopped.")
+        );
     }
 }

@@ -38,6 +38,7 @@ tmrw-hooks.workspace = true
 tmrw-mcp.workspace = true
 tmrw-policy.workspace = true
 tmrw-provider.workspace = true
+tmrw-schedule.workspace = true
 tmrw-sandbox.workspace = true
 tmrw-store.workspace = true
 tmrw-tools.workspace = true

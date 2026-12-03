@@ -99,8 +99,10 @@ impl DeferredAnnouncer {
             };
             parts.push(format!("{lead}\n{}", rows.join("\n")));
         }
-        let (mcp, other): (Vec<String>, Vec<String>) =
-            gone.iter().cloned().partition(|name| name.starts_with("mcp__"));
+        let (mcp, other): (Vec<String>, Vec<String>) = gone
+            .iter()
+            .cloned()
+            .partition(|name| name.starts_with("mcp__"));
         if mcp.len() > SERVER_ROW_AFTER {
             parts.push(format!(
                 "{} deferred tools are no longer available (MCP server disconnected): {}. \
@@ -249,7 +251,10 @@ mod tests {
         let mut announcer = DeferredAnnouncer::new(set.clone(), |_| true);
         let notice = announcer.news().unwrap();
         assert!(notice.starts_with(SHORTENED), "{notice}");
-        assert!(notice.ends_with(":\nmcp__big__* (31)\nmcp__small__x"), "{notice}");
+        assert!(
+            notice.ends_with(":\nmcp__big__* (31)\nmcp__small__x"),
+            "{notice}"
+        );
 
         set.withdraw(vec!["mcp__small__".into()]);
         assert_eq!(
@@ -261,7 +266,10 @@ mod tests {
 
         announcer.forget();
         set.withdraw(vec!["mcp__big__".into()]);
-        assert!(announcer.news().unwrap().ends_with(":\nmcp__small__x"), "told again");
+        assert!(
+            announcer.news().unwrap().ends_with(":\nmcp__small__x"),
+            "told again"
+        );
     }
 
     #[test]

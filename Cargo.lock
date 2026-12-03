@@ -3750,6 +3750,7 @@ dependencies = [
  "tmrw-policy",
  "tmrw-provider",
  "tmrw-sandbox",
+ "tmrw-schedule",
  "tmrw-store",
  "tmrw-tools",
  "tmrw-tui",
@@ -3926,6 +3927,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tmrw-schedule"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "tmrw-store"
 version = "0.0.0"
 dependencies = [
@@ -3963,6 +3976,7 @@ dependencies = [
  "tmrw-provider",
  "tmrw-repl",
  "tmrw-sandbox",
+ "tmrw-schedule",
  "tokio",
  "tracing",
  "ts-rs",

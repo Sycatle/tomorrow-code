@@ -152,17 +152,22 @@ impl Resigner {
                 .query("Action")
                 .or_else(|| form_value(body, "Action"))
                 .unwrap_or_default();
-            let named = signer
-                .hosts
-                .as_ref()
-                .is_some_and(|hosts| hosts.iter().any(|host| host.eq_ignore_ascii_case(&self.host)));
+            let named = signer.hosts.as_ref().is_some_and(|hosts| {
+                hosts
+                    .iter()
+                    .any(|host| host.eq_ignore_ascii_case(&self.host))
+            });
             if action != "GetCallerIdentity" && !named {
                 return Outcome::Refuse(format!(
                     "the sandbox signs only GetCallerIdentity for AWS {} (this is {}), since \
                      other calls can return credentials it cannot mask; to allow it, add {} to \
                      injectHosts on the access key id's entry",
                     signed.service.to_ascii_uppercase(),
-                    if action.is_empty() { "another call" } else { &action },
+                    if action.is_empty() {
+                        "another call"
+                    } else {
+                        &action
+                    },
                     self.host
                 ));
             }
@@ -195,7 +200,10 @@ impl Resigner {
         if let Some((_, token)) = &signer.token {
             let token = String::from_utf8_lossy(token).into_owned();
             request.set_header("X-Amz-Security-Token", &token);
-            if !signed_headers.iter().any(|name| name == "x-amz-security-token") {
+            if !signed_headers
+                .iter()
+                .any(|name| name == "x-amz-security-token")
+            {
                 signed_headers.push("x-amz-security-token".to_owned());
                 signed_headers.sort();
             }
@@ -216,7 +224,10 @@ impl Resigner {
             "AWS4-HMAC-SHA256\n{date}\n{scope}\n{}",
             hex(&Sha256::digest(canonical.as_bytes()))
         );
-        let mut key = hmac(&[b"AWS4", signer.secret.as_slice()].concat(), signed.date.as_bytes());
+        let mut key = hmac(
+            &[b"AWS4", signer.secret.as_slice()].concat(),
+            signed.date.as_bytes(),
+        );
         for part in [&signed.region, &signed.service, "aws4_request"] {
             key = hmac(&key, part.as_bytes());
         }
@@ -438,7 +449,10 @@ fn form_value(body: &[u8], name: &str) -> Option<String> {
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty() && haystack.windows(needle.len()).any(|window| window == needle)
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
 }
 
 /// SigV4's encoding: unreserved characters kept, `/` kept in a path.
@@ -503,6 +517,9 @@ mod tests {
         .unwrap();
         assert_eq!(signed.key_id, "AKIDEXAMPLE");
         assert_eq!(signed.service, "iam");
-        assert_eq!(signed.signed_headers, ["content-type", "host", "x-amz-date"]);
+        assert_eq!(
+            signed.signed_headers,
+            ["content-type", "host", "x-amz-date"]
+        );
     }
 }

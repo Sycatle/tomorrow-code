@@ -14,10 +14,8 @@ mod cost;
 mod desk;
 mod edit;
 mod effort;
-mod pace;
 mod fork;
 mod forked;
-mod subtask;
 mod gauge;
 mod history;
 mod hooked;
@@ -26,6 +24,7 @@ mod interruption;
 mod masking;
 mod narrative;
 mod outputs;
+mod pace;
 mod peers;
 mod proposal;
 mod queue;
@@ -37,6 +36,7 @@ mod stagger;
 mod stagnation;
 mod steering;
 mod subagent;
+mod subtask;
 mod telemetry;
 mod waiting;
 
@@ -48,10 +48,10 @@ use tmrw_provider::{
     SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{
-    Answer, ApprovedMode, BashEditDiff, Caution, FileDiff, Finding, FindingSeverity, Findings,
-    FixOutcome, ForkedSkill, Hunk, Inquiry, InquiryOption, InquiryQuestion, Question, ReviewLevel,
-    Verdict, Refusal, Reply, ReviewedFile, ReviewedHunk, RuleScope,
-    DeferredCall, SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, security,
+    Answer, ApprovedMode, BashEditDiff, Caution, DeferredCall, FileDiff, Finding, FindingSeverity,
+    Findings, FixOutcome, ForkedSkill, Hunk, Inquiry, InquiryOption, InquiryQuestion, Question,
+    Refusal, Reply, ReviewLevel, ReviewedFile, ReviewedHunk, RuleScope, SecurityEvent, StoppedBy,
+    SubagentEnd, Topic, TurnReview, Verdict, security,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
@@ -139,7 +139,9 @@ pub enum Command {
     Resume,
     /// Runs the call `id` that a `PreToolUse` hook deferred, still unanswered at the end of the
     /// conversation (`-p --resume`), then goes on with the turn. Queued like a prompt.
-    RunDeferred { id: String },
+    RunDeferred {
+        id: String,
+    },
     /// Runs a skill of `context: fork` the person typed (`/name args`), as Claude Code 2.1.330
     /// does: its agent works as a call of `Task` would, asking the person through this session,
     /// and the conversation keeps what was typed and the report, without asking the model.

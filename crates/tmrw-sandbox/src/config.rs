@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::Gate;
 use crate::credentials::Credentials;
-use crate::proxy::TlsTerminate;
 use crate::protected::ProtectedPaths;
+use crate::proxy::TlsTerminate;
 use crate::scope::{FilesystemScope, NotAbsolute, absolute_all};
 use crate::seccomp::SeccompOptions;
 

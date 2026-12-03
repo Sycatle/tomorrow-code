@@ -70,6 +70,7 @@ use tmrw_core::{
 use tmrw_mcp::Settings;
 use tmrw_provider::{Effort, Provider};
 use tmrw_store::Writer;
+use tmrw_schedule::{Jitter, Schedule, Scheduler};
 use tmrw_tools::{
     Checkpoints, DeferredAnnouncer, Expansion, ExtensionRoots, MemoryCap, ShadowRepo, Skills,
     StructuredOutput, TaskBoards, Tool,
@@ -214,6 +215,8 @@ pub struct Harness {
     _watch: Option<file_watch::FileWatch>,
     /// The language servers of the plugins, stopped with the session.
     language_servers: Option<tmrw_tools::LspDiagnostics>,
+    /// The scheduled prompts of the session.
+    schedule: Schedule,
 }
 
 impl Harness {
@@ -1004,6 +1007,19 @@ impl Harness {
             settings: effort_settings,
             reasoning,
         });
+        let schedule = Schedule::new(Scheduler::new(
+            session_id.clone(),
+            &project_root,
+            jiff::tz::TimeZone::system(),
+            Jitter::default(),
+        ));
+        guard.hooks().on_session_crons({
+            let schedule = schedule.clone();
+            move || {
+                let jobs = schedule.with(|scheduler| scheduler.list()).unwrap_or_default();
+                jobs.iter().map(tmrw_tools::cron_entry).collect()
+            }
+        });
         let tools = subagents::registry(
             &env.cwd,
             extensions,
@@ -1029,6 +1045,7 @@ impl Harness {
                 disabled,
                 tasks,
                 boards: boards.clone(),
+                schedule: schedule.clone(),
                 glob,
                 config_dir: config_dir.clone(),
                 lsp,
@@ -1138,12 +1155,18 @@ impl Harness {
                 hook_log,
                 _watch: watch,
                 language_servers,
+                schedule,
             },
             connection: Connection { commands, events },
             info,
             warnings: Vec::new(),
             progress,
         })
+    }
+
+    /// The scheduled prompts of the session, fired by [`crate::schedule_host::ScheduleHost`].
+    pub fn schedule(&self) -> Schedule {
+        self.schedule.clone()
     }
 
     /// The permissions of the session, to change while it runs: the rules and the mode.

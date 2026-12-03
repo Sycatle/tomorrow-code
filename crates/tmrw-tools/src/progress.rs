@@ -53,7 +53,13 @@ async fn last_lines(path: &std::path::Path) -> Option<Vec<String>> {
     let lines: Vec<String> = text
         .lines()
         // A progress bar rewrites its line with `\r`: its last state counts.
-        .map(|line| line.rsplit('\r').next().unwrap_or(line).trim_end().to_owned())
+        .map(|line| {
+            line.rsplit('\r')
+                .next()
+                .unwrap_or(line)
+                .trim_end()
+                .to_owned()
+        })
         .filter(|line| !line.trim().is_empty())
         .collect();
     let skip = lines.len().saturating_sub(TAIL_LINES);

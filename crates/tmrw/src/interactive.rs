@@ -171,6 +171,7 @@ pub async fn run(
         &commands,
         events,
     );
+    let _schedule = crate::schedule_host::ScheduleHost::start(harness.schedule(), commands.clone());
     let mut app = opening_screen(&info, &past, warnings)
         .with_control(Arc::new(Controls(harness.permissions())))
         .with_host(harness.host())

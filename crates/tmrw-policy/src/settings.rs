@@ -151,11 +151,19 @@ impl SettingLayers {
     /// # Errors
     /// A message for the user, after Claude Code's: an unknown level, a missing file, JSON that
     /// is no object.
-    pub fn parse(sources: Option<&str>, settings: Option<&str>, cwd: &Path) -> Result<Self, String> {
+    pub fn parse(
+        sources: Option<&str>,
+        settings: Option<&str>,
+        cwd: &Path,
+    ) -> Result<Self, String> {
         let mut skipped = Vec::new();
         if let Some(sources) = sources {
             let mut kept = Vec::new();
-            for name in sources.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+            for name in sources
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            {
                 kept.push(match name {
                     "user" => Source::User,
                     "project" => Source::Project,
@@ -182,16 +190,20 @@ impl SettingLayers {
                     ErrorKind::NotFound => format!("Settings file not found: {}", path.display()),
                     _ => format!("Error reading settings file {}: {error}", path.display()),
                 })?;
-                let anchor = path.parent().map_or_else(|| cwd.to_path_buf(), Path::to_path_buf);
+                let anchor = path
+                    .parent()
+                    .map_or_else(|| cwd.to_path_buf(), Path::to_path_buf);
                 Some((anchor, tmrw_config::jsonc_to_json(&text)))
             }
         };
         if let Some((_, json)) = &flag
             && !serde_json::from_str::<Value>(json).is_ok_and(|value| value.is_object())
         {
-            return Err("Error processing settings: --settings must be a JSON object or the \
+            return Err(
+                "Error processing settings: --settings must be a JSON object or the \
                         path of a file that holds one"
-                .into());
+                    .into(),
+            );
         }
         Ok(Self { skipped, flag })
     }

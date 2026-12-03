@@ -204,6 +204,8 @@ struct Engine {
     skill_reload: OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// Lists the work in flight in the background, for `background_tasks` of `Stop`.
     background: OnceLock<Box<dyn Fn() -> Vec<Value> + Send + Sync>>,
+    /// Lists the scheduled prompts of the session, for `session_crons` of `Stop`.
+    session_crons: OnceLock<Box<dyn Fn() -> Vec<Value> + Send + Sync>>,
 }
 
 /// The hooks of a session. Cheap to clone; the default has none.
@@ -258,6 +260,7 @@ impl Hooks {
             spill: Spill::new(env.spill_dir),
             skill_reload: OnceLock::new(),
             background: OnceLock::new(),
+            session_crons: OnceLock::new(),
         })))
     }
 
@@ -275,6 +278,24 @@ impl Hooks {
         if let Some(engine) = &self.0 {
             let _ = engine.background.set(Box::new(list));
         }
+    }
+
+    /// What lists the scheduled prompts of the session, each as an entry of `session_crons`;
+    /// the first one given stays.
+    pub fn on_session_crons(&self, list: impl Fn() -> Vec<Value> + Send + Sync + 'static) {
+        if let Some(engine) = &self.0 {
+            let _ = engine.session_crons.set(Box::new(list));
+        }
+    }
+
+    /// `session_crons` of `Stop`: the scheduled prompts, an empty array when none is.
+    pub fn session_crons(&self) -> Value {
+        let crons = self
+            .0
+            .as_ref()
+            .and_then(|engine| engine.session_crons.get())
+            .map_or_else(Vec::new, |list| list());
+        Value::Array(crons)
     }
 
     /// `background_tasks` of `Stop`: the work in flight, an empty array when none is.

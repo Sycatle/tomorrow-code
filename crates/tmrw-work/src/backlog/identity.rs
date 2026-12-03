@@ -110,8 +110,12 @@ mod tests {
 
     #[test]
     fn an_edited_line_keeps_its_reference() {
-        let old = Ticket::new(TicketRef::fingerprint(1), "Daemon socket and logs", TicketState::Todo)
-            .in_objective("P3");
+        let old = Ticket::new(
+            TicketRef::fingerprint(1),
+            "Daemon socket and logs",
+            TicketState::Todo,
+        )
+        .in_objective("P3");
         let new = Ticket::new(
             TicketRef::fingerprint(2),
             "Daemon socket, logs and stop",
@@ -127,6 +131,9 @@ mod tests {
 
     #[test]
     fn normalizing_drops_case_and_punctuation() {
-        assert_eq!(normalize("  Daemon : `--bg`,  Attach! "), "daemon bg attach");
+        assert_eq!(
+            normalize("  Daemon : `--bg`,  Attach! "),
+            "daemon bg attach"
+        );
     }
 }
