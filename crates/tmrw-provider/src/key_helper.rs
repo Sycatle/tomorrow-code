@@ -86,9 +86,9 @@ impl ApiKeyHelper {
     }
 
     async fn run(&self) -> Result<Secret, ProviderError> {
-        let child = tokio::process::Command::new("sh")
-            .arg("-c")
-            .arg(&self.command)
+        let mut plain = tokio::process::Command::new("sh");
+        plain.arg("-c").arg(&self.command);
+        let child = tmrw_sandbox::MemoryCap::confined(tmrw_sandbox::ProcessClass::Helper, plain)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
             .output();

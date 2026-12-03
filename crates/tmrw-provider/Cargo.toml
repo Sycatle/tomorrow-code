@@ -18,6 +18,7 @@ bench = []
 ts = ["dep:ts-rs"]
 
 [dependencies]
+tmrw-sandbox.workspace = true
 base64.workspace = true
 bytes.workspace = true
 fs4.workspace = true

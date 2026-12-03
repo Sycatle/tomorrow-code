@@ -89,12 +89,11 @@ impl StatusCommand {
     /// Runs the command with `payload` on its standard input and returns the first line it
     /// printed, `None` when it printed nothing, failed or was too slow.
     pub async fn run(&self, payload: &str) -> Option<Styled> {
-        let mut command = Command::new("sh");
+        let mut plain = Command::new("sh");
         // `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` withholds tmrw's credentials from it too.
-        tmrw_sandbox::EnvScrub::process().apply(&mut command);
-        let mut child = command
-            .arg("-c")
-            .arg(&self.command)
+        tmrw_sandbox::EnvScrub::process().apply(&mut plain);
+        plain.arg("-c").arg(&self.command);
+        let mut child = tmrw_sandbox::MemoryCap::confined(tmrw_sandbox::ProcessClass::Helper, plain)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
