@@ -457,6 +457,10 @@ impl Connection {
                 Ok(json!({}))
             }
             protocol::BATCH_START => super::batch::start(state.journal.as_deref(), params).await,
+            protocol::ROUTINE => state
+                .routines
+                .manage(params)
+                .map_err(|message| RpcError::new(REFUSED, message)),
             protocol::WORK_WATCH => Self::watch(state, params),
             protocol::TRIGGER_FIRE => Self::fire(state, params),
             protocol::WORK_SYNC => {

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::tz::TimeZone;
+use serde_json::{Value, json};
 use tmrw_schedule::{Fire, Jitter, LoopTicks, Scheduler};
 use tmrw_store::{NewNode, NodeId, NodeKind, TaskGraph, TaskRun};
 use tokio::task::JoinHandle;
@@ -78,6 +79,69 @@ impl Routines {
             tokio::join!(Self::host(host, journal.clone(), at.clone()), events.run(), consume);
         });
         projects.insert(root, Project { task, triggers });
+    }
+
+    /// A routine call from a client of another host: `op` is add, list, rm or run, on the routines
+    /// of the project at `root`. The daemon hosts that project afterwards.
+    pub(super) fn manage(self: &Arc<Self>, params: &Value) -> Result<Value, String> {
+        let text = |key: &str| params[key].as_str();
+        let root = match text("root").ok_or("routine needs a root")? {
+            "~" => std::env::var_os("HOME").map(PathBuf::from).ok_or("no home")?,
+            root => PathBuf::from(root),
+        };
+        let mut scheduler = Scheduler::new("remote", &root, TimeZone::system(), Jitter::default());
+        let refuse = |refusal: tmrw_schedule::Refusal| refusal.message();
+        let id = text("id").ok_or("routine needs an id");
+        let answer = match text("op") {
+            Some("add") => {
+                let cron = text("cron").ok_or("add needs a cron")?;
+                let prompt = text("prompt").ok_or("add needs a prompt")?;
+                let recurring = params["recurring"].as_bool().unwrap_or(true);
+                let job = scheduler
+                    .create(cron, prompt, recurring, true)
+                    .map_err(refuse)?;
+                json!({ "id": job.id(), "cron": job.cron().human() })
+            }
+            Some("list") => Value::Array(
+                scheduler
+                    .list()
+                    .map_err(refuse)?
+                    .iter()
+                    .map(|job| {
+                        json!({
+                            "id": job.id(),
+                            "cron": job.cron().human(),
+                            "recurring": job.recurring(),
+                            "prompt": job.prompt(),
+                        })
+                    })
+                    .collect(),
+            ),
+            Some("rm") => {
+                scheduler.delete(id?).map_err(refuse)?;
+                json!({})
+            }
+            Some("run") => {
+                let id = id?;
+                let jobs = scheduler.list().map_err(refuse)?;
+                let job = jobs
+                    .iter()
+                    .find(|job| job.id() == id)
+                    .ok_or_else(|| format!("no routine {id}"))?;
+                let journal = self.journal.as_ref().ok_or("no journal")?;
+                let fire = Fire {
+                    id: id.to_owned(),
+                    prompt: job.prompt().to_owned(),
+                    last: false,
+                    wakeup: false,
+                };
+                Self::run(&self.jobs, journal, &root, &mut LoopTicks::default(), fire, "manual")?;
+                json!({})
+            }
+            _ => return Err("routine: op is add, list, rm or run".to_owned()),
+        };
+        self.watch(root);
+        Ok(answer)
     }
 
     /// A POST on the socket for a webhook trigger of the project at `root`.

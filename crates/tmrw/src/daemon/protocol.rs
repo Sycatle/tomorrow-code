@@ -26,6 +26,7 @@ pub(crate) const BATCH_START: &str = "batch.start";
 pub(crate) const WORK_WATCH: &str = "work.watch";
 pub(crate) const WORK_SYNC: &str = "work.sync";
 pub(crate) const TRIGGER_FIRE: &str = "trigger.fire";
+pub(crate) const ROUTINE: &str = "routine";
 pub(crate) const WORK_VISIT: &str = "work.visit";
 
 /// JSON-RPC's codes, and the one of the daemon's own refusals.
