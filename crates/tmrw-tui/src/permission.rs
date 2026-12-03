@@ -161,6 +161,9 @@ pub struct Dialog {
     form_since: u64,
     /// The form waits, announced, for the user to open it: it came while they typed.
     held: bool,
+    /// The calls of the agents that came while the user typed: announced in the pile over the
+    /// input, they open with the form.
+    waiting: VecDeque<Pending>,
     /// How many questions came, to keep their order.
     arrivals: u64,
     /// When the question in front came up.
@@ -183,7 +186,7 @@ impl Dialog {
 
     /// A question of the core, asked by the `ToolCall` `call` when the core named it. One of an
     /// agent that comes while the user `typing` waits, announced, until they open it
-    /// ([`Dialog::open_form`]).
+    /// ([`Dialog::open_announced`]).
     pub fn push(&mut self, id: String, question: Question, call: Option<String>, typing: bool) {
         let was_open = self.is_open();
         self.arrivals += 1;
@@ -194,12 +197,16 @@ impl Dialog {
             }
             self.form.push(id, question.agent.clone(), inquiry);
         } else {
-            self.queue.push_back(Pending {
+            let pending = Pending {
                 id,
                 question,
                 call,
                 since: self.arrivals,
-            });
+            };
+            match typing && !was_open && pending.question.agent.is_some() {
+                true => self.waiting.push_back(pending),
+                false => self.queue.push_back(pending),
+            }
         }
         if !was_open && self.is_open() {
             self.shown = Some(Instant::now());
@@ -220,12 +227,51 @@ impl Dialog {
         (self.held && !self.form.is_empty()).then_some(&self.form)
     }
 
-    /// Opens the form announced: the user asked for it, so it takes the keys at once.
-    pub fn open_form(&mut self) {
-        if self.announced().is_some() {
+    /// The calls of the agents announced over the input, waiting for the user to open them.
+    pub fn waiting(&self) -> impl Iterator<Item = &Question> {
+        self.waiting.iter().map(|pending| &pending.question)
+    }
+
+    /// Whether questions wait, announced, for the user to open them.
+    pub fn has_announced(&self) -> bool {
+        self.announced().is_some() || !self.waiting.is_empty()
+    }
+
+    /// Opens what is announced: the user asked for it, so it takes the keys at once.
+    pub fn open_announced(&mut self) {
+        if self.has_announced() {
             self.held = false;
+            self.queue.extend(self.waiting.drain(..));
             self.shown = None;
         }
+    }
+
+    /// The calls waiting, each as its agent and its tool, the one in front first: the tabs of a
+    /// queue that more than one agent asks in.
+    pub fn tabs(&self) -> Vec<(Option<&str>, &str)> {
+        match self.question() {
+            Some(_) => self
+                .queue
+                .iter()
+                .map(|pending| (pending.question.agent.as_deref(), pending.question.tool.as_str()))
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// ←/→: the next or the previous call comes in front, the one in front goes back in line,
+    /// what the user had started on it dropped.
+    pub fn turn(&mut self, forward: bool) {
+        if self.question().is_none() || self.queue.len() < 2 || self.typing() {
+            return;
+        }
+        match forward {
+            true => self.queue.rotate_left(1),
+            false => self.queue.rotate_right(1),
+        }
+        self.selected = 0;
+        self.scope = RuleScope::default();
+        self.scroll = 0;
     }
 
     /// What the user does in the form in front; returns the answers it sends, if any.
@@ -460,7 +506,29 @@ impl Dialog {
         Some(pending)
     }
 
-    /// Drops every question: the turn they belong to is over.
+    /// The turn is over: its own questions go, those of the agents stay, since an agent in the
+    /// background still waits for its answer.
+    pub fn end_turn(&mut self) {
+        let kept = self
+            .queue
+            .front()
+            .is_some_and(|pending| pending.question.agent.is_some());
+        self.queue.retain(|pending| pending.question.agent.is_some());
+        if !kept {
+            self.selected = 0;
+            self.instruction = None;
+            self.draft = None;
+            self.scope = RuleScope::default();
+            self.scroll = 0;
+            self.shown = self.is_open().then(Instant::now);
+        }
+        if self.form.askers().iter().any(|(agent, _)| agent.is_none()) {
+            self.form.clear();
+            self.held = false;
+        }
+    }
+
+    /// Drops every question: the session is over.
     pub fn clear(&mut self) {
         self.queue.clear();
         self.selected = 0;
@@ -471,6 +539,7 @@ impl Dialog {
         self.shown = None;
         self.form.clear();
         self.held = false;
+        self.waiting.clear();
     }
 
     fn resolve(&mut self, choice: Choice, instruction: Option<String>) -> Option<Decision> {
@@ -864,7 +933,7 @@ mod tests {
         assert!(dialog.announced().is_some());
         assert!(dialog.answer_form(Input::Refuse).is_empty());
 
-        dialog.open_form();
+        dialog.open_announced();
         assert!(dialog.is_open() && dialog.form().is_some());
         assert!(dialog.settled(Instant::now()), "the user asked for it");
         assert!(dialog.announced().is_none());

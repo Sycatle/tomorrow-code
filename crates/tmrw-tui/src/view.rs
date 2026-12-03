@@ -8,7 +8,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
-use tmrw_core::{Activity, Change, Refusal, RuleScope, Severity, StepState, Topic};
+use tmrw_core::{Activity, Change, Question, Refusal, RuleScope, Severity, StepState, Topic};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Hint};
@@ -1226,9 +1226,6 @@ fn dialog_rows(
         Topic::ExitPlan { .. } => words::permission::exit_plan_title(lang).to_owned(),
         Topic::Inquiry(_) => question.tool.clone(),
     };
-    if let Some(agent) = &question.agent {
-        title.push_str(&format!(" · {}", words::permission::asked_by(lang, agent)));
-    }
     if total > 1 {
         title.push_str(&format!(
             " · {}",
@@ -1345,6 +1342,13 @@ fn dialog_rows(
         Topic::Inquiry(_) => {}
     }
     let mut rows = vec![title];
+    let tabs = dialog.tabs();
+    if tabs.iter().any(|(agent, _)| agent.is_some()) {
+        if tabs.len() > 1 {
+            rows.push(call_tabs(&tabs, full, theme, lang));
+        }
+        rows.push(origin_line(app, question.agent.as_deref(), full));
+    }
     rows.extend(body);
     let offset = rows.len();
     rows.extend(tail);
@@ -1415,7 +1419,7 @@ fn form_rows(
     let dim_style = Style::new().fg(theme.dim);
     let mut rows = vec![
         tab_bar(form, full, theme, lang),
-        origin_line(app, form, full),
+        origin_line(app, form.asker(), full),
     ];
     let question = match form.page() {
         Some(Page::Question(question)) => question,
@@ -1592,6 +1596,35 @@ fn form_rows(
     (rows, Some((cursor.0 + offset, cursor.1)))
 }
 
+/// `←  tests: Bash   lint: Edit  →`: the calls waiting, each prefixed by its agent, the one in
+/// front in the tint of the selection.
+fn call_tabs(tabs: &[(Option<&str>, &str)], width: usize, theme: Theme, lang: Lang) -> Line<'static> {
+    let dim_style = Style::new().fg(theme.dim);
+    let mut spans = vec![Span::styled("←  ", dim_style)];
+    for (at, (agent, tool)) in tabs.iter().enumerate() {
+        let agent = agent.map_or_else(|| narration::main_agent(lang).to_owned(), clean);
+        let text = format!(" {agent}: {} ", clean(tool));
+        spans.push(match at {
+            0 => Span::styled(text, Style::new().bg(theme.selection).bold()),
+            _ => Span::raw(text),
+        });
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::styled(" →", dim_style));
+    let line = Line::from(spans);
+    match line.width() > width {
+        true => Line::raw(wrap::truncate(
+            &line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>(),
+            width,
+        )),
+        false => line,
+    }
+}
+
 /// `←  ☒ Library   ☐ Targets   ✔ Submit  →`, the tab shown in the tint of the selection; a lone
 /// question has its header alone.
 fn tab_bar(form: &Form, width: usize, theme: Theme, lang: Lang) -> Line<'static> {
@@ -1642,7 +1675,7 @@ fn tab_bar(form: &Form, width: usize, theme: Theme, lang: Lang) -> Line<'static>
 
 /// Who asks and while doing what, in grey: `Asked by ● tests (subagent) · while adding the zone
 /// cases · ctrl+o context`. The task comes from the team, the session's from its plan.
-fn origin_line(app: &App, form: &Form, width: usize) -> Line<'static> {
+fn origin_line(app: &App, asker: Option<&str>, width: usize) -> Line<'static> {
     let theme = app.theme();
     let lang = app.lang();
     let conversation = app.conversation();
@@ -1651,7 +1684,7 @@ fn origin_line(app: &App, form: &Form, width: usize) -> Line<'static> {
         format!("{} ", words::question::asked_by(lang)),
         dim_style,
     )];
-    let task = match form.asker() {
+    let task = match asker {
         Some(agent) => {
             spans.push(Span::styled("● ", Style::new().fg(theme.working)));
             spans.push(Span::styled(clean(agent), Style::new().bold()));
@@ -1821,13 +1854,19 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
     let dialog = app.dialog();
     let asker = dialog
         .asker()
-        .or_else(|| dialog.announced().and_then(Form::asker));
+        .or_else(|| dialog.announced().and_then(Form::asker))
+        .or_else(|| dialog.waiting().find_map(|question| question.agent.as_deref()));
     let dim = Style::new().fg(theme.dim);
     // What waits for the user stays detailed, on a short terminal too.
     let mut rows = dialog
         .announced()
         .map(|form| announce_rows(form, width, theme, lang))
         .unwrap_or_default();
+    rows.extend(
+        dialog
+            .waiting()
+            .map(|question| announce_call(question, width, theme, lang)),
+    );
     if !tall {
         if !waits {
             rows.extend(
@@ -1923,6 +1962,25 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
         rows.push(wait_line(app, width));
     }
     rows
+}
+
+/// A call of an agent that came while the user typed: `● tests asks to use Bash · enter to
+/// answer`.
+fn announce_call(question: &Question, width: usize, theme: Theme, lang: Lang) -> Line<'static> {
+    let agent = question
+        .agent
+        .as_deref()
+        .map_or_else(|| narration::main_agent(lang).to_owned(), clean);
+    let asks = words::question::asks_to_use(lang, &agent, &clean(&question.tool));
+    let hint = format!(" · {}", words::question::open_questions(lang));
+    let room = width.saturating_sub(2).max(1);
+    let asks = wrap::truncate(&asks, room);
+    let hint = wrap::truncate(&hint, room.saturating_sub(asks.width()).max(1));
+    Line::from(vec![
+        Span::styled("● ", Style::new().fg(theme.working)),
+        Span::styled(asks, Style::new().bold()),
+        Span::styled(hint, Style::new().fg(theme.dim)),
+    ])
 }
 
 /// The questions that came while the user typed, one line per agent that asks: `● tests asks 1
@@ -3756,7 +3814,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         assert!(first.contains("Bash · 1 of 2"), "{first}");
         assert!(
-            second.contains("Bash · asked by the Explore agent"),
+            second.contains("Asked by ● Explore (subagent)"),
             "{second}"
         );
         assert!(!second.contains(" of "), "{second}");

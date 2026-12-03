@@ -1481,7 +1481,7 @@ impl App {
                     .zip(usage.cost_usd(&self.header.model))
                     .map(|(sum, turn)| sum + turn);
                 self.turn_started = None;
-                self.dialog.clear();
+                self.dialog.end_turn();
                 // The turn may have made or removed files.
                 if let Some(files) = &self.files {
                     files.rescan();
@@ -1516,7 +1516,7 @@ impl App {
             } => self.reviewed(review, snapshot.as_deref()),
             Event::Interrupted { interruption, .. } => {
                 self.turn_started = None;
-                self.dialog.clear();
+                self.dialog.end_turn();
                 self.offer(Choices::of(interruption));
             }
             Event::BackgroundStopped { count, .. } => {
@@ -1533,7 +1533,7 @@ impl App {
             // A skill the person typed ran in its agent: its turn is over.
             Event::SkillForked { .. } => {
                 self.turn_started = None;
-                self.dialog.clear();
+                self.dialog.end_turn();
                 // Its agent may have made or removed files.
                 if let Some(files) = &self.files {
                     files.rescan();
@@ -1541,7 +1541,7 @@ impl App {
             }
             Event::Error { .. } | Event::PromptStopped { .. } => {
                 self.turn_started = None;
-                self.dialog.clear();
+                self.dialog.end_turn();
             }
             Event::PermissionRequest {
                 id, question, call, ..
@@ -1787,11 +1787,11 @@ impl App {
             Action::PasteImage => self.paste_clipboard_image(),
             Action::Newline => self.composer.newline(),
             Action::Submit | Action::OpenQuestions
-                if self.composer.is_empty() && self.dialog.announced().is_some() =>
+                if self.composer.is_empty() && self.dialog.has_announced() =>
             {
-                self.dialog.open_form();
+                self.dialog.open_announced();
             }
-            Action::OpenQuestions if self.dialog.announced().is_some() => self.dialog.open_form(),
+            Action::OpenQuestions if self.dialog.has_announced() => self.dialog.open_announced(),
             Action::Submit | Action::OpenQuestions | Action::SendNow => {
                 let command = self.submit(false);
                 self.unstash_after_send();
@@ -2119,6 +2119,10 @@ impl App {
             }
             Action::Complete => {
                 self.dialog.amend();
+                None
+            }
+            Action::Left | Action::Right => {
+                self.dialog.turn(matches!(action, Action::Right));
                 None
             }
             Action::Submit => self.dialog.confirm(),

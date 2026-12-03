@@ -6,7 +6,6 @@ use tmrw_core::RuleScope;
 
 const ENTER_PLAN_TITLE: Localized = Localized::new("Passer en mode plan ?", "Enter plan mode?");
 const EXIT_PLAN_TITLE: Localized = Localized::new("Prêt à coder ?", "Ready to code?");
-const ASKED_BY: Localized = Localized::new("demandé par l'agent {}", "asked by the {} agent");
 const PLACE: Localized = Localized::new("{} sur {}", "{} of {}");
 const YES: Localized = Localized::new("Oui", "Yes");
 const NO: Localized = Localized::new(
@@ -133,11 +132,6 @@ pub(crate) fn enter_plan_title(lang: Lang) -> &'static str {
 
 pub(crate) fn exit_plan_title(lang: Lang) -> &'static str {
     EXIT_PLAN_TITLE.get(lang)
-}
-
-/// ` · asked by the Explore agent`, after the title.
-pub(crate) fn asked_by(lang: Lang, agent: &str) -> String {
-    ASKED_BY.fill(lang, &[&agent])
 }
 
 /// `2 of 5`, after the title, when several requests wait.

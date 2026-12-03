@@ -4,6 +4,7 @@
 use tmrw_config::{Lang, Localized};
 
 const ASKS_ONE: Localized = Localized::new("{} pose 1 question", "{} asks 1 question");
+const ASKS_TO_USE: Localized = Localized::new("{} demande à utiliser {}", "{} asks to use {}");
 const ASKS: Localized = Localized::new("{} pose {} questions", "{} asks {} questions");
 const OPEN_QUESTIONS: Localized = Localized::new(
     "entrée pour répondre",
@@ -51,6 +52,11 @@ pub(crate) fn asks(lang: Lang, agent: &str, count: usize) -> String {
         1 => ASKS_ONE.fill(lang, &[&agent]),
         count => ASKS.fill(lang, &[&agent, &count]),
     }
+}
+
+/// `tests asks to use Bash`.
+pub(crate) fn asks_to_use(lang: Lang, agent: &str, tool: &str) -> String {
+    ASKS_TO_USE.fill(lang, &[&agent, &tool])
 }
 
 /// How the announced questions open.
