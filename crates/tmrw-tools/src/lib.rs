@@ -117,7 +117,7 @@ pub use skill::{
 };
 pub use structured_output::StructuredOutput;
 pub use task::{
-    AgentDef, Background, CALLER, Caller, FORK, Finished, Forker, MAX_CONCURRENT, MAX_DEPTH, Slot,
+    AgentDef, AgentRole, Background, CALLER, Caller, FORK, Finished, Forker, MAX_CONCURRENT, MAX_DEPTH, Slot,
     Started, SubagentLimits, SubagentRun, SubagentRunner, Task, Working, agents_of_json,
     builtin_agents, load_agents, mcp_name_part, parse_agent,
 };

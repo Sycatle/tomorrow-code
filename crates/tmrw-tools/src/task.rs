@@ -108,6 +108,24 @@ pub struct Caller {
     pub agent_type: Option<Arc<str>>,
 }
 
+/// `tomorrow.role` of an agent: the part it plays before delivery, in a fresh context on the diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentRole {
+    Reviewer,
+    Security,
+}
+
+impl AgentRole {
+    /// The role of a `tomorrow` block, `None` when it names none or an unknown one.
+    fn of_block(block: &Value) -> Option<Self> {
+        match block.get("role")?.as_str()?.trim() {
+            "reviewer" => Some(Self::Reviewer),
+            "security" => Some(Self::Security),
+            _ => None,
+        }
+    }
+}
+
 /// A subagent definition: a built-in one or a Markdown file of an `agents` folder of `.tmrw`,
 /// `.agents` or `.claude`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -143,6 +161,8 @@ pub struct AgentDef {
     /// `memory:` of the frontmatter: where the agent keeps what it learns from one run to the
     /// next.
     pub memory: Option<MemoryScope>,
+    /// `tomorrow.role` of the frontmatter.
+    pub role: Option<AgentRole>,
     /// `permissionMode` of the frontmatter, as written: the host reads it, within what the mode
     /// of the conversation that launches the agent allows.
     pub permission_mode: Option<String>,
@@ -624,6 +644,7 @@ fn agent_of_json(name: &str, def: &Value) -> Result<AgentDef, String> {
             .filter(|turns| *turns > 0),
         background: flag("background"),
         omit_claude_md: flag("omitClaudeMd"),
+        role: def.get("tomorrow").and_then(AgentRole::of_block),
         permission_mode: text("permissionMode"),
         initial_prompt: text("initialPrompt").filter(|prompt| !prompt.trim().is_empty()),
         isolation: text("isolation").and_then(|value| Isolation::of(&value, name)),
@@ -720,6 +741,9 @@ impl<'a> AgentFile<'a> {
             hooks: crate::yaml::nested(&self.header, "hooks"),
             cache_ttl: cache_ttl(&self.header),
             omit_claude_md: self.flag("omitClaudeMd"),
+            role: crate::yaml::nested(&self.header, "tomorrow")
+                .as_ref()
+                .and_then(AgentRole::of_block),
             max_turns: self
                 .text_of("maxTurns")
                 .and_then(|turns| turns.parse().ok())
