@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use super::super::read_json;
+use super::super::range::{dependencies, engine_failure, satisfies};
 use super::{Ending, Node, PluginHome, PluginScope, Report, name_of, ordered};
 
 /// Where a marketplace comes from, as `marketplace add` reads its argument.
@@ -245,6 +246,17 @@ impl PluginHome {
     /// `install <plugin>[@<marketplace>]`: copies the plugin from its marketplace, records the
     /// install for `scope` and enables it there.
     pub(super) fn install(&self, arg: &str, scope: PluginScope) -> Result<Report, String> {
+        self.install_within(arg, scope, None)
+    }
+
+    /// `install`, for a plugin that must be in version `range` (a dependency's) when given: its
+    /// dependencies are installed after it, from the marketplace that holds it.
+    fn install_within(
+        &self,
+        arg: &str,
+        scope: PluginScope,
+        range: Option<&str>,
+    ) -> Result<Report, String> {
         let mut report = Report::new("install", format!("Failed to install plugin \"{arg}\""));
         report.progress(format!("Installing plugin \"{arg}\"..."));
         report.field("plugin", arg);
@@ -298,6 +310,22 @@ impl PluginHome {
             _ => None,
         };
         let source = market.plugin_source(&entry)?;
+        let manifest = read_json(&source.dir.join(".claude-plugin/plugin.json"))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if let Some(reason) = engine_failure(&manifest) {
+            return Ok(report.failed(format!("Plugin \"{id}\" {reason}"), "incompatible"));
+        }
+        if let Some(range) = range {
+            let available = plugin_version(&source.dir, &entry, None);
+            if !satisfies(&available, range) {
+                return Ok(report.failed(
+                    format!("Plugin \"{id}\" is {available}, which is outside {range}"),
+                    "incompatible_version",
+                ));
+            }
+        }
         if let Some(present) = present {
             let version = present.get("version").and_then(Node::as_str).unwrap_or("");
             report.extra("installedVersion", Node::Scalar(version.into()));
@@ -388,6 +416,24 @@ impl PluginHome {
             }
         }
         settings.save()?;
+        for (key, required) in [("dependencies", true), ("optionalDependencies", false)] {
+            for (dependency, range) in dependencies(&manifest, key) {
+                let wanted = match dependency.contains('@') {
+                    true => dependency,
+                    false => format!("{dependency}@{market_name}"),
+                };
+                let done = self.install_within(&wanted, scope, range.as_deref())?;
+                if !done.succeeded() && required {
+                    return Ok(report.failed(
+                        format!(
+                            "Plugin \"{id}\" is installed, but its dependency {wanted} is not: {}",
+                            done.message()
+                        ),
+                        "dependency_failed",
+                    ));
+                }
+            }
+        }
         let mut message = format!(
             "Successfully installed plugin: {id} (scope: {})",
             scope.name()

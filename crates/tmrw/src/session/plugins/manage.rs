@@ -758,6 +758,14 @@ impl Report {
         self.extras.push((key.to_owned(), value));
     }
 
+    pub(super) fn succeeded(&self) -> bool {
+        self.ok
+    }
+
+    pub(super) fn message(&self) -> &str {
+        &self.message
+    }
+
     fn ok(mut self, message: String) -> Self {
         self.ok = true;
         self.message = message;

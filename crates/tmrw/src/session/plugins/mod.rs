@@ -11,6 +11,7 @@ mod choices;
 mod components;
 mod manage;
 mod ordered;
+mod range;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -331,6 +332,11 @@ impl LoadedPlugin {
                 return None;
             }
         };
+        if let Some(reason) = range::engine_failure(&manifest) {
+            warnings.push(format!("plugin {id}: {reason}"));
+            errors.push(PluginError::new(id, "generic-error", reason));
+            return None;
+        }
         let plugin = match Plugin::new(id, root, &data_dir.join(data_folder(id))) {
             Ok(plugin) => plugin,
             Err(error) => {
