@@ -23,6 +23,9 @@ const OTHER_KEYS: [&str; 8] = [
     "objectives",
 ];
 
+/// The interface settings that `--settings` hands to `Config::load`.
+const INTERFACE_KEYS: [&str; 3] = ["theme", "keybindings", "statusLine"];
+
 #[derive(Debug, Default)]
 pub struct Overrides {
     ignore_user: bool,
@@ -66,6 +69,19 @@ impl Overrides {
             strict,
             values,
         })
+    }
+
+    /// Adds the interface settings of `--settings` (a JSON object): a `--config` assignment wins.
+    #[must_use]
+    pub fn with_interface_of(mut self, settings: &str) -> Self {
+        if let Ok(Value::Object(keys)) = serde_json::from_str(settings) {
+            for key in INTERFACE_KEYS {
+                if let Some(value) = keys.get(key) {
+                    self.values.entry(key.to_owned()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        self
     }
 
     /// Makes these the overrides of the process, after `--strict-config` has checked the files.

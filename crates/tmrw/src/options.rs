@@ -118,8 +118,20 @@ impl RunOptions {
         }
         let session = Self::session_choice(&cli)?;
         if let Ok(dirs) = tmrw_config::Dirs::from_env() {
-            tmrw_config::Overrides::parse(&cli.config, cli.strict_config, cli.ignore_user_config)?
-                .install(&std::env::current_dir().unwrap_or_default(), dirs.config())?;
+            let mut overrides = tmrw_config::Overrides::parse(
+                &cli.config,
+                cli.strict_config,
+                cli.ignore_user_config,
+            )?;
+            if let Some(settings) = cli.settings.as_deref().and_then(|raw| {
+                SettingLayers::parse(None, Some(raw), &std::env::current_dir().unwrap_or_default())
+                    .ok()
+            }) {
+                if let Some(json) = settings.flag_json() {
+                    overrides = overrides.with_interface_of(json);
+                }
+            }
+            overrides.install(&std::env::current_dir().unwrap_or_default(), dirs.config())?;
         }
         let mut layers = SettingLayers::parse(
             cli.setting_sources.as_deref(),
