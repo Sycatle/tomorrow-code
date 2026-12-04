@@ -10,7 +10,7 @@ use tmrw::debug_log::{DebugFilter, DebugLog};
 use tmrw::headless::{self, Env, Stdin};
 use tmrw::interactive;
 use tmrw::login::LoginSettings;
-use tmrw::options::RunOptions;
+use tmrw::options::{Discovery, RunOptions};
 use tmrw::session::Preflight;
 use tmrw::{doctor, model_settings, settings};
 use tmrw_config::{Probe, Schema, SettingsStore};
@@ -1012,13 +1012,18 @@ fn wire(
         .provider()
         .map_or_else(|| tmrw_provider::route(&model), LoginProvider::name);
     let mut local = false;
+    // `--bare` (`CLAUDE_CODE_SIMPLE`): no probe of the provider in the background. The logins stay
+    // read: tmrw never takes `ANTHROPIC_API_KEY` by itself, and reads no keychain.
+    let bare = options.discovery(&vars) == Discovery::Bare;
     let mut preflight: Preflight = Box::pin(async { Vec::new() });
     let (account, provider): (_, Arc<dyn Provider>) = match provider {
         COMPAT => {
             let (compat, is_local) = compat(&cwd, dirs.config(), &model)?;
             local = is_local;
             let compat = Arc::new(compat);
-            preflight = Box::pin(ollama_warnings(compat.clone(), model));
+            if !bare {
+                preflight = Box::pin(ollama_warnings(compat.clone(), model));
+            }
             (None, compat)
         }
         name => {
