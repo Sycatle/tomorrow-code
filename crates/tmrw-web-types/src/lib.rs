@@ -1709,6 +1709,8 @@ pub enum ExtensionKind {
     Mcp,
     Hook,
     Instruction,
+    /// A plugin, listed with what it put in the requests over the last 7 days.
+    Plugin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1721,6 +1723,8 @@ pub struct Extension {
     pub model: Option<String>,
     pub description: String,
     pub uses_7d: Option<u32>,
+    /// The tokens it put in the requests of the sessions over the last 7 days.
+    pub tokens_7d: Option<u64>,
     pub enabled: bool,
 }
 

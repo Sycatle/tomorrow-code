@@ -16,6 +16,7 @@ const SECTIONS: { kind: ExtensionKind; title: Key; prefix: string; hint: Key }[]
   { kind: "mcp", title: "ext.mcp", prefix: "", hint: "ext.mcp_hint" },
   { kind: "hook", title: "ext.hooks", prefix: "", hint: "ext.hooks_hint" },
   { kind: "instruction", title: "ext.instructions", prefix: "", hint: "ext.instructions_hint" },
+  { kind: "plugin", title: "ext.plugins", prefix: "", hint: "ext.plugins_hint" },
 ];
 
 async function load(p: string): Promise<Extensions> {
@@ -52,6 +53,11 @@ function Row(props: { x: Extension; prefix: string; onToggle: (on: boolean) => v
       </span>
       <Show when={x().kind === "skill"}>
         <span class="use">~{tokens(x())} tok</span>
+      </Show>
+      <Show when={x().tokens_7d != null}>
+        <span class="use">
+          <b>{(x().tokens_7d ?? 0).toLocaleString()}</b> {t("ext.tokens_7d")}
+        </span>
       </Show>
       <span class="src">
         <Show when={isRepo()} fallback={source(x())}>

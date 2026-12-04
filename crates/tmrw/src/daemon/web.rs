@@ -1154,7 +1154,31 @@ impl Backend for DaemonBackend {
 
     fn extensions(&self, project: Option<&str>) -> Option<tmrw_web_types::Extensions> {
         let project = project.filter(|id| self.vue().projects.contains_key(*id));
-        Some(self.extensions_page().ok()?.list(project))
+        let mut page = self.extensions_page().ok()?.list(project);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| {
+                i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+            });
+        let week_ago = now.saturating_sub(7 * 24 * 3600 * 1000);
+        let plugins = tmrw_store::Journal::open(self.data.join("journal.db"))
+            .and_then(|journal| journal.plugin_tokens_since(week_ago))
+            .unwrap_or_default();
+        page.items.extend(
+            plugins
+                .into_iter()
+                .map(|(name, tokens)| tmrw_web_types::Extension {
+                    kind: tmrw_web_types::ExtensionKind::Plugin,
+                    scope: format!("plugin:{name}"),
+                    name,
+                    model: None,
+                    description: String::new(),
+                    uses_7d: None,
+                    tokens_7d: Some(tokens),
+                    enabled: true,
+                }),
+        );
+        Some(page)
     }
 
     fn history(

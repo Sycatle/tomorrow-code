@@ -180,6 +180,22 @@ impl Journal {
         rows.collect::<Result<_, _>>().map_err(Error::from)
     }
 
+    /// What each plugin put in the requests of every session since `since` (ms), the heaviest
+    /// first.
+    pub fn plugin_tokens_since(&self, since: i64) -> Result<Vec<(String, u64)>, Error> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT plugin, SUM(tokens) AS total FROM plugin_usage
+             WHERE created_at >= ?1 GROUP BY plugin ORDER BY total DESC",
+        )?;
+        let rows = statement.query_map(params![since], |row| {
+            Ok((
+                row.get(0)?,
+                u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+            ))
+        })?;
+        rows.collect::<Result<_, _>>().map_err(Error::from)
+    }
+
     /// Records a ticket as a synchronisation saw it, and returns its number. The caller writes
     /// only the changes: two equal observations in a row are two rows.
     pub fn record_ticket_observation(&self, ticket: &TicketObservation) -> Result<i64, Error> {

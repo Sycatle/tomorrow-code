@@ -59,6 +59,7 @@ impl ExtensionsPage {
             model: None,
             description: description.to_owned(),
             uses_7d: None,
+            tokens_7d: None,
             enabled,
         };
         let roots = ExtensionRoots::new(&root, &self.user_roots());
@@ -180,6 +181,9 @@ impl ExtensionsPage {
                 tmrw_mcp::set_off(&paths, name, !enabled)
             }
             ExtensionKind::Mcp => Err("a server is turned off for one project".to_owned()),
+            ExtensionKind::Plugin => Err(format!(
+                "{name} is turned on and off with `tmrw plugin enable` and `tmrw plugin disable`"
+            )),
             _ => Err(format!("{name} cannot be turned off")),
         }
     }

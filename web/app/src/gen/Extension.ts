@@ -5,4 +5,8 @@ export type Extension = { kind: ExtensionKind, name: string,
 /**
  * `user`, `plugin:<name>` or a project id.
  */
-scope: string, model: string | null, description: string, uses_7d: number | null, enabled: boolean, };
+scope: string, model: string | null, description: string, uses_7d: number | null, 
+/**
+ * The tokens it put in the requests of the sessions over the last 7 days.
+ */
+tokens_7d: number | null, enabled: boolean, };
