@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use clap::{Args, Subcommand};
-use tmrw_web::{DEFAULT_PORT, Devices};
+use tmrw_web::Devices;
 
 const BROWSERS: [&str; 6] = [
     "chromium",
@@ -73,7 +73,10 @@ async fn ensure_daemon(dirs: &tmrw_config::Dirs) -> Result<(), crate::daemon::Ca
 /// Opens the window, or the default browser when no Chromium is installed. The window is unique:
 /// the same profile directory makes Chromium hand the address to the window that is already open.
 fn open(data: &Path, session: Option<&str>, out: &mut dyn Write) -> std::io::Result<()> {
-    let base = format!("http://127.0.0.1:{DEFAULT_PORT}/pair");
+    let base = format!(
+        "http://127.0.0.1:{}/pair",
+        crate::web_pair::port(Path::new("."))
+    );
     let pairing = Devices::new(data).mint(&base)?;
     let next = session.map_or_else(
         || "&next=/sessions%3Ff%3Dplanned".to_owned(),

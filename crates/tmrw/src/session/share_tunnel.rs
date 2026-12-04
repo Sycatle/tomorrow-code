@@ -16,16 +16,9 @@ pub(super) struct ShareTunnel {
 impl ShareTunnel {
     /// The Funnel to the web server, on the port the settings give it.
     pub(super) fn from_config(cwd: &str) -> Self {
-        let port = tmrw_config::Dirs::from_env()
-            .ok()
-            .and_then(|dirs| {
-                tmrw_config::Config::load(std::path::Path::new(cwd), dirs.config())
-                    .web()
-                    .ok()
-            })
-            .and_then(|web| web.port)
-            .unwrap_or(tmrw_web::DEFAULT_PORT);
-        Self { port }
+        Self {
+            port: crate::web_pair::port(std::path::Path::new(cwd)),
+        }
     }
 
     /// Publishes the link of `token`: its public address.

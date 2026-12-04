@@ -30,6 +30,15 @@ enum WebCommand {
     Revoke { name: String },
 }
 
+/// The port of the daemon's web server: `web.port` of the settings seen from `cwd`, else 7420.
+pub(crate) fn port(cwd: &Path) -> u16 {
+    tmrw_config::Dirs::from_env()
+        .ok()
+        .and_then(|dirs| tmrw_config::Config::load(cwd, dirs.config()).web().ok())
+        .and_then(|web| web.port)
+        .unwrap_or(DEFAULT_PORT)
+}
+
 impl WebArgs {
     /// Whether the command hands out a pairing link or code, which only the daemon's server spends.
     pub fn pairs(&self) -> bool {
@@ -68,7 +77,7 @@ impl WebArgs {
             }
             _ => {}
         }
-        let base = format!("http://127.0.0.1:{DEFAULT_PORT}/pair");
+        let base = format!("http://127.0.0.1:{}/pair", port(Path::new(".")));
         let pairing = match Devices::new(data).mint(&base) {
             Ok(pairing) => pairing,
             Err(error) => {
