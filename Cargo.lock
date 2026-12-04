@@ -4113,6 +4113,7 @@ dependencies = [
  "tmrw-mcp",
  "tmrw-policy",
  "tmrw-provider",
+ "tmrw-repl",
  "tmrw-sandbox",
  "tmrw-schedule",
  "tmrw-store",

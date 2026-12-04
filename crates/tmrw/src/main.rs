@@ -569,6 +569,26 @@ async fn run() -> ExitCode {
             })
             .await
         }
+        Some(Command::Workflow(args)) if args.bg => {
+            daemon_command(|_, paths| async move {
+                tmrw::daemon::sessions::spawn_command(
+                    &paths,
+                    &format!("workflow {}", args.script),
+                    args.foreground(),
+                    &mut io::stdout(),
+                    &mut io::stderr(),
+                )
+                .await
+            })
+            .await
+        }
+        Some(Command::Workflow(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = args.run(&dirs, &mut io::stdout(), &mut io::stderr()).await;
+            ExitCode::from(code as u8)
+        }
         Some(Command::Respawn(args)) => {
             daemon_command(|_, paths| async move {
                 tmrw::daemon::sessions::respawn(&paths, args, &mut io::stdout(), &mut io::stderr())

@@ -69,7 +69,12 @@ impl Workflow {
             .ok_or("`export const meta` must be assigned an object literal.")?;
         let literal_end = Self::literal_end(source, literal_start)?;
         let meta = Self::read_meta(&source[literal_start..literal_end])?;
-        let code = format!("{}{}", &source[..at], &source[at + "export ".len()..]);
+        // The body runs in an async function, as in Claude Code: its `return` is the result.
+        let code = format!(
+            "await (async () => {{\n{}{}\n}})()",
+            &source[..at],
+            &source[at + "export ".len()..]
+        );
         Ok(Self { meta, code })
     }
 

@@ -330,6 +330,56 @@ pub async fn background(
     }
 }
 
+/// Starts `tmrw <args>` as a job of the daemon, named `name`: a command that is not a session
+/// (`tmrw workflow --bg`) but takes a place and keeps its output for `tmrw logs`.
+pub async fn spawn_command(
+    paths: &DaemonPaths,
+    name: &str,
+    args: Vec<String>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
+    let env = match worker_env() {
+        Ok(env) => env,
+        Err(message) => {
+            let _ = writeln!(err, "Error: {message}");
+            return 1;
+        }
+    };
+    let mut client = match ensure(paths).await {
+        Ok(client) => client,
+        Err(message) => {
+            let _ = writeln!(err, "Error: {message}");
+            return 1;
+        }
+    };
+    let id = crate::session::uuid();
+    let launch = Launch {
+        id: id.clone(),
+        name: None,
+        cwd: std::env::current_dir().unwrap_or_default(),
+        exe: std::env::current_exe().unwrap_or_default(),
+        args,
+        prompt: None,
+        env,
+        resume_from: None,
+    };
+    match client.call(super::protocol::JOB_SPAWN, json!(launch)).await {
+        Ok(_) => {
+            let short = short(&id);
+            let _ = writeln!(
+                out,
+                "Started {short} ({name}) in the background.\n  tmrw logs {short}     see its output\n  tmrw stop {short}     stop it"
+            );
+            0
+        }
+        Err(error) => {
+            let _ = writeln!(err, "Error: {error}");
+            1
+        }
+    }
+}
+
 /// Hands the session `id` of a terminal that closes to a worker of the daemon, which goes on
 /// from the journal under the same id. The daemon is started for `/background`, and only found
 /// when leaving with work in flight: `Ok(false)` when it does not run then.

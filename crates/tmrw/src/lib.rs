@@ -50,4 +50,5 @@ pub mod update;
 pub mod usage_cli;
 pub mod web_pair;
 pub mod worker;
+pub mod workflow_cli;
 pub mod wrapper;

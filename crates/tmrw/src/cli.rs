@@ -594,6 +594,9 @@ pub enum Command {
     /// File the units of a /batch (a JSON array of {title, prompt} on stdin): one worktree and one
     /// pull request each, run by the daemon
     Batch(crate::daemon::batch::BatchArgs),
+    /// Run a workflow script (or a saved workflow by name) outside a conversation: each
+    /// `agent()` is a `tmrw -p` of its own, every call is journaled and `--resume` reuses them
+    Workflow(crate::workflow_cli::WorkflowArgs),
     /// Restart background sessions on the current binary
     Respawn(crate::daemon::sessions::RespawnArgs),
     /// List the live sessions, interactive and in the background
