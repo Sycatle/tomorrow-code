@@ -88,7 +88,24 @@ function BlockView(props: { b: Block; session: string }) {
         {(x) => <InterruptCard session={props.session} b={x()} />}
       </Match>
       <Match when={props.b.block === "notice" ? (props.b as Extract<Block, { block: "notice" }>) : null}>
-        {(x) => <div class={`notice ${x().level}`}>{x().text}</div>}
+        {(x) => (
+          <div class={`notice ${x().level === "compact" ? "info" : x().level}`}>
+            {x().text}
+            <Show when={x().level === "compact"}>
+              {" "}
+              <button
+                class="btn sm ghost"
+                type="button"
+                title={t("session.full_title")}
+                onClick={() =>
+                  void send({ cmd: "session", session: props.session, command: { type: "full" } })
+                }
+              >
+                {t("session.full")}
+              </button>
+            </Show>
+          </div>
+        )}
       </Match>
     </Switch>
   );
