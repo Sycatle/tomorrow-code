@@ -2561,11 +2561,12 @@ impl App {
             self.depth = Some(depth);
             self.notice(Level::Info, depth.announcement());
         }
-        if first
-            && self.depth == Some(tmrw_core::Depth::Autonomous)
-            && let Some(host) = &self.host
-        {
-            match host.launch_autonomous(&text) {
+        if first && self.depth == Some(tmrw_core::Depth::Autonomous) {
+            let filed = match &self.host {
+                Some(host) => host.launch_autonomous(&text),
+                None => Err(String::new()),
+            };
+            match filed {
                 Ok(()) => {
                     self.notice(
                         Level::Info,
@@ -2573,7 +2574,12 @@ impl App {
                     );
                     return None;
                 }
-                Err(message) => self.notice(Level::Error, &message),
+                Err(message) => {
+                    if !message.is_empty() {
+                        self.notice(Level::Error, &message);
+                    }
+                    self.frame_here();
+                }
             }
         }
         if self.titled.as_deref() != Some(self.header.session_id.as_str()) {
@@ -2588,6 +2594,23 @@ impl App {
             Ok(()) => None,
             Err((text, images)) => Some(self.prompt(text, images)),
         }
+    }
+
+    /// A big intention that no daemon takes is framed in this session: plan mode, the open
+    /// questions in one form (a tab each), then a short plan to approve before anything changes.
+    fn frame_here(&mut self) {
+        if let Some(control) = &self.control {
+            let mode = control.restore_mode("plan");
+            if mode != self.header.permission_mode {
+                self.header.permission_mode = mode;
+                self.status_line.invalidate();
+            }
+        }
+        self.tell_model(FRAMING.to_owned());
+        self.notice(
+            Level::Info,
+            "Framing here: the questions come in one form, then a plan to approve.",
+        );
     }
 
     /// Whether `text` needs preparing before it goes: a skill or command, or mentioned files.
@@ -4584,6 +4607,12 @@ impl App {
     }
 }
 
+/// What the model is told of a big intention framed in the session (the built-in method).
+const FRAMING: &str = "This is a big intention: frame it before any change. Ask every open \
+     question the code and the request do not settle in one AskUserQuestion call (up to four, \
+     the recommended option first), then present a short plan with ExitPlanMode and wait for its \
+     approval.";
+
 /// The word of `/add-dir` that also saves the directory in the local settings.
 const REMEMBER: &str = "--remember";
 
@@ -5659,6 +5688,30 @@ mod tests {
         assert!(text.starts_with("[tmrw] The user ran `echo hi` in the shell: it succeeded."));
         assert!(text.contains("hi"));
         assert!(text.ends_with("and now?"));
+    }
+
+    #[test]
+    fn a_big_intention_without_a_daemon_is_framed_in_plan_mode_before_any_change() {
+        let mut app = App::new(Header {
+            model: "m".into(),
+            session_id: "0123456789abcdef".into(),
+            permission_mode: "default".into(),
+            cwd: "/work".into(),
+            effort: None,
+        })
+        .with_control(Arc::new(Fake::default()));
+        let intention = "Refactor the parser:\n- split the lexer\n- add errors\n- port the tests";
+        let Some(Command::Prompt { text, .. }) = app.send(intention.into()) else {
+            panic!("the intention goes to the session");
+        };
+        assert_eq!(app.header.permission_mode, "plan");
+        assert!(text.starts_with(&format!("[tmrw] {FRAMING}")), "{text}");
+        assert!(text.ends_with(intention));
+        app.on_event(&turn_end());
+        let Some(Command::Prompt { text, .. }) = app.send("a small fix".into()) else {
+            panic!("a prompt goes out");
+        };
+        assert_eq!(text, "a small fix", "framed once, at the first prompt");
     }
 
     #[test]
