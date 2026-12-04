@@ -71,10 +71,6 @@ pub struct Cli {
     )]
     pub image: Vec<PathBuf>,
 
-    /// `exec`: print the events of `codex exec --json` as JSON lines
-    #[arg(long, global = true)]
-    pub json: bool,
-
     /// `exec`: write the last message of the agent to this file, as `codex exec -o`
     #[arg(short = 'o', long, value_name = "FILE", global = true)]
     pub output_last_message: Option<PathBuf>,
@@ -678,6 +674,9 @@ pub struct SandboxArgs {
 pub struct ExecArgs {
     #[command(subcommand)]
     pub command: Option<ExecCommand>,
+    /// Print the events of `codex exec --json` as JSON lines
+    #[arg(long, global = true)]
+    pub json: bool,
     /// Your prompt; read from stdin when absent
     pub prompt: Option<String>,
 }
@@ -1121,7 +1120,7 @@ impl Cli {
     /// The run `tmrw exec [resume]` stands for: `-p`, with `-r` or `-c` to resume.
     pub fn exec(mut self, args: ExecArgs) -> Self {
         self.print = true;
-        if self.json {
+        if args.json {
             self.output_format = OutputFormat::Codex;
         }
         match args.command {
