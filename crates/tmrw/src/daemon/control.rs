@@ -28,7 +28,7 @@ struct Published {
 
 /// What the session tells the daemon besides its state.
 enum News {
-    Event(Event),
+    Event(Box<Event>),
     Prompt(String),
 }
 
@@ -243,7 +243,7 @@ impl Control {
                                 Self::report(&state, now, waiting_for);
                             }
                             if !news.is_closed() {
-                                let _ = news.send(News::Event(event.clone()));
+                                let _ = news.send(News::Event(Box::new(event.clone())));
                             }
                             event
                         }

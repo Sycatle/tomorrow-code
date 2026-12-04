@@ -705,7 +705,7 @@ impl Vue {
             }
         }
         for decision in list {
-            if self.decisions.get(&decision.id).is_none() {
+            if !self.decisions.contains_key(&decision.id) {
                 self.decisions.insert(decision.id.clone(), decision.clone());
                 changes.push(Change::DecisionUpsert { value: decision });
             }
