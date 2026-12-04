@@ -161,6 +161,9 @@ impl Provider for AnthropicProvider {
     /// no account of this process was refused the betas.
     fn capabilities(&self, model: &str) -> Capabilities {
         Capabilities {
+            // The tools go with `defer_loading` and `ToolSearch` answers with `tool_reference`
+            // blocks alone: the API refuses them mixed with text.
+            deferred_tools: true,
             images: true,
             tool_result_media: true,
             effort: efforts_of(model).next().is_some(),
