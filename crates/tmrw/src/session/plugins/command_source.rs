@@ -89,6 +89,7 @@ impl CommandSource {
 
     /// Asks for the run, unless `accepted` (the grant of the installed copy) already covers it.
     /// The command is shown on `err` whenever it is asked for.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn consent(
         &self,
         plugin: &str,

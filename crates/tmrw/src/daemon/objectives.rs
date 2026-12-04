@@ -79,10 +79,11 @@ fn objective(id: &str, tickets: &[&Ticket], delivered: &[(String, i64)], now: i6
     let start = now - now.rem_euclid(DAY) - (PACE as i64 - 1) * DAY;
     let mut pace = vec![0u32; PACE];
     for (ticket, at) in delivered {
-        if tickets.iter().any(|mine| mine.id == *ticket) && *at >= start {
-            if let Some(day) = pace.get_mut(usize::try_from((at - start) / DAY).unwrap_or(PACE)) {
-                *day += 1;
-            }
+        if tickets.iter().any(|mine| mine.id == *ticket)
+            && *at >= start
+            && let Some(day) = pace.get_mut(usize::try_from((at - start) / DAY).unwrap_or(PACE))
+        {
+            *day += 1;
         }
     }
     let per_day = f64::from(pace.iter().sum::<u32>()) / PACE as f64;

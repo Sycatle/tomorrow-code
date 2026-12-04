@@ -52,6 +52,9 @@ pub enum Audience {
     Inbox,
 }
 
+/// A rule of the `/permissions` dialog: its behavior, the rule, where it comes from.
+pub type RuleRow = (Behavior, String, String);
+
 impl Audience {
     /// Ends the sentence that names what would have to be approved.
     fn cannot_ask(self) -> &'static str {
@@ -516,7 +519,7 @@ impl Permissions {
 
     /// The rules in force, each with its behavior and where it comes from, and the working
     /// directories with theirs, for the `/permissions` dialog.
-    pub fn rule_rows(&self) -> (Vec<(Behavior, String, String)>, Vec<(String, String)>) {
+    pub fn rule_rows(&self) -> (Vec<RuleRow>, Vec<(String, String)>) {
         let live = self.read();
         let rules = live
             .policy

@@ -926,7 +926,6 @@ impl Backend for DaemonBackend {
                 auto_switch,
                 autopilot: self.modes().load().global,
                 quiet_hours: quiet_hours(),
-                ..Settings::default()
             },
             ..Snapshot::default()
         }

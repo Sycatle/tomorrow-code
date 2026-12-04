@@ -58,11 +58,9 @@ pub(super) fn report(
             DayLoad {
                 day: starts[day],
                 shares: load.iter().map(|cost| percent(*cost, sum)).collect(),
-                hit_tenths: if input == 0 {
-                    0
-                } else {
-                    u32::try_from(read * 1000 / input).unwrap_or(1000)
-                },
+                hit_tenths: (read * 1000)
+                    .checked_div(input)
+                    .map_or(0, |tenths| u32::try_from(tenths).unwrap_or(1000)),
             }
         })
         .collect();
@@ -127,11 +125,9 @@ fn top(journal: &Journal, projects: &[String], since: i64) -> Vec<TopSession> {
 }
 
 fn percent(part: u64, whole: u64) -> u32 {
-    if whole == 0 {
-        0
-    } else {
-        u32::try_from(part * 100 / whole).unwrap_or(100)
-    }
+    (part * 100)
+        .checked_div(whole)
+        .map_or(0, |share| u32::try_from(share).unwrap_or(100))
 }
 
 #[cfg(test)]

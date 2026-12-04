@@ -130,9 +130,8 @@ pub fn transport_placed(args: &[String]) -> bool {
         _ => return false,
     };
     rest.iter().all(|arg| {
-        let value = |prefix: &str, ok: &dyn Fn(&str) -> bool| {
-            arg.strip_prefix(prefix).is_some_and(|value| ok(value))
-        };
+        let value =
+            |prefix: &str, ok: &dyn Fn(&str) -> bool| arg.strip_prefix(prefix).is_some_and(ok);
         let number = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
         let format = |value: &str| value == "raw" || value == "rendered";
         matches!(

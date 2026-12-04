@@ -24,7 +24,9 @@ async fn fake_ide(answer: Vec<&'static str>) -> (u16, Calls) {
     let seen = calls.clone();
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        // The extension speaks the `mcp` subprotocol, which tmrw asks for.
+        // The extension speaks the `mcp` subprotocol, which tmrw asks for. The error type is
+        // tungstenite's, as its callback requires.
+        #[allow(clippy::result_large_err)]
         let subprotocol = |_: &Request, mut response: Response| {
             let mcp = HeaderValue::from_static("mcp");
             response.headers_mut().insert("Sec-WebSocket-Protocol", mcp);
