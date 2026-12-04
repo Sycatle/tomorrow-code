@@ -1,0 +1,13 @@
+[project]
+name = "tmrw-sdk"
+version = "0.0.0"
+description = "Client of the HTTP API of tmrw (/api/v1)"
+requires-python = ">=3.9"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["tmrw_sdk"]
