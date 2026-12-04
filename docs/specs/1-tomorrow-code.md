@@ -194,6 +194,11 @@ matrice. La bascule n'a lieu qu'à 100 %.
   les vérifications déclarées (`tomorrow.proofs`, AGENTS.md, détection Cargo ou package.json) sortent
   à 0, et si le reviewer est d'accord quand il est configuré. Hors frontière de décision, l'agent
   merge lui-même quand les preuves sont vertes.
+- Étant donné un exécutant de PR qui épuise ses tentatives, stagne, pose une question restée sans
+  réponse, atteint 80 % de son budget ou bute sur un conflit de fusion, quand sa session se termine,
+  alors un superviseur neuf lit un brief borné (tentatives, preuves rouges, ledger) et répond d'une
+  seule action (relancer avec une consigne, monter de modèle, redécouper, garer pour une personne).
+  Il est appelé une fois par PR, et sa décision va au ledger.
 - Étant donné plusieurs agents qui écrivent, quand ils démarrent, alors chacun reçoit un worktree du
   pool chaud. Un conflit de fichiers entre agents est notifié aux deux.
 - Étant donné un plugin qui déclare sa propre méthode via `tomorrow.*` (spec 3), quand il est installé, alors

@@ -263,6 +263,23 @@ impl Executor {
         Ok(())
     }
 
+    /// The questions an executor parked that still wait, one after the other.
+    fn unanswered(pending: &[tmrw_core::InboxEntry]) -> String {
+        pending
+            .iter()
+            .filter(|entry| entry.kind == tmrw_core::InboxKind::Question)
+            .flat_map(|entry| {
+                entry.question["questions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|question| question["question"].as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+            .join(" / ")
+    }
+
     fn mission_of(node: &TaskNode) -> String {
         node.ticket
             .clone()
@@ -295,6 +312,22 @@ impl Executor {
         {
             ledger.file_report(&mission, &card.id, &report)?;
             let _ = std::fs::remove_file(&file);
+        }
+        // The executor got stuck, or asked what nobody answered: the supervisor looks at it, once
+        // per PR, before anything else is judged.
+        if !self.supervised(node.id) {
+            let journal = tmrw_store::Journal::open(&self.journal)?;
+            if let Some(stuck) = journal.stagnations(&card.id)?.pop() {
+                let reason = format!("the executor was stuck: {}", stuck.reason());
+                let event = SupervisorEvent::Stagnation { stuck };
+                return self.call_supervisor(node, &card.id, event, &reason);
+            }
+            let asked = Self::unanswered(&journal.inbox_pending_of(&card.id)?);
+            if !asked.is_empty() {
+                let reason = format!("the executor asked: {asked}");
+                let event = SupervisorEvent::ExecutorQuestion { question: asked };
+                return self.call_supervisor(node, &card.id, event, &reason);
+            }
         }
         // The task list is required in autonomous work: a task left open sends the node back.
         let open = tmrw_store::Journal::open(&self.journal)
@@ -1236,6 +1269,34 @@ fn ticket_reference(ticket: &str, source: &str) -> Option<tmrw_work::TicketRef> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_questions_an_executor_parked_are_read_for_the_supervisor() {
+        let entry = |kind, question: serde_json::Value| tmrw_core::InboxEntry {
+            id: "e".to_owned(),
+            session: SessionId("s".to_owned()),
+            project: "/p".to_owned(),
+            kind,
+            question,
+            recommendation: None,
+            reversible: true,
+            due_at: None,
+            state: tmrw_core::InboxState::Pending,
+            answer: None,
+            settled_by: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let pending = [
+            entry(
+                tmrw_core::InboxKind::Question,
+                json!({"questions": [{"question": "SQLite ?"}, {"question": "Migrer ?"}]}),
+            ),
+            entry(tmrw_core::InboxKind::Notice, json!({"notice": "n"})),
+        ];
+        assert_eq!(Executor::unanswered(&pending), "SQLite ? / Migrer ?");
+        assert_eq!(Executor::unanswered(&[]), "");
+    }
 
     #[test]
     fn the_budget_of_a_ticket_reads_the_reference_the_pilot_files() {
