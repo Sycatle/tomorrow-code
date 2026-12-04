@@ -359,7 +359,10 @@ impl DaemonBackend {
         let cards = self.jobs.list();
         self.pages()
             .retain(|id, _| cards.iter().any(|card| &card.id == id));
-        let deltas = self.vue().refresh(&cards, self.routines.listing());
+        let added = super::projects::ProjectList::new(&self.data).paths();
+        let deltas = self
+            .vue()
+            .refresh(&cards, self.routines.listing(), &added);
         for delta in deltas {
             let _ = self.live.send(delta);
         }
@@ -752,6 +755,17 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::AddProject { project, .. } => {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .ok_or_else(|| Rejected::new("HOME is not set"))?;
+                let list = super::projects::ProjectList::new(&self.data);
+                super::projects::add(&list, &super::projects::workspace(&home), project)
+                    .await
+                    .map_err(Rejected::new)?;
+                self.sync();
+                Ok(None)
+            }
             Command::Commit { project, message } => {
                 let code = self.code(&project)?;
                 tokio::task::spawn_blocking(move || code.commit(&message))
@@ -790,6 +804,17 @@ impl Backend for DaemonBackend {
         let (projects, rows) = self.journal_scope();
         let now = jiff::Timestamp::now().as_second();
         Some(super::journal_page::JournalPage::new(&journal, &projects, &rows).bilan(period, now))
+    }
+
+    async fn discover(&self, _host: &str) -> Option<tmrw_web_types::Discovery> {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let known: Vec<String> = self.vue().projects.keys().cloned().collect();
+        let repos = super::projects::repos().await;
+        Some(super::projects::discover(
+            &super::projects::workspace(&home),
+            &known,
+            repos,
+        ))
     }
 
     async fn pull_requests(&self) -> Option<tmrw_web_types::PullRequests> {
@@ -880,7 +905,8 @@ struct Vue {
 
 impl Vue {
     /// Puts the rows in line with the cards; the deltas it took.
-    fn refresh(&mut self, cards: &[Card], routines: Vec<Routine>) -> Vec<Delta> {
+    /// `added` are the projects added by hand, which have no session yet.
+    fn refresh(&mut self, cards: &[Card], routines: Vec<Routine>, added: &[String]) -> Vec<Delta> {
         let rows: BTreeMap<String, Session> = cards
             .iter()
             .map(|card| (card.id.clone(), row(card)))
@@ -917,8 +943,11 @@ impl Vue {
         );
         self.routines = routines;
         let mut projects = BTreeMap::new();
-        for card in cards {
-            let path = card.cwd.display().to_string();
+        let paths = cards
+            .iter()
+            .map(|card| card.cwd.display().to_string())
+            .chain(added.iter().cloned());
+        for path in paths {
             if projects.contains_key(&path) {
                 continue;
             }

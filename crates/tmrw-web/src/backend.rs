@@ -130,6 +130,11 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// What the New project dialog offers on `host`; `None` when the backend adds no project.
+    async fn discover(&self, _host: &str) -> Option<tmrw_web_types::Discovery> {
+        None
+    }
+
     /// The open pull requests of the projects; `None` when the backend follows none.
     async fn pull_requests(&self) -> Option<tmrw_web_types::PullRequests> {
         None

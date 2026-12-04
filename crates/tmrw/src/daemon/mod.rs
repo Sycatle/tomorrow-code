@@ -24,6 +24,7 @@ mod service;
 pub mod sessions;
 mod extensions;
 mod journal_page;
+mod projects;
 mod prs;
 mod settings_page;
 mod system;

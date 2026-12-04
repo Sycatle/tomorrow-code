@@ -125,6 +125,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/tickets", get(tickets))
         .route("/api/history", get(history))
         .route("/api/prs", get(pull_requests))
+        .route("/api/discover", get(discover))
         .route("/api/bilan", get(bilan))
         .route(
             "/api/upload",
@@ -436,6 +437,20 @@ async fn bilan(State(app): State<Arc<App>>, Query(query): Query<BilanQuery>) -> 
         Ok(Some(bilan)) => Json(bilan).into_response(),
         Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct HostQuery {
+    #[serde(default)]
+    host: String,
+}
+
+/// The folders and repositories the New project dialog offers.
+async fn discover(State(app): State<Arc<App>>, Query(query): Query<HostQuery>) -> Response {
+    match app.backend.discover(&query.host).await {
+        Some(found) => Json(found).into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
     }
 }
 
