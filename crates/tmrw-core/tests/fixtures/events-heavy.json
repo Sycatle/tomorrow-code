@@ -1,0 +1,381 @@
+[
+  {
+    "type": "block_done",
+    "session_id": "s1",
+    "block": {
+      "type": "text",
+      "text": "t"
+    }
+  },
+  {
+    "type": "assistant_message",
+    "session_id": "s1",
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "t"
+        },
+        {
+          "type": "tool_use",
+          "id": "c1",
+          "name": "Bash",
+          "input": {
+            "command": "ls"
+          }
+        }
+      ]
+    },
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "cache_creation_1h_input_tokens": 0,
+      "web_search_requests": 0,
+      "reasoning_tokens": 0,
+      "compaction_input_tokens": 0,
+      "compaction_output_tokens": 0
+    },
+    "stop_reason": "tool_use",
+    "api_ms": 120
+  },
+  {
+    "type": "executor_turn",
+    "session_id": "s1",
+    "executor": "codex",
+    "model": "gpt",
+    "cost_usd": 0.5
+  },
+  {
+    "type": "permission_withdrawn",
+    "session_id": "s1",
+    "id": "p1"
+  },
+  {
+    "type": "inbound_held",
+    "session_id": "s1",
+    "id": "m1",
+    "from": "peer",
+    "preview": "hello"
+  },
+  {
+    "type": "decision_parked",
+    "session_id": "s1",
+    "decision": {
+      "id": "d1",
+      "session": "s1",
+      "project": "/p",
+      "kind": "escalation",
+      "question": {
+        "brief": "b",
+        "model": "opus",
+        "rung": "handoff",
+        "ticket": "#12"
+      },
+      "recommendation": {
+        "handoff": true,
+        "model": "opus"
+      },
+      "reversible": false,
+      "state": "pending",
+      "created_at": 1,
+      "updated_at": 1
+    }
+  },
+  {
+    "type": "decision_settled",
+    "session_id": "s1",
+    "decision": {
+      "id": "d1",
+      "session": "s1",
+      "project": "/p",
+      "kind": "escalation",
+      "question": {
+        "brief": "b",
+        "model": "opus",
+        "rung": "handoff",
+        "ticket": "#12"
+      },
+      "recommendation": {
+        "handoff": true,
+        "model": "opus"
+      },
+      "reversible": false,
+      "state": "settled",
+      "answer": {
+        "choice": "Reprendre"
+      },
+      "settled_by": "person",
+      "created_at": 1,
+      "updated_at": 1
+    }
+  },
+  {
+    "type": "prompt_stopped",
+    "session_id": "s1",
+    "message": "m",
+    "stop": {
+      "kind": "blocked_by_hook",
+      "reason": "r"
+    }
+  },
+  {
+    "type": "skill_forked",
+    "session_id": "s1",
+    "report": "r",
+    "is_error": false
+  },
+  {
+    "type": "stagnation",
+    "session_id": "s1",
+    "stuck": {
+      "signal": "repeated_calls",
+      "tool": "Bash",
+      "steps": 3
+    }
+  },
+  {
+    "type": "plan",
+    "session_id": "s1",
+    "steps": [
+      {
+        "text": "read",
+        "state": "done",
+        "took": 4
+      },
+      {
+        "text": "fix",
+        "state": "running",
+        "since": 9,
+        "agent": "a1"
+      }
+    ]
+  },
+  {
+    "type": "queue",
+    "session_id": "s1",
+    "prompts": [
+      {
+        "id": 1,
+        "text": "next",
+        "after_turn": true
+      }
+    ]
+  },
+  {
+    "type": "undone",
+    "session_id": "s1",
+    "undo": {
+      "Err": {
+        "reason": "unavailable"
+      }
+    }
+  },
+  {
+    "type": "rewound",
+    "session_id": "s1",
+    "conversation": {
+      "Ok": "text"
+    },
+    "code": {
+      "Err": {
+        "reason": "failed",
+        "message": "m"
+      }
+    }
+  },
+  {
+    "type": "diff",
+    "session_id": "s1",
+    "scope": "last_turn",
+    "patch": {
+      "Ok": "--- a\n+++ b\n"
+    }
+  },
+  {
+    "type": "review",
+    "session_id": "s1",
+    "review": {
+      "Err": {
+        "reason": "unavailable"
+      }
+    },
+    "snapshot": "abc"
+  },
+  {
+    "type": "interrupted",
+    "session_id": "s1",
+    "interruption": {
+      "edits": [
+        "a.rs"
+      ],
+      "results": 2,
+      "cut": [
+        "Bash"
+      ],
+      "background": 1
+    }
+  },
+  {
+    "type": "mission_view",
+    "session_id": "s1",
+    "nodes": [
+      {
+        "node": 2,
+        "kind": "pr",
+        "title": "t",
+        "state": "running",
+        "depends_on": [
+          1
+        ],
+        "attempt": 1,
+        "cost_micro_usd": 5
+      }
+    ]
+  },
+  {
+    "type": "agent_transcript",
+    "session_id": "s1",
+    "id": "a1",
+    "lines": [
+      {
+        "role": "assistant",
+        "text": "t"
+      }
+    ],
+    "running": true
+  },
+  {
+    "type": "error",
+    "session_id": "s1",
+    "kind": "rate_limited",
+    "message": "m"
+  },
+  {
+    "type": "bash_edit_diff",
+    "session_id": "s1",
+    "id": "c1",
+    "diff": {
+      "files": [],
+      "moreFiles": 0,
+      "changedFiles": [
+        "a.rs"
+      ]
+    }
+  },
+  {
+    "type": "cache_turn",
+    "session_id": "s1",
+    "turn": {
+      "read": 10,
+      "written": 2,
+      "written_1h": 0,
+      "input": 3,
+      "miss": null,
+      "idle_secs": 4,
+      "reprocessed": 0
+    }
+  },
+  {
+    "type": "context_changed",
+    "session_id": "s1",
+    "change": {
+      "type": "compact_preview",
+      "total": 9,
+      "kept": 3,
+      "tokens": 1200
+    }
+  },
+  {
+    "type": "account_switch",
+    "session_id": "s1",
+    "switch": {
+      "provider": "anthropic",
+      "from": "a",
+      "to": "b",
+      "reason": "quota"
+    }
+  },
+  {
+    "type": "model_fallback",
+    "session_id": "s1",
+    "fallback": {
+      "from": "opus",
+      "to": "sonnet",
+      "reason": "overloaded"
+    }
+  },
+  {
+    "type": "cost",
+    "session_id": "s1",
+    "cost": {
+      "spent_usd": 1.5,
+      "limit_usd": 10.0
+    }
+  },
+  {
+    "type": "context",
+    "session_id": "s1",
+    "report": {
+      "window": 0,
+      "measured": null,
+      "parts": {
+        "system": 0,
+        "instructions": 0,
+        "tools": 0,
+        "history": 0,
+        "tool_outputs": 0
+      },
+      "cache": {
+        "turns": 0,
+        "misses": [],
+        "read": 0,
+        "written": 0,
+        "input": 0,
+        "last": null,
+        "saved_usd": null,
+        "reprocessed": 0,
+        "relays_lost": {
+          "count": 0,
+          "tokens": 0
+        }
+      },
+      "bounded": {
+        "count": 0,
+        "saved_tokens": 0
+      },
+      "quality": 0,
+      "autocompact": "on",
+      "decisions": [],
+      "plugins": []
+    }
+  },
+  {
+    "type": "findings",
+    "session_id": "s1",
+    "findings": {
+      "findings": [
+        {
+          "file": "a.rs",
+          "line": 3,
+          "summary": "s",
+          "failure_scenario": "f",
+          "severity": "important"
+        }
+      ],
+      "level": "high"
+    }
+  },
+  {
+    "type": "checkout",
+    "session_id": "s1",
+    "checkout": {
+      "worktree": "/w",
+      "branch": "b",
+      "ahead": 2,
+      "changed": 1
+    }
+  }
+]
