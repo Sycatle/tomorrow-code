@@ -95,6 +95,8 @@ pub(crate) struct Picker {
     top: usize,
     /// `/model`: the efforts of each model, which ←→ choose among, and the one chosen.
     efforts: Option<(Efforts, Option<Effort>)>,
+    /// A line under the search field: in `/theme`, whether the code is coloured.
+    note: Option<String>,
 }
 
 /// The efforts each model offers, by model.
@@ -116,6 +118,7 @@ impl Picker {
             selected: 0,
             top: 0,
             efforts: None,
+            note: None,
         };
         picker.refilter();
         picker.selected = picker
@@ -124,6 +127,20 @@ impl Picker {
             .position(|at| picker.items[*at].current)
             .unwrap_or(0);
         picker
+    }
+
+    #[must_use]
+    pub fn with_note(mut self, note: String) -> Self {
+        self.note = Some(note);
+        self
+    }
+
+    pub fn set_note(&mut self, note: String) {
+        self.note = Some(note);
+    }
+
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
     }
 
     /// `/model`: ←→ choose the effort among those of the model under the cursor, from `current`.

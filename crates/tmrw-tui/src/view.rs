@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
 use tmrw_core::{Activity, Change, Question, Refusal, RuleScope, Severity, StepState, Topic};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::agents_panel::Drawn;
 use crate::app::{App, Hint};
@@ -470,6 +470,9 @@ fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
             None => "  Effort: not supported by this model".to_owned(),
         };
         rows.push(dim(wrap::truncate(&line, width), theme));
+    }
+    if let Some(note) = picker.note() {
+        rows.push(dim(wrap::truncate(&format!("  {note}"), width), theme));
     }
     if picker.is_empty() {
         rows.push(dim("  No match", theme));
@@ -1029,7 +1032,7 @@ fn entry_lines(
         Entry::Assistant(text) if raw => {
             lines.extend(text.lines().map(|line| Line::from(clean(line))))
         }
-        Entry::Assistant(text) => lines.extend(block(text, width, "  ", Style::new())),
+        Entry::Assistant(text) => lines.extend(answer_lines(text, width, theme)),
         Entry::Thinking { text, .. } if !text.trim().is_empty() => {
             lines.extend(block(
                 text.trim(),
@@ -1275,6 +1278,70 @@ fn block(text: &str, width: usize, lead: &str, style: Style) -> Vec<Line<'static
         .collect()
 }
 
+/// An answer: its text wrapped at the words, the code between fences coloured when the theme
+/// colours code (its language named after the fence), cut at the width rather than at the words.
+fn answer_lines(text: &str, width: usize, theme: Theme) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut code: Option<Option<crate::syntax::Highlighter>> = None;
+    let inner = width.saturating_sub(2).max(1);
+    for line in text.lines() {
+        if let Some(info) = crate::syntax::fence(line) {
+            code = match code {
+                Some(_) => None,
+                None => Some(
+                    crate::syntax::Grammar::named(info)
+                        .filter(|_| theme.syntax)
+                        .map(crate::syntax::Highlighter::new),
+                ),
+            };
+            lines.extend(block(line, width, "  ", Style::new().fg(theme.dim)));
+            continue;
+        }
+        match &mut code {
+            Some(Some(highlighter)) => {
+                let segments = highlighter.line(&clean(line), theme);
+                lines.extend(cut_segments(&segments, inner).into_iter().map(|row| {
+                    let mut spans = vec![Span::raw("  ")];
+                    spans.extend(row);
+                    Line::from(spans)
+                }));
+            }
+            _ => lines.extend(block(line, width, "  ", Style::new())),
+        }
+    }
+    lines
+}
+
+/// Coloured runs cut into rows of `width` columns, at any character.
+fn cut_segments(segments: &[crate::syntax::Segment], width: usize) -> Vec<Vec<Span<'static>>> {
+    let mut rows = vec![Vec::new()];
+    let mut used = 0;
+    for (text, color) in segments {
+        let style = color.map_or_else(Style::new, |color| Style::new().fg(color));
+        let mut run = String::new();
+        for ch in text.chars() {
+            let wide = ch.width().unwrap_or(0);
+            if used + wide > width && used > 0 {
+                if let Some(row) = rows.last_mut()
+                    && !run.is_empty()
+                {
+                    row.push(Span::styled(std::mem::take(&mut run), style));
+                }
+                rows.push(Vec::new());
+                used = 0;
+            }
+            run.push(ch);
+            used += wide;
+        }
+        if let Some(row) = rows.last_mut()
+            && !run.is_empty()
+        {
+            row.push(Span::styled(run, style));
+        }
+    }
+    rows
+}
+
 /// The most lines of a diff the conversation shows; a longer one folds.
 const DIFF_ROWS: usize = 8;
 /// The most failed tests listed under a test run.
@@ -1398,9 +1465,10 @@ fn tool_lines(
         }
     }
     if let Some(diff) = diff {
-        lines.extend(diff_lines(diff.lines(), width, theme, lang));
+        let grammar = crate::syntax::Grammar::of_path(diff.path()).filter(|_| theme.syntax);
+        lines.extend(diff_lines(diff.lines(), grammar, width, theme, lang));
     }
-    lines.extend(diff_lines(call.changed(), width, theme, lang));
+    lines.extend(diff_lines(call.changed(), None, width, theme, lang));
     if let Some(tests) = tests {
         let first = lines.len();
         lines.extend(test_lines(tests, width, theme, lang, first, links));
@@ -1497,9 +1565,10 @@ fn spans_width(spans: &[Span<'_>]) -> usize {
 }
 
 /// The lines of an edit under its call, each on its tint, up to [`DIFF_ROWS`]; a longer diff
-/// folds into a count.
+/// folds into a count. With the `grammar` of its file, the code is coloured on the tint.
 fn diff_lines(
     changed: &[tmrw_core::DiffLine],
+    grammar: Option<&'static crate::syntax::Grammar>,
     width: usize,
     theme: Theme,
     lang: Lang,
@@ -1521,6 +1590,7 @@ fn diff_lines(
     let inner = width
         .saturating_sub(7 + digits + usize::from(digits > 0))
         .max(1);
+    let mut highlighter = grammar.map(crate::syntax::Highlighter::new);
     changed
         .iter()
         .enumerate()
@@ -1537,10 +1607,28 @@ fn diff_lines(
                 (digits, Some(number)) => format!("{number:>digits$} "),
                 (digits, None) => " ".repeat(digits + 1),
             };
-            Line::from(vec![
-                Span::styled(format!("{lead}{number}"), Style::new().fg(theme.dim)),
-                Span::styled(format!("{text}{pad}"), Style::new().bg(tint)),
-            ])
+            let lead = Span::styled(format!("{lead}{number}"), Style::new().fg(theme.dim));
+            let Some(highlighter) = highlighter.as_mut() else {
+                return Line::from(vec![
+                    lead,
+                    Span::styled(format!("{text}{pad}"), Style::new().bg(tint)),
+                ]);
+            };
+            let mut segments = vec![(format!("{sign} "), None)];
+            segments.extend(highlighter.line(&clean(&line.text), theme));
+            // The first row only, as the plain line is truncated: the tint runs to the width.
+            let row = cut_segments(&segments, inner)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            let pad = " ".repeat(inner.saturating_sub(spans_width(&row)));
+            let mut spans = vec![lead];
+            spans.extend(row.into_iter().map(|span| {
+                let style = span.style.bg(tint);
+                span.style(style)
+            }));
+            spans.push(Span::styled(pad, Style::new().bg(tint)));
+            Line::from(spans)
         })
         .collect()
 }
@@ -2919,6 +3007,44 @@ mod tests {
     use super::*;
     use crate::app::{Action, Header, Update};
     use crate::permission::PermissionControl;
+
+    #[test]
+    fn the_code_of_an_answer_is_coloured_unless_the_theme_says_not() {
+        let text = "Here:\n```rust\nfn main() {}\n```\nDone.";
+        let theme = Theme::default();
+        let lines = answer_lines(text, 40, theme);
+        let code = &lines[2];
+        assert!(
+            code.spans
+                .iter()
+                .any(|span| span.content == "fn" && span.style.fg == Some(theme.accent)),
+            "{code:?}"
+        );
+        assert_eq!(lines[1].spans[1].style.fg, Some(theme.dim));
+        let plain = answer_lines(
+            text,
+            40,
+            Theme {
+                syntax: false,
+                ..theme
+            },
+        );
+        assert!(plain[2].spans.iter().all(|span| span.style.fg.is_none()));
+        assert_eq!(lines.len(), 5);
+    }
+
+    #[test]
+    fn a_long_line_of_code_is_cut_at_the_width() {
+        let rows = cut_segments(
+            &[("abcdef".into(), None), ("gh".into(), Some(Color::Red))],
+            4,
+        );
+        let text: Vec<String> = rows
+            .iter()
+            .map(|row| row.iter().map(|span| span.content.as_ref()).collect())
+            .collect();
+        assert_eq!(text, ["abcd", "efgh"]);
+    }
 
     fn app() -> App {
         App::new(Header {

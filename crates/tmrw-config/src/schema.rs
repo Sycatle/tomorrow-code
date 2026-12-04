@@ -476,7 +476,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 43] = [
+static SETTINGS: [Setting; 44] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -1037,6 +1037,17 @@ static SETTINGS: [Setting; 43] = [
             "`mode` (`hold`: hold the key, or `tap`), `autoSubmit` (send the transcribed text) \
              and `command`: a shell command that reads the WAV on its input and prints the text, \
              for example `whisper-cli -f - -nt`. Capture goes through `arecord` or `pw-record`.",
+        ),
+    ),
+    Setting::new(
+        "syntaxHighlightingDisabled",
+        Group::Interface,
+        Kind::Bool { default: false },
+        USER_AND_PROJECT,
+        Localized::new("Code sans couleurs", "No syntax highlighting"),
+        Localized::new(
+            "Le code des réponses et des modifications reste sans couleurs. Ctrl+T dans `/theme` le bascule.",
+            "The code of answers and edits stays uncoloured. Ctrl+T in `/theme` toggles it.",
         ),
     ),
     Setting::new(

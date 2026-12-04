@@ -48,6 +48,9 @@ pub struct Theme {
     pub plan_mode: Color,
     /// The background of the element under the cursor of a list: the whole line, never a bar.
     pub selection: Color,
+    /// The code of the answers and of the edits is coloured with these roles: off with
+    /// `syntaxHighlightingDisabled` or `CLAUDE_CODE_SYNTAX_HIGHLIGHT=0`, Ctrl+T in `/theme`.
+    pub syntax: bool,
 }
 
 impl Default for Theme {
@@ -70,6 +73,7 @@ impl Theme {
         accept_edits: Color::Indexed(141),
         plan_mode: Color::Indexed(66),
         selection: Color::Indexed(236),
+        syntax: true,
     };
 
     const LIGHT: Self = Self {
@@ -86,6 +90,7 @@ impl Theme {
         accept_edits: Color::Indexed(93),
         plan_mode: Color::Indexed(23),
         selection: Color::Indexed(254),
+        syntax: true,
     };
 
     const DARK_DALTONIZED: Self = Self {
@@ -118,6 +123,7 @@ impl Theme {
         accept_edits: Color::LightMagenta,
         plan_mode: Color::LightBlue,
         selection: Color::Indexed(240),
+        syntax: true,
     };
 
     const LIGHT_HIGH_CONTRAST: Self = Self {
@@ -133,6 +139,7 @@ impl Theme {
         accept_edits: Color::Indexed(54),
         plan_mode: Color::Indexed(17),
         selection: Color::Indexed(250),
+        syntax: true,
     };
 
     /// The names `/theme` offers, `auto` first, as Claude Code lists its own.

@@ -132,13 +132,21 @@ impl Interface {
             .into_iter()
             .chain(claude.dir.as_ref().map(|dir| dir.join("themes")))
             .collect();
-        let (theme, theme_name) = Self::theme(
+        let (mut theme, theme_name) = Self::theme(
             own("theme", &mut warnings),
             &claude,
             vars.get("COLORFGBG").map(String::as_str),
             &theme_dirs,
             &mut warnings,
         );
+        let uncoloured = match own("syntaxHighlightingDisabled", &mut warnings) {
+            Some(value) => value.as_bool() == Some(true),
+            None => Self::claude_bool(cwd, &claude, "syntaxHighlightingDisabled") == Some(true),
+        };
+        theme.syntax = !uncoloured
+            && !tmrw_tui::syntax_disabled_by_env(
+                vars.get("CLAUDE_CODE_SYNTAX_HIGHLIGHT").map(String::as_str),
+            );
         let keymap = Self::keymap(own("keybindings", &mut warnings), &claude, &mut warnings);
         let status_command = Self::status_command(
             own("statusLine", &mut warnings),
@@ -243,6 +251,12 @@ impl Interface {
     /// The boolean `key` of the first of Claude Code's settings that sets it (the project's
     /// local file, the project's, the user's); on by default, as in Claude Code.
     fn flag(cwd: &Path, claude: &ClaudeFiles, key: &str) -> bool {
+        Self::claude_bool(cwd, claude, key).unwrap_or(true)
+    }
+
+    /// A boolean of Claude Code's settings: the local ones of the project, its shared ones, then
+    /// the user's.
+    fn claude_bool(cwd: &Path, claude: &ClaudeFiles, key: &str) -> Option<bool> {
         let files = [
             Some(cwd.join(".claude").join("settings.local.json")),
             Some(cwd.join(".claude").join("settings.json")),
@@ -252,7 +266,6 @@ impl Interface {
             .into_iter()
             .flatten()
             .find_map(|file| read_json(&file).ok().flatten()?.get(key)?.as_bool())
-            .unwrap_or(true)
     }
 
     /// No customization (`--safe-mode`): the language of the run, the dark theme, the default

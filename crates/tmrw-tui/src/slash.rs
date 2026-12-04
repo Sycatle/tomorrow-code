@@ -661,7 +661,8 @@ impl SlashCommand for ThemeCommand {
                 }
             })
             .collect();
-        app.pick(Picker::new("Theme", items));
+        let note = app.syntax_note();
+        app.pick(Picker::new("Theme", items).with_note(note));
     }
 }
 

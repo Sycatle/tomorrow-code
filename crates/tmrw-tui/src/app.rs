@@ -741,7 +741,8 @@ impl App {
     /// `/theme <name>`: paints the screen with it at once and keeps it in the user's `theme`.
     pub(crate) fn set_theme(&mut self, name: &str) -> Result<(), String> {
         let colorfgbg = std::env::var("COLORFGBG").ok();
-        let theme = Theme::resolve(name, colorfgbg.as_deref(), &self.theme_dirs)?;
+        let mut theme = Theme::resolve(name, colorfgbg.as_deref(), &self.theme_dirs)?;
+        theme.syntax = self.theme.syntax;
         self.theme = theme;
         self.theme_name = name.to_owned();
         if let Some((store, _)) = &self.settings
@@ -750,6 +751,44 @@ impl App {
             self.notice(Level::Warning, format!("theme not saved: {error}"));
         }
         Ok(())
+    }
+
+    /// What `/theme` says of the colouring of code, with the key that toggles it.
+    pub(crate) fn syntax_note(&self) -> String {
+        let value = std::env::var("CLAUDE_CODE_SYNTAX_HIGHLIGHT").ok();
+        match value {
+            Some(value) if crate::syntax::disabled_by_env(Some(&value)) => {
+                format!("Syntax highlighting disabled (via CLAUDE_CODE_SYNTAX_HIGHLIGHT={value})")
+            }
+            _ if self.theme.syntax => "Syntax highlighting enabled (ctrl+t to disable)".into(),
+            _ => "Syntax highlighting disabled (ctrl+t to enable)".into(),
+        }
+    }
+
+    /// Ctrl+T in `/theme`: the code coloured or not, kept in the user's
+    /// `syntaxHighlightingDisabled`. The variable that turns it off wins.
+    fn toggle_syntax(&mut self) {
+        let locked = std::env::var("CLAUDE_CODE_SYNTAX_HIGHLIGHT").ok();
+        if !crate::syntax::disabled_by_env(locked.as_deref()) {
+            self.theme.syntax = !self.theme.syntax;
+            if let Some((store, _)) = &self.settings {
+                let off = (!self.theme.syntax).to_string();
+                if let Err(error) = store.set(
+                    "syntaxHighlightingDisabled",
+                    &off,
+                    &tmrw_config::Scope::User,
+                ) {
+                    self.notice(
+                        Level::Warning,
+                        format!("syntaxHighlightingDisabled not saved: {error}"),
+                    );
+                }
+            }
+        }
+        let note = self.syntax_note();
+        if let Some(picker) = self.picker.as_mut() {
+            picker.set_note(note);
+        }
     }
 
     /// `/theme edit <name>`: the file of the custom theme opens in the editor, created from the
@@ -3876,6 +3915,10 @@ impl App {
                     self.picker = None;
                     self.choose_effort(effort, false);
                 }
+            }
+            // Ctrl+T in `/theme`, as in Claude Code: the code coloured or not.
+            Action::Details if matches!(picker.chosen(), Some(Picked::Theme(_))) => {
+                self.toggle_syntax();
             }
             Action::Insert(ch) => picker.type_char(*ch),
             Action::Paste(text) => text.chars().for_each(|ch| picker.type_char(ch)),
