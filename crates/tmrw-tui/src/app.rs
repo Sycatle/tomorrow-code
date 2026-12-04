@@ -361,6 +361,8 @@ pub struct App {
     /// The permission mode the session was in before the prompt `/rewind` cuts the conversation
     /// at, put back once the conversation is.
     rewind_mode: Option<String>,
+    /// The prompt a `/rewind` of the conversation goes back before, counted from the last.
+    rewind_back: Option<usize>,
     /// The name `/clear <name>` gives the session it opens.
     next_name: Option<String>,
     /// When Esc was last pressed on an empty input.
@@ -565,6 +567,7 @@ impl App {
             session_name: None,
             rewind_context: None,
             rewind_mode: None,
+            rewind_back: None,
             next_name: None,
             last_escape: None,
             browsing: None,
@@ -1113,6 +1116,20 @@ impl App {
     }
 
     /// Puts back the mode kept by [`Self::set_rewind_mode`], once.
+    pub(crate) fn set_rewind_back(&mut self, back: Option<usize>) {
+        self.rewind_back = back;
+    }
+
+    /// The screen drops the turns the `/rewind` took out of the conversation.
+    pub(crate) fn cut_rewound(&mut self) {
+        if let Some(back) = self.rewind_back.take()
+            && self.conversation.cut_before_prompt(back)
+        {
+            self.lines = LineCache::default();
+            self.viewport = Viewport::default();
+        }
+    }
+
     pub(crate) fn restore_rewind_mode(&mut self) {
         let (Some(name), Some(control)) = (self.rewind_mode.take(), &self.control) else {
             return;

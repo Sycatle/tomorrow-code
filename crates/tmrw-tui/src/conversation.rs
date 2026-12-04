@@ -659,6 +659,43 @@ impl Conversation {
     }
 
     /// The folded turns can drop their entries, as the host re-reads them from the journal.
+    /// Drops the turn of the `back`-th prompt from the last (1 is the last) and all after it, as a
+    /// `/rewind` of the conversation does; `false`, leaving it whole, when there are fewer.
+    pub fn cut_before_prompt(&mut self, back: usize) -> bool {
+        let prompted: Vec<usize> = self
+            .turns
+            .iter()
+            .enumerate()
+            .filter(|(_, turn)| {
+                turn.head
+                    .is_some_and(|head| matches!(self.entries.get(head), Some(Entry::User(_))))
+            })
+            .map(|(at, _)| at)
+            .collect();
+        let Some(turn) = back
+            .checked_sub(1)
+            .and_then(|back| prompted.len().checked_sub(back + 1))
+            .map(|at| prompted[at])
+        else {
+            return false;
+        };
+        let Some(head) = self.turns[turn].head else {
+            return false;
+        };
+        self.entries.truncate(head);
+        self.revisions.truncate(head);
+        self.places.truncate(head);
+        self.hidden.truncate(head);
+        self.turns.truncate(turn);
+        self.folded = self.folded.min(turn);
+        self.evicted_to = self.evicted_to.min(turn);
+        self.exploring = None;
+        self.plan = None;
+        self.open = Open::Nothing;
+        self.streamed = false;
+        true
+    }
+
     pub fn set_evicting(&mut self, on: bool) {
         self.evicting = on;
     }

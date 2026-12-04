@@ -968,6 +968,7 @@ pub(crate) fn rewind(app: &mut App, back: usize, conversation: bool, code: bool)
         })
         .flatten();
     app.set_rewind_mode(mode);
+    app.set_rewind_back(conversation.then_some(back));
     app.ask(Command::Rewind {
         back,
         conversation,
@@ -983,13 +984,18 @@ pub(crate) fn finish_rewind(
 ) {
     let restored_conversation = match conversation {
         Ok(Some(prompt)) => {
+            app.cut_rewound();
             app.notice(Level::Info, "Conversation restored to before that prompt.");
             app.take_back_prompt(&prompt);
             app.restore_rewind_mode();
             true
         }
-        Ok(None) => false,
+        Ok(None) => {
+            app.set_rewind_back(None);
+            false
+        }
         Err(message) => {
+            app.set_rewind_back(None);
             app.notice(
                 Level::Error,
                 format!("Failed to restore the conversation: {message}"),
