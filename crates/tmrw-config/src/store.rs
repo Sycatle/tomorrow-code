@@ -333,6 +333,39 @@ impl SettingsStore {
         write(&file, document.text())
     }
 
+    /// Takes `key` out of `scope`: the value is inherited again. Whether `scope` set it.
+    ///
+    /// # Errors
+    /// The key is not a setting, or the file cannot be read, understood or written.
+    pub fn reset(&self, key: &str, scope: &Scope) -> Result<bool, SettingsError> {
+        let setting = self
+            .schema
+            .get(key)
+            .ok_or_else(|| SettingsError::UnknownKey(key.to_owned()))?;
+        let file = self.file_of(scope);
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(source) => return Err(SettingsError::Unreadable { file, source }),
+        };
+        let mut document = Document::new(text);
+        let path: Vec<&str> = match scope {
+            Scope::Objective(id) => vec!["objectives", id, setting.key()],
+            _ => vec![setting.key()],
+        };
+        let removed =
+            document
+                .remove(&path)
+                .map_err(|error: EditError| SettingsError::Invalid {
+                    file: file.clone(),
+                    message: error.to_string(),
+                })?;
+        if removed {
+            write(&file, document.text())?;
+        }
+        Ok(removed)
+    }
+
     fn read_layers(&self) -> Result<Layers, SettingsError> {
         let overrides = Overrides::active();
         let mut layers = Layers {

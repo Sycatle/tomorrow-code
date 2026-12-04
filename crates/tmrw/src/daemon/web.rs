@@ -371,6 +371,17 @@ impl DaemonBackend {
         Ok(None)
     }
 
+    /// The settings of the user and of the projects of the Vue; `None` without a home.
+    fn settings_page(&self) -> Option<super::settings_page::SettingsPage> {
+        let dirs = tmrw_config::Dirs::from_env().ok()?;
+        let projects = self.vue().projects.keys().cloned().collect();
+        Some(super::settings_page::SettingsPage::new(
+            dirs.config().to_path_buf(),
+            self.data.clone(),
+            projects,
+        ))
+    }
+
     fn card(&self, id: &str) -> Option<Card> {
         self.jobs.list().into_iter().find(|card| card.id == id)
     }
@@ -575,6 +586,20 @@ impl Backend for DaemonBackend {
                 self.routine(&id, if paused { "pause" } else { "resume" })
             }
             Command::DeleteRoutine { id } => self.routine(&id, "rm"),
+            Command::SetSetting { scope, key, value } => {
+                let page = self
+                    .settings_page()
+                    .ok_or_else(|| Rejected::new("there is no folder of tmrw for the settings"))?;
+                page.set(&scope, &key, &value).map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::ResetSetting { scope, key } => {
+                let page = self
+                    .settings_page()
+                    .ok_or_else(|| Rejected::new("there is no folder of tmrw for the settings"))?;
+                page.reset(&scope, &key).map_err(Rejected::new)?;
+                Ok(None)
+            }
             Command::CleanWorktrees { .. } => {
                 let projects: Vec<PathBuf> =
                     self.jobs.list().into_iter().map(|card| card.cwd).collect();
@@ -589,6 +614,10 @@ impl Backend for DaemonBackend {
             }
             _ => Err(Rejected::new("the daemon does not run this command yet")),
         }
+    }
+
+    fn settings(&self, scope: &str) -> Option<Result<tmrw_web_types::SettingsDoc, Rejected>> {
+        Some(self.settings_page()?.doc(scope).map_err(Rejected::new))
     }
 
     async fn system(&self) -> Option<tmrw_web_types::SystemReport> {

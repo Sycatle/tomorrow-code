@@ -118,6 +118,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/pairing", get(pairing))
         .route("/api/devices", get(devices))
         .route("/api/system", get(system))
+        .route("/api/settings", get(settings))
         .route("/api/access", get(access))
         .route("/api/welcome", get(welcome))
         .route("/share/{token}", get(share))
@@ -351,6 +352,21 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+#[derive(Deserialize)]
+struct ScopeQuery {
+    scope: Option<String>,
+}
+
+/// The Settings page at a scope, `global` when none is given.
+async fn settings(State(app): State<Arc<App>>, Query(query): Query<ScopeQuery>) -> Response {
+    let scope = query.scope.unwrap_or_else(|| "global".to_owned());
+    match app.backend.settings(&scope) {
+        Some(Ok(doc)) => Json(doc).into_response(),
+        Some(Err(rejected)) => (StatusCode::NOT_FOUND, rejected.to_string()).into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
+    }
 }
 
 /// The System page: the backend's host, the sandbox and the journal, with the paired devices.

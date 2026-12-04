@@ -217,6 +217,67 @@ impl Document {
         Ok(())
     }
 
+    /// Takes the key at `path` out, with its value and its comma, and its line when it stood
+    /// alone on it. Whether there was one; the text is left untouched on an error.
+    ///
+    /// # Errors
+    /// The text is not a JSONC object.
+    pub fn remove(&mut self, path: &[&str]) -> Result<bool, EditError> {
+        let (last, parents) = path.split_last().ok_or(EditError::Syntax)?;
+        let mut scanner = Scanner::new(&self.text, 0);
+        scanner.skip_trivia();
+        match scanner.peek() {
+            None => return Ok(false),
+            Some(b'{') => {}
+            Some(_) => return Err(EditError::Syntax),
+        }
+        let mut object = scanner.object()?;
+        for key in parents {
+            let Some(member) = object.members.iter().rev().find(|m| m.key == *key) else {
+                return Ok(false);
+            };
+            let mut inner = Scanner::new(&self.text, member.value.start);
+            if inner.peek() != Some(b'{') {
+                return Ok(false);
+            }
+            object = inner.object()?;
+        }
+        let Some(member) = object.members.iter().rev().find(|m| m.key == *last) else {
+            return Ok(false);
+        };
+        let bytes = self.text.as_bytes();
+        let mut end = member.value.end;
+        let mut after = end;
+        while matches!(bytes.get(after), Some(b' ' | b'\t')) {
+            after += 1;
+        }
+        if bytes.get(after) == Some(&b',') {
+            end = after + 1;
+        }
+        let start = member.key_start;
+        let line_start = self.text[..start].rfind('\n').map_or(0, |at| at + 1);
+        let line_end = self.text[end..].find('\n').map(|at| end + at);
+        let alone = self.text[line_start..start].trim().is_empty()
+            && line_end.is_some_and(|line_end| self.text[end..line_end].trim().is_empty());
+        let range = match (alone, line_end) {
+            (true, Some(line_end)) => line_start..line_end + 1,
+            _ => start..end,
+        };
+        let mut text = self.text.clone();
+        text.replace_range(range, "");
+        let parsed: Value =
+            serde_json::from_str(&jsonc::to_json(&text)).map_err(|_| EditError::Syntax)?;
+        if path
+            .iter()
+            .try_fold(&parsed, |at, key| at.get(key))
+            .is_some()
+        {
+            return Err(EditError::Syntax);
+        }
+        self.text = text;
+        Ok(true)
+    }
+
     fn plan(&self, path: &[&str], value: &Value) -> Result<Vec<Edit>, EditError> {
         let mut scanner = Scanner::new(&self.text, 0);
         scanner.skip_trivia();
@@ -384,6 +445,28 @@ fn render(path: &[&str], value: &Value, indent: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_key_is_removed_with_its_line_and_the_rest_stays() {
+        let mut document = Document::new(
+            "{\n  // mine\n  \"model\": \"opus\",\n  \"lang\": \"fr\", // français\n  \"objectives\": { \"a\": { \"maxBudgetUsd\": 3 } }\n}\n"
+                .to_owned(),
+        );
+        assert_eq!(document.remove(&["model"]), Ok(true));
+        assert_eq!(
+            document.remove(&["objectives", "a", "maxBudgetUsd"]),
+            Ok(true)
+        );
+        assert_eq!(document.remove(&["absent"]), Ok(false));
+        assert_eq!(
+            document.text(),
+            "{\n  // mine\n  \"lang\": \"fr\", // français\n  \"objectives\": { \"a\": {  } }\n}\n"
+        );
+        let mut last = Document::new("{ \"a\": 1, \"b\": 2 }".to_owned());
+        assert_eq!(last.remove(&["b"]), Ok(true));
+        assert_eq!(last.text(), "{ \"a\": 1,  }");
+    }
+
     use serde_json::json;
 
     use super::*;

@@ -99,6 +99,11 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The Settings page read at `scope`; `None` when the backend keeps no settings.
+    fn settings(&self, _scope: &str) -> Option<Result<tmrw_web_types::SettingsDoc, Rejected>> {
+        None
+    }
+
     fn workspace(&self) -> Option<Arc<Workspace>> {
         None
     }

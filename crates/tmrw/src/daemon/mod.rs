@@ -22,6 +22,7 @@ mod routines;
 mod server;
 mod service;
 pub mod sessions;
+mod settings_page;
 mod system;
 pub mod teleport;
 pub mod terminals;
