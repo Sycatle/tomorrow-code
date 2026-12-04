@@ -345,7 +345,8 @@ impl AgentsView {
         let text: Vec<Line<'_>> = tail.into_iter().rev().map(Line::from).collect();
         frame.render_widget(
             Paragraph::new(text).block(
-                Block::bordered()
+                Block::new()
+                    .borders(crate::spinner::panel_edges())
                     .border_type(BorderType::Rounded)
                     .border_style(dim),
             ),

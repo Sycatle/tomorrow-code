@@ -47,7 +47,8 @@ const KEYS: &str = "Enter to confirm · Esc to start without it";
 
 fn draw(frame: &mut Frame<'_>, theme: &Theme, cursor: usize) {
     let warn = Style::default().fg(theme.warn);
-    let block = Block::bordered()
+    let block = Block::new()
+        .borders(crate::spinner::panel_edges())
         .border_type(BorderType::Rounded)
         .border_style(warn)
         .title(Span::styled(TITLE, warn.add_modifier(Modifier::BOLD)));

@@ -169,7 +169,8 @@ impl TrustPrompt {
     }
 
     fn draw(&self, frame: &mut Frame<'_>, theme: &Theme, cursor: usize, scroll: u16) {
-        let block = Block::bordered()
+        let block = Block::new()
+            .borders(crate::spinner::panel_edges())
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(theme.warn))
             .title(Span::styled(

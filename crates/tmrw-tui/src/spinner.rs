@@ -5,6 +5,21 @@
 
 use serde_json::Value;
 
+/// The edges of a framed panel: none for a screen reader (`CLAUDE_CODE_ACCESSIBILITY`), which
+/// reads a border as noise, all of them otherwise.
+pub(crate) fn panel_edges() -> ratatui::widgets::Borders {
+    let flat = std::env::var("CLAUDE_CODE_ACCESSIBILITY").is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    });
+    match flat {
+        true => ratatui::widgets::Borders::NONE,
+        false => ratatui::widgets::Borders::ALL,
+    }
+}
+
 /// Claude Code's verbs, for a wait the session cannot explain.
 const VERBS: &[&str] = &[
     "Accomplishing",
