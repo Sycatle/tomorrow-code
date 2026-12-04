@@ -77,6 +77,7 @@ pub async fn start(
     }
     let follow = tokio::spawn(backend.clone().follow_cards());
     let news = tokio::spawn(backend.clone().follow_news());
+    let _inbox = tokio::spawn(backend.clone().follow_inbox());
     let serve = tokio::spawn(async move {
         if let Err(error) = server.serve(std::future::pending()).await {
             log(&format!("[web] stopped: {error}"));
@@ -99,6 +100,9 @@ struct DaemonBackend {
     live: broadcast::Sender<Delta>,
     /// The pages of the sessions heard since the daemon started.
     pages: Mutex<HashMap<String, Page>>,
+    /// The inbox of the journal: what the sessions parked (budgets, escalations, notices), shown
+    /// as decisions of the Vue and settled from the page.
+    inbox: Option<tmrw_core::Inbox>,
 }
 
 /// A session page: its projection, the deltas kept for a client that comes back, the live feed.
@@ -161,6 +165,10 @@ impl DaemonBackend {
         data: &Path,
         journal: Option<PathBuf>,
     ) -> Self {
+        let inbox = journal
+            .as_ref()
+            .and_then(|journal| tmrw_store::Writer::start(journal).ok())
+            .map(|writer| tmrw_core::Inbox::new(Arc::new(writer)));
         Self {
             jobs,
             routines,
@@ -171,9 +179,78 @@ impl DaemonBackend {
                 Arc::new(crate::artifacts::JournalShelf::new(journal, String::new()))
                     as Arc<dyn tmrw_tools::ArtifactShelf>
             }),
+            inbox,
             vue: Mutex::new(Vue::default()),
             live: broadcast::channel(LIVE).0,
             pages: Mutex::default(),
+        }
+    }
+
+    /// Puts the entries the inbox holds in the Vue, until the daemon ends.
+    async fn follow_inbox(self: Arc<Self>) {
+        loop {
+            let journal = self.data.join("journal.db");
+            let entries = tokio::task::spawn_blocking(move || {
+                tmrw_store::Journal::open(journal)
+                    .and_then(|journal| journal.inbox_pending(0, INBOX_SHOWN))
+                    .map(|page| page.entries)
+                    .unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default();
+            let decisions = entries.iter().filter_map(inbox_decision).collect();
+            let deltas = self.vue().decide(INBOX, decisions);
+            for delta in deltas {
+                let _ = self.live.send(delta);
+            }
+            tokio::time::sleep(INBOX_EVERY).await;
+        }
+    }
+
+    /// Settles the entry `id` of the inbox with the choice and the note of the person.
+    async fn settle(
+        &self,
+        id: &str,
+        choice: Option<String>,
+        note: Option<String>,
+    ) -> Result<(), Rejected> {
+        let inbox = self
+            .inbox
+            .as_ref()
+            .ok_or_else(|| Rejected::new("the daemon has no journal for its inbox"))?;
+        let journal = self.data.join("journal.db");
+        let wanted = id.to_owned();
+        let entry = tokio::task::spawn_blocking(move || {
+            tmrw_store::Journal::open(journal).and_then(|journal| journal.inbox_entry(&wanted))
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .ok_or_else(|| Rejected::new("no such decision"))?;
+        let answer = inbox_answer(&entry, choice, note);
+        // A session that runs here settles it itself and gets the answer back.
+        let decide = tmrw_core::Command::Decide {
+            id: id.to_owned(),
+            answer: answer.clone(),
+        };
+        if self.jobs.command(&entry.session.0, &decide) {
+            let deltas = self.vue().decide_one_less(&format!("{INBOX}/{id}"));
+            for delta in deltas {
+                let _ = self.live.send(delta);
+            }
+            return Ok(());
+        }
+        match inbox.settle(id, answer, tmrw_core::SettledBy::Person).await {
+            Ok(Some(_)) => {
+                let deltas = self.vue().decide_one_less(&format!("{INBOX}/{id}"));
+                for delta in deltas {
+                    let _ = self.live.send(delta);
+                }
+                Ok(())
+            }
+            Ok(None) => Err(Rejected::new("the decision was already settled")),
+            Err(error) => Err(Rejected::new(error)),
         }
     }
 
@@ -728,7 +805,10 @@ impl Backend for DaemonBackend {
             }
             Command::ResolveDecision {
                 id, choice, note, ..
-            } => self.resolve(&id, choice, note).map(|()| None),
+            } => match id.strip_prefix(&format!("{INBOX}/")) {
+                Some(entry) => self.settle(entry, choice, note).await.map(|()| None),
+                None => self.resolve(&id, choice, note).map(|()| None),
+            },
             Command::SetModel { id, model } => {
                 self.jobs
                     .relaunch_with(&id, exe(), "model", &model)
@@ -1329,6 +1409,14 @@ impl Vue {
         self.number(changes)
     }
 
+    /// Takes the decision `id` out of the Vue once it is answered; the deltas it took.
+    fn decide_one_less(&mut self, id: &str) -> Vec<Delta> {
+        match self.decisions.remove(id) {
+            Some(_) => self.number(vec![Change::DecisionRemove { id: id.to_owned() }]),
+            None => Vec::new(),
+        }
+    }
+
     /// Puts the decision `id` aside for [`SNOOZE`]; the deltas it took.
     fn snooze(&mut self, id: &str) -> Option<Vec<Delta>> {
         let decision = self.decisions.remove(id)?;
@@ -1461,6 +1549,145 @@ fn project(path: &str, index: usize) -> Project {
         extensions: 0,
         ahead: 0,
     }
+}
+
+/// The prefix of the decisions of the inbox in the Vue.
+const INBOX: &str = "inbox";
+/// The entries of the inbox the Vue shows, and how often it reads them again.
+const INBOX_SHOWN: usize = 50;
+const INBOX_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// An entry the inbox holds, as a decision of the Vue: what channels show of it (title, context,
+/// options), its choices offered as answers, the recommended one first.
+fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
+    use tmrw_core::InboxKind;
+    let question = &entry.question;
+    let first = &question["questions"][0];
+    let pick = |key: &str| {
+        [&question[key], &first[key]]
+            .into_iter()
+            .find(|value| !value.is_null())
+            .cloned()
+    };
+    let text = |value: Option<serde_json::Value>| {
+        value.and_then(|value| value.as_str().map(str::to_owned))
+    };
+    let label = |option: &serde_json::Value| {
+        option
+            .as_str()
+            .or_else(|| option["choice"].as_str())
+            .or_else(|| option["label"].as_str())
+            .map(str::to_owned)
+    };
+    let (kind, signal) = match entry.kind {
+        InboxKind::Budget => (DecisionKind::Budget, Signal::Warn),
+        InboxKind::Notice => (DecisionKind::Question, Signal::Good),
+        InboxKind::Escalation | InboxKind::PlanB => (DecisionKind::Question, Signal::Bad),
+        InboxKind::Framing => (DecisionKind::Scoping, Signal::Warn),
+        // A question parked by a session nobody attends.
+        InboxKind::Question => (DecisionKind::Question, Signal::Good),
+        // A call to approve is never parked: it waits for a person in its session.
+        InboxKind::Permission => return None,
+    };
+    let title = match entry.kind {
+        InboxKind::Notice => {
+            let notice = text(pick("notice")).unwrap_or_default();
+            match question["file"].as_str() {
+                Some(file) => format!("{notice} `{file}`").trim().to_owned(),
+                None => notice,
+            }
+        }
+        _ => text(pick("title"))
+            .or_else(|| text(pick("question")))
+            .unwrap_or_else(|| entry.kind.as_str().to_owned()),
+    };
+    let mut options: Vec<String> = match entry.kind {
+        InboxKind::Notice => vec!["Vu".to_owned()],
+        _ => pick("options")
+            .and_then(|options| options.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(label)
+            .collect(),
+    };
+    if let Some(recommended) = entry.recommendation.as_ref().and_then(label) {
+        options.retain(|option| *option != recommended);
+        options.insert(0, recommended);
+    }
+    let detail = match kind {
+        DecisionKind::Budget => Detail::Budget {
+            accounts: Vec::new(),
+        },
+        DecisionKind::Scoping => Detail::Scoping {
+            questions: vec![Question {
+                text: title.clone(),
+                options: options.clone(),
+            }],
+        },
+        _ => Detail::Question {
+            question: Question {
+                text: title.clone(),
+                options: options.clone(),
+            },
+        },
+    };
+    Some(Decision {
+        id: format!("{INBOX}/{}", entry.id),
+        kind,
+        title,
+        context: text(pick("context")).unwrap_or_else(|| entry.project.clone()),
+        impact: 50,
+        impact_label: String::new(),
+        signal,
+        estimate_secs: 0,
+        created_at: entry.created_at / 1000,
+        action: options.first().cloned().unwrap_or_default(),
+        objective: None,
+        project: Some(entry.project.clone()),
+        outside_envelope: !entry.reversible && entry.kind != InboxKind::Notice,
+        detail,
+    })
+}
+
+/// The answer the person gives an entry of the inbox: `{choice, text}` as the channels give it,
+/// or, to a parked question, the option picked for each question (or the note written instead).
+fn inbox_answer(
+    entry: &tmrw_core::InboxEntry,
+    choice: Option<String>,
+    note: Option<String>,
+) -> serde_json::Value {
+    let note = note.filter(|note| !note.trim().is_empty());
+    if entry.kind == tmrw_core::InboxKind::Question {
+        let replies = entry.question["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|question| {
+                let text = question["question"].as_str()?.to_owned();
+                let reply = match (&note, &choice) {
+                    (Some(note), _) => tmrw_tools::Reply::Wrote(note.clone()),
+                    (None, Some(choice)) => tmrw_tools::Reply::Picked(vec![choice.clone()]),
+                    (None, None) => tmrw_tools::Reply::Picked(vec![
+                        question["options"][0]["label"].as_str()?.to_owned(),
+                    ]),
+                };
+                Some((text, reply))
+            })
+            .collect();
+        let answer = tmrw_tools::Answer::Replied {
+            replies,
+            notes: BTreeMap::new(),
+        };
+        return serde_json::to_value(answer).unwrap_or_default();
+    }
+    let mut answer = serde_json::Map::new();
+    if let Some(choice) = choice {
+        answer.insert("choice".into(), choice.into());
+    }
+    if let Some(text) = note {
+        answer.insert("text".into(), text.into());
+    }
+    serde_json::Value::Object(answer)
 }
 
 /// The requests the session waits on, as decisions of the Vue.
@@ -1616,5 +1843,88 @@ mod tests {
         assert!(matches!(&back[0], Change::DecisionUpsert { value } if value.id == "s1/r1"));
         assert!(vue.decisions.contains_key("s1/r1"));
         assert!(vue.snooze("absent").is_none());
+    }
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::*;
+    use serde_json::json;
+    use tmrw_core::{InboxEntry, InboxKind, InboxState, SessionId};
+
+    fn entry(
+        kind: InboxKind,
+        question: serde_json::Value,
+        recommendation: Option<serde_json::Value>,
+    ) -> InboxEntry {
+        InboxEntry {
+            id: "e1".to_owned(),
+            session: SessionId("s1".to_owned()),
+            project: "/p".to_owned(),
+            kind,
+            question,
+            recommendation,
+            reversible: false,
+            due_at: None,
+            state: InboxState::Pending,
+            answer: None,
+            settled_by: None,
+            created_at: 5_000,
+            updated_at: 5_000,
+        }
+    }
+
+    #[test]
+    fn the_entries_of_the_inbox_are_decisions_of_the_vue_with_the_recommended_choice_first() {
+        let escalation = entry(
+            InboxKind::Escalation,
+            json!({"title": "Session bloquée", "options": [{"choice": "retry"}, {"choice": "strong_model"}]}),
+            Some(json!({"choice": "strong_model"})),
+        );
+        let decision = inbox_decision(&escalation).unwrap();
+        assert_eq!(decision.id, "inbox/e1");
+        assert_eq!(decision.title, "Session bloquée");
+        assert_eq!(decision.action, "strong_model");
+        assert_eq!(decision.created_at, 5);
+        assert!(decision.outside_envelope);
+        let Detail::Question { question } = decision.detail else {
+            panic!("an escalation is a question");
+        };
+        assert_eq!(question.options, ["strong_model", "retry"]);
+
+        let notice = entry(
+            InboxKind::Notice,
+            json!({"notice": "Le rapport", "file": "/p/rapport.pdf"}),
+            None,
+        );
+        let decision = inbox_decision(&notice).unwrap();
+        assert_eq!(decision.title, "Le rapport `/p/rapport.pdf`");
+        assert_eq!(decision.action, "Vu");
+        assert!(!decision.outside_envelope);
+
+        let asked = entry(
+            InboxKind::Question,
+            json!({"questions": [{"question": "Quelle base ?", "header": "Base",
+                "options": [{"label": "SQLite"}, {"label": "Postgres"}]}]}),
+            None,
+        );
+        let decision = inbox_decision(&asked).unwrap();
+        assert_eq!(decision.title, "Quelle base ?");
+        assert_eq!(decision.action, "SQLite");
+        let answer = inbox_answer(&asked, Some("Postgres".to_owned()), None);
+        let answer: tmrw_tools::Answer = serde_json::from_value(answer).unwrap();
+        let tmrw_tools::Answer::Replied { replies, .. } = answer else {
+            panic!("a question is replied");
+        };
+        assert_eq!(
+            replies["Quelle base ?"],
+            tmrw_tools::Reply::Picked(vec!["Postgres".to_owned()])
+        );
+        let channel = inbox_answer(
+            &escalation,
+            Some("retry".to_owned()),
+            Some("vite".to_owned()),
+        );
+        assert_eq!(channel, json!({"choice": "retry", "text": "vite"}));
     }
 }
