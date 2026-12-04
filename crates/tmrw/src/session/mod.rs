@@ -732,6 +732,18 @@ impl Harness {
                 .get("CLAUDE_CODE_TODO_REMINDER_MODE")
                 .map(String::as_str)
                 != Some("off");
+        // As Claude Code: `--bare` (`CLAUDE_CODE_SIMPLE`) and `CLAUDE_CODE_DISABLE_ATTACHMENTS` join
+        // no reminder to the conversation.
+        let attachments = !["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_DISABLE_ATTACHMENTS"]
+            .iter()
+            .any(|key| {
+                env.vars.get(*key).is_some_and(|value| {
+                    matches!(
+                        value.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "yes" | "on"
+                    )
+                })
+            });
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         if let Some(json) = options.layers().flag_json() {
             settings.paths = settings.paths.with_flag(json);
@@ -1127,6 +1139,9 @@ impl Harness {
         let reminded_boards = boards.clone();
         let reminded_channels = channels.clone();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
+            if !attachments {
+                return Box::new(reminders::Chained(Vec::new())) as Box<dyn tmrw_core::Reminders>;
+            }
             let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![Box::new(
                 planning::PlanReminders::new(plans.clone(), id.0.clone(), past),
             )];
