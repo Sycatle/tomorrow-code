@@ -64,6 +64,7 @@ impl<'a> JournalPage<'a> {
                     .iter()
                     .find(|row| row.id == summary.id)
                     .map_or(SessionState::Done, |row| row.state);
+                let estimate = self.estimate_cents(&summary.id);
                 items.push(HistoryItem {
                     title: summary.title(),
                     id: summary.id,
@@ -71,6 +72,7 @@ impl<'a> JournalPage<'a> {
                     result: summary.pr.map(|pr| format!("PR #{pr}")).unwrap_or_default(),
                     project: project.clone(),
                     cost_cents: cost,
+                    estimate_cents: estimate,
                     secs: u32::try_from((summary.last_message_ms - first).max(0) / 1000)
                         .unwrap_or(u32::MAX),
                     at: summary.last_message_ms / 1000,
@@ -79,6 +81,19 @@ impl<'a> JournalPage<'a> {
         }
         items.sort_by_key(|item| std::cmp::Reverse(item.at));
         items
+    }
+
+    /// The estimate journaled before the launch of the plan of `session`, the last one, in cents.
+    fn estimate_cents(&self, session: &str) -> Option<u64> {
+        let decisions = self.journal.route_decisions(session).ok()?;
+        let total = decisions
+            .iter()
+            .rev()
+            .find(|(_, decision)| decision.calculation["estimate"] == true)?
+            .1
+            .calculation["total_usd"]
+            .as_f64()?;
+        Some((total * 100.0).round().max(0.0) as u64)
     }
 
     /// The sessions that match `filter`, by day, the newest first.

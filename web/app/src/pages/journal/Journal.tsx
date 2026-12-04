@@ -37,6 +37,11 @@ async function loadHistory(p: { q: string; state: string; repo: string }): Promi
 
 const delta = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : 0);
 const hours = (secs: number) => (secs >= 36000 ? `${Math.round(secs / 3600)} h` : duration(secs));
+/** The gap of the cost to its estimate, signed, in percent. */
+const gap = (cost: number, estimate: number) => {
+  const d = delta(cost, estimate);
+  return `${d > 0 ? "+" : ""}${d} %`;
+};
 const money = (cents: number) =>
   `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)} $`;
 
@@ -359,7 +364,17 @@ function SessionsView() {
                       </span>
                       <span class="meta">
                         <span class="tag mono hide-sm">{it.project}</span>
-                        <span class="num hide-sm">{money(it.cost_cents)}</span>
+                        <span class="num hide-sm">
+                          {money(it.cost_cents)}
+                          <Show when={it.estimate_cents}>
+                            {(est) => (
+                              <small title={t("journal.estimate")}>
+                                {" "}
+                                / ~{money(est())} ({gap(it.cost_cents, est())})
+                              </small>
+                            )}
+                          </Show>
+                        </span>
                         <span class="num">{clock(it.at)}</span>
                         <Show when={it.state === "paused"}>
                           <button

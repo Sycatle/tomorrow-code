@@ -1549,6 +1549,8 @@ pub struct HistoryItem {
     pub result: String,
     pub project: String,
     pub cost_cents: u64,
+    /// What the plan of the session was estimated at before its launch, to set beside its cost.
+    pub estimate_cents: Option<u64>,
     pub secs: u32,
     pub at: Timestamp,
 }
