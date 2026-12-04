@@ -44,7 +44,8 @@ impl Source {
 enum Change {
     /// A file written as it is converted.
     File { to: PathBuf, content: String },
-    /// A folder copied as it is (a skill).
+    /// A folder linked where it is (a skill): a skill may carry a virtualenv or browsers of
+    /// several hundred megabytes, which a copy would duplicate while the screen waits.
     Folder { from: PathBuf, to: PathBuf },
     /// A `CLAUDE.md` that gets an `@` import of the other tool's instructions.
     Instructions { claude_md: PathBuf, line: String },
@@ -229,7 +230,7 @@ impl Importer {
                 parent(to)?;
                 std::fs::write(to, content).map_err(|error| error.to_string())
             }
-            Change::Folder { from, to } => copy_dir(from, to).map_err(|error| error.to_string()),
+            Change::Folder { from, to } => link_dir(from, to).map_err(|error| error.to_string()),
             Change::Instructions { claude_md, line } => {
                 parent(claude_md)?;
                 let mut text = std::fs::read_to_string(claude_md).unwrap_or_default();
@@ -617,18 +618,11 @@ fn files_deep(dir: &Path, ext: &str) -> Vec<(PathBuf, String)> {
     found
 }
 
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)?.flatten() {
-        let path = entry.path();
-        let target = to.join(entry.file_name());
-        if path.is_dir() {
-            copy_dir(&path, &target)?;
-        } else {
-            std::fs::copy(&path, &target)?;
-        }
+fn link_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
     }
-    Ok(())
+    std::os::unix::fs::symlink(from, to)
 }
 
 /// The servers under `key` of a JSON file.
