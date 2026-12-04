@@ -67,7 +67,8 @@ impl GithubSource {
 
     /// Asks the policy about `write`; a question stands until a person approves.
     async fn permit(&mut self, write: TrackerWrite) -> Result<(), Error> {
-        let repo = self.client.send(Method::GET, &self.path(""), None).await?;
+        let path = format!("/repos/{}", self.repo);
+        let repo = self.client.send(Method::GET, &path, None).await?;
         let public = repo["private"] != true;
         let approved = std::mem::take(&mut self.approved);
         match tracker_write(write, public) {

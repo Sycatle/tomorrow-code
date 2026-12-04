@@ -1264,3 +1264,8 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   crédit refusé, pas seulement à celle qui a demandé. La clé API relance la session sur ce compte (`--account`) ;
   un autre provider la relance sur son premier modèle (`--model`), qui compacte d'abord la conversation reprise
   (`/compact` de handoff) puis continue. Réessayer ou enregistrer une clé laisse la session où elle est.
+- Synchro GitHub réelle (l.355, 2026-12-04) : vérifiée sur le dépôt privé `Sycatle/tmrw-sync-sandbox` par le test
+  `tmrw-work/tests/github_live.rs` (ignoré par défaut, `TMRW_SYNC_SANDBOX=owner/repo`). Elle a trouvé un bug :
+  la politique d'écriture lisait `/repos/<repo>/`, que GitHub refuse en 404 ; toute écriture réelle échouait. La
+  liste des issues de GitHub retarde de quelques secondes sur une écriture : la synchro périodique l'absorbe.
+  GitLab passe hors périmètre (aucun GitLab utilisé) ; il reste affiché « bientôt » dans le web.
