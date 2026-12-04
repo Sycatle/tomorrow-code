@@ -1227,3 +1227,10 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   workers.
 - Banc A/B du 2026-12-04 (`tmrw` contre `tmrw-b`, phrase « vérifie avant de rendre compte ») : B fait 18/21 pour $2,04,
   A 19/21 pour $1,69. La phrase n'est pas adoptée.
+- Notifications des tâches de fond (l.191) : elles restent des messages `<task-notification>`, comme Claude Code ; pas de
+  message système avec `clear_at`.
+- Serveurs MCP du client SDK (l.475, l.483) : implémentés (`sdkMcpServers`, `mcp_message` dans les deux sens,
+  `mcp_set_servers`).
+- Coloration syntaxique (l.503) : tmrw colore les blocs de code et les diffs au TUI, avec la bascule de `/theme`.
+- Preuves dans l'environnement de l'utilisateur (l.400, l.607, l.623) : tmrw en prépare les scripts et la marche à
+  suivre, l'utilisateur les lance et rend les sorties.

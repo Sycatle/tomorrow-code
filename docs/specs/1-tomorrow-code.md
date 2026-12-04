@@ -357,8 +357,10 @@ L'ordre de la requête, figé, est le cœur de l'économie (ADR 0007) :
 4. Message d'environnement (cwd, shell, OS, date, branche), figé par session.
 5. Consigne de rôle en premier message, puis l'historique projeté, en ajout seul. Point d'arrêt
    glissant, 5 min si l'agent enchaîne, 1 h s'il attend.
-6. Messages système du tour (rappels, consignes du type de pas avec son effort, notifications, état
-   git, todo), avec `clear_at` quand ils ne valent que pour un tour. Jamais dans le préfixe.
+6. Messages système du tour (rappels, consignes du type de pas avec son effort, état git, todo), avec
+   `clear_at` quand ils ne valent que pour un tour. Jamais dans le préfixe. Les notifications des
+   tâches de fond restent des messages `<task-notification>` comme dans Claude Code (décision du
+   2026-12-04).
 
 Règles de conception, vérifiées en revue et mesurées au banc :
 
