@@ -18,6 +18,9 @@ pub struct WorktreeSettings {
     pub base_ref: BaseRef,
     /// `worktree.sparsePaths`: the directories a sparse checkout keeps.
     pub sparse_paths: Vec<String>,
+    /// `worktree.symlinkDirectories`: directories of the main checkout linked into each worktree
+    /// instead of duplicated (`node_modules`, caches).
+    pub symlink_directories: Vec<String>,
     /// `worktree.pool`: places of the warm pool; `None` is `auto`, which the engine sizes.
     pub pool: Option<usize>,
     /// `worktree.poolDiskGb`: ignored files of the free places are purged above it.
@@ -29,6 +32,7 @@ impl Default for WorktreeSettings {
         Self {
             base_ref: BaseRef::Fresh,
             sparse_paths: Vec::new(),
+            symlink_directories: Vec::new(),
             pool: None,
             pool_disk_gb: 20,
         }
@@ -55,6 +59,7 @@ impl WorktreeSettings {
     fn from_sections(sections: impl Iterator<Item = Value>) -> Self {
         let mut settings = Self::default();
         let (mut base, mut sparse, mut pool, mut disk) = (false, false, false, false);
+        let mut links = false;
         for section in sections {
             if !base && let Some(name) = section["baseRef"].as_str() {
                 base = true;
@@ -69,6 +74,13 @@ impl WorktreeSettings {
                 settings.sparse_paths = paths
                     .iter()
                     .filter_map(|path| path.as_str().map(str::to_owned))
+                    .collect();
+            }
+            if !links && let Some(dirs) = section["symlinkDirectories"].as_array() {
+                links = true;
+                settings.symlink_directories = dirs
+                    .iter()
+                    .filter_map(|dir| dir.as_str().map(str::to_owned))
                     .collect();
             }
             if !pool && let Some(size) = section["pool"].as_u64() {

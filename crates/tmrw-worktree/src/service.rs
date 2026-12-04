@@ -165,6 +165,8 @@ impl Worktrees {
             }
         };
         self.sparse(&path).await?;
+        self.link(&root, &path);
+        include(&root, &path).await;
         Ok(Made {
             path,
             root,
@@ -173,6 +175,27 @@ impl Worktrees {
             base: Some(base),
             hooked: false,
         })
+    }
+
+    /// `worktree.symlinkDirectories`: each directory of the main checkout that the worktree does
+    /// not have becomes a link to it. A path that leaves the repository is skipped.
+    fn link(&self, root: &Path, path: &Path) {
+        for dir in &self.0.settings.symlink_directories {
+            let relative = Path::new(dir.trim_end_matches('/'));
+            let inside = relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+            let (source, target) = (root.join(relative), path.join(relative));
+            if !inside || !source.is_dir() || target.symlink_metadata().is_ok() {
+                continue;
+            }
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(error) = std::os::unix::fs::symlink(&source, &target) {
+                tracing::warn!(dir, %error, "worktree.symlinkDirectories: link not made");
+            }
+        }
     }
 
     /// `worktree.sparsePaths`: a cone sparse checkout of those directories, else the whole tree.
@@ -264,5 +287,41 @@ impl Worktrees {
         let limit = self.0.settings.pool_disk_gb.saturating_mul(1 << 30);
         let size = self.0.pool.load(Ordering::Relaxed);
         pool::purge(&root, &git_dir, size, limit).await
+    }
+}
+
+/// `.worktreeinclude` at the root of the main checkout (`.gitignore` syntax): the files it matches
+/// that git ignores are copied into the new worktree, so a `.env` follows. Tracked files never
+/// are; one the worktree already has stays.
+async fn include(root: &Path, path: &Path) {
+    let list = root.join(".worktreeinclude");
+    if !list.is_file() {
+        return;
+    }
+    let from = format!("--exclude-from={}", list.display());
+    let Ok(matched) = git(root, &["ls-files", "-z", "--others", "--ignored", &from]).await else {
+        return;
+    };
+    let candidates: Vec<&str> = matched
+        .split('\0')
+        .filter(|file| !file.is_empty() && !file.starts_with(".claude/worktrees/"))
+        .collect();
+    for chunk in candidates.chunks(256) {
+        let mut args = vec!["check-ignore", "--"];
+        args.extend(chunk);
+        // Exit 1 when none is ignored.
+        let ignored = git(root, &args).await.unwrap_or_default();
+        for file in ignored.lines().filter(|file| !file.is_empty()) {
+            let target = path.join(file);
+            if target.symlink_metadata().is_ok() {
+                continue;
+            }
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(error) = std::fs::copy(root.join(file), &target) {
+                tracing::warn!(file, %error, ".worktreeinclude: file not copied");
+            }
+        }
     }
 }
