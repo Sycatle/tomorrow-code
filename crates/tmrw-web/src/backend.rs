@@ -130,6 +130,11 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The open pull requests of the projects; `None` when the backend follows none.
+    async fn pull_requests(&self) -> Option<tmrw_web_types::PullRequests> {
+        None
+    }
+
     /// The tickets of the projects, as their sources last showed them; `None` when the backend
     /// follows no source.
     fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {

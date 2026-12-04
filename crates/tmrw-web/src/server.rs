@@ -124,6 +124,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/starters", get(starters))
         .route("/api/tickets", get(tickets))
         .route("/api/history", get(history))
+        .route("/api/prs", get(pull_requests))
         .route("/api/bilan", get(bilan))
         .route(
             "/api/upload",
@@ -435,6 +436,14 @@ async fn bilan(State(app): State<Arc<App>>, Query(query): Query<BilanQuery>) -> 
         Ok(Some(bilan)) => Json(bilan).into_response(),
         Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// The open pull requests of every project.
+async fn pull_requests(State(app): State<Arc<App>>) -> Response {
+    match app.backend.pull_requests().await {
+        Some(prs) => Json(prs).into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
     }
 }
 

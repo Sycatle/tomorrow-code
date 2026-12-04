@@ -737,6 +737,21 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::MergePr { number } => {
+                let prs = self
+                    .pull_requests()
+                    .await
+                    .map(|prs| prs.items)
+                    .unwrap_or_default();
+                let pr = prs
+                    .iter()
+                    .find(|pr| pr.number == number)
+                    .ok_or_else(|| Rejected::new(format!("no open pull request #{number}")))?;
+                super::prs::merge(Path::new(&pr.project), number)
+                    .await
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
             Command::Commit { project, message } => {
                 let code = self.code(&project)?;
                 tokio::task::spawn_blocking(move || code.commit(&message))
@@ -775,6 +790,22 @@ impl Backend for DaemonBackend {
         let (projects, rows) = self.journal_scope();
         let now = jiff::Timestamp::now().as_second();
         Some(super::journal_page::JournalPage::new(&journal, &projects, &rows).bilan(period, now))
+    }
+
+    async fn pull_requests(&self) -> Option<tmrw_web_types::PullRequests> {
+        let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
+        let lists = futures::future::join_all(roots.iter().map(|root| super::prs::list(root))).await;
+        let mut items: Vec<tmrw_web_types::PullRequest> = lists.into_iter().flatten().collect();
+        if let Ok(journal) = tmrw_store::Journal::open(self.data.join("journal.db")) {
+            for pr in &mut items {
+                pr.session = journal.session_for_pr(&pr.number.to_string()).ok().flatten();
+            }
+        }
+        items.sort_by_key(|pr| std::cmp::Reverse(pr.created_at));
+        Some(tmrw_web_types::PullRequests {
+            items,
+            auto_merge: Vec::new(),
+        })
     }
 
     fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {
