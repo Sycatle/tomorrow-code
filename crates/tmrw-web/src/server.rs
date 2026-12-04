@@ -15,7 +15,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
-use tmrw_web_types::{Command, DeviceKind};
+use tmrw_web_types::{Command, DeviceKind, SessionState, Worktree};
 use tokio::net::TcpListener;
 
 use crate::access;
@@ -119,6 +119,12 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/devices", get(devices))
         .route("/api/system", get(system))
         .route("/api/settings", get(settings))
+        .route("/api/tree", get(code_tree))
+        .route("/api/file", get(code_file))
+        .route("/api/preview", get(code_preview))
+        .route("/api/files", get(code_files))
+        .route("/api/search", get(code_search))
+        .route("/api/git", get(code_git))
         .route("/api/access", get(access))
         .route("/api/welcome", get(welcome))
         .route("/share/{token}", get(share))
@@ -352,6 +358,80 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+#[derive(Deserialize)]
+struct CodeQuery {
+    /// The project; the backend's first one when the page gives none.
+    p: Option<String>,
+    #[serde(default)]
+    dir: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    q: String,
+}
+
+/// Runs `read` on the project of the Code page, off the runtime: it reads the disk and runs git.
+async fn on_code<T: serde::Serialize + Send + 'static>(
+    app: &App,
+    project: Option<&str>,
+    read: impl FnOnce(crate::Code, String) -> Result<T, String> + Send + 'static,
+) -> Response {
+    let Some((id, root)) = app.backend.code_root(project) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match tokio::task::spawn_blocking(move || read(crate::Code::new(root), id)).await {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => (StatusCode::NOT_FOUND, error).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn code_tree(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    on_code(&app, query.p.as_deref(), move |code, _| code.tree(&query.dir)).await
+}
+
+async fn code_file(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    on_code(&app, query.p.as_deref(), move |code, _| code.file(&query.path)).await
+}
+
+async fn code_preview(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    on_code(&app, query.p.as_deref(), move |code, _| {
+        code.preview(&query.path)
+    })
+    .await
+}
+
+async fn code_files(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    on_code(&app, query.p.as_deref(), |code, _| Ok(code.files())).await
+}
+
+async fn code_search(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    on_code(&app, query.p.as_deref(), move |code, _| {
+        Ok(code.search(&query.q))
+    })
+    .await
+}
+
+/// The git state of the project, with the sessions that work on it (four at most).
+async fn code_git(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    let sessions = app.backend.snapshot().sessions;
+    on_code(&app, query.p.as_deref(), move |code, id| {
+        let worktrees = sessions
+            .into_iter()
+            .filter(|session| session.project == id && session.state != SessionState::Queued)
+            .take(4)
+            .map(|session| Worktree {
+                session: session.id,
+                branch: session.branch,
+                title: session.title,
+                state: session.state,
+            })
+            .collect();
+        Ok(code.git_state(worktrees))
+    })
+    .await
 }
 
 #[derive(Deserialize)]

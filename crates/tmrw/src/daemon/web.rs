@@ -382,6 +382,15 @@ impl DaemonBackend {
         ))
     }
 
+    /// The Code page of a project the daemon knows.
+    fn code(&self, project: &str) -> Result<tmrw_web::Code, Rejected> {
+        self.vue()
+            .projects
+            .contains_key(project)
+            .then(|| tmrw_web::Code::new(PathBuf::from(project)))
+            .ok_or_else(|| Rejected::new(format!("{project} is not a project of the daemon")))
+    }
+
     fn card(&self, id: &str) -> Option<Card> {
         self.jobs.list().into_iter().find(|card| card.id == id)
     }
@@ -631,8 +640,37 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::SaveFile {
+                project,
+                path,
+                text,
+            } => {
+                let code = self.code(&project)?;
+                tokio::task::spawn_blocking(move || code.save(&path, &text))
+                    .await
+                    .map_err(|error| Rejected::new(error.to_string()))?
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::Commit { project, message } => {
+                let code = self.code(&project)?;
+                tokio::task::spawn_blocking(move || code.commit(&message))
+                    .await
+                    .map_err(|error| Rejected::new(error.to_string()))?
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
             _ => Err(Rejected::new("the daemon does not run this command yet")),
         }
+    }
+
+    fn code_root(&self, project: Option<&str>) -> Option<(String, PathBuf)> {
+        let vue = self.vue();
+        let id = project
+            .filter(|id| vue.projects.contains_key(*id))
+            .map(str::to_owned)
+            .or_else(|| vue.projects.keys().next().cloned())?;
+        Some((id.clone(), PathBuf::from(id)))
     }
 
     fn settings(&self, scope: &str) -> Option<Result<tmrw_web_types::SettingsDoc, Rejected>> {

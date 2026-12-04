@@ -7,6 +7,7 @@ mod access;
 mod api;
 mod assets;
 mod backend;
+mod code;
 mod devices;
 mod gate;
 mod outbox;
@@ -18,6 +19,7 @@ mod workspace;
 
 pub use api::openapi;
 pub use backend::{Backend, Follow, Rejected};
+pub use code::Code;
 pub use devices::{CODE_TTL, Devices, qr_svg, qr_text};
 pub use projection::{SessionIdentity, SessionProjection};
 pub use server::{DEFAULT_PORT, WebServer, WebSettings};

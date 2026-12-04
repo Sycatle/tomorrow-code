@@ -107,4 +107,10 @@ pub trait Backend: Send + Sync + 'static {
     fn workspace(&self) -> Option<Arc<Workspace>> {
         None
     }
+
+    /// The project the Code page reads, its id and its folder: `project` when the backend knows it,
+    /// else its first one; `None` when it has none.
+    fn code_root(&self, _project: Option<&str>) -> Option<(String, std::path::PathBuf)> {
+        None
+    }
 }
