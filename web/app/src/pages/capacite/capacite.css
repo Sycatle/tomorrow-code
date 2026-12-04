@@ -235,3 +235,12 @@
     display: none;
   }
 }
+.bar .pace-mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--strong);
+  border-radius: 1px;
+}

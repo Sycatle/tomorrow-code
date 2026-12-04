@@ -27,7 +27,11 @@ async function load(): Promise<CapacityReport | null> {
 const money = (cents: number) =>
   new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100);
 
-function Gauge(props: { label: string; pct: number; right: string }) {
+/** Share of a window's time gone, the use at an even pace: what the mark on its bar shows. */
+const expected = (resetsAt: number, windowSecs: number, now: number) =>
+  Math.round(Math.min(100, Math.max(0, (1 - (resetsAt - now) / windowSecs) * 100)));
+
+function Gauge(props: { label: string; pct: number; right: string; mark?: number }) {
   const cls = () => (props.pct >= FULL ? "full" : props.pct >= HOT ? "hot" : "");
   return (
     <div class="gauge">
@@ -35,8 +39,15 @@ function Gauge(props: { label: string; pct: number; right: string }) {
         <span>{props.label}</span>
         <span class={`num ${cls() ? "warn" : "muted"}`}>{props.right}</span>
       </div>
-      <div class={`bar ${cls()}`}>
+      <div class={`bar ${cls()}`} style="position:relative;overflow:visible">
         <i style={{ width: `${Math.min(props.pct, 100)}%` }} />
+        <Show when={props.mark !== undefined}>
+          <b
+            class="pace-mark"
+            style={{ left: `${props.mark ?? 0}%` }}
+            title={t("cap.expected", { pct: props.mark ?? 0 })}
+          />
+        </Show>
       </div>
     </div>
   );
@@ -89,11 +100,13 @@ function AccountCard(props: { a: Account; r: AccountReport | undefined; now: num
               <Gauge
                 label={t("cap.window5")}
                 pct={u.window_5h}
+                mark={expected(u.window_5h_resets_at, 5 * 3600, props.now)}
                 right={t("cap.reset", { pct: u.window_5h, when: when(u.window_5h_resets_at) })}
               />
               <Gauge
                 label={t("cap.window7")}
                 pct={u.window_7d}
+                mark={expected(u.window_7d_resets_at, 7 * 86400, props.now)}
                 right={t("cap.reset", { pct: u.window_7d, when: when(u.window_7d_resets_at) })}
               />
               <Show when={r()?.forecast_pct != null}>
