@@ -186,6 +186,40 @@ impl DaemonBackend {
         }
     }
 
+    /// The person takes the third rung of an escalation: the ticket's next session runs on the
+    /// strong model and reads the brief with what the person added; without a ticket, the
+    /// session itself starts again on that model and is told.
+    async fn hand_off(
+        &self,
+        entry: &tmrw_core::InboxEntry,
+        note: Option<&str>,
+    ) -> Result<(), Rejected> {
+        let question = &entry.question;
+        let model = question["model"].as_str().map(str::to_owned);
+        let mut text = question["brief"].as_str().unwrap_or_default().to_owned();
+        if let Some(note) = note.filter(|note| !note.trim().is_empty()) {
+            text.push_str(&format!("\nThe person adds: {note}\n"));
+        }
+        if let Some(ticket) = question["ticket"].as_str() {
+            return super::consignes::Consignes::new(&self.data)
+                .put(ticket, super::consignes::Consigne { model, text })
+                .map_err(Rejected::new);
+        }
+        let session = &entry.session.0;
+        if let Some(model) = model {
+            self.jobs
+                .relaunch_with(
+                    session,
+                    std::env::current_exe().unwrap_or_default(),
+                    "model",
+                    &model,
+                )
+                .await
+                .map_err(refused)?;
+        }
+        self.jobs.reply(session, &text).await.map_err(refused)
+    }
+
     /// Puts the entries the inbox holds in the Vue, until the daemon ends.
     async fn follow_inbox(self: Arc<Self>) {
         loop {
@@ -228,6 +262,9 @@ impl DaemonBackend {
         .and_then(Result::ok)
         .flatten()
         .ok_or_else(|| Rejected::new("no such decision"))?;
+        if entry.kind == tmrw_core::InboxKind::Escalation && choice.as_deref() != Some(LEAVE) {
+            self.hand_off(&entry, note.as_deref()).await?;
+        }
         let answer = inbox_answer(&entry, choice, note);
         // A session that runs here settles it itself and gets the answer back.
         let decide = tmrw_core::Command::Decide {
@@ -1551,6 +1588,11 @@ fn project(path: &str, index: usize) -> Project {
     }
 }
 
+/// The answer that leaves a stuck session as it is.
+const LEAVE: &str = "Laisser";
+/// The answer that takes the third rung.
+const HAND_OFF: &str = "Reprendre";
+
 /// The prefix of the decisions of the inbox in the Vue.
 const INBOX: &str = "inbox";
 /// The entries of the inbox the Vue shows, and how often it reads them again.
@@ -1590,6 +1632,10 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
         InboxKind::Permission => return None,
     };
     let title = match entry.kind {
+        InboxKind::Escalation => format!(
+            "Session bloquée : la reprendre sur {} ?",
+            question["model"].as_str().unwrap_or("le modèle fort")
+        ),
         InboxKind::Notice => {
             let notice = text(pick("notice")).unwrap_or_default();
             match question["file"].as_str() {
@@ -1603,6 +1649,7 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
     };
     let mut options: Vec<String> = match entry.kind {
         InboxKind::Notice => vec!["Vu".to_owned()],
+        InboxKind::Escalation => vec![HAND_OFF.to_owned(), LEAVE.to_owned()],
         _ => pick("options")
             .and_then(|options| options.as_array().cloned())
             .unwrap_or_default()
@@ -1635,7 +1682,9 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
         id: format!("{INBOX}/{}", entry.id),
         kind,
         title,
-        context: text(pick("context")).unwrap_or_else(|| entry.project.clone()),
+        context: text(pick("context"))
+            .or_else(|| text(pick("brief")))
+            .unwrap_or_else(|| entry.project.clone()),
         impact: 50,
         impact_label: String::new(),
         signal,
@@ -1878,19 +1927,20 @@ mod inbox_tests {
     fn the_entries_of_the_inbox_are_decisions_of_the_vue_with_the_recommended_choice_first() {
         let escalation = entry(
             InboxKind::Escalation,
-            json!({"title": "Session bloquée", "options": [{"choice": "retry"}, {"choice": "strong_model"}]}),
-            Some(json!({"choice": "strong_model"})),
+            json!({"rung": "handoff", "model": "opus", "ticket": "#12", "brief": "State: stuck."}),
+            Some(json!({"model": "opus", "handoff": true})),
         );
         let decision = inbox_decision(&escalation).unwrap();
         assert_eq!(decision.id, "inbox/e1");
-        assert_eq!(decision.title, "Session bloquée");
-        assert_eq!(decision.action, "strong_model");
+        assert_eq!(decision.title, "Session bloquée : la reprendre sur opus ?");
+        assert_eq!(decision.context, "State: stuck.");
+        assert_eq!(decision.action, "Reprendre");
         assert_eq!(decision.created_at, 5);
         assert!(decision.outside_envelope);
         let Detail::Question { question } = decision.detail else {
             panic!("an escalation is a question");
         };
-        assert_eq!(question.options, ["strong_model", "retry"]);
+        assert_eq!(question.options, ["Reprendre", "Laisser"]);
 
         let notice = entry(
             InboxKind::Notice,

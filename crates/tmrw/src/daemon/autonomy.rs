@@ -1071,11 +1071,29 @@ impl Executor {
                 ]);
             }
             NodeKind::Pr => {
-                let model =
-                    std::fs::read_to_string(review::side_file(&self.journal, "model", node.id.0))
-                        .unwrap_or_else(|_| self.models.tier(tmrw_core::Role::Executor, 0).model);
+                // What the person decided for the ticket in the inbox, after an escalation.
+                let consigne = node.ticket.as_deref().and_then(|ticket| {
+                    let data = self.journal.parent()?;
+                    super::consignes::Consignes::new(data).take(ticket)
+                });
+                let model = consigne
+                    .as_ref()
+                    .and_then(|consigne| consigne.model.clone())
+                    .or_else(|| {
+                        std::fs::read_to_string(review::side_file(
+                            &self.journal,
+                            "model",
+                            node.id.0,
+                        ))
+                        .ok()
+                    })
+                    .unwrap_or_else(|| self.models.tier(tmrw_core::Role::Executor, 0).model);
                 args.extend(["--model".to_owned(), model]);
                 prompt = self.executor_prompt(node, &cwd);
+                if let Some(consigne) = consigne {
+                    prompt.push_str("\n\n## Instruction of the person for this ticket\n");
+                    prompt.push_str(&consigne.text);
+                }
             }
             NodeKind::Review => {
                 let criteria = self.criteria(node);

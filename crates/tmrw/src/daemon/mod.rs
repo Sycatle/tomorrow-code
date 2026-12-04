@@ -10,6 +10,7 @@ pub mod batch;
 mod capacity;
 mod channels;
 mod client;
+mod consignes;
 pub mod control;
 mod extensions;
 mod federation;
