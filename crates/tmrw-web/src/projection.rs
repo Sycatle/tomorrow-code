@@ -145,6 +145,97 @@ impl SessionProjection {
     }
 
     /// The prompt the next turn answers, which no event carries.
+    /// A read-only page of a subagent from its journaled `messages`: each prompt it got opens a
+    /// turn that its answers and calls fill; `ended` closes the last one.
+    pub fn replay(
+        identity: SessionIdentity,
+        messages: &[tmrw_provider::Message],
+        ended: bool,
+    ) -> Self {
+        let at = identity.started_at.max(0) as u64;
+        let session_id = identity.id.clone();
+        let mut page = Self::new(identity);
+        let end = Event::TurnEnd {
+            session_id: session_id.clone(),
+            stop_reason: tmrw_provider::StopReason::EndTurn,
+            usage: Usage::default(),
+        };
+        let start = Event::TurnStarted {
+            session_id: session_id.clone(),
+            at,
+        };
+        let mut open = false;
+        for message in messages {
+            if message.role == tmrw_provider::Role::Assistant {
+                if !open {
+                    page.apply(&start, at);
+                    open = true;
+                }
+                page.apply(
+                    &Event::AssistantMessage {
+                        session_id: session_id.clone(),
+                        message: message.clone(),
+                        usage: Usage::default(),
+                        stop_reason: tmrw_provider::StopReason::EndTurn,
+                        api_ms: 0,
+                        effort: None,
+                    },
+                    at,
+                );
+                for block in &message.content {
+                    if let ContentBlock::ToolUse { id, name, input } = block {
+                        let call = Event::ToolCall {
+                            session_id: session_id.clone(),
+                            id: id.clone(),
+                            name: name.clone(),
+                            input: input.clone(),
+                        };
+                        page.apply(&call, at);
+                    }
+                }
+                continue;
+            }
+            let text: String = message
+                .content
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::Text { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            if !text.is_empty() {
+                if open {
+                    page.apply(&end, at);
+                }
+                page.submitted(text, at as Timestamp);
+                page.apply(&start, at);
+                open = true;
+            }
+            for block in &message.content {
+                if let ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } = block
+                {
+                    let result = Event::ToolResult {
+                        session_id: session_id.clone(),
+                        id: tool_use_id.clone(),
+                        content: content.clone(),
+                        is_error: *is_error,
+                        refusal: None,
+                        masked: 0,
+                    };
+                    page.apply(&result, at);
+                }
+            }
+        }
+        if open && ended {
+            page.apply(&end, at);
+        }
+        page
+    }
+
     pub fn submitted(&mut self, text: String, at: Timestamp) {
         self.pending_prompt = Some((text, at));
     }
@@ -1136,7 +1227,21 @@ impl SessionProjection {
             role: model.clone(),
             parent: None,
         });
-        delegated.chain(spent).collect()
+        // A teammate's id is its session in the journal: the page opens it, read only.
+        let teammates = self
+            .tasks
+            .iter()
+            .filter(|task| task.kind == "teammate")
+            .map(|task| Mate {
+                id: task.id.clone(),
+                name: task.name.clone(),
+                what: task.label.clone(),
+                state: task.state,
+                time: None,
+                role: "coéquipier".into(),
+                parent: None,
+            });
+        delegated.chain(teammates).chain(spent).collect()
     }
 
     fn changed_files(&self) -> Vec<ChangedFile> {
@@ -1160,6 +1265,11 @@ fn launched_task(
     let text = |key: &str| input.get(key).and_then(|v| v.as_str()).map(str::to_owned);
     let flag = input.get("run_in_background").and_then(|v| v.as_bool());
     let (kind, name, label) = match name {
+        "Task" | "Agent" if text("team_name").is_some() && text("name").is_some() => (
+            "teammate",
+            text("name").unwrap_or_default(),
+            text("description").unwrap_or_default(),
+        ),
         "Task" | "Agent" if flag != Some(false) => (
             "agent",
             text("subagent_type")
@@ -1414,4 +1524,93 @@ fn head_moved_notice(moved: &tmrw_core::HeadMoved) -> String {
 
 fn short(commit: &str) -> &str {
     commit.get(..8).unwrap_or(commit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tmrw_provider::{Message, Role};
+
+    fn identity(id: &str) -> SessionIdentity {
+        SessionIdentity {
+            id: SessionId(id.into()),
+            title: "lead".into(),
+            project: "/p".into(),
+            account: String::new(),
+            model: String::new(),
+            host: String::new(),
+            worktree: String::new(),
+            journal: String::new(),
+            permission: PermissionMode::Ask,
+            started_at: 0,
+        }
+    }
+
+    #[test]
+    fn a_teammate_is_named_in_the_team_and_its_page_reads_its_journal() {
+        let mut lead = SessionProjection::new(identity("lead"));
+        let session_id = SessionId("lead".into());
+        lead.apply(
+            &Event::TurnStarted {
+                session_id: session_id.clone(),
+                at: 1,
+            },
+            1,
+        );
+        lead.apply(
+            &Event::ToolCall {
+                session_id: session_id.clone(),
+                id: "c1".into(),
+                name: "Agent".into(),
+                input: json!({"name": "helper", "team_name": "essai", "description": "relit", "prompt": "relis"}),
+            },
+            1,
+        );
+        lead.apply(
+            &Event::ToolResult {
+                session_id,
+                id: "c1".into(),
+                content: "Async agent launched successfully.\nagentId: a7 (internal ID)".into(),
+                is_error: false,
+                refusal: None,
+                masked: 0,
+            },
+            2,
+        );
+        let team = lead.detail().team;
+        let mate = team
+            .iter()
+            .find(|mate| mate.role == "coéquipier")
+            .expect("teammate");
+        assert_eq!((mate.id.as_str(), mate.name.as_str()), ("a7", "helper"));
+
+        let messages = [
+            Message {
+                role: Role::User,
+                content: vec![ContentBlock::Text {
+                    text: "relis".into(),
+                    citations: Default::default(),
+                }],
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentBlock::Text {
+                    text: "relu".into(),
+                    citations: Default::default(),
+                }],
+            },
+        ];
+        let page = SessionProjection::replay(identity("a7"), &messages, true).detail();
+        assert_eq!(page.turns.len(), 1);
+        assert_eq!(page.turns[0].user.text, "relis");
+        assert!(
+            page.turns[0]
+                .blocks
+                .iter()
+                .any(|block| matches!(block, Block::Text { text } if text == "relu")),
+            "{:?}",
+            page.turns[0].blocks
+        );
+    }
 }

@@ -114,8 +114,12 @@ struct Page {
 
 impl Page {
     fn new(card: &Card) -> Self {
+        Self::new_from(page(card))
+    }
+
+    fn new_from(projection: SessionProjection) -> Self {
         Self {
-            projection: page(card),
+            projection,
             kept: VecDeque::new(),
             live: broadcast::channel(LIVE).0,
         }
@@ -623,6 +627,41 @@ impl DaemonBackend {
             .ok_or_else(|| Rejected::new(format!("{project} is not a project of the daemon")))
     }
 
+    /// The page of teammate `id` of a session of the daemon, read only, from the journal: a
+    /// teammate is a subagent session of its lead, not a session of the daemon.
+    fn teammate(&self, id: &str) -> Option<SessionProjection> {
+        let (lead, task) = self.pages().iter().find_map(|(lead, page)| {
+            let detail = page.projection.detail();
+            let task = detail
+                .tasks
+                .into_iter()
+                .find(|task| task.kind == "teammate" && task.id == id)?;
+            Some((lead.clone(), task))
+        })?;
+        let card = self.card(&lead)?;
+        let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok()?;
+        let messages: Vec<tmrw_provider::Message> = journal
+            .messages(id)
+            .ok()?
+            .iter()
+            .filter_map(|message| serde_json::from_str(&message.json).ok())
+            .collect();
+        let ended = task.ended_at.is_some() || journal.subagent_end(id).ok().flatten().is_some();
+        let identity = SessionIdentity {
+            id: SessionId(id.to_owned()),
+            title: format!("{} · {}", task.name, card.name),
+            project: card.cwd.display().to_string(),
+            account: String::new(),
+            model: String::new(),
+            host: String::new(),
+            worktree: String::new(),
+            journal: String::new(),
+            permission: PermissionMode::Ask,
+            started_at: task.started_at,
+        };
+        Some(SessionProjection::replay(identity, &messages, ended))
+    }
+
     fn card(&self, id: &str) -> Option<Card> {
         self.jobs.list().into_iter().find(|card| card.id == id)
     }
@@ -755,7 +794,9 @@ impl Backend for DaemonBackend {
     }
 
     fn session(&self, id: &str) -> Option<SessionDetail> {
-        let card = self.card(id)?;
+        let Some(card) = self.card(id) else {
+            return self.teammate(id).map(|page| page.detail());
+        };
         Some(
             self.pages()
                 .entry(card.id.clone())
@@ -766,7 +807,11 @@ impl Backend for DaemonBackend {
     }
 
     fn follow_session(&self, id: &str, since: Option<u64>) -> Option<Follow<DetailDelta>> {
-        let card = self.card(id)?;
+        let Some(card) = self.card(id) else {
+            // A teammate's page is read once: nothing live follows it.
+            let page = Page::new_from(self.teammate(id)?);
+            return Some(page.follow(since));
+        };
         Some(
             self.pages()
                 .entry(card.id.clone())

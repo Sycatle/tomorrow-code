@@ -8,6 +8,7 @@ import type { MissionNode } from "../../gen/MissionNode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
+import { href } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { setPreviewPath } from "./previewState";
 
@@ -26,7 +27,11 @@ function Node(props: { m: Mate; all: Mate[] }) {
     <li>
       <div class="node">
         <span class={`st ${ST[props.m.state]}`} />
-        <span class="who">{props.m.name}</span>
+        <Show when={props.m.role === "coéquipier"} fallback={<span class="who">{props.m.name}</span>}>
+          <a class="who" href={href(`/session?s=${encodeURIComponent(props.m.id)}`)}>
+            {props.m.name}
+          </a>
+        </Show>
         <span class="what">{props.m.role}</span>
       </div>
       <Show when={kids().length > 0}>
