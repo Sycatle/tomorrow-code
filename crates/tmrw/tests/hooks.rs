@@ -1594,3 +1594,89 @@ async fn system_init_names_the_directories_of_add_dir() {
         json!([other.display().to_string()])
     );
 }
+
+/// A `PreToolUse` hook defers the second of two calls of one message: the turn ends with the
+/// first one answered, and `--resume` calls the hook again and runs the deferred one once the host
+/// approved it, then hands the model both results in one message, in the order of the calls.
+#[tokio::test]
+async fn a_call_deferred_beside_another_call_of_its_message_runs_on_resume_with_both_results() {
+    let project = Project::with_settings(json!({}));
+    // The host approves between the two runs: the hook, called again on resume, lets it run.
+    let approved = project.dir.path().join("approved");
+    let defer = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "defer"}});
+    std::fs::write(
+        project.work().join(".claude/settings.json"),
+        hooks(
+            "PreToolUse",
+            "Bash",
+            &format!(
+                "if grep -q defer-me && [ ! -e {} ]; then {}; fi",
+                approved.display(),
+                answer(defer)
+            ),
+        )
+        .to_string(),
+    )
+    .unwrap();
+    let (one, two) = (project.work().join("one"), project.work().join("two"));
+    let call = |id: &str, command: String| ContentBlock::ToolUse {
+        id: id.into(),
+        name: "Bash".into(),
+        input: json!({ "command": command }),
+    };
+    let first = Scripted::new(vec![vec![Ok(StreamEvent::MessageDone {
+        message: Message {
+            role: Role::Assistant,
+            content: vec![
+                call("toolu_1", format!("touch {}", one.display())),
+                call("toolu_2", format!("touch {} # defer-me", two.display())),
+            ],
+        },
+        usage: Usage::default(),
+        stop_reason: StopReason::ToolUse,
+    })]]);
+    let args = [
+        "--permission-mode",
+        "bypassPermissions",
+        "--output-format",
+        "json",
+    ];
+
+    let (code, out) = project.run_output(&args, &first).await;
+
+    assert_eq!(code, 0, "{out}");
+    let result: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(result["deferred_tool_use"]["id"], "toolu_2", "{result}");
+    assert!(one.exists(), "the call beside it ran");
+    assert!(!two.exists(), "the deferred call waits");
+
+    let session = result["session_id"].as_str().unwrap().to_owned();
+    std::fs::write(&approved, "").unwrap();
+    let second = Scripted::new(vec![
+        reply(ContentBlock::text("both done"), StopReason::EndTurn),
+        reply(ContentBlock::text("ok"), StopReason::EndTurn),
+    ]);
+    let resumed: Vec<&str> = ["--resume", session.as_str()]
+        .into_iter()
+        .chain(args)
+        .collect();
+    let (code, out) = project.prompt_output("next", &resumed, &second).await;
+
+    assert_eq!(code, 0, "{out}");
+    assert!(two.exists(), "the deferred call ran on resume");
+    let requests = second.requests.lock().unwrap();
+    let last = requests[0]
+        .messages
+        .last()
+        .map(SharedMessage::message)
+        .expect("the results of the message");
+    let answered: Vec<String> = last
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answered, ["toolu_1", "toolu_2"]);
+}
