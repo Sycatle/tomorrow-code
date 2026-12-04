@@ -122,6 +122,13 @@ pub struct Launch {
 }
 
 impl Launch {
+    /// `--{flag}={value}` in place of the value the flag had, if any.
+    fn set_flag(&mut self, flag: &str, value: &str) {
+        let prefix = format!("--{flag}=");
+        self.args.retain(|arg| !arg.starts_with(&prefix));
+        self.args.push(format!("{prefix}{value}"));
+    }
+
     fn argv(&self) -> Vec<String> {
         let mut argv = Vec::new();
         match &self.resume_from {
@@ -765,6 +772,33 @@ impl Jobs {
         self.spawn(launch)
     }
 
+    /// Starts the session again from its journal with `--{flag}={value}` in place of the value
+    /// it had: another model, permission mode or account from its next turn on. Refused while a
+    /// turn runs, which the restart would cut.
+    ///
+    /// # Errors
+    /// No such session, or it is working.
+    pub async fn relaunch_with(
+        self: &Arc<Self>,
+        id: &str,
+        exe: PathBuf,
+        flag: &str,
+        value: &str,
+    ) -> Result<Card, RpcError> {
+        {
+            let mut inner = self.lock();
+            let job = inner
+                .jobs
+                .get_mut(id)
+                .ok_or_else(|| refusal("no such session"))?;
+            if matches!(job.view().state, JobState::Starting | JobState::Working) {
+                return Err(refusal("the session is working: wait for its turn to end"));
+            }
+            job.launch.set_flag(flag, value);
+        }
+        self.respawn(id, exe).await
+    }
+
     /// The screen of a session for a client that attaches, at the size of its terminal.
     ///
     /// # Errors
@@ -1125,5 +1159,25 @@ mod tests {
         assert_eq!(after[0].state, JobState::Exited);
         assert_eq!(after[0].crashes, MAX_CRASHES);
         assert_eq!(after[0].waiting_for.as_deref(), Some(CRASH_LOOP));
+    }
+
+    #[test]
+    fn a_flag_set_again_replaces_the_value_it_had() {
+        let mut launch = Launch {
+            id: "s".to_owned(),
+            name: None,
+            cwd: PathBuf::from("/p"),
+            exe: PathBuf::from("/bin/true"),
+            args: vec!["--model=sonnet".to_owned(), "--effort=low".to_owned()],
+            prompt: None,
+            env: Vec::new(),
+            resume_from: None,
+        };
+        launch.set_flag("model", "opus");
+        launch.set_flag("permission-mode", "plan");
+        assert_eq!(
+            launch.args,
+            ["--effort=low", "--model=opus", "--permission-mode=plan"]
+        );
     }
 }

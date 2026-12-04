@@ -669,6 +669,33 @@ impl Backend for DaemonBackend {
             Command::ResolveDecision {
                 id, choice, note, ..
             } => self.resolve(&id, choice, note).map(|()| None),
+            Command::SetModel { id, model } => {
+                self.jobs
+                    .relaunch_with(&id, exe(), "model", &model)
+                    .await
+                    .map_err(refused)?;
+                Ok(None)
+            }
+            Command::SetPermission { id, mode } => {
+                let mode = match mode {
+                    tmrw_web_types::PermissionMode::Ask => "default",
+                    tmrw_web_types::PermissionMode::Auto => "auto",
+                    tmrw_web_types::PermissionMode::Plan => "plan",
+                };
+                self.jobs
+                    .relaunch_with(&id, exe(), "permission-mode", mode)
+                    .await
+                    .map_err(refused)?;
+                Ok(None)
+            }
+            Command::SetSessionAccount { id, account } => {
+                let name = account.rsplit_once('/').map_or(account.as_str(), |(_, name)| name);
+                self.jobs
+                    .relaunch_with(&id, exe(), "account", name)
+                    .await
+                    .map_err(refused)?;
+                Ok(None)
+            }
             Command::SnoozeDecision { id } => {
                 let deltas = self
                     .vue()
