@@ -108,6 +108,12 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The skills, agents, servers and instructions the sessions of `project` load; `None` when
+    /// the backend keeps none.
+    fn extensions(&self, _project: Option<&str>) -> Option<tmrw_web_types::Extensions> {
+        None
+    }
+
     /// The project the Code page reads, its id and its folder: `project` when the backend knows it,
     /// else its first one; `None` when it has none.
     fn code_root(&self, _project: Option<&str>) -> Option<(String, std::path::PathBuf)> {

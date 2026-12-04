@@ -540,6 +540,28 @@ pub(crate) fn reset_project_choices(paths: &Paths) -> Result<Vec<String>, String
         .collect())
 }
 
+/// The servers declared for the project of `paths`, plugins aside, by name: the scope that wins
+/// and whether the user keeps it off. What the extensions of the web list, without a manager.
+pub fn listed(paths: &Paths) -> Vec<(String, Scope, bool)> {
+    let Ok((merged, _)) = merged(paths, &[], false, &Map::new()) else {
+        return Vec::new();
+    };
+    let choices = Choices::load(paths);
+    merged
+        .into_iter()
+        .map(|(name, (scope, _))| {
+            let off = choices.keeps_off(&name, scope);
+            (name, scope, off)
+        })
+        .collect()
+}
+
+/// Turns a server off or on for the project of `paths`, as `/mcp disable` and `/mcp enable` do,
+/// without a manager.
+pub fn set_off(paths: &Paths, name: &str, off: bool) -> Result<(), String> {
+    keep_off(paths, name, off)
+}
+
 /// `/mcp disable` and `/mcp enable`: adds the server to `disabledMcpServers` of the project entry
 /// of `~/.claude.json`, or takes it out. Enabling also takes a `.mcp.json` server out of the
 /// `disabledMcpjsonServers` of `.claude/settings.local.json`, where a rejection is kept.

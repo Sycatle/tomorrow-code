@@ -119,6 +119,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/devices", get(devices))
         .route("/api/system", get(system))
         .route("/api/settings", get(settings))
+        .route("/api/extensions", get(extensions))
         .route("/api/tree", get(code_tree))
         .route("/api/file", get(code_file))
         .route("/api/preview", get(code_preview))
@@ -384,6 +385,17 @@ async fn on_code<T: serde::Serialize + Send + 'static>(
     match tokio::task::spawn_blocking(move || read(crate::Code::new(root), id)).await {
         Ok(Ok(value)) => Json(value).into_response(),
         Ok(Err(error)) => (StatusCode::NOT_FOUND, error).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// The extensions of a project's sessions (`p`), or only the user's without one.
+async fn extensions(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    let project = query.p.filter(|p| !p.is_empty());
+    let backend = Arc::clone(&app.backend);
+    match tokio::task::spawn_blocking(move || backend.extensions(project.as_deref())).await {
+        Ok(Some(extensions)) => Json(extensions).into_response(),
+        Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

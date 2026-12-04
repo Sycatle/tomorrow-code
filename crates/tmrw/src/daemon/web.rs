@@ -382,6 +382,21 @@ impl DaemonBackend {
         ))
     }
 
+    fn extensions_page(&self) -> Result<super::extensions::ExtensionsPage, Rejected> {
+        let dirs = tmrw_config::Dirs::from_env()
+            .map_err(|_| Rejected::new("there is no folder of tmrw for the extensions"))?;
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".claude")))
+            .ok_or_else(|| Rejected::new("neither HOME nor CLAUDE_CONFIG_DIR is set"))?;
+        Ok(super::extensions::ExtensionsPage::new(
+            dirs.config().to_path_buf(),
+            claude,
+            home,
+        ))
+    }
+
     /// The Code page of a project the daemon knows.
     fn code(&self, project: &str) -> Result<tmrw_web::Code, Rejected> {
         self.vue()
@@ -652,6 +667,19 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::SetExtension {
+                name,
+                project,
+                enabled,
+            } => {
+                let page = self.extensions_page()?;
+                let project = project.filter(|id| self.vue().projects.contains_key(id));
+                tokio::task::spawn_blocking(move || page.set(&name, project.as_deref(), enabled))
+                    .await
+                    .map_err(|error| Rejected::new(error.to_string()))?
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
             Command::Commit { project, message } => {
                 let code = self.code(&project)?;
                 tokio::task::spawn_blocking(move || code.commit(&message))
@@ -662,6 +690,11 @@ impl Backend for DaemonBackend {
             }
             _ => Err(Rejected::new("the daemon does not run this command yet")),
         }
+    }
+
+    fn extensions(&self, project: Option<&str>) -> Option<tmrw_web_types::Extensions> {
+        let project = project.filter(|id| self.vue().projects.contains_key(*id));
+        Some(self.extensions_page().ok()?.list(project))
     }
 
     fn code_root(&self, project: Option<&str>) -> Option<(String, PathBuf)> {
