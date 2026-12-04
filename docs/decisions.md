@@ -1269,3 +1269,18 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   la politique d'écriture lisait `/repos/<repo>/`, que GitHub refuse en 404 ; toute écriture réelle échouait. La
   liste des issues de GitHub retarde de quelques secondes sur une écriture : la synchro périodique l'absorbe.
   GitLab passe hors périmètre (aucun GitLab utilisé) ; il reste affiché « bientôt » dans le web.
+
+## Cadrage de la fin (2026-12-04)
+
+- Campagne `bench/verif` jouée ici, sous `nice`/`ionice`, un cargo à la fois : hors ligne puis lourde. Ni scripts live
+  ni banc contre `claude -p` : les critères live sont notés « non rejoué » avec leur dernier résultat connu (banc
+  T2.17 : coût médian −45 %, réussite ≥ `claude -p`) et ne bloquent pas la bascule.
+- Parcours « main » : joués par l'agent quand il peut les piloter (TUI en pty, web par chrome-devtools, daemon
+  jetable) ; le reste (Zed, Tailscale, VS Code, hôte distant) revient à l'utilisateur, sans bloquer.
+- Critère T6.4 (hôte distant sur build-host, l.623) : hors périmètre de la bascule ; `tmrw remote` reste livré.
+- Ligne 607 (VS Code réel) : non bloquante, fermée sur preuve de l'utilisateur.
+- Retours traités avant la bascule : échéance de milestone GitHub comme date cible, test instable des hooks, champ
+  `scratchpad_dir` toléré par le contrat des hooks, et `TaskCreate`/`TaskGet`/`TaskList`/`TaskUpdate` retirés de `-p`
+  comme dans `claude -p` 2.1.332.
+- Bascule : déclarée dans l'inbox et ici, binaire release installé dans `~/.local/bin/tmrw` ; l'utilisateur change ses
+  habitudes lui-même.
