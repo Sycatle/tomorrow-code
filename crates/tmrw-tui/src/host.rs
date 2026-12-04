@@ -22,6 +22,9 @@ pub enum Switch {
     Model(String),
     /// The same, chosen in the model picker: `PreModelSwitch` hooks read `source: "picker"`.
     Picked(String),
+    /// The same conversation on the model the Router chose at a frontier (cache cold, new
+    /// session): `PreModelSwitch` hooks read `source: "auto"`.
+    Routed(String),
     /// A branch of the conversation at this point, named when the name is not empty (`/branch`):
     /// the original stays in the journal for `/resume`.
     Branch(String),
@@ -198,6 +201,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     /// A message for the user.
     fn remember_effort(&self, _model: &str, _effort: Option<Effort>) -> Result<(), String> {
         Err("the effort cannot be remembered in this session".to_owned())
+    }
+
+    /// The model the Router switches to before the next prompt, when the cache is cold and the
+    /// model was not chosen; `None` to stay.
+    fn routed(&self) -> Option<String> {
+        None
     }
 
     /// Whether `model` has a fast tier (`/fast`).

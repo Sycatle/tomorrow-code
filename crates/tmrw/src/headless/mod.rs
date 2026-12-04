@@ -488,9 +488,17 @@ async fn drive(
     // One turn per prompt, the next one read from stdin once the previous one has ended; the
     // first turn that fails ends the run.
     while let Some(request) = next.take() {
-        // `set_model`: the conversation goes on with the model the client chose.
-        if let Some(model) = link.host.take_model() {
-            match harness.host().open(Switch::Model(model.clone())).await {
+        // `set_model`: the conversation goes on with the model the client chose; else, at a
+        // frontier, the Router may move it to another.
+        let switch = match link.host.take_model() {
+            Some(model) => Some((model.clone(), Switch::Model(model))),
+            None => harness
+                .host()
+                .routed()
+                .map(|model| (model.clone(), Switch::Routed(model))),
+        };
+        if let Some((model, switch)) = switch {
+            match harness.host().open(switch).await {
                 Ok(opened) => {
                     link.commands = opened.commands;
                     link.events = opened.events;

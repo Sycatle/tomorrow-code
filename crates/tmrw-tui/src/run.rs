@@ -217,6 +217,16 @@ async fn drive<W: Write>(
             if !agent_open {
                 break;
             }
+            // At a frontier the Router may move the conversation to another model first: the
+            // prompt waits for the session it opens.
+            if !opening
+                && matches!(command, Command::Prompt { .. })
+                && let Some(host) = app.host()
+                && let Some(model) = host.routed()
+            {
+                opening = true;
+                open(Switch::Routed(model), host.as_ref(), opened.clone());
+            }
             if opening {
                 held.push(command);
             } else {

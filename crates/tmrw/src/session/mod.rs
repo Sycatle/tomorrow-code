@@ -1384,6 +1384,8 @@ impl Harness {
             permissions: permissions.clone(),
             provider: provider_name,
             chosen: options.provider().is_some(),
+            router,
+            pinned: options.model_chosen(),
             active,
             boards,
             shells: services.shells(),

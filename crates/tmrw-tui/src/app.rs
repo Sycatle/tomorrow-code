@@ -2030,12 +2030,16 @@ impl App {
     /// The host opened the session `switch` led to: the screen is now that session's.
     pub fn enter(&mut self, switch: &Switch, header: Header, past: &[Message]) {
         match switch {
-            Switch::Model(_) | Switch::Picked(_) => {
+            Switch::Model(_) | Switch::Picked(_) | Switch::Routed(_) => {
                 self.conversation.use_model(&header.model);
-                self.notice(
-                    Level::Info,
-                    format!("Model: {}, from the next turn on.", header.model),
-                );
+                let notice = match switch {
+                    Switch::Routed(_) => format!(
+                        "Router: {}, at this frontier (cold cache), cheaper for the odds it has.",
+                        header.model
+                    ),
+                    _ => format!("Model: {}, from the next turn on.", header.model),
+                };
+                self.notice(Level::Info, notice);
                 self.header = header;
                 if let Some(effort) = self.effort_after_switch.take()
                     && Some(effort) != self.header.effort

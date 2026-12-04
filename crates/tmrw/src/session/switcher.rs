@@ -25,6 +25,32 @@ use super::permissions::Permissions;
 use super::plan::SessionPlan;
 use crate::cli::PermissionMode;
 
+/// What the Router decides at a frontier of a conversation on `model` whose last call was
+/// `call` (none in a new session): its decision, and whether the conversation moves to the model
+/// it chose. It moves only on odds the journal learned: with none, every model looks alike and
+/// the cheapest would win.
+fn frontier_route(
+    model: &str,
+    call: Option<SwitchCall>,
+    candidates: &[(String, Option<Effort>)],
+    tallies: &[tmrw_core::CellTally],
+) -> Option<(tmrw_core::RouteDecision, bool)> {
+    let situation = tmrw_core::Situation {
+        step: tmrw_core::StepKind::FirstAttempt,
+        model: model.to_owned(),
+        context_tokens: call.map_or(0, |call| call.context_tokens),
+        cache_warm: false,
+        long_ttl: call.is_some_and(|call| call.long_ttl),
+        quota: None,
+    };
+    let mut decision = tmrw_core::Router::default().decide(&situation, candidates, tallies, &[])?;
+    let switch = decision.chosen.model != model && decision.calculation["target_met"] == true;
+    decision.calculation["frontier"] = serde_json::json!(true);
+    decision.calculation["model_switch"] = serde_json::json!(switch);
+    decision.calculation["applied"] = serde_json::json!(switch);
+    Some((decision, switch))
+}
+
 /// Sessions the selector lists.
 const LISTED: usize = 50;
 /// Characters of a title.
@@ -430,6 +456,12 @@ struct Inner {
     provider: &'static str,
     /// `--provider` named it: any model name goes to it.
     chosen: bool,
+    /// The Router, which in `on` switches models at a frontier.
+    router: tmrw_core::RouterMode,
+    /// A person chose the model (`--model`, `/model`): the Router leaves it.
+    pinned: std::sync::atomic::AtomicBool,
+    /// The conversation was compacted since its last call: its prefix is cold, a frontier.
+    compacted: std::sync::atomic::AtomicBool,
     active: ActiveModel,
     /// The task boards of the conversations: a resumed one gets its board back.
     boards: TaskBoards,
@@ -457,6 +489,9 @@ pub(super) struct Setup {
     pub permissions: Permissions,
     pub provider: &'static str,
     pub chosen: bool,
+    pub router: tmrw_core::RouterMode,
+    /// `--model` named the model.
+    pub pinned: bool,
     pub active: ActiveModel,
     pub boards: TaskBoards,
     pub shells: Arc<Shells>,
@@ -511,6 +546,9 @@ impl Switcher {
                 permissions: setup.permissions,
                 provider: setup.provider,
                 chosen: setup.chosen,
+                router: setup.router,
+                pinned: std::sync::atomic::AtomicBool::new(setup.pinned),
+                compacted: std::sync::atomic::AtomicBool::default(),
                 active: setup.active,
                 boards: setup.boards,
                 shells: setup.shells,
@@ -537,7 +575,15 @@ impl Switcher {
         let inner = self.inner.clone();
         tokio::spawn(async move {
             while let Some(event) = events.recv().await {
+                if let Event::Compacted { .. } = &event {
+                    inner
+                        .compacted
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 if let Event::CacheTurn { turn, .. } = &event {
+                    inner
+                        .compacted
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
                     let long_ttl = turn.written_1h > 0
                         || inner.template.context_policy.cache_ttl.session()
                             == Some(tmrw_provider::PromptCacheTtl::OneHour);
@@ -691,7 +737,7 @@ impl Inner {
 
     /// The change of model `switch` makes, when it changes it.
     fn model_switch(&self, switch: &Switch) -> Result<Option<ModelSwitch>, String> {
-        let (Switch::Model(name) | Switch::Picked(name)) = switch else {
+        let (Switch::Model(name) | Switch::Picked(name) | Switch::Routed(name)) = switch else {
             return Ok(None);
         };
         let to = self.target(name)?;
@@ -700,6 +746,7 @@ impl Inner {
             changed
                 .with_call(self.last_call())
                 .from_picker(matches!(switch, Switch::Picked(_)))
+                .from_router(matches!(switch, Switch::Routed(_)))
         }))
     }
 
@@ -725,12 +772,14 @@ impl Inner {
             Switch::New => Some(SessionStart::Clear),
             Switch::Resume(_) => Some(SessionStart::Resume),
             Switch::Branch(_) => Some(SessionStart::Fork),
-            Switch::Model(_) | Switch::Picked(_) => None,
+            Switch::Model(_) | Switch::Picked(_) | Switch::Routed(_) => None,
         };
         let (model, id) = match &switch {
             Switch::New => (model, None),
             Switch::Resume(id) => (model, Some(id.clone())),
-            Switch::Model(name) | Switch::Picked(name) => (self.target(name)?, Some(here)),
+            Switch::Model(name) | Switch::Picked(name) | Switch::Routed(name) => {
+                (self.target(name)?, Some(here))
+            }
             Switch::Branch(args) => (model, Some(self.branch(&here, branch_args(args).0)?)),
         };
         let name = match &switch {
@@ -740,7 +789,10 @@ impl Inner {
         let plan =
             SessionPlan::for_switch(&self.journal, &self.cwd, id.as_deref())?.with_name(name);
         // A conversation that goes on shows what it already shows.
-        let past = if matches!(switch, Switch::Model(_) | Switch::Picked(_)) {
+        let past = if matches!(
+            switch,
+            Switch::Model(_) | Switch::Picked(_) | Switch::Routed(_)
+        ) {
             Vec::new()
         } else {
             plan.past()
@@ -774,6 +826,43 @@ impl SessionHost for Switcher {
             .iter()
             .map(|account| (account.provider.clone(), account.name.clone()))
             .collect()
+    }
+
+    fn routed(&self) -> Option<String> {
+        let inner = &self.inner;
+        if inner.router != tmrw_core::RouterMode::On
+            || inner.pinned.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
+        let call = inner.last_call();
+        let compacted = inner.compacted.load(std::sync::atomic::Ordering::Relaxed);
+        if call.is_some_and(|call| call.warm) && !compacted {
+            return None;
+        }
+        let (session, model) = {
+            let current = inner.current();
+            (current.id.clone(), current.model.clone())
+        };
+        let candidates: Vec<(String, Option<Effort>)> = self
+            .models()
+            .into_iter()
+            .flat_map(|name| {
+                let efforts = self.efforts(&name);
+                match efforts.is_empty() {
+                    true => vec![(name, None)],
+                    false => efforts
+                        .into_iter()
+                        .map(|effort| (name.clone(), Some(effort)))
+                        .collect(),
+                }
+            })
+            .collect();
+        let journal = Journal::open(&inner.journal).ok()?;
+        let tallies = journal.route_cells().unwrap_or_default();
+        let (decision, switch) = frontier_route(&model, call, &candidates, &tallies)?;
+        let _ = journal.record_route_decision(&session, &decision);
+        switch.then_some(decision.chosen.model)
     }
 
     fn models(&self) -> Vec<String> {
@@ -1108,8 +1197,13 @@ impl SessionHost for Switcher {
             Switch::Resume(_) => Some("resume"),
             // The conversation goes on in the branch; the one it left stays in `/resume`.
             Switch::Branch(_) => None,
-            Switch::Model(_) | Switch::Picked(_) => None,
+            Switch::Model(_) | Switch::Picked(_) | Switch::Routed(_) => None,
         };
+        if matches!(switch, Switch::Model(_) | Switch::Picked(_)) {
+            inner
+                .pinned
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         Box::pin(async move {
             let changed = inner.model_switch(&switch)?;
             if let Some(changed) = &changed {
@@ -1424,6 +1518,30 @@ mod tests {
 
         assert_eq!(title.chars().count(), TITLE + 1);
         assert!(title.ends_with('…'));
+    }
+
+    #[test]
+    fn at_a_frontier_the_router_moves_only_on_learned_odds() {
+        let candidates = vec![
+            ("claude-opus-4-5".to_owned(), None),
+            ("claude-haiku-4-5".to_owned(), None),
+        ];
+        let (decision, switch) = frontier_route("claude-opus-4-5", None, &candidates, &[]).unwrap();
+        assert!(!switch, "{}", decision.calculation);
+        let learned = [tmrw_core::CellTally {
+            cell: tmrw_core::RouteCell {
+                step: tmrw_core::StepKind::FirstAttempt,
+                model: "claude-haiku-4-5".into(),
+                effort: None,
+            },
+            successes: 60,
+            failures: 1,
+        }];
+        let (decision, switch) =
+            frontier_route("claude-opus-4-5", None, &candidates, &learned).unwrap();
+        assert!(switch);
+        assert_eq!(decision.chosen.model, "claude-haiku-4-5");
+        assert_eq!(decision.calculation["model_switch"], true);
     }
 
     #[test]

@@ -47,6 +47,8 @@ pub struct ModelSwitch {
     /// What the conversation weighs and whether its cache is still warm, when a call was made.
     call: Option<SwitchCall>,
     picker: bool,
+    /// The Router made it, at a frontier: `source` is `auto`.
+    routed: bool,
 }
 
 /// The last call to the model, as `PreModelSwitch` hooks weigh the cost of a switch by it.
@@ -69,6 +71,7 @@ impl ModelSwitch {
             requested: requested.to_owned(),
             call: None,
             picker: false,
+            routed: false,
         })
     }
 
@@ -76,6 +79,13 @@ impl ModelSwitch {
     #[must_use]
     pub fn with_call(mut self, call: Option<SwitchCall>) -> Self {
         self.call = call;
+        self
+    }
+
+    /// This switch, made by the Router at a frontier rather than by a person.
+    #[must_use]
+    pub fn from_router(mut self, routed: bool) -> Self {
+        self.routed = routed;
         self
     }
 
@@ -99,7 +109,14 @@ impl ModelSwitch {
             .field("from_model", self.from.as_str())
             .field("to_model", self.to.as_str())
             .field("requested_model", self.requested.as_str())
-            .field("source", if self.picker { "picker" } else { "command" });
+            .field(
+                "source",
+                match (self.routed, self.picker) {
+                    (true, _) => "auto",
+                    (false, true) => "picker",
+                    (false, false) => "command",
+                },
+            );
         let pricing = tmrw_provider::Pricing::of(&self.to);
         let fire = match pricing {
             Some(p) => fire.field(
