@@ -14,6 +14,7 @@ mod outbox;
 mod projection;
 mod server;
 mod sse;
+mod starters;
 mod terminal;
 mod uploads;
 mod workspace;

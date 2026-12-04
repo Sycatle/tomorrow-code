@@ -121,6 +121,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/system", get(system))
         .route("/api/settings", get(settings))
         .route("/api/extensions", get(extensions))
+        .route("/api/starters", get(starters))
         .route(
             "/api/upload",
             post(upload).layer(DefaultBodyLimit::max(crate::UPLOAD_MAX)),
@@ -392,6 +393,16 @@ async fn on_code<T: serde::Serialize + Send + 'static>(
         Ok(Err(error)) => (StatusCode::NOT_FOUND, error).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+/// The suggested starts of the New page, of the project `p` when given.
+async fn starters(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let project = query.p.filter(|p| !p.is_empty());
+    let sessions = app.backend.snapshot().sessions;
+    Json(crate::starters::starters(&sessions, project.as_deref(), now)).into_response()
 }
 
 #[derive(Deserialize)]
