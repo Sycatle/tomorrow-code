@@ -31,15 +31,33 @@ pub struct DaemonFootprint {
     pub per_session_kib: f64,
 }
 
-/// The daemon child, stopped when dropped.
+/// The daemon child, stopped when dropped with the sessions it started: their pty guards
+/// outlive a daemon on purpose (a restarted one adopts them), so they are found by the
+/// measurement's folder, which every one of them names.
 struct Daemon {
     child: Child,
+    root: std::path::PathBuf,
 }
 
 impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let root = self.root.display().to_string();
+        let left: Vec<String> = std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+                let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
+                (pid != std::process::id() && String::from_utf8_lossy(&cmdline).contains(&root))
+                    .then(|| pid.to_string())
+            })
+            .collect();
+        if !left.is_empty() {
+            let _ = Command::new("kill").arg("-9").args(&left).status();
+        }
     }
 }
 
@@ -64,7 +82,10 @@ pub fn run(tmrw_bin: &Path) -> Result<DaemonFootprint, String> {
         .stderr(Stdio::from(log))
         .spawn()
         .map_err(|error| format!("cannot start {}: {error}", tmrw_bin.display()))?;
-    let daemon = Daemon { child };
+    let daemon = Daemon {
+        child,
+        root: root.path().to_owned(),
+    };
     let socket = root.path().join("run/tmrw/daemon.sock");
     let mut rpc = connect(&socket, &out)?;
     rpc.call("hello", json!({ "version": env!("CARGO_PKG_VERSION") }))?;
