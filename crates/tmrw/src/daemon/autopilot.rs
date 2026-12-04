@@ -18,6 +18,9 @@ pub(super) struct Modes {
     pub(super) global: bool,
     #[serde(default)]
     objectives: BTreeMap<String, Autopilot>,
+    /// The target date of each objective that has one, in seconds since the epoch.
+    #[serde(default)]
+    targets: BTreeMap<String, i64>,
 }
 
 fn on() -> bool {
@@ -29,6 +32,7 @@ impl Default for Modes {
         Self {
             global: true,
             objectives: BTreeMap::new(),
+            targets: BTreeMap::new(),
         }
     }
 }
@@ -37,6 +41,11 @@ impl Modes {
     /// The mode of the objective `id`: `auto` when unset.
     pub(super) fn mode(&self, id: &str) -> Autopilot {
         self.objectives.get(id).copied().unwrap_or(Autopilot::Auto)
+    }
+
+    /// The target date of the objective `id`, when one was set.
+    pub(super) fn target(&self, id: &str) -> Option<i64> {
+        self.targets.get(id).copied()
     }
 
     /// Whether the pilot may start the next ticket of `id` at `minute` (since local midnight).
@@ -68,6 +77,12 @@ impl ModesFile {
     pub(super) fn set(&self, id: &str, mode: Autopilot) -> Result<(), String> {
         let mut modes = self.load();
         modes.objectives.insert(id.to_owned(), mode);
+        self.save(&modes)
+    }
+
+    pub(super) fn set_target(&self, id: &str, at: i64) -> Result<(), String> {
+        let mut modes = self.load();
+        modes.targets.insert(id.to_owned(), at);
         self.save(&modes)
     }
 

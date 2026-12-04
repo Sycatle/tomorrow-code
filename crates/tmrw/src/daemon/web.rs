@@ -579,6 +579,13 @@ impl DaemonBackend {
             };
         }
         objectives
+            .into_iter()
+            .map(|objective| {
+                let target = modes.target(&objective.id);
+                let piloted = Some(objective.project.as_str()) == root.as_deref();
+                super::objectives::aimed(objective, target, piloted)
+            })
+            .collect()
     }
 
     /// The tickets of the projects, as the page shows them.
@@ -1210,6 +1217,28 @@ impl Backend for DaemonBackend {
                 self.work.sync(project.as_deref().map(Path::new));
                 Ok(None)
             }
+            Command::ApplyLever { objective, lever } => {
+                let detail = self
+                    .objective(&objective)
+                    .flatten()
+                    .ok_or_else(|| Rejected::new(format!("no objective {objective}")))?;
+                let piloted = Some(detail.objective.project.as_str()) == piloted_root().as_deref();
+                let (_, remedy) = super::objectives::levers(&detail.objective, piloted)
+                    .into_iter()
+                    .nth(lever as usize)
+                    .ok_or_else(|| Rejected::new("this lever is no longer offered"))?;
+                match remedy {
+                    super::objectives::Remedy::Autopilot => self
+                        .modes()
+                        .set(&objective, tmrw_web_types::Autopilot::Auto),
+                    super::objectives::Remedy::Target(at) => {
+                        self.modes().set_target(&objective, at)
+                    }
+                }
+                .map_err(Rejected::new)?;
+                self.sync();
+                Ok(None)
+            }
             Command::MoveUp { id } => {
                 if !self.queue.move_up(&id) {
                     return Err(Rejected::new(format!("{id} is not in the queue")));
@@ -1428,6 +1457,12 @@ impl Backend for DaemonBackend {
             super::objectives::detail(id, self.web_tickets(), journal.as_ref(), now).map(
                 |mut detail| {
                     detail.objective = self.piloted(vec![detail.objective]).remove(0);
+                    let piloted =
+                        Some(detail.objective.project.as_str()) == piloted_root().as_deref();
+                    detail.levers = super::objectives::levers(&detail.objective, piloted)
+                        .into_iter()
+                        .map(|(lever, _)| lever)
+                        .collect();
                     detail
                 },
             ),

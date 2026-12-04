@@ -5,10 +5,14 @@ use std::collections::BTreeMap;
 
 use tmrw_store::Journal;
 use tmrw_web_types::{
-    Autonomy, Autopilot, Envelope, Health, Objective, ObjectiveDetail, SessionState, Source, Ticket,
+    Autonomy, Autopilot, Envelope, Health, Lever, Objective, ObjectiveDetail, SessionState, Source,
+    Ticket,
 };
 
 const DAY: i64 = 24 * 3600;
+/// How late the forecast may run past the target before the objective is at risk (spec 2-web,
+/// § 5.2).
+const SLACK: i64 = 2 * DAY;
 /// The days of the pace.
 const PACE: usize = 14;
 /// The most transitions read for the pace.
@@ -125,6 +129,67 @@ fn objective(id: &str, tickets: &[&Ticket], delivered: &[(String, i64)], now: i6
     }
 }
 
+/// What applying a lever does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Remedy {
+    /// The pilot takes each next ticket day and night.
+    Autopilot,
+    /// The target moves to this date (seconds).
+    Target(i64),
+}
+
+/// `objective` with the target the person set, `target`, and its health against it.
+/// `piloted` when the pilot of the daemon follows it (its project is the daemon's folder).
+pub(super) fn aimed(mut objective: Objective, target: Option<i64>, piloted: bool) -> Objective {
+    if let Some(due) = target {
+        objective.due = due;
+        if objective.health == Health::OnTrack
+            && objective.forecast.is_some_and(|end| end > due + SLACK)
+        {
+            objective.health = Health::AtRisk;
+            objective.reason = Some("la fin prévue dépasse la cible".into());
+        }
+    }
+    objective.lever = levers(&objective, piloted)
+        .into_iter()
+        .next()
+        .map(|(lever, _)| lever.label);
+    objective
+}
+
+/// The levers of an objective at risk, the least expensive first; the pilot's only when it
+/// follows the objective (`piloted`).
+pub(super) fn levers(objective: &Objective, piloted: bool) -> Vec<(Lever, Remedy)> {
+    let (Health::AtRisk, Some(end)) = (objective.health, objective.forecast) else {
+        return Vec::new();
+    };
+    let date = |at: i64| {
+        jiff::Timestamp::from_second(at)
+            .map(|at| at.strftime("%d/%m").to_string())
+            .unwrap_or_default()
+    };
+    let mut levers = Vec::new();
+    if piloted && objective.autopilot != Autopilot::Auto {
+        levers.push((
+            Lever {
+                label: "Pilote automatique jour et nuit".into(),
+                note: "le ticket suivant part dès que le précédent est livré".into(),
+                result: format!("fin avant le {}", date(end)),
+            },
+            Remedy::Autopilot,
+        ));
+    }
+    levers.push((
+        Lever {
+            label: "Repousser la cible".into(),
+            note: format!("de {} à la fin prévue", date(objective.due)),
+            result: format!("cible le {}", date(end)),
+        },
+        Remedy::Target(end),
+    ));
+    levers
+}
+
 /// The tickets delivered over the days of the pace: their id and when (seconds).
 fn delivered(journal: &Journal, now: i64) -> Vec<(String, i64)> {
     let since = (now - PACE as i64 * DAY) * 1000;
@@ -201,5 +266,29 @@ mod tests {
         assert_eq!(list(&tickets, None, now).len(), 2);
         let page = detail(&goal, tickets.to_vec(), None, now).unwrap();
         assert_eq!(page.tickets.len(), 2);
+    }
+
+    #[test]
+    fn an_objective_past_its_target_is_at_risk_with_its_levers() {
+        let goal = id("/p", "Router");
+        let tickets = [ticket("a", &goal, SessionState::Queued)];
+        let refs: Vec<&Ticket> = tickets.iter().collect();
+        let now = 100 * DAY;
+        let mut found = objective(&goal, &refs, &[], now);
+        found.forecast = Some(now + 10 * DAY);
+        found.autopilot = Autopilot::Manual;
+        let on_time = aimed(found.clone(), Some(now + 9 * DAY), true);
+        assert_eq!(on_time.health, Health::OnTrack, "within the slack");
+        assert!(levers(&on_time, true).is_empty());
+        let late = aimed(found, Some(now + 5 * DAY), true);
+        assert_eq!(late.health, Health::AtRisk);
+        assert_eq!(levers(&late, false).len(), 1, "no pilot, no pilot's lever");
+        let found = levers(&late, true);
+        assert_eq!(found[0].1, Remedy::Autopilot);
+        assert_eq!(found[1].1, Remedy::Target(now + 10 * DAY));
+        assert_eq!(
+            late.lever.as_deref(),
+            Some("Pilote automatique jour et nuit")
+        );
     }
 }
