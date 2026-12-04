@@ -38,6 +38,22 @@ pub(super) async fn merge(root: &Path, number: u32) -> Result<(), String> {
     .map(drop)
 }
 
+/// Runs again the failed jobs of the last workflow run of `branch`.
+pub(super) async fn retry(root: &Path, branch: &str) -> Result<(), String> {
+    let out = gh(
+        root,
+        &["run", "list", "--branch", branch, "--limit", "1", "--json", "databaseId"],
+    )
+    .await?;
+    let id = serde_json::from_str::<Vec<Value>>(&out)
+        .ok()
+        .and_then(|runs| runs.first()?["databaseId"].as_u64())
+        .ok_or_else(|| format!("no workflow run on {branch}"))?;
+    gh(root, &["run", "rerun", &id.to_string(), "--failed"])
+        .await
+        .map(drop)
+}
+
 /// A pull request of `gh pr list`, as the page shows it.
 fn parse(pr: &Value, project: &str) -> Option<PullRequest> {
     let checks: Vec<Check> = pr["statusCheckRollup"]

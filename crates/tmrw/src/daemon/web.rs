@@ -400,6 +400,48 @@ impl DaemonBackend {
         ))
     }
 
+    /// The open pull request `number` of one of the projects.
+    async fn open_pr(&self, number: u32) -> Result<tmrw_web_types::PullRequest, Rejected> {
+        self.pull_requests()
+            .await
+            .map(|prs| prs.items)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|pr| pr.number == number)
+            .ok_or_else(|| Rejected::new(format!("no open pull request #{number}")))
+    }
+
+    /// `GiveToAgent`: a session starts on the ticket, in its project, linked to it in the journal.
+    fn give_to_agent(&self, id: &str) -> Result<Reply, Rejected> {
+        let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
+        let watched = self
+            .work
+            .tickets(&roots)
+            .into_iter()
+            .find(|watched| {
+                format!("{} {}", watched.row.ticket.source, watched.row.ticket.reference) == id
+            })
+            .ok_or_else(|| Rejected::new(format!("no ticket {id}")))?;
+        let ticket = &watched.row.ticket;
+        let mut text = format!("Traite le ticket {} : {}", ticket.reference, ticket.title);
+        if let Some(url) = &ticket.url {
+            text.push_str(&format!("\n{url}"));
+        }
+        let reply = self.spawn(&watched.root.display().to_string(), text, Vec::new())?;
+        if let (Reply::Started { session }, Ok(journal)) = (
+            &reply,
+            tmrw_store::Journal::open(self.data.join("journal.db")),
+        ) {
+            let _ = journal.record_session_work(&tmrw_store::SessionWork {
+                session_id: session.clone(),
+                source: Some(ticket.source.clone()),
+                reference: Some(ticket.reference.clone()),
+                objective: ticket.objective.clone(),
+            });
+        }
+        Ok(reply)
+    }
+
     /// The projects and the sessions of the page, for the Journal page.
     fn journal_scope(&self) -> (Vec<String>, Vec<tmrw_web_types::Session>) {
         let vue = self.vue();
@@ -740,16 +782,23 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
-            Command::MergePr { number } => {
-                let prs = self
-                    .pull_requests()
+            Command::SyncTickets { project } => {
+                for root in self.vue().projects.keys() {
+                    let _ = self.work.watch(PathBuf::from(root), None);
+                }
+                self.work.sync(project.as_deref().map(Path::new));
+                Ok(None)
+            }
+            Command::GiveToAgent { ticket } => self.give_to_agent(&ticket).map(Some),
+            Command::RetryPr { number } => {
+                let pr = self.open_pr(number).await?;
+                super::prs::retry(Path::new(&pr.project), &pr.branch)
                     .await
-                    .map(|prs| prs.items)
-                    .unwrap_or_default();
-                let pr = prs
-                    .iter()
-                    .find(|pr| pr.number == number)
-                    .ok_or_else(|| Rejected::new(format!("no open pull request #{number}")))?;
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::MergePr { number } => {
+                let pr = self.open_pr(number).await?;
                 super::prs::merge(Path::new(&pr.project), number)
                     .await
                     .map_err(Rejected::new)?;
