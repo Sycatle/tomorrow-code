@@ -411,6 +411,16 @@ impl DaemonBackend {
             .ok_or_else(|| Rejected::new(format!("no open pull request #{number}")))
     }
 
+    /// The tickets of the projects, as the page shows them.
+    fn web_tickets(&self) -> Vec<tmrw_web_types::Ticket> {
+        let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
+        self.work
+            .tickets(&roots)
+            .into_iter()
+            .filter_map(web_ticket)
+            .collect()
+    }
+
     /// `GiveToAgent`: a session starts on the ticket, in its project, linked to it in the journal.
     fn give_to_agent(&self, id: &str) -> Result<Reply, Rejected> {
         let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
@@ -529,7 +539,9 @@ fn web_ticket(watched: super::work::WatchedTicket) -> Option<tmrw_web_types::Tic
     Some(tmrw_web_types::Ticket {
         id: format!("{} {}", observed.source, observed.reference),
         title: observed.title,
-        objective: observed.objective,
+        objective: observed
+            .objective
+            .map(|name| super::objectives::id(&watched.root.display().to_string(), &name)),
         project: watched.root.display().to_string(),
         state,
         session: watched.session,
@@ -573,6 +585,13 @@ impl Backend for DaemonBackend {
             sessions: vue.rows.values().cloned().collect(),
             routines: vue.routines.values().cloned().collect(),
             periods: self.periods(),
+            objectives: super::objectives::list(
+                &self.web_tickets(),
+                tmrw_store::Journal::open(self.data.join("journal.db"))
+                    .ok()
+                    .as_ref(),
+                jiff::Timestamp::now().as_second(),
+            ),
             settings: Settings {
                 auto_switch,
                 quiet_hours: quiet_hours(),
@@ -1066,14 +1085,18 @@ impl Backend for DaemonBackend {
     }
 
     fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {
-        let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
-        Some(
-            self.work
-                .tickets(&roots)
-                .into_iter()
-                .filter_map(web_ticket)
-                .collect(),
-        )
+        Some(self.web_tickets())
+    }
+
+    fn objective(&self, id: &str) -> Option<Option<tmrw_web_types::ObjectiveDetail>> {
+        let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok();
+        let now = jiff::Timestamp::now().as_second();
+        Some(super::objectives::detail(
+            id,
+            self.web_tickets(),
+            journal.as_ref(),
+            now,
+        ))
     }
 
     fn uploads(&self) -> Option<tmrw_web::Uploads> {

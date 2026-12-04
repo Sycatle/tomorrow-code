@@ -128,6 +128,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/delivery", get(delivery))
         .route("/api/discover", get(discover))
         .route("/api/bilan", get(bilan))
+        .route("/api/objective", get(objective))
         .route("/api/capacity", get(capacity))
         .route(
             "/api/upload",
@@ -471,6 +472,23 @@ async fn pull_requests(State(app): State<Arc<App>>) -> Response {
     match app.backend.pull_requests().await {
         Some(prs) => Json(prs).into_response(),
         None => StatusCode::NOT_IMPLEMENTED.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ObjectiveQuery {
+    #[serde(default)]
+    id: String,
+}
+
+/// The page of an objective.
+async fn objective(State(app): State<Arc<App>>, Query(query): Query<ObjectiveQuery>) -> Response {
+    let backend = Arc::clone(&app.backend);
+    match tokio::task::spawn_blocking(move || backend.objective(&query.id)).await {
+        Ok(Some(Some(detail))) => Json(detail).into_response(),
+        Ok(Some(None)) => StatusCode::NOT_FOUND.into_response(),
+        Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 

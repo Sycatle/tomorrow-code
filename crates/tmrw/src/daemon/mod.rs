@@ -17,6 +17,7 @@ pub(crate) mod intent;
 pub mod jobs;
 mod journal_page;
 mod log;
+mod objectives;
 mod pilot;
 mod planning;
 mod projects;
