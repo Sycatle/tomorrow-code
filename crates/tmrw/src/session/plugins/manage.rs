@@ -23,6 +23,8 @@ pub struct PluginHome {
     root: PathBuf,
     /// What a marketplace's relative path is relative to.
     cwd: PathBuf,
+    /// What the person said ahead of a command source's run (`-y`, `--accept-command`).
+    consent: std::cell::RefCell<super::command_source::Consent>,
 }
 
 impl PluginHome {
@@ -31,6 +33,7 @@ impl PluginHome {
             config_dir: config_dir.to_path_buf(),
             root: root.to_path_buf(),
             cwd: root.to_path_buf(),
+            consent: std::cell::RefCell::default(),
         }
     }
 
@@ -123,7 +126,13 @@ impl PluginHome {
                 config,
                 marketplace,
                 json,
+                yes,
+                accept_command,
             } => {
+                *self.consent.borrow_mut() = super::command_source::Consent {
+                    yes,
+                    accept: accept_command,
+                };
                 let added = marketplace.map(|source| self.add_market(&source, scope, &[]));
                 match added {
                     Some(Ok(added)) if !added.succeeded() => Ok(added.print(json, out, err)),
@@ -137,9 +146,16 @@ impl PluginHome {
                 plugin,
                 scope,
                 json,
-            } => self
-                .update(&plugin, scope.as_deref())
-                .map(|outcome| outcome.print(json, out, err)),
+                yes,
+                accept_command,
+            } => {
+                *self.consent.borrow_mut() = super::command_source::Consent {
+                    yes,
+                    accept: accept_command,
+                };
+                self.update(&plugin, scope.as_deref())
+                    .map(|outcome| outcome.print(json, out, err))
+            }
             PluginCommand::Details { name } => self.details(&name, out, err),
             PluginCommand::Configure {
                 plugin,
@@ -961,6 +977,16 @@ impl Report {
         self.ok = true;
         self.message = message;
         self
+    }
+
+    /// A command source that did not run: its refusal, with the command as shown.
+    fn refused(mut self, refusal: super::command_source::Refusal) -> Self {
+        if let Some(shown) = refusal.shown
+            && let Ok(node) = serde_json::from_value::<Node>(shown)
+        {
+            self.extra("shownCommand", node);
+        }
+        self.failed(refusal.message, refusal.code)
     }
 
     fn failed(mut self, message: String, code: &str) -> Self {

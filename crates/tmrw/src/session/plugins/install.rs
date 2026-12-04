@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use super::super::command_source::{CommandSource, Refusal, at_terminal};
 use super::super::range::{dependencies, engine_failure, newest_first, satisfies};
 use super::super::read_json;
 use super::{Ending, Node, PluginHome, PluginScope, Report, name_of, ordered};
@@ -334,8 +335,20 @@ impl PluginHome {
         // and `range` accept is installed, else the newest one's refusal is reported.
         let mut refusal = None;
         let mut chosen = None;
+        let accepted = match installed.get("plugins").and_then(|all| all.get(&id)) {
+            Some(Node::Array(entries)) => entries
+                .iter()
+                .find_map(|entry| entry.get("sourceCommand").and_then(Node::as_str))
+                .map(str::to_owned),
+            _ => None,
+        };
         for candidate in newest_first(market.entries(name)) {
-            let source = market.plugin_source(candidate)?;
+            let source =
+                match self.source_of(&market, &market_name, &id, candidate, accepted.as_deref()) {
+                    Ok(source) => source,
+                    Err(Sourcing::Refused(refusal)) => return Ok(report.refused(refusal)),
+                    Err(Sourcing::Failed(error)) => return Err(error),
+                };
             let manifest = read_json(&source.dir.join(".claude-plugin/plugin.json"))
                 .ok()
                 .flatten()
@@ -402,7 +415,7 @@ impl PluginHome {
         // the previous one, which another scope may use.
         let staging =
             Staged(target.with_file_name(format!(".{version}.tmp-{}", std::process::id())));
-        copy_dir(&source.dir, &staging.0)?;
+        source.place(&staging.0)?;
         super::remove_dir(&target)?;
         std::fs::rename(&staging.0, &target)
             .map_err(|error| format!("{}: {error}", target.display()))?;
@@ -419,6 +432,12 @@ impl PluginHome {
             ("lastUpdated".to_owned(), text(&at)),
         ];
         record.extend(sha.map(|sha| ("gitCommitSha".to_owned(), text(&sha))));
+        record.extend(
+            source
+                .grant
+                .as_ref()
+                .map(|grant| ("sourceCommand".to_owned(), text(grant))),
+        );
         record.extend(project.map(|project| ("projectPath".to_owned(), text(&project))));
         let entries = installed
             .entry("plugins")
@@ -496,6 +515,57 @@ impl PluginHome {
     }
 }
 
+/// Why the folder of a plugin could not be had.
+pub(super) enum Sourcing {
+    /// A command source that was not accepted, or whose run failed: the report says it.
+    Refused(Refusal),
+    Failed(String),
+}
+
+impl From<String> for Sourcing {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl PluginHome {
+    /// The folder of the plugin `id` of `entry`; a command source is shown, run once accepted
+    /// (`accepted` is the grant of a copy already installed), and its output checked.
+    pub(super) fn source_of(
+        &self,
+        market: &Market,
+        market_name: &str,
+        id: &str,
+        entry: &Value,
+        accepted: Option<&str>,
+    ) -> Result<PluginSource, Sourcing> {
+        let Some(command) = CommandSource::of(entry) else {
+            return Ok(market.plugin_source(entry)?);
+        };
+        let consent = self.consent.borrow().clone();
+        command
+            .consent(
+                id,
+                market_name,
+                &market.revision(),
+                accepted,
+                &consent,
+                at_terminal(),
+                &mut std::io::stderr(),
+            )
+            .map_err(Sourcing::Refused)?;
+        let dir = command
+            .produce(market.location())
+            .map_err(Sourcing::Refused)?;
+        Ok(PluginSource {
+            dir,
+            _clone: None,
+            link: command.link,
+            grant: Some(command.grant()),
+        })
+    }
+}
+
 /// A marketplace that `known_marketplaces.json` records, with its catalog.
 pub(super) struct Market {
     location: PathBuf,
@@ -547,6 +617,23 @@ impl Market {
             .flatten()
             .filter(|plugin| plugin["name"] == name)
             .collect()
+    }
+
+    /// What the catalog is at: its commit when the marketplace is a clone, else a digest of it.
+    pub(super) fn revision(&self) -> String {
+        match head_of(&self.location) {
+            Some(sha) => format!("gcs:{sha}"),
+            None => {
+                use sha2::Digest;
+                let digest = sha2::Sha256::digest(self.catalog.to_string().as_bytes());
+                let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+                format!("sha256:{hex}")
+            }
+        }
+    }
+
+    pub(super) fn location(&self) -> &Path {
+        &self.location
     }
 
     /// The folder holding the plugin of `entry`: a path in the marketplace, or a repository
@@ -612,11 +699,32 @@ impl Market {
 pub(super) struct PluginSource {
     pub(super) dir: PathBuf,
     _clone: Option<tempfile::TempDir>,
+    /// The folder is linked into the cache, not copied (a command source of mode `link`).
+    link: bool,
+    /// The acceptance of the command that made the folder, for the install record.
+    pub(super) grant: Option<String>,
 }
 
 impl PluginSource {
     fn local(dir: PathBuf) -> Self {
-        Self { dir, _clone: None }
+        Self {
+            dir,
+            _clone: None,
+            link: false,
+            grant: None,
+        }
+    }
+
+    /// Puts the plugin at `to`: a copy, or a link to the folder a command made.
+    pub(super) fn place(&self, to: &Path) -> Result<(), String> {
+        if !self.link {
+            return copy_dir(&self.dir, to);
+        }
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(&self.dir, to)
+            .map_err(|error| format!("{}: {error}", to.display()));
+        #[cfg(not(unix))]
+        Err("plugin command source link mode unsupported on windows".to_owned())
     }
 
     /// The tarball of an npm package, unpacked in a folder made for the install.
@@ -669,6 +777,8 @@ impl PluginSource {
         Ok(Self {
             dir,
             _clone: Some(temp),
+            link: false,
+            grant: None,
         })
     }
 
@@ -683,6 +793,8 @@ impl PluginSource {
         Ok(Self {
             dir,
             _clone: Some(temp),
+            link: false,
+            grant: None,
         })
     }
 }

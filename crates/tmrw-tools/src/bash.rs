@@ -270,6 +270,9 @@ impl Bash {
             }
         };
         command.current_dir(cwd);
+        // `CLAUDECODE=1`, as Claude Code sets it: a command knows it runs under an agent (a
+        // plugin's install command, for one, is then accepted only at the person's terminal).
+        command.env("CLAUDECODE", "1");
         // `CLAUDE_EFFORT`: the effort the model works at, as the commands of Claude Code read it.
         if let Some(effort) = CALLER.try_with(|caller| caller.effort).ok().flatten() {
             command.env("CLAUDE_EFFORT", effort.as_str());

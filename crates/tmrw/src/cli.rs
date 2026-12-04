@@ -1293,6 +1293,13 @@ pub enum PluginCommand {
         /// exit codes)
         #[arg(long)]
         json: bool,
+        /// Accept the marketplace's install command shown on the terminal without asking
+        #[arg(short, long)]
+        yes: bool,
+        /// Accept the marketplace-declared command whose sha256 a previous --json run reported as
+        /// shownCommand.sha256; counts as -y for exactly that command, and nothing else
+        #[arg(long, value_name = "SHA256")]
+        accept_command: Option<String>,
     },
     /// Enable a disabled plugin
     Enable {
@@ -1347,6 +1354,13 @@ pub enum PluginCommand {
         /// exit codes)
         #[arg(long)]
         json: bool,
+        /// Accept the marketplace's install command shown on the terminal without asking
+        #[arg(short, long)]
+        yes: bool,
+        /// Accept the marketplace-declared command whose sha256 a previous --json run reported as
+        /// shownCommand.sha256; counts as -y for exactly that command, and nothing else
+        #[arg(long, value_name = "SHA256")]
+        accept_command: Option<String>,
     },
     /// Show a plugin's component inventory and projected token cost
     Details { name: String },

@@ -4,7 +4,7 @@
 
 use super::super::range::engine_failure;
 use super::super::read_json;
-use super::install::{Market, Staged, head_of, now, one_component, plugin_version};
+use super::install::{Market, Sourcing, Staged, head_of, now, one_component, plugin_version};
 use super::{Ending, Node, PluginHome, Report, name_of, ordered};
 
 /// The scopes `--scope` names, the first being the one an update without it prefers.
@@ -103,7 +103,12 @@ impl PluginHome {
                 "not_found",
             ));
         };
-        let source = market.plugin_source(&entry)?;
+        let accepted = record.get("sourceCommand").and_then(Node::as_str);
+        let source = match self.source_of(&market, market_name, &id, &entry, accepted) {
+            Ok(source) => source,
+            Err(Sourcing::Refused(refusal)) => return Ok(report.refused(refusal)),
+            Err(Sourcing::Failed(error)) => return Err(error),
+        };
         let manifest = read_json(&source.dir.join(".claude-plugin/plugin.json"))
             .ok()
             .flatten()
@@ -147,7 +152,7 @@ impl PluginHome {
             .join(&version);
         let staging =
             Staged(target.with_file_name(format!(".{version}.tmp-{}", std::process::id())));
-        super::install::copy_dir(&source.dir, &staging.0)?;
+        source.place(&staging.0)?;
         super::remove_dir(&target)?;
         std::fs::rename(&staging.0, &target)
             .map_err(|error| format!("{}: {error}", target.display()))?;
@@ -162,6 +167,9 @@ impl PluginHome {
         slot.set("lastUpdated", text(&now()));
         if let Some(sha) = sha {
             slot.set("gitCommitSha", text(&sha));
+        }
+        if let Some(grant) = &source.grant {
+            slot.set("sourceCommand", text(grant));
         }
         ordered::write(&path, &installed, Ending::Brace)?;
         report.extra("updateOutcome", text("updated"));

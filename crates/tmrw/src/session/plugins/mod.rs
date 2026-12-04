@@ -8,6 +8,7 @@
 mod archive;
 mod catalog;
 mod choices;
+mod command_source;
 mod components;
 mod manage;
 mod ordered;

@@ -508,3 +508,41 @@ fn a_version_that_is_a_path_never_names_a_folder_outside_the_cache() {
     );
     assert!(fixture.path("claude/settings.json").is_file());
 }
+
+#[test]
+fn a_command_source_runs_only_once_its_sha_is_accepted() {
+    let fixture = Fixture::new();
+    let made = fixture.path("made");
+    let command = format!(
+        "mkdir -p {made}/.claude-plugin && echo '{{\"name\":\"made\",\"version\":\"2.0.0\"}}' > \
+         {made}/.claude-plugin/plugin.json && echo {made}",
+        made = made.display()
+    );
+    fixture.write(
+        "cm/.claude-plugin/marketplace.json",
+        json!({"name": "cm", "owner": {"name": "t"},
+               "plugins": [{"name": "made", "source": {"source": "command", "command": command}}]}),
+    );
+    let dir = fixture.path("cm").display().to_string();
+    assert_eq!(fixture.run(&["marketplace", "add", &dir]).0, 0);
+
+    let (code, out, _) = fixture.run(&["install", "made@cm", "--json"]);
+    assert_eq!(code, 1);
+    assert!(!made.exists(), "the command did not run");
+    let result: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+    assert_eq!(result["failureCode"], "command_source_refused");
+    assert_eq!(result["shownCommand"]["command"], command.as_str());
+    let sha = result["shownCommand"]["sha256"].as_str().unwrap().to_owned();
+
+    let (code, out, _) = fixture.run(&["install", "made@cm", "--accept-command", &sha]);
+    if std::env::var("CLAUDECODE").is_ok_and(|value| value == "1") {
+        // Under an agent, only the person's terminal accepts.
+        assert_eq!(code, 1);
+        return;
+    }
+    assert_eq!(code, 0, "{out}");
+    let cache = fixture.path("claude/plugins/cache/cm/made/2.0.0");
+    assert!(cache.join(".claude-plugin/plugin.json").is_file());
+    let record = &fixture.read("claude/plugins/installed_plugins.json")["plugins"]["made@cm"][0];
+    assert_eq!(record["sourceCommand"].as_str().unwrap().len(), 64);
+}
