@@ -1149,6 +1149,7 @@ impl Harness {
             audience != Audience::Headless && offered.keeps("TaskUpdate") && tasks_reminded;
         let reminded_boards = boards.clone();
         let reminded_channels = channels.clone();
+        let reminded_background = services.background();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
             if !attachments {
                 return Box::new(reminders::Chained(Vec::new())) as Box<dyn tmrw_core::Reminders>;
@@ -1202,7 +1203,11 @@ impl Harness {
                 )));
             }
             // Last: what it told is read back from the end of the message on a resume.
-            chain.push(Box::new(reminded_style.reminders(past)));
+            chain.push(Box::new(
+                reminded_style
+                    .reminders(past)
+                    .waiting_on(reminded_background.clone(), id.0.clone()),
+            ));
             Box::new(reminders::Chained(chain)) as Box<dyn tmrw_core::Reminders>
         });
         let framing = Arc::new(Framing {

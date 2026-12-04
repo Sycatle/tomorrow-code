@@ -177,6 +177,7 @@ impl StyleChoice {
         StyleReminders {
             choice: self.clone(),
             teller: StyleTeller::new(notices),
+            waiting: None,
         }
     }
 }
@@ -185,11 +186,33 @@ impl StyleChoice {
 pub struct StyleReminders {
     choice: StyleChoice,
     teller: StyleTeller,
+    /// The background tasks of the tree, and the session whose tasks count.
+    waiting: Option<(std::sync::Arc<tmrw_tools::Background>, String)>,
+}
+
+impl StyleReminders {
+    /// The line after each step says to wait for the notification while a background task or a
+    /// monitor of `session` runs, as Claude Code's Proactive says it.
+    #[must_use]
+    pub fn waiting_on(
+        mut self,
+        background: std::sync::Arc<tmrw_tools::Background>,
+        session: String,
+    ) -> Self {
+        self.waiting = Some((background, session));
+        self
+    }
 }
 
 impl Reminders for StyleReminders {
     fn after(&mut self, _step: Step<'_>) -> Option<String> {
-        let parts = self.teller.tell(&self.choice.styles, &self.choice.chosen());
+        let waiting = self
+            .waiting
+            .as_ref()
+            .is_some_and(|(background, session)| background.running(session) > 0);
+        let parts = self
+            .teller
+            .tell(&self.choice.styles, &self.choice.chosen(), waiting);
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 }

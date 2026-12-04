@@ -37,6 +37,8 @@ pub struct OutputStyle {
     origin: Origin,
     /// What the line after each step says.
     reminder: Option<&'static str>,
+    /// What it says instead while the only work left is a background task or a monitor.
+    waiting: Option<&'static str>,
 }
 
 impl OutputStyle {
@@ -52,7 +54,14 @@ impl OutputStyle {
             prompt: prompt.to_owned(),
             origin: Origin::BuiltIn,
             reminder,
+            waiting: None,
         }
+    }
+
+    #[must_use]
+    fn waiting(mut self, reminder: &'static str) -> Self {
+        self.waiting = Some(reminder);
+        self
     }
 
     /// The style of the Markdown file `path`, as Claude Code reads it: the name of its
@@ -93,6 +102,7 @@ impl OutputStyle {
             prompt: body.trim().to_owned(),
             origin,
             reminder: None,
+            waiting: None,
         })
     }
 
@@ -105,13 +115,14 @@ impl OutputStyle {
         format!("# Output Style: {}\n{}", escape(&self.name), self.prompt)
     }
 
-    /// What follows each step while the style is on.
-    fn active(&self) -> String {
-        format!(
-            "{} output style is active. {}",
-            escape(&self.name),
-            self.reminder.unwrap_or(FOLLOW)
-        )
+    /// What follows each step while the style is on; `waiting` while a task of the
+    /// conversation runs in the background.
+    fn active(&self, waiting: bool) -> String {
+        let reminder = match self.waiting {
+            Some(reminder) if waiting => reminder,
+            _ => self.reminder.unwrap_or(FOLLOW),
+        };
+        format!("{} output style is active. {reminder}", escape(&self.name))
     }
 }
 
@@ -223,6 +234,12 @@ impl OutputStyles {
                     Some(
                         "Execute autonomously, minimize interruptions, prefer action over planning.",
                     ),
+                )
+                .waiting(
+                    "Execute autonomously and minimize interruptions. If the only work left is \
+                     waiting for a background task or monitor you started, end your turn now: you \
+                     will be notified when it finishes or fires. Do not poll, sleep, or re-read its \
+                     output while you wait.",
                 ),
                 OutputStyle::builtin(
                     "Concise",
@@ -371,7 +388,8 @@ impl StyleTeller {
     }
 
     /// What to tell after a step, with the setting `chosen` and the `styles`; the parts in order.
-    pub fn tell(&mut self, styles: &OutputStyles, chosen: &str) -> Vec<String> {
+    /// `waiting`: a background task or a monitor of the conversation runs.
+    pub fn tell(&mut self, styles: &OutputStyles, chosen: &str, waiting: bool) -> Vec<String> {
         let style = styles.in_force(chosen);
         let mut parts = Vec::new();
         let now = match style {
@@ -396,7 +414,7 @@ impl StyleTeller {
         if chosen != DEFAULT_STYLE
             && let Some(style) = style
         {
-            parts.push(style.active());
+            parts.push(style.active(waiting));
         }
         parts
     }
@@ -538,8 +556,8 @@ mod tests {
     fn a_style_is_told_once_then_its_line_after_each_step_and_the_reset_when_it_goes() {
         let styles = OutputStyles::builtin();
         let mut teller = StyleTeller::new([]);
-        assert!(teller.tell(&styles, "default").is_empty());
-        let first = teller.tell(&styles, "Concise");
+        assert!(teller.tell(&styles, "default", false).is_empty());
+        let first = teller.tell(&styles, "Concise", false);
         assert_eq!(first.len(), 2);
         assert!(first[0].starts_with("# Output Style: Concise\nYou are an interactive CLI tool"));
         assert_eq!(
@@ -547,33 +565,50 @@ mod tests {
             "Concise output style is active. Be concise: lead with the result, skip preamble and \
              narration, keep only what the user needs."
         );
-        assert_eq!(teller.tell(&styles, "Concise"), [first[1].clone()]);
+        assert_eq!(teller.tell(&styles, "Concise", false), [first[1].clone()]);
         assert_eq!(
-            teller.tell(&styles, "Explanatory")[1],
+            teller.tell(&styles, "Explanatory", false)[1],
             "Explanatory output style is active. Remember to follow the specific guidelines for \
              this style."
         );
-        assert_eq!(teller.tell(&styles, "default"), [RESET]);
-        assert!(teller.tell(&styles, "default").is_empty());
+        assert_eq!(teller.tell(&styles, "default", false), [RESET]);
+        assert!(teller.tell(&styles, "default", false).is_empty());
         // A style nobody brings changes nothing.
-        assert!(teller.tell(&styles, "Gone").is_empty());
+        assert!(teller.tell(&styles, "Gone", false).is_empty());
+        // Proactive says to wait for the notification while a background task runs.
+        let proactive = teller.tell(&styles, "Proactive", true);
+        assert!(
+            proactive[1].ends_with("Do not poll, sleep, or re-read its output while you wait."),
+            "{proactive:?}"
+        );
+        assert_eq!(
+            teller.tell(&styles, "Proactive", false),
+            [
+                "Proactive output style is active. Execute autonomously, minimize interruptions, \
+              prefer action over planning."
+            ]
+        );
     }
 
     #[test]
     fn a_resumed_conversation_takes_up_the_style_it_told_last() {
         let styles = OutputStyles::builtin();
         let mut first = StyleTeller::new([]);
-        let told = first.tell(&styles, "Learning").join("\n\n");
+        let told = first.tell(&styles, "Learning", false).join("\n\n");
         let notices = [
             "Plan mode is active.".to_owned(),
             format!("other\n\n{told}"),
         ];
 
         let mut resumed = StyleTeller::new(notices.iter().map(String::as_str));
-        assert_eq!(resumed.tell(&styles, "Learning").len(), 1, "only the line");
+        assert_eq!(
+            resumed.tell(&styles, "Learning", false).len(),
+            1,
+            "only the line"
+        );
         let mut reset = StyleTeller::new(notices.iter().map(String::as_str));
-        assert_eq!(reset.tell(&styles, "default"), [RESET]);
+        assert_eq!(reset.tell(&styles, "default", false), [RESET]);
         let mut after_reset = StyleTeller::new([told.as_str(), RESET]);
-        assert!(after_reset.tell(&styles, "default").is_empty());
+        assert!(after_reset.tell(&styles, "default", false).is_empty());
     }
 }
