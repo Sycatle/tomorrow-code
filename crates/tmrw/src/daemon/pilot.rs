@@ -21,8 +21,13 @@ impl Pilot {
         Self { root, file: None }
     }
 
-    /// Files the planner node of the next item when the previous one is delivered.
-    pub(super) fn advance(&mut self, graph: &mut TaskGraph) -> Result<(), tmrw_store::Error> {
+    /// Files the planner node of the next item when the previous one is delivered, among the
+    /// items of the objectives `runs` lets go on (by their name).
+    pub(super) fn advance(
+        &mut self,
+        graph: &mut TaskGraph,
+        runs: impl Fn(&str) -> bool,
+    ) -> Result<(), tmrw_store::Error> {
         if self.file.is_none() {
             self.file = BacklogFile::locate(&self.root, None);
         }
@@ -42,8 +47,8 @@ impl Pilot {
         let Some(next) = snapshot
             .tickets()
             .iter()
+            .filter(|ticket| ticket.objective().is_some_and(&runs))
             .find(|ticket| !ticket.is_delivered())
-            .filter(|ticket| ticket.objective().is_some())
         else {
             return Ok(());
         };

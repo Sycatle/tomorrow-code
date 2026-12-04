@@ -3,7 +3,7 @@
 //! PR that the admission control lets in, one fresh session each, and tells the clients.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -151,7 +151,16 @@ impl Executor {
                 .await
                 .unwrap_or_default();
             self.settle_merges();
-            let _ = self.pilot.advance(&mut self.graph);
+            let modes =
+                super::autopilot::ModesFile::new(self.journal.parent().unwrap_or(Path::new(".")))
+                    .load();
+            let (project, minute) = (
+                self.root.display().to_string(),
+                super::autopilot::minute_now(),
+            );
+            let _ = self.pilot.advance(&mut self.graph, |name| {
+                modes.runs(&super::objectives::id(&project, name), minute)
+            });
             self.start_ready(&load).await;
             tokio::time::sleep(BEAT).await;
         }

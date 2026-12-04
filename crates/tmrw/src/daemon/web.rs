@@ -411,6 +411,28 @@ impl DaemonBackend {
             .ok_or_else(|| Rejected::new(format!("no open pull request #{number}")))
     }
 
+    fn modes(&self) -> super::autopilot::ModesFile {
+        super::autopilot::ModesFile::new(&self.data)
+    }
+
+    /// The objectives with the mode of the pilot: it follows those of the folder the daemon runs
+    /// in only, the others are by hand.
+    fn piloted(
+        &self,
+        mut objectives: Vec<tmrw_web_types::Objective>,
+    ) -> Vec<tmrw_web_types::Objective> {
+        let modes = self.modes().load();
+        let root = piloted_root();
+        for objective in &mut objectives {
+            objective.autopilot = if Some(objective.project.as_str()) == root.as_deref() {
+                modes.mode(&objective.id)
+            } else {
+                tmrw_web_types::Autopilot::Manual
+            };
+        }
+        objectives
+    }
+
     /// The tickets of the projects, as the page shows them.
     fn web_tickets(&self) -> Vec<tmrw_web_types::Ticket> {
         let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
@@ -552,6 +574,13 @@ fn web_ticket(watched: super::work::WatchedTicket) -> Option<tmrw_web_types::Tic
     })
 }
 
+/// The folder the backlog pilot follows: the one the daemon runs in.
+fn piloted_root() -> Option<String> {
+    std::env::current_dir()
+        .ok()
+        .map(|dir| dir.display().to_string())
+}
+
 fn refused(error: RpcError) -> Rejected {
     Rejected::new(error.message)
 }
@@ -585,15 +614,16 @@ impl Backend for DaemonBackend {
             sessions: vue.rows.values().cloned().collect(),
             routines: vue.routines.values().cloned().collect(),
             periods: self.periods(),
-            objectives: super::objectives::list(
+            objectives: self.piloted(super::objectives::list(
                 &self.web_tickets(),
                 tmrw_store::Journal::open(self.data.join("journal.db"))
                     .ok()
                     .as_ref(),
                 jiff::Timestamp::now().as_second(),
-            ),
+            )),
             settings: Settings {
                 auto_switch,
+                autopilot: self.modes().load().global,
                 quiet_hours: quiet_hours(),
                 ..Settings::default()
             },
@@ -865,6 +895,24 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::SetAutopilot { objective, mode } => {
+                let project = objective.split_once('#').map_or("", |(project, _)| project);
+                match piloted_root() {
+                    Some(root) if root == project => {}
+                    Some(root) => {
+                        return Err(Rejected::new(format!(
+                            "the pilot follows the backlog of {root} only, where the daemon runs"
+                        )));
+                    }
+                    None => return Err(Rejected::new("the daemon has no folder to pilot")),
+                }
+                self.modes().set(&objective, mode).map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::SetAutopilotGlobal { enabled } => {
+                self.modes().set_global(enabled).map_err(Rejected::new)?;
+                Ok(None)
+            }
             Command::ForgetHost { host } => {
                 let dirs = tmrw_config::Dirs::from_env()
                     .map_err(|_| Rejected::new("there is no folder of tmrw for the hosts"))?;
@@ -1100,12 +1148,14 @@ impl Backend for DaemonBackend {
     fn objective(&self, id: &str) -> Option<Option<tmrw_web_types::ObjectiveDetail>> {
         let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok();
         let now = jiff::Timestamp::now().as_second();
-        Some(super::objectives::detail(
-            id,
-            self.web_tickets(),
-            journal.as_ref(),
-            now,
-        ))
+        Some(
+            super::objectives::detail(id, self.web_tickets(), journal.as_ref(), now).map(
+                |mut detail| {
+                    detail.objective = self.piloted(vec![detail.objective]).remove(0);
+                    detail
+                },
+            ),
+        )
     }
 
     fn uploads(&self) -> Option<tmrw_web::Uploads> {
