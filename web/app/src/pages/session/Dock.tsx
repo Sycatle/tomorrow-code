@@ -9,11 +9,12 @@ import type { PermissionMode } from "../../gen/PermissionMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { loadStrings, t } from "../../i18n";
+import { MODELS } from "../../models";
 import { NEW_SESSION } from "../../nav";
 import { href, navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
-import { toast } from "../../ui";
+import { composerInsert, setComposerInsert, toast } from "../../ui";
 import { branchSession } from "./branch";
 import { exitSession } from "./exit";
 import { Foot, UsageCard } from "./Foot";
@@ -128,8 +129,6 @@ function Pill(props: {
 
 /** Steer the turn at its next safe point, or wait for its end. */
 type SendMode = "steer" | "queue";
-
-const MODELS = ["opus-5.5 · high", "opus-5.5 · medium", "sonnet-5.5 · high", "gpt-5.3-codex · high"];
 
 export function SessionComposer(props: { d: SessionDetail }) {
   const [text, setText] = createSignal("");
@@ -282,6 +281,13 @@ export function SessionComposer(props: { d: SessionDetail }) {
     return true;
   };
   setText(store(draftKey()) ?? "");
+  createEffect(() => {
+    const insert = composerInsert();
+    if (insert === null) return;
+    setComposerInsert(null);
+    setText(insert);
+    queueMicrotask(() => field?.focus());
+  });
 
   /** Ctrl-G (or Ctrl-X Ctrl-E): the input grows into a full-screen editor; again or Esc shrinks it. */
   const [big, setBig] = createSignal(false);

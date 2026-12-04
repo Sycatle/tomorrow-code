@@ -17,7 +17,7 @@ import { Lazy } from "../../lazy";
 import { NEW_SESSION } from "../../nav";
 import { href, param } from "../../router";
 import { Icon } from "../../shell/Icon";
-import { toast } from "../../ui";
+import { setSessionCommands, toast } from "../../ui";
 import { Resume } from "../shared/Resume";
 import { AskForm } from "./AskForm";
 import { Queued, SessionComposer, Team } from "./Dock";
@@ -53,6 +53,10 @@ export default function SessionPage() {
   const session = createSessionDetail(() => param("s") ?? "");
   onCleanup(() => session.dispose());
   const d = () => session.detail();
+  createEffect(() =>
+    setSessionCommands(d()?.commands.map((c) => ({ name: c.name, summary: c.summary })) ?? []),
+  );
+  onCleanup(() => setSessionCommands([]));
 
   const [panelOpen, setPanelOpen] = createSignal(
     (() => {

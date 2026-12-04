@@ -1,10 +1,11 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { send, state } from "../data";
 import { locale, setLocale, t } from "../i18n";
+import { MODELS } from "../models";
 import { ALL_PAGES } from "../nav";
-import { navigate } from "../router";
+import { navigate, param, path } from "../router";
 import { applyTheme, THEMES } from "../theme";
-import { paletteOpen, setPaletteOpen, toast } from "../ui";
+import { paletteOpen, sessionCommands, setComposerInsert, setPaletteOpen, toast } from "../ui";
 
 interface Entry {
   group: string;
@@ -72,6 +73,37 @@ export default function Palette() {
           setPaletteOpen(true);
         },
       })),
+    ...state.decisions.map((dec) => ({
+      group: t("palette.waiting"),
+      label: dec.title,
+      hint: dec.impact_label,
+      run: () => navigate("/"),
+    })),
+    ...state.sessions
+      .filter((s) => s.state === "waiting")
+      .map((s) => ({
+        group: t("palette.waiting"),
+        label: s.title,
+        hint: s.status,
+        run: () => navigate(`/session?s=${s.id}`),
+      })),
+    ...sessionCommands().map((c) => ({
+      group: t("palette.commands"),
+      label: `/${c.name}`,
+      hint: c.summary,
+      run: () => setComposerInsert(`/${c.name} `),
+    })),
+    ...(path() === "/session" && param("s")
+      ? MODELS.map((m) => ({
+          group: t("palette.models"),
+          label: m,
+          hint: "",
+          run: () => {
+            void send({ cmd: "set_model", id: param("s") ?? "", model: m });
+            toast(t("session.t.model", { model: m }));
+          },
+        }))
+      : []),
     ...state.accounts.map((a) => ({
       group: t("palette.accounts"),
       label: t("palette.switch_to", { name: a.name }),

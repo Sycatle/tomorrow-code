@@ -50,5 +50,9 @@ export { current as toastNow };
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 export const [moreOpen, setMoreOpen] = createSignal(false);
 export const [keysOpen, setKeysOpen] = createSignal(false);
+/** The commands and skills of the session on screen, for the palette; empty elsewhere. */
+export const [sessionCommands, setSessionCommands] = createSignal<{ name: string; summary: string }[]>([]);
+/** Text the palette puts in the input of the session on screen (`/command `). */
+export const [composerInsert, setComposerInsert] = createSignal<string | null>(null);
 export const [contextOpen, setContextOpen] = createSignal(false);
 export const [newProjectOpen, setNewProjectOpen] = createSignal(false);
