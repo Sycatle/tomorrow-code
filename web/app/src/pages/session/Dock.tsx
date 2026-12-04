@@ -283,6 +283,10 @@ export function SessionComposer(props: { d: SessionDetail }) {
   };
   setText(store(draftKey()) ?? "");
 
+  /** Ctrl-G (or Ctrl-X Ctrl-E): the input grows into a full-screen editor; again or Esc shrinks it. */
+  const [big, setBig] = createSignal(false);
+  let ctrlX = false;
+
   /** Ctrl-R: the prompts already sent that contain what was typed, newest first; Ctrl-R again
    * goes further back, Esc puts the typed text back. */
   const [search, setSearch] = createSignal<{ query: string; at: number; found: string[] } | null>(null);
@@ -467,6 +471,7 @@ export function SessionComposer(props: { d: SessionDetail }) {
       </Show>
       <textarea
         ref={field}
+        classList={{ "cmp-big": big() }}
         rows="2"
         placeholder={t("session.placeholder")}
         aria-label={t("cmp.aria")}
@@ -476,8 +481,10 @@ export function SessionComposer(props: { d: SessionDetail }) {
           walk = -1;
           keep(draftKey(), e.currentTarget.value);
           mention();
-          e.currentTarget.style.height = "auto";
-          e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 240)}px`;
+          if (!big()) {
+            e.currentTarget.style.height = "auto";
+            e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 240)}px`;
+          }
         }}
         onPaste={(e) => {
           const pasted = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
@@ -495,6 +502,17 @@ export function SessionComposer(props: { d: SessionDetail }) {
           if (e.key === "Escape" && first) {
             e.stopPropagation();
             return setMentions([]);
+          }
+          if (e.ctrlKey && (e.key === "g" || (e.key === "e" && ctrlX))) {
+            e.preventDefault();
+            ctrlX = false;
+            setBig(!big());
+            return queueMicrotask(() => field?.focus());
+          }
+          ctrlX = e.ctrlKey && e.key === "x" && !field?.selectionStart && !field?.selectionEnd;
+          if (big() && e.key === "Escape") {
+            e.stopPropagation();
+            return setBig(false);
           }
           if (e.ctrlKey && e.key === "r") {
             e.preventDefault();
