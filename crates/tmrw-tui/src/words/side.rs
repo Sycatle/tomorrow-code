@@ -7,7 +7,6 @@ const PLAN: Localized = Localized::new("Plan", "Plan");
 const TEAM: Localized = Localized::new("Équipe", "Team");
 const CONTEXT: Localized = Localized::new("Contexte", "Context");
 const ACCOUNT: Localized = Localized::new("Compte", "Account");
-const NONE: Localized = Localized::new("rien pour l'instant", "nothing yet");
 
 pub(crate) fn files(lang: Lang) -> &'static str {
     FILES.get(lang)
@@ -27,9 +26,4 @@ pub(crate) fn context(lang: Lang) -> &'static str {
 
 pub(crate) fn account(lang: Lang) -> &'static str {
     ACCOUNT.get(lang)
-}
-
-/// An empty section.
-pub(crate) fn none(lang: Lang) -> &'static str {
-    NONE.get(lang)
 }

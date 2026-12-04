@@ -75,7 +75,8 @@ const MINUTES_AGO: Localized = Localized::new("il y a {} min", "{} min ago");
 const HOURS_AGO: Localized = Localized::new("il y a {} h", "{} h ago");
 const DAYS_AGO: Localized = Localized::new("il y a {} j", "{} d ago");
 const QUEUED_COUNT: Localized = Localized::new("{} en file", "{} queued");
-const PACE: Localized = Localized::new(
+const PACE: Localized = Localized::new("→ limite {}", "→ limit {}");
+const PACE_DETAIL: Localized = Localized::new(
     "à ce rythme : limite à {}, {} avant la remise à zéro",
     "at this pace: limit at {}, {} before the reset",
 );
@@ -337,7 +338,13 @@ pub fn window(lang: Lang, pace: &WindowPace) -> String {
     );
     if let Some(limit_at) = pace.limit_before_reset() {
         line.push_str("\n   ");
-        line.push_str(&self::pace(lang, limit_at, pace.reset()));
+        let before = Duration::from_secs(pace.reset().saturating_sub(limit_at));
+        line.push_str(
+            &PACE_DETAIL
+                .get(lang)
+                .replacen("{}", &clock(limit_at), 1)
+                .replacen("{}", &short(before), 1),
+        );
     }
     line
 }
@@ -382,12 +389,9 @@ pub fn rate_limit_options(lang: Lang) -> &'static str {
     RATE_LIMIT_OPTIONS.get(lang)
 }
 
-/// `at this pace: limit at 16:40, 50m before the reset`.
-pub fn pace(lang: Lang, limit_at: u64, reset: u64) -> String {
-    let before = Duration::from_secs(reset.saturating_sub(limit_at));
-    PACE.get(lang)
-        .replacen("{}", &clock(limit_at), 1)
-        .replacen("{}", &short(before), 1)
+/// `→ limit 16:40`: the hour the pace reaches the limit, before the reset.
+pub fn pace(lang: Lang, limit_at: u64) -> String {
+    PACE.get(lang).replacen("{}", &clock(limit_at), 1)
 }
 
 pub fn plan(lang: Lang) -> &'static str {

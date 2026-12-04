@@ -210,7 +210,8 @@ pub async fn run(
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")),
     );
     harness.tell_background_hooks(options.verbose() || interface.verbose);
-    let mut app = opening_screen(&info, &past, warnings)
+    let notices = crate::session::notices::Notices::new(interface.lang);
+    let mut app = opening_screen(&info, &past, warnings, &notices)
         .with_control(Arc::new(Controls(harness.permissions())))
         .with_inbound(inbound)
         .with_host(harness.host())
@@ -250,7 +251,13 @@ pub async fn run(
     if let Some(search) = &search {
         app = app.with_session_picker(search);
     }
-    for warning in interface.warnings.into_iter().chain(trust_warning) {
+    for warning in notices.warnings(
+        interface
+            .warnings
+            .into_iter()
+            .chain(trust_warning)
+            .collect(),
+    ) {
         app.notice(Level::Warning, warning);
     }
     if let Some(command) = interface.status_command {
@@ -285,7 +292,7 @@ pub async fn run(
             }
         }
     }
-    let reporter = tokio::spawn(report(progress, preflight, updates));
+    let reporter = tokio::spawn(report(progress, preflight, updates, notices));
     let result = tmrw_tui::run(
         app,
         commands,
@@ -395,7 +402,12 @@ fn welcome(mut app: App, report: &Report<'_>, first: &FirstRun) -> App {
     app
 }
 
-fn opening_screen(info: &SessionInfo, past: &[Message], warnings: Vec<String>) -> App {
+fn opening_screen(
+    info: &SessionInfo,
+    past: &[Message],
+    warnings: Vec<String>,
+    notices: &crate::session::notices::Notices,
+) -> App {
     let mut app = App::new(Header {
         model: info.model.clone(),
         session_id: info.id.clone(),
@@ -407,16 +419,11 @@ fn opening_screen(info: &SessionInfo, past: &[Message], warnings: Vec<String>) -
         app.replay(past);
         app.notice(Level::Info, format!("Resumed session {}", info.id));
     }
-    for warning in warnings {
+    for warning in notices.warnings(warnings) {
         app.notice(Level::Warning, warning);
     }
     if !info.instructions.is_empty() {
-        let files: Vec<String> = info
-            .instructions
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        app.notice(Level::Info, format!("Instructions: {}", files.join(", ")));
+        app.notice(Level::Info, notices.instructions(info.instructions.len()));
     }
     app
 }
@@ -426,6 +433,7 @@ async fn report(
     mut progress: watch::Receiver<Progress>,
     preflight: Preflight,
     updates: mpsc::UnboundedSender<Update>,
+    notices: crate::session::notices::Notices,
 ) {
     let warn = async {
         for warning in preflight.await {
@@ -439,7 +447,7 @@ async fn report(
             let _ = updates.send(Update::Status(status(&now)));
             for (name, why) in &now.failed {
                 if told.insert(name.clone()) {
-                    let text = format!("MCP server {name} failed to connect: {why}");
+                    let text = notices.server_failed(name, why);
                     let _ = updates.send(Update::Notice(Level::Warning, text));
                 }
             }
@@ -494,7 +502,12 @@ mod tests {
         });
         let (updates, mut news) = mpsc::unbounded_channel();
         let preflight: Preflight = Box::pin(async { vec!["no num_ctx".to_owned()] });
-        let reporter = tokio::spawn(report(progress, preflight, updates));
+        let reporter = tokio::spawn(report(
+            progress,
+            preflight,
+            updates,
+            crate::session::notices::Notices::new(tmrw_config::Lang::En),
+        ));
 
         let failed = Progress {
             failed: vec![("docs".into(), "timeout".into())],

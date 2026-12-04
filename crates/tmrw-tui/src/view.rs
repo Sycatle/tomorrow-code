@@ -2757,7 +2757,8 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     let theme = app.theme();
     let lang = app.lang();
     let dim = Style::new().fg(theme.dim);
-    let mut right = gauges(app);
+    let side = app.shows_side() && width > crate::side_panel::WIDTH as usize * 2;
+    let mut right = gauges(app, side);
     if let Some(at) = app.next_wakeup() {
         if !right.is_empty() {
             right.push(Span::styled(" · ", dim));
@@ -2903,7 +2904,9 @@ fn effort_label(app: &App) -> Option<String> {
 /// The right of the status row: the context, the windows of the subscription and the cost
 /// against the budget, each only once the core says it is worth showing, in the colour of its
 /// severity.
-fn gauges(app: &App) -> Vec<Span<'static>> {
+/// The gauges at the right of the status line; the windows of the account stay in the side
+/// panel when it shows (`side`).
+fn gauges(app: &App, side: bool) -> Vec<Span<'static>> {
     let theme = app.theme();
     let mut spans = Vec::new();
     let mut push = |text: String, severity: Severity| {
@@ -2921,11 +2924,11 @@ fn gauges(app: &App) -> Vec<Span<'static>> {
     if let Some(context) = app.context_gauge() {
         push(format!("ctx {}%", context.percent()), context.severity());
     }
-    for pace in app.quota() {
+    for pace in app.quota().iter().filter(|_| !side) {
         let mut text = format!("{} {}%", pace.window().label(), pace.used().percent());
         if let Some(limit_at) = pace.limit_before_reset() {
-            text.push_str(" · ");
-            text.push_str(&narration::pace(app.lang(), limit_at, pace.reset()));
+            text.push(' ');
+            text.push_str(&narration::pace(app.lang(), limit_at));
         }
         push(text, pace.severity());
     }
@@ -5014,11 +5017,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         // Two hours gone, 60 % used: the limit after 3h20, 1h40 before the reset.
         quota(&mut app, 0.6, 3 * 3600);
         let screen = screen(&mut app, 120, 8);
-        assert!(
-            screen.contains("5h 60% · at this pace: limit at ")
-                && screen.contains(", 1h 40m before the reset"),
-            "{screen}"
-        );
+        assert!(screen.contains("5h 60% → limit "), "{screen}");
         assert_eq!(
             status_colour(&mut app, "5h 60%"),
             Some(Theme::default().warn)

@@ -118,10 +118,19 @@ impl Interface {
                 _ => Some(value),
             }
         };
-        let lang = Lang::chosen(
-            own("lang", &mut warnings).as_ref().and_then(Value::as_str),
-            |var| vars.get(var).cloned(),
-        );
+        // `lang` forces the language; without it, the one the answers are asked in (Claude
+        // Code's `language`), then the locale.
+        let forced = own("lang", &mut warnings);
+        let forced = forced.as_ref().and_then(Value::as_str);
+        let spoken = Self::claude_str(cwd, &claude, "language")
+            .as_deref()
+            .and_then(Lang::spoken);
+        let lang = match (forced, spoken) {
+            (Some("fr" | "en"), _) | (_, None) => {
+                Lang::chosen(forced, |var| vars.get(var).cloned())
+            }
+            (_, Some(spoken)) => spoken,
+        };
         let theme_dirs: Vec<PathBuf> = settings
             .and_then(|store| {
                 store
@@ -252,6 +261,25 @@ impl Interface {
     /// local file, the project's, the user's); on by default, as in Claude Code.
     fn flag(cwd: &Path, claude: &ClaudeFiles, key: &str) -> bool {
         Self::claude_bool(cwd, claude, key).unwrap_or(true)
+    }
+
+    /// A text of Claude Code's settings, found as [`Self::claude_bool`] finds a boolean.
+    fn claude_str(cwd: &Path, claude: &ClaudeFiles, key: &str) -> Option<String> {
+        let files = [
+            Some(cwd.join(".claude").join("settings.local.json")),
+            Some(cwd.join(".claude").join("settings.json")),
+            claude.dir.as_ref().map(|dir| dir.join("settings.json")),
+        ];
+        files.into_iter().flatten().find_map(|file| {
+            Some(
+                read_json(&file)
+                    .ok()
+                    .flatten()?
+                    .get(key)?
+                    .as_str()?
+                    .to_owned(),
+            )
+        })
     }
 
     /// A boolean of Claude Code's settings: the local ones of the project, its shared ones, then
@@ -489,6 +517,10 @@ mod tests {
         };
         assert_eq!(load().lang, Lang::Fr);
         assert_eq!(setup.load().lang, Lang::En);
+        let claude = setup.project.path().join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        std::fs::write(claude.join("settings.json"), r#"{"language": "Français"}"#).unwrap();
+        assert_eq!(setup.load().lang, Lang::Fr);
 
         setup.store().set("lang", "en", &Scope::User).unwrap();
 

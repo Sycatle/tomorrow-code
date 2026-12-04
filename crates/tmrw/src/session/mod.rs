@@ -47,6 +47,7 @@ pub use plugins::PluginHome;
 pub(crate) use plugins::method_of;
 mod injection;
 mod insights;
+pub(crate) mod notices;
 mod prompt_history;
 mod prompt_tool;
 mod recall;

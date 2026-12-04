@@ -33,10 +33,10 @@ pub(crate) fn rows(app: &App, width: usize) -> Vec<Line<'static>> {
         rows.push(Line::styled(title.to_owned(), bold));
     };
 
-    section(&mut rows, words::side::files(lang));
+    // A section shows once it has something: at rest, the context and the account only.
     let files = app.conversation().changed_files();
-    if files.is_empty() {
-        rows.push(Line::styled(fit(words::side::none(lang)), dim));
+    if !files.is_empty() {
+        section(&mut rows, words::side::files(lang));
     }
     for (path, (added, removed)) in files {
         let counts = format!("+{added} −{removed}");
@@ -50,9 +50,8 @@ pub(crate) fn rows(app: &App, width: usize) -> Vec<Line<'static>> {
         ]));
     }
 
-    section(&mut rows, words::side::plan(lang));
-    if app.steps().is_empty() {
-        rows.push(Line::styled(fit(words::side::none(lang)), dim));
+    if !app.steps().is_empty() {
+        section(&mut rows, words::side::plan(lang));
     }
     for step in app.steps() {
         let (mark, style) = match step.state() {

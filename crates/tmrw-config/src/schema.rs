@@ -28,6 +28,16 @@ impl Lang {
         }
     }
 
+    /// The language a person names, as Claude Code's `language` setting does (`Français`,
+    /// `french`, `fr`, `English`…); `None` for one tmrw does not speak.
+    pub fn spoken(name: &str) -> Option<Self> {
+        match name.trim().to_lowercase().as_str() {
+            "fr" | "français" | "francais" | "french" => Some(Self::Fr),
+            "en" | "english" | "anglais" => Some(Self::En),
+            _ => None,
+        }
+    }
+
     /// The language the `lang` setting forces (`fr`, `en`); with `auto` or no value, the one of
     /// the locale.
     pub fn chosen(setting: Option<&str>, lookup: impl Fn(&str) -> Option<String>) -> Self {
