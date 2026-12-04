@@ -833,6 +833,28 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::SetAutoSwitch { enabled } => {
+                let dirs = tmrw_config::Dirs::from_env()
+                    .map_err(|_| Rejected::new("there is no folder of tmrw for the accounts"))?;
+                super::accounts::set_auto_switch(&dirs.accounts_registry(), enabled)
+                    .await
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::AnswerTrust { folder, trust } => {
+                if trust {
+                    let dirs = tmrw_config::Dirs::from_env()
+                        .map_err(|_| Rejected::new("there is no folder of tmrw for the trust"))?;
+                    let folder = PathBuf::from(folder);
+                    let home = std::env::var_os("HOME").map(PathBuf::from);
+                    let root = tmrw_config::project_root(&folder, home.as_deref());
+                    let inventory = crate::trust::Inventory::read(&root, &folder);
+                    crate::trust::TrustStore::in_dir(dirs.config())
+                        .trust(&folder, &inventory)
+                        .map_err(Rejected::new)?;
+                }
+                Ok(None)
+            }
             Command::SwitchAccount { to, .. } => {
                 let dirs = tmrw_config::Dirs::from_env()
                     .map_err(|_| Rejected::new("there is no folder of tmrw for the accounts"))?;

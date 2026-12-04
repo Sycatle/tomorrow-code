@@ -31,6 +31,37 @@ pub(super) fn switches(path: &Path) -> bool {
         .is_ok_and(|registry: Registry| registry.failover.values().any(|order| order.len() > 1))
 }
 
+/// `SetAutoSwitch`: on, each provider moves on through its subscription accounts, the default
+/// first; off, through none.
+pub(super) async fn set_auto_switch(path: &Path, on: bool) -> Result<(), String> {
+    AccountRegistry::new(path)
+        .update(|registry| {
+            let providers: Vec<String> = registry
+                .accounts
+                .iter()
+                .map(|account| account.provider.clone())
+                .collect();
+            for provider in providers {
+                let mut names: Vec<String> = registry
+                    .of(&provider)
+                    .into_iter()
+                    .filter(|account| account.method == Method::Oauth)
+                    .map(|account| account.name.clone())
+                    .collect();
+                if let Some(default) = registry.default.get(&provider) {
+                    names.sort_by_key(|name| name != default);
+                }
+                if !on {
+                    names.truncate(1);
+                }
+                registry.set_failover(&provider, &names, false)?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// `SwitchAccount`: `to` (an id of [`listed`]) becomes the default account of its provider.
 pub(super) async fn switch(path: &Path, to: &str) -> Result<(), String> {
     let (provider, name) = to
@@ -118,6 +149,11 @@ mod tests {
                 window_7d_resets_at: 0,
             }
         );
+        assert!(switches(&path));
+
+        set_auto_switch(&path, false).await.unwrap();
+        assert!(!switches(&path));
+        set_auto_switch(&path, true).await.unwrap();
         assert!(switches(&path));
 
         switch(&path, "anthropic/pro").await.unwrap();
