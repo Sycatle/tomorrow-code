@@ -3,6 +3,7 @@ import { send } from "../../data";
 import type { Answer } from "../../gen/Answer";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import { t } from "../../i18n";
+import { Markdown } from "./Markdown";
 
 /** The oldest call or plan that waits, one at a time: `n of N`; the letters are those of the terminal. */
 export function PermissionCard(props: { d: SessionDetail }) {
@@ -51,7 +52,7 @@ export function PermissionCard(props: { d: SessionDetail }) {
             </Show>
           </Show>
           <Show when={p().kind === "exit_plan"}>
-            <pre class="plan">{p().plan ?? t("session.perm.noplan")}</pre>
+            <Markdown class="plan" text={p().plan ?? t("session.perm.noplan")} />
           </Show>
           <div class="ask-options">
             <Show when={p().kind === "call"}>

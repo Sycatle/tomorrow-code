@@ -636,8 +636,26 @@
     max-height: 40vh;
     overflow: auto;
     margin: 0;
+  }
+  .perm .plan p,
+  .perm .plan ul,
+  .perm .plan ol,
+  .perm .plan pre {
+    margin: 0 0 8px;
+  }
+  .perm .plan ul,
+  .perm .plan ol {
+    padding-left: 20px;
+  }
+  .perm .plan pre {
     white-space: pre-wrap;
-    font: inherit;
+    overflow-x: auto;
+  }
+  .perm .plan .md-h {
+    font-weight: 600;
+  }
+  .perm .plan .md-h1 {
+    font-size: 1.1em;
   }
 
   .pin-sel {
