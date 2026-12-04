@@ -481,6 +481,15 @@ pub enum Command {
     Auth(AuthArgs),
     /// Run tmrw and `claude -p` on the bench corpus and report cost, cache and perf
     Bench(Box<crate::bench::Args>),
+    /// The pane of a teammate under `--teammate-mode tmux`: its transcript, as it grows
+    #[command(hide = true)]
+    TeammatePane {
+        /// The journal the session writes
+        #[arg(long)]
+        journal: std::path::PathBuf,
+        /// The agent ID of the teammate
+        agent: String,
+    },
     /// Evaluate a skill
     #[command(subcommand)]
     Skill(SkillCommand),

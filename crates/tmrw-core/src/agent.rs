@@ -1223,7 +1223,7 @@ impl Routes {
 
 /// The lines a subagent's journaled messages read as: what it was asked, what it said, the calls
 /// it made and what they returned, cut to a line each for the calls and results.
-fn agent_lines(messages: &[crate::history::JournaledMessage]) -> Vec<AgentLine> {
+pub fn agent_lines(messages: &[crate::history::JournaledMessage]) -> Vec<AgentLine> {
     let cut = |text: &str| {
         text.lines()
             .next()

@@ -120,7 +120,8 @@ pub use structured_output::StructuredOutput;
 pub use task::{
     AgentDef, AgentRole, Background, CALLER, Caller, FORK, Finished, Forker, IdleGate,
     MAX_CONCURRENT, MAX_DEPTH, Slot, Started, SubagentLimits, SubagentRun, SubagentRunner, Task,
-    Working, agents_of_json, builtin_agents, load_agents, mcp_name_part, parse_agent,
+    TeammateWatcher, Working, agents_of_json, builtin_agents, load_agents, mcp_name_part,
+    parse_agent,
 };
 pub use tasks::{
     CompletionGate, CreationGate, TaskBoards, TaskCreate, TaskGet, TaskList, TaskSummary,

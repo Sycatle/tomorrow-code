@@ -76,7 +76,7 @@ pub use tmrw_tools::{
     SubagentEnd, Topic, TurnReview, Verdict, security,
 };
 
-pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory};
+pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory, agent_lines};
 pub use autonomy::{
     Admission, CARD_MAX_BYTES, Estimate, FAILURES_BEFORE_STRONG, GoalPlan, Load, Mechanics, Method,
     MethodPhase, ModelTier, NodeCard, Phase, PhaseEstimate, PlanError, PlannedCriterion, PlannedPr,

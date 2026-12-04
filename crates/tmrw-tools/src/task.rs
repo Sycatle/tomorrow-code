@@ -1944,11 +1944,18 @@ findings, fix the bug\" or \"based on the research, implement it.\" Those phrase
 onto the agent instead of doing it yourself. Write prompts that prove you understood: include \
 file paths, line numbers, what specifically to change.\n";
 
+/// What shows a teammate as it joins its team: a pane of tmux, in `--teammate-mode tmux`.
+pub trait TeammateWatcher: Send + Sync {
+    /// The teammate `name` started as the agent `agent_id`.
+    fn joined(&self, name: &str, agent_id: &str);
+}
+
 pub struct Task {
     background: Arc<Background>,
     runner: Arc<dyn SubagentRunner>,
     agents: Vec<AgentDef>,
     teams: Option<Arc<crate::Teams>>,
+    watcher: Option<Arc<dyn TeammateWatcher>>,
 }
 
 impl Task {
@@ -1962,7 +1969,15 @@ impl Task {
             runner,
             agents,
             teams: None,
+            watcher: None,
         }
+    }
+
+    /// Shows each teammate through `watcher` as it starts.
+    #[must_use]
+    pub fn with_watcher(mut self, watcher: Arc<dyn TeammateWatcher>) -> Self {
+        self.watcher = Some(watcher);
+        self
     }
 
     /// Also launches teammates of the team `teams` leads.
@@ -2082,9 +2097,12 @@ impl Task {
                 .map(Launched::Done)
                 .map_err(error_report);
         }
-        Ok(Launched::Background(
-            self.background.follow(started, slot, launch),
-        ))
+        let teammate = launch.team.is_some().then(|| launch.name.clone()).flatten();
+        let id = self.background.follow(started, slot, launch);
+        if let (Some(name), Some(watcher)) = (teammate, &self.watcher) {
+            watcher.joined(&name, &id);
+        }
+        Ok(Launched::Background(id))
     }
 }
 

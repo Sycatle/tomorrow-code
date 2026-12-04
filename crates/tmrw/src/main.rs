@@ -150,6 +150,12 @@ async fn run() -> ExitCode {
             ExitCode::from(code as u8)
         }
         Some(Command::Bench(args)) => tmrw::bench::run(*args),
+        Some(Command::TeammatePane { journal, agent }) => {
+            match tmrw::teammate_panes::follow(&journal, &agent, &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            }
+        }
         Some(Command::Skill(tmrw::cli::SkillCommand::Eval(args))) => {
             tmrw::bench::skill_eval::run(*args)
         }

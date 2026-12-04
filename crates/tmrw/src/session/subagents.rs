@@ -78,6 +78,8 @@ pub struct Target {
     pub tasks: TaskTools,
     /// The boards of the task tools, one per conversation, which a resumed session refills.
     pub boards: TaskBoards,
+    /// What shows each teammate as it joins (a tmux pane in `--teammate-mode tmux`).
+    pub teammates: Option<Arc<dyn tmrw_tools::TeammateWatcher>>,
     /// The scheduled prompts of the session, which `CronCreate` and its siblings act on.
     pub schedule: Schedule,
     /// The session's `Glob`: the subagents' globs share the folders it keeps.
@@ -406,6 +408,9 @@ pub fn registry(
     let mut task_tool = Task::new(background.clone(), runner.clone(), agents);
     if let Some(teams) = &teams {
         task_tool = task_tool.with_teams(teams.clone());
+        if let Some(watcher) = target.teammates.clone() {
+            task_tool = task_tool.with_watcher(watcher);
+        }
     }
     let task: Arc<dyn Tool> = Arc::new(Guarded::new(task_tool, guard));
     runner.install(&task);

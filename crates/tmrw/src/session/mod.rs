@@ -1264,6 +1264,11 @@ impl Harness {
                 disabled,
                 tasks,
                 boards: boards.clone(),
+                teammates: crate::teammate_panes::watcher(
+                    options.teammate_mode(),
+                    &judge_vars,
+                    &env.journal,
+                ),
                 schedule: schedule.clone(),
                 glob,
                 config_dir: config_dir.clone(),

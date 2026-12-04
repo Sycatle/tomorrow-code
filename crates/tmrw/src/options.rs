@@ -95,6 +95,8 @@ pub struct RunOptions {
     permission_prompt_tool: Option<String>,
     permission_prompts: PermissionPrompts,
     mcp_config: Vec<String>,
+    /// `--teammate-mode`: where the teammates of an agent team show.
+    teammate_mode: Option<crate::teammate_panes::TeammateMode>,
     strict_mcp_config: bool,
     ide: bool,
     channels: Vec<String>,
@@ -237,6 +239,7 @@ impl RunOptions {
                 .chain(cli.mcp_config)
                 .collect(),
             strict_mcp_config: cli.strict_mcp_config,
+            teammate_mode: cli.teammate_mode,
             ide: cli.ide,
             channels: cli
                 .channels
@@ -508,6 +511,10 @@ impl RunOptions {
 
     pub fn provider(&self) -> Option<LoginProvider> {
         self.provider
+    }
+
+    pub fn teammate_mode(&self) -> Option<crate::teammate_panes::TeammateMode> {
+        self.teammate_mode
     }
 
     pub fn effort(&self) -> Option<Effort> {
