@@ -8,6 +8,11 @@ export function applyDetailChange(d: SessionDetail, c: DetailChange): void {
     case "turn_add":
       d.turns.push(c.turn);
       break;
+    case "turns_cut": {
+      const at = d.turns.findIndex((t) => t.id === c.from);
+      if (at >= 0) d.turns.splice(at);
+      break;
+    }
     case "block_set": {
       const turn = d.turns.find((t) => t.id === c.turn);
       if (!turn) break;

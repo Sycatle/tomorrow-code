@@ -387,6 +387,20 @@ impl SessionProjection {
                 });
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
+            Event::Rewound {
+                conversation: Ok(Some(prompt)),
+                ..
+            } => {
+                if let Some(at) = self
+                    .turns
+                    .iter()
+                    .rposition(|turn| turn.user.text == *prompt)
+                {
+                    let from = self.turns[at].id.clone();
+                    self.turns.truncate(at);
+                    out.push(DetailChange::TurnsCut { from });
+                }
+            }
             Event::InboundHeld { from, .. } => {
                 self.state = SessionState::Waiting;
                 self.status = format!("attend l'accord pour un message de {from}");

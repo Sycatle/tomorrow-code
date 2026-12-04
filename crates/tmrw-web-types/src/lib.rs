@@ -1279,6 +1279,10 @@ pub enum DetailChange {
     TurnAdd {
         turn: Turn,
     },
+    /// A `/rewind` of the conversation took out the turn `from` and every turn after it.
+    TurnsCut {
+        from: String,
+    },
     /// Replaces the block at `index` of a turn, or appends it when `index` is the length.
     BlockSet {
         turn: String,
