@@ -75,6 +75,7 @@ impl WebServer {
             gate: Gate::new(&settings.allowed_hosts, access::dns_name().await.as_deref()),
             port: listener.local_addr()?.port(),
             devices,
+            shell_notes: crate::api::ShellNotes::default(),
         });
         Ok(Self {
             listener,
@@ -103,6 +104,8 @@ pub(crate) struct App {
     gate: Gate,
     pub(crate) devices: Devices,
     port: u16,
+    /// The commands run through the shell route, told to the model with the next prompt.
+    pub(crate) shell_notes: crate::api::ShellNotes,
 }
 
 fn router(app: Arc<App>) -> Router {
@@ -839,6 +842,8 @@ mod tests {
         log: Vec<Delta>,
         live: broadcast::Sender<Delta>,
         executed: Mutex<Vec<Command>>,
+        /// The folder of the one session `live`, when the test has one.
+        worktree: Option<String>,
     }
 
     impl Fake {
@@ -855,7 +860,15 @@ mod tests {
                 log: vec![delta(2), delta(3)],
                 live: broadcast::channel(16).0,
                 executed: Mutex::new(Vec::new()),
+                worktree: None,
             })
+        }
+
+        /// With the session `live` working in `worktree`.
+        fn with_session(worktree: &std::path::Path) -> Arc<Self> {
+            let mut fake = Arc::into_inner(Self::new()).unwrap();
+            fake.worktree = Some(worktree.display().to_string());
+            Arc::new(fake)
         }
     }
 
@@ -884,8 +897,21 @@ mod tests {
             }
         }
 
-        fn session(&self, _id: &str) -> Option<SessionDetail> {
-            None
+        fn session(&self, id: &str) -> Option<SessionDetail> {
+            let worktree = self.worktree.clone().filter(|_| id == "live")?;
+            let identity = crate::projection::SessionIdentity {
+                id: tmrw_core::SessionId(id.into()),
+                title: String::new(),
+                project: worktree.clone(),
+                account: String::new(),
+                model: String::new(),
+                host: String::new(),
+                worktree,
+                journal: String::new(),
+                permission: tmrw_web_types::PermissionMode::Ask,
+                started_at: 0,
+            };
+            Some(crate::projection::SessionProjection::new(identity).detail())
         }
 
         fn follow_session(&self, _id: &str, _since: Option<u64>) -> Option<Follow<DetailDelta>> {
@@ -905,6 +931,8 @@ mod tests {
         address: SocketAddr,
         token: String,
         code: String,
+        /// The bearer token of a script.
+        script: String,
         _dir: tempfile::TempDir,
     }
 
@@ -920,6 +948,7 @@ mod tests {
         let first = devices.mint("http://localhost/pair").unwrap().code;
         let token = devices.redeem(&first, "Test", DeviceKind::Laptop).unwrap();
         let code = devices.mint("http://localhost/pair").unwrap().code;
+        let script = devices.issue("ci").unwrap();
         let server = WebServer::bind(&WebSettings::new(0, Vec::new()), backend, devices)
             .await
             .unwrap();
@@ -929,6 +958,7 @@ mod tests {
             address,
             token,
             code,
+            script,
             _dir: dir,
         }
     }
@@ -1186,5 +1216,62 @@ mod tests {
         .await;
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
         assert!(answer.contains("text/html"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_script_runs_a_shell_command_and_the_model_hears_of_it_with_the_next_prompt() {
+        let folder = tempfile::tempdir().unwrap();
+        let fake = Fake::with_session(folder.path());
+        let served = serve(Arc::clone(&fake)).await;
+        let bearer = format!("Authorization: Bearer {}\r\n", served.script);
+        let shell = post(
+            "/api/v1/sessions/live/shell",
+            "localhost",
+            "",
+            &bearer,
+            r#"{"command":"echo hi"}"#,
+        );
+        let answer = exchange(served.address, &shell, "}").await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains(r#""stdout":"hi\n""#), "{answer}");
+        let prompt = post(
+            "/api/v1/sessions/live/prompt_async",
+            "localhost",
+            "",
+            &bearer,
+            r#"{"text":"go on"}"#,
+        );
+        let answer = exchange(served.address, &prompt, "\r\n\r\n").await;
+        assert!(answer.starts_with("HTTP/1.1 202"), "{answer}");
+        let sent = fake.executed.lock().unwrap().pop();
+        let Some(Command::Session {
+            command: tmrw_core::Command::Prompt { text, .. },
+            ..
+        }) = sent
+        else {
+            panic!("no prompt sent: {sent:?}");
+        };
+        assert_eq!(
+            text,
+            "[tmrw] The user ran `echo hi` in the shell: it succeeded. Its output:\nhi\n\ngo on"
+        );
+        let unknown = post(
+            "/api/v1/sessions/gone/shell",
+            "localhost",
+            "",
+            &bearer,
+            r#"{"command":"true"}"#,
+        );
+        let answer = exchange(served.address, &unknown, "\r\n\r\n").await;
+        assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+        let forged = post(
+            "/api/v1/sessions/live/shell",
+            "localhost",
+            "",
+            "Authorization: Bearer nope\r\n",
+            r#"{"command":"true"}"#,
+        );
+        let answer = exchange(served.address, &forged, "\r\n\r\n").await;
+        assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
     }
 }

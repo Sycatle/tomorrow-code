@@ -226,6 +226,54 @@ struct PromptRequest {
     text: String,
 }
 
+/// The longest output of a shell command the model is told.
+const NOTE_LIMIT: usize = 10_000;
+
+/// What `/shell` ran in each session since its last prompt: the model hears of it with the
+/// next one, as after `!` in the terminal.
+#[derive(Default)]
+pub(crate) struct ShellNotes(std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>);
+
+impl ShellNotes {
+    fn notes(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Vec<String>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn push(&self, session: &str, command: &str, ok: bool, output: &str) {
+        let status = if ok { "it succeeded" } else { "it failed" };
+        let output = output.trim_end();
+        let note = if output.is_empty() {
+            format!("The user ran `{command}` in the shell: {status}, with no output.")
+        } else {
+            let kept: String = output.chars().take(NOTE_LIMIT).collect();
+            let cut = if kept.len() < output.len() {
+                "\n[output cut]"
+            } else {
+                ""
+            };
+            format!("The user ran `{command}` in the shell: {status}. Its output:\n{kept}{cut}")
+        };
+        self.notes()
+            .entry(session.to_owned())
+            .or_default()
+            .push(note);
+    }
+
+    /// `text` after the notes of `session`, which are then spent.
+    fn noted(&self, session: &str, text: String) -> String {
+        match self.notes().remove(session) {
+            Some(notes) if !notes.is_empty() => {
+                let notes: Vec<String> =
+                    notes.iter().map(|note| format!("[tmrw] {note}")).collect();
+                format!("{}\n\n{text}", notes.join("\n"))
+            }
+            _ => text,
+        }
+    }
+}
+
 fn prompt_command(session: String, text: String) -> Command {
     Command::Session {
         session,
@@ -249,7 +297,10 @@ async fn prompt(
     };
     if let Err(rejected) = app
         .backend
-        .execute(prompt_command(id.clone(), request.text))
+        .execute(prompt_command(
+            id.clone(),
+            app.shell_notes.noted(&id, request.text),
+        ))
         .await
     {
         return refused(rejected.to_string());
@@ -284,7 +335,8 @@ async fn prompt_async(
     if app.backend.session(&id).is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match app.backend.execute(prompt_command(id, request.text)).await {
+    let text = app.shell_notes.noted(&id, request.text);
+    match app.backend.execute(prompt_command(id, text)).await {
         Ok(_) => StatusCode::ACCEPTED.into_response(),
         Err(rejected) => refused(rejected.to_string()),
     }
@@ -559,12 +611,18 @@ async fn shell(
         .output()
         .await;
     match output {
-        Ok(output) => Json(serde_json::json!({
+        Ok(output) => {
+            let mut said = String::from_utf8_lossy(&output.stdout).into_owned();
+            said.push_str(&String::from_utf8_lossy(&output.stderr));
+            app.shell_notes
+                .push(&id, &request.command, output.status.success(), &said);
+            Json(serde_json::json!({
             "code": output.status.code(),
             "stdout": String::from_utf8_lossy(&output.stdout),
             "stderr": String::from_utf8_lossy(&output.stderr),
-        }))
-        .into_response(),
+            }))
+            .into_response()
+        }
         Err(failed) => refused(failed.to_string()),
     }
 }
