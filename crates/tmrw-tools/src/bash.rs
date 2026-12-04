@@ -402,7 +402,9 @@ impl Tool for Bash {
             let (cwd, moved) = self.dirs.current_or_reset(&session);
             // The shell says where it ended, for the next command to start there. A command in
             // the background does not move the session.
-            let marker = (!input.run_in_background).then(CwdMarker::new);
+            // Without shells (background tasks off), a call that asks for it runs in the foreground.
+            let background = input.run_in_background && self.shells.is_some();
+            let marker = (!background).then(CwdMarker::new);
             let script = self.script(&input.command, &cwd, marker.as_ref(), true);
             let sandboxed = input.dangerously_disable_sandbox != Some(true);
             let (command, run, sandbox) = self
@@ -414,7 +416,7 @@ impl Tool for Bash {
                     input.allowed_domains.clone(),
                 )
                 .await?;
-            if input.run_in_background {
+            if background {
                 let shells = self
                     .shells
                     .as_ref()
@@ -544,7 +546,8 @@ impl Tool for Bash {
             return ReportedCall::plain(self.call_content(input));
         }
         ReportedCall::reported(Box::pin(async move {
-            let background = input.get("run_in_background") == Some(&Value::Bool(true));
+            let background = self.shells.is_some()
+                && input.get("run_in_background") == Some(&Value::Bool(true));
             let watch = match self.edits.as_ref().filter(|_| !background) {
                 Some(watch) => watch.before().await.map(|before| (watch, before)),
                 None => None,

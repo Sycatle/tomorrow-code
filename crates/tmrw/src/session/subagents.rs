@@ -263,7 +263,10 @@ pub fn registry(
         environment: target.environment,
         advisor: target.advisor,
         guard: guard.clone(),
-        bash: bash.with_shells(shells.clone()),
+        bash: match background.allows_background() {
+            true => bash.with_shells(shells.clone()),
+            false => bash,
+        },
         shells: shells.clone(),
         background: background.clone(),
         skills: extensions.skills,

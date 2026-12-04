@@ -38,6 +38,8 @@ pub const MAX_CONCURRENT: usize = 20;
 pub struct SubagentLimits {
     concurrent: usize,
     depth: u32,
+    /// Whether commands and agents may run in the background.
+    background: bool,
 }
 
 impl Default for SubagentLimits {
@@ -52,20 +54,38 @@ impl SubagentLimits {
         Self {
             concurrent: concurrent.max(1),
             depth,
+            background: true,
         }
     }
 
     /// `concurrent` subagents at once and Claude Code's depth, unless
     /// `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` or `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` say
-    /// otherwise.
+    /// otherwise. As in Claude Code 2.1.330, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` and `--bare`
+    /// (`CLAUDE_CODE_SIMPLE`) run everything in the foreground.
     pub fn from_vars(vars: &HashMap<String, String>, concurrent: usize) -> Self {
         let number = |key: &str| vars.get(key).and_then(|value| value.trim().parse().ok());
-        Self::new(
-            number("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS").unwrap_or(concurrent),
-            number("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH")
-                .and_then(|depth: usize| u32::try_from(depth).ok())
-                .unwrap_or(MAX_DEPTH),
-        )
+        let set = |key: &str| {
+            vars.get(key).is_some_and(|value| {
+                matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                )
+            })
+        };
+        Self {
+            background: !set("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") && !set("CLAUDE_CODE_SIMPLE"),
+            ..Self::new(
+                number("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS").unwrap_or(concurrent),
+                number("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH")
+                    .and_then(|depth: usize| u32::try_from(depth).ok())
+                    .unwrap_or(MAX_DEPTH),
+            )
+        }
+    }
+
+    /// Whether commands and agents may run in the background.
+    pub fn allows_background(&self) -> bool {
+        self.background
     }
 
     /// Whether an agent at `depth` (0 for the main conversation) may launch subagents.
@@ -1440,6 +1460,11 @@ impl Background {
         Self::with_limits(SubagentLimits::new(limit, MAX_DEPTH))
     }
 
+    /// Whether commands and agents may run in the background in this tree.
+    pub fn allows_background(&self) -> bool {
+        self.limits.allows_background()
+    }
+
     pub fn with_limits(limits: SubagentLimits) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::default(),
@@ -2027,7 +2052,8 @@ impl Task {
             ));
         }
         let slot = self.background.acquire()?;
-        let foreground = input.run_in_background == Some(false) && !agent.background;
+        let foreground = (input.run_in_background == Some(false) && !agent.background)
+            || !self.background.allows_background();
         let agent = match fork {
             Some(_) => agent.clone(),
             None => agent.briefed(&input),
