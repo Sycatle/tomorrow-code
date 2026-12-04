@@ -194,6 +194,8 @@ struct Engine {
     inbox: Inbox,
     /// What the runs told the person, until the host shows it.
     notices: Mutex<Vec<String>>,
+    /// Whether the end of a background run is told the person too (verbose mode).
+    tell_background: AtomicBool,
     stop_continuations: u32,
     transcripts: Option<Arc<dyn Transcripts>>,
     titles: Option<Arc<dyn SessionTitles>>,
@@ -255,6 +257,7 @@ impl Hooks {
             observer: env.observer.clone(),
             inbox: Inbox::default(),
             notices: Mutex::default(),
+            tell_background: AtomicBool::new(false),
             stop_continuations: env.stop_continuations,
             transcripts: env.transcript,
             titles: env.titles,
@@ -395,6 +398,14 @@ impl Hooks {
             text.push_str(&format!("\n{line}"));
         }
         text
+    }
+
+    /// Tells the person, among the notices, when a background hook ends: Claude Code does in
+    /// verbose mode.
+    pub fn tell_background(&self, on: bool) {
+        if let Some(engine) = &self.0 {
+            engine.tell_background.store(on, Ordering::Relaxed);
+        }
     }
 
     /// What hook runs told the person since the last time (`systemMessage`, non-blocking errors,
@@ -770,6 +781,22 @@ impl Engine {
             if let (Some(observer), Some(id)) = (&engine.observer, id) {
                 let told = live.as_ref().is_some_and(observe::Live::was_told);
                 observe::finish(observer.as_ref(), id, name.clone(), event, &response, told);
+            }
+            if engine.tell_background.load(Ordering::Relaxed) {
+                let end = match &response {
+                    Response::Exited { code: Some(0), .. } => "completed".to_owned(),
+                    Response::Exited {
+                        code: Some(code), ..
+                    } => format!("failed with exit code {code}"),
+                    Response::Exited { code: None, .. } => "was killed".to_owned(),
+                    Response::Failed(error) => format!("failed: {error}"),
+                    Response::TimedOut => "timed out".to_owned(),
+                };
+                engine
+                    .notices
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!("Async hook {name} {end}"));
             }
             if !matches!(response, Response::TimedOut) {
                 if let Some(scope) = &scope

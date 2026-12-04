@@ -209,6 +209,7 @@ pub async fn run(
         PathBuf::from(&info.cwd),
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")),
     );
+    harness.tell_background_hooks(options.verbose() || interface.verbose);
     let mut app = opening_screen(&info, &past, warnings)
         .with_control(Arc::new(Controls(harness.permissions())))
         .with_inbound(inbound)

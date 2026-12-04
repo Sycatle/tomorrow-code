@@ -1464,6 +1464,11 @@ impl Harness {
         Arc::new(self.shell.clone())
     }
 
+    /// Tells the end of each background hook among the hook notices (verbose mode).
+    pub fn tell_background_hooks(&self, on: bool) {
+        self.notify.0.tell_background(on);
+    }
+
     /// `Notification` of type `auth_success`, for a login that succeeded in the session.
     pub fn auth_success(&self) -> Arc<dyn Fn() + Send + Sync> {
         let (hooks, session) = self.notify.clone();
