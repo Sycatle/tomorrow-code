@@ -600,6 +600,21 @@ impl Backend for DaemonBackend {
                 page.reset(&scope, &key).map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::SetSandboxMode { mode } => {
+                super::system::change_sandbox(super::system::SandboxChange::Mode(mode))
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::SetSandboxStrict { strict } => {
+                super::system::change_sandbox(super::system::SandboxChange::Strict(strict))
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::ExcludeSandboxCommand { pattern } => {
+                super::system::change_sandbox(super::system::SandboxChange::Exclude(pattern))
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
             Command::CleanWorktrees { .. } => {
                 let projects: Vec<PathBuf> =
                     self.jobs.list().into_iter().map(|card| card.cwd).collect();

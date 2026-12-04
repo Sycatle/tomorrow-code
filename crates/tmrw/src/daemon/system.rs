@@ -219,6 +219,74 @@ fn user_sandbox() -> Option<serde_json::Value> {
         .find_map(|settings| settings.get("sandbox").cloned())
 }
 
+/// What the page's sandbox commands change, in the user's `tmrw.jsonc`, as `/sandbox` does for
+/// the mode: the host's sandbox is the user's.
+pub(super) enum SandboxChange {
+    Mode(SandboxMode),
+    Strict(bool),
+    Exclude(String),
+}
+
+/// Writes `change` in the user's `tmrw.jsonc`, keeping its comments.
+pub(super) fn change_sandbox(change: SandboxChange) -> Result<(), String> {
+    let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+    change_sandbox_in(&dirs.config().join("tmrw.jsonc"), change)
+}
+
+fn change_sandbox_in(file: &Path, change: SandboxChange) -> Result<(), String> {
+    use serde_json::json;
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("{}: {error}", file.display())),
+    };
+    let settings: serde_json::Value = match text.trim() {
+        "" => json!({}),
+        _ => serde_json::from_str(&tmrw_config::jsonc_to_json(&text))
+            .map_err(|error| format!("{}: {error}", file.display()))?,
+    };
+    let mut document = tmrw_config::Document::new(text);
+    let mut set = |key: &str, value: serde_json::Value| {
+        document
+            .set(&["sandbox", key], &value)
+            .map_err(|error| format!("{}: {error}", file.display()))
+    };
+    match change {
+        SandboxChange::Mode(mode) => {
+            let (enabled, auto) = match mode {
+                SandboxMode::AutoAllow => (true, true),
+                SandboxMode::Regular => (true, false),
+                SandboxMode::Off => (false, false),
+            };
+            set("enabled", json!(enabled))?;
+            set("autoAllowBashIfSandboxed", json!(auto))?;
+        }
+        SandboxChange::Strict(strict) => set("allowUnsandboxedCommands", json!(!strict))?,
+        SandboxChange::Exclude(pattern) => {
+            let pattern = pattern.trim().to_owned();
+            if pattern.is_empty() {
+                return Err("the pattern is empty".to_owned());
+            }
+            let mut excluded: Vec<serde_json::Value> = settings
+                .pointer("/sandbox/excludedCommands")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if !excluded
+                .iter()
+                .any(|known| known.as_str() == Some(pattern.as_str()))
+            {
+                excluded.push(json!(pattern));
+            }
+            set("excludedCommands", json!(excluded))?;
+        }
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    }
+    std::fs::write(file, document.text()).map_err(|error| format!("{}: {error}", file.display()))
+}
+
 /// What the daemon keeps up by itself, as the page lists it.
 fn maintenance(data: &Path) -> Vec<MaintenanceRow> {
     vec![
@@ -289,6 +357,31 @@ fn kind(event: &SecurityEvent) -> (AuditKind, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sandbox_commands_write_the_user_file_and_keep_its_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tmrw.jsonc");
+        std::fs::write(&file, "{\n  // mine\n  \"lang\": \"fr\"\n}\n").unwrap();
+        change_sandbox_in(&file, SandboxChange::Mode(SandboxMode::Regular)).unwrap();
+        change_sandbox_in(&file, SandboxChange::Strict(true)).unwrap();
+        change_sandbox_in(&file, SandboxChange::Exclude("docker:*".into())).unwrap();
+        change_sandbox_in(&file, SandboxChange::Exclude("docker:*".into())).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("// mine"));
+        let settings: serde_json::Value =
+            serde_json::from_str(&tmrw_config::jsonc_to_json(&text)).unwrap();
+        assert_eq!(
+            settings["sandbox"],
+            serde_json::json!({
+                "enabled": true,
+                "autoAllowBashIfSandboxed": false,
+                "allowUnsandboxedCommands": false,
+                "excludedCommands": ["docker:*"],
+            })
+        );
+        assert!(change_sandbox_in(&file, SandboxChange::Exclude(" ".into())).is_err());
+    }
 
     #[test]
     fn sizes_read_as_the_page_writes_them() {
