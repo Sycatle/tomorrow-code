@@ -59,6 +59,18 @@ pub(crate) fn hosts(file: &Path) -> Vec<String> {
     RemoteStore(file.to_path_buf()).load().hosts
 }
 
+/// Takes `host` out of `remotes.json`; whether it was there.
+pub(crate) fn forget(file: &Path, host: &str) -> std::io::Result<bool> {
+    let store = RemoteStore(file.to_path_buf());
+    let mut remotes = store.load();
+    let before = remotes.hosts.len();
+    remotes.hosts.retain(|known| known != host);
+    if remotes.hosts.len() == before {
+        return Ok(false);
+    }
+    store.save(&remotes).map(|()| true)
+}
+
 /// The file of the hosts, `remotes.json` of the config folder.
 struct RemoteStore(PathBuf);
 
@@ -193,25 +205,20 @@ impl RemoteArgs {
                 }
             },
             RemoteCommand::List => list(&ssh, &store, out).await,
-            RemoteCommand::Rm { host } => {
-                let mut remotes = store.load();
-                let before = remotes.hosts.len();
-                remotes.hosts.retain(|known| *known != host);
-                if remotes.hosts.len() == before {
+            RemoteCommand::Rm { host } => match forget(&store.0, &host) {
+                Ok(false) => {
                     let _ = writeln!(err, "no remote named {host}");
-                    return 1;
+                    1
                 }
-                match store.save(&remotes) {
-                    Ok(()) => {
-                        let _ = writeln!(out, "removed {host}");
-                        0
-                    }
-                    Err(error) => {
-                        let _ = writeln!(err, "cannot write {}: {error}", store.0.display());
-                        1
-                    }
+                Ok(true) => {
+                    let _ = writeln!(out, "removed {host}");
+                    0
                 }
-            }
+                Err(error) => {
+                    let _ = writeln!(err, "cannot write {}: {error}", store.0.display());
+                    1
+                }
+            },
         }
     }
 }

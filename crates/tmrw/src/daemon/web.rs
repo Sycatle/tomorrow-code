@@ -865,6 +865,15 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::ForgetHost { host } => {
+                let dirs = tmrw_config::Dirs::from_env()
+                    .map_err(|_| Rejected::new("there is no folder of tmrw for the hosts"))?;
+                match crate::remote::forget(&dirs.config().join("remotes.json"), &host) {
+                    Ok(true) => Ok(None),
+                    Ok(false) => Err(Rejected::new(format!("no remote named {host}"))),
+                    Err(error) => Err(Rejected::new(error.to_string())),
+                }
+            }
             Command::SetAutoSwitch { enabled } => {
                 let dirs = tmrw_config::Dirs::from_env()
                     .map_err(|_| Rejected::new("there is no folder of tmrw for the accounts"))?;
@@ -1126,7 +1135,10 @@ impl Backend for DaemonBackend {
                 .map(|card| card.name.clone())
                 .unwrap_or_else(|| id.chars().take(8).collect())
         };
-        Some(super::system::report(&self.data, &projects, &titles).await)
+        let remotes = tmrw_config::Dirs::from_env()
+            .map(|dirs| crate::remote::hosts(&dirs.config().join("remotes.json")))
+            .unwrap_or_default();
+        Some(super::system::report(&self.data, &projects, remotes, &titles).await)
     }
 
     async fn delete_session(&self, id: &str) -> Result<(), Rejected> {

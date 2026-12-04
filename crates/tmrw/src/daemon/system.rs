@@ -16,20 +16,43 @@ use tmrw_web_types::{
 const AUDIT_DAYS: i64 = 7;
 const AUDIT_ROWS: usize = 200;
 
-/// The page, for the sessions of `projects` and the journal of `data`. The devices are the
-/// server's to add.
+/// The page, for the sessions of `projects`, the journal of `data` and the hosts of `remotes`.
+/// The devices are the server's to add.
 pub(super) async fn report(
     data: &Path,
     projects: &[PathBuf],
+    remotes: Vec<String>,
     titles: &(dyn Fn(&str) -> String + Sync),
 ) -> SystemReport {
     let (bytes, places) = pools(projects).await;
     SystemReport {
         sandbox: Some(sandbox()),
-        hosts: vec![host(data, bytes, places)],
+        hosts: std::iter::once(host(data, bytes, places))
+            .chain(remotes.into_iter().map(remote))
+            .collect(),
         devices: Vec::new(),
         maintenance: maintenance(data),
         audit: audit(data, titles),
+    }
+}
+
+/// A host of `remotes.json`, as its name only: the page does not probe it.
+fn remote(name: String) -> HostReport {
+    HostReport {
+        host: name,
+        cpu_pct: None,
+        ram_pct: None,
+        ram_label: None,
+        disk_pct: None,
+        disk_label: None,
+        version: String::new(),
+        update_to: None,
+        uptime_secs: None,
+        slots: 0,
+        journal_label: None,
+        note: Some("hôte distant (tmrw remote)".to_owned()),
+        last_seen: None,
+        clean_note: None,
     }
 }
 
@@ -473,8 +496,12 @@ mod tests {
     #[tokio::test]
     async fn the_page_has_this_host_and_an_empty_journal_reads_as_no_decision() {
         let data = tempfile::tempdir().unwrap();
-        let report = report(data.path(), &[], &|id| id.to_owned()).await;
-        assert_eq!(report.hosts.len(), 1);
+        let report = report(data.path(), &[], vec!["box".to_owned()], &|id| {
+            id.to_owned()
+        })
+        .await;
+        assert_eq!(report.hosts.len(), 2);
+        assert_eq!(report.hosts[1].host, "box");
         assert_eq!(report.hosts[0].version, env!("CARGO_PKG_VERSION"));
         assert!(report.hosts[0].clean_note.is_none());
         assert!(report.audit.is_empty());
