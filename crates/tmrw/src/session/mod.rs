@@ -1116,7 +1116,9 @@ impl Harness {
         let heard = hooks::InstructionsHeard::new(guard.hooks(), &instructions);
         // As in Claude Code: `CLAUDE_CODE_ENABLE_TASKS=false` or
         // `CLAUDE_CODE_TODO_REMINDER_MODE=off` turn the reminder of the task tools off.
-        let remind_tasks = offered.keeps("TaskUpdate") && tasks_reminded;
+        // Claude Code's `-p` offers no task tool, so it never tells this reminder there.
+        let remind_tasks =
+            audience != Audience::Headless && offered.keeps("TaskUpdate") && tasks_reminded;
         let reminded_boards = boards.clone();
         let reminded_channels = channels.clone();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
