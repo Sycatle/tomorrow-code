@@ -15,9 +15,18 @@ import { ALL_PAGES } from "../nav";
 import View from "../pages/view/View";
 import { navigate, path } from "../router";
 import { cycleTheme } from "../theme";
-import { newProjectOpen, paletteOpen, setContextOpen, setMoreOpen, setPaletteOpen } from "../ui";
+import {
+  keysOpen,
+  newProjectOpen,
+  paletteOpen,
+  setContextOpen,
+  setKeysOpen,
+  setMoreOpen,
+  setPaletteOpen,
+} from "../ui";
 import { Banners } from "./Banners";
 import { setFavicon } from "./favicon";
+import { KeyHelp } from "./KeyHelp";
 import { MoreSheet } from "./MoreSheet";
 
 import { Rail } from "./Rail";
@@ -60,6 +69,7 @@ function useShortcuts() {
       return;
     }
     if (e.key === "Escape") {
+      setKeysOpen(false);
       setPaletteOpen(false);
       setMoreOpen(false);
       setContextOpen(false);
@@ -75,7 +85,10 @@ function useShortcuts() {
       }
       return;
     }
-    if (e.key === "g") chord = Date.now();
+    if (e.key === "?") {
+      e.preventDefault();
+      setKeysOpen(!keysOpen());
+    } else if (e.key === "g") chord = Date.now();
     else if (e.key === "n") {
       e.preventDefault();
       navigate("/nouvelle");
@@ -168,6 +181,7 @@ export function Shell() {
         <TabBar />
       </div>
       <MoreSheet />
+      <KeyHelp />
       <Show when={paletteOpen()}>
         <Palette />
       </Show>

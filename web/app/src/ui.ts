@@ -49,5 +49,6 @@ export { current as toastNow };
 
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 export const [moreOpen, setMoreOpen] = createSignal(false);
+export const [keysOpen, setKeysOpen] = createSignal(false);
 export const [contextOpen, setContextOpen] = createSignal(false);
 export const [newProjectOpen, setNewProjectOpen] = createSignal(false);

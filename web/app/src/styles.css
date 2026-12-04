@@ -3328,3 +3328,20 @@ body.compact-rail .rail-foot .btn {
   font-family: var(--mono, monospace);
   font-size: var(--fs-sm);
 }
+.keyhelp-title {
+  margin: 0;
+  padding: 14px 16px 6px;
+  color: var(--strong);
+  font-weight: 600;
+}
+.keyhelp li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 4px 10px;
+}
+.keyhelp kbd {
+  min-width: 72px;
+  font-family: var(--mono, monospace);
+  color: var(--strong);
+}
