@@ -198,6 +198,7 @@ export const en: Record<CoreKey, string> = {
   "kpi.quota_note_visit": "of quota used while you were away",
   "kpi.quota_note_week": "of the week",
   "kpi.quota_note_month": "of capacity on average",
+  "kpi.spend": "{usd} spent · cache hit {pct} %",
   "queue.title": "Waits for you",
   "queue.hint_browse": "browse",
   "queue.hint_open": "open",

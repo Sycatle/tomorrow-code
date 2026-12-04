@@ -184,6 +184,7 @@ impl DaemonBackend {
             .start_of_day()
             .map_or(to - to % DAY, |day| day.timestamp().as_second());
         let visit = self.work.visit(WEB_CLIENT).map(|ms| ms / 1000);
+        let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok();
         [
             Some((PeriodId::Today, midnight)),
             visit.map(|from| (PeriodId::SinceVisit, from)),
@@ -195,6 +196,10 @@ impl DaemonBackend {
         .map(|(id, from)| {
             let digest = self.work.digest(from * 1000);
             let delivered = digest["delivered"].as_u64().unwrap_or(0);
+            let cost = journal
+                .as_ref()
+                .and_then(|journal| journal.cost_since(from * 1000).ok())
+                .unwrap_or_default();
             PeriodSummary {
                 id,
                 from,
@@ -207,6 +212,10 @@ impl DaemonBackend {
                 agents_trend: Vec::new(),
                 quota_trend: Vec::new(),
                 feed_len: FEED,
+                cost_micro_usd: cost.cost_micro_usd,
+                cache_hit_pct: cost
+                    .cache_hit_rate()
+                    .map(|rate| (rate * 100.0).round() as u32),
             }
         })
         .collect()

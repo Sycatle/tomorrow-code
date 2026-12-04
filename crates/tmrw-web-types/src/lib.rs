@@ -453,6 +453,13 @@ pub struct PeriodSummary {
     pub agents_trend: Vec<u32>,
     pub quota_trend: Vec<u32>,
     pub feed_len: u32,
+    /// What the calls to the model cost over the period, in millionths of a dollar.
+    #[serde(default)]
+    pub cost_micro_usd: u64,
+    /// The share of the input read from the prompt cache over the period, in percent; `None`
+    /// before any call.
+    #[serde(default)]
+    pub cache_hit_pct: Option<u32>,
 }
 
 /// Global switches of the Vue.

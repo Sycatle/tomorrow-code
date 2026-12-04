@@ -197,6 +197,7 @@ export const fr = {
   "kpi.quota_note_visit": "de quota consommé pendant ton absence",
   "kpi.quota_note_week": "de la semaine",
   "kpi.quota_note_month": "de capacité en moyenne",
+  "kpi.spend": "{usd} dépensés · cache {pct} %",
   "queue.title": "T'attend",
   "queue.hint_browse": "parcourir",
   "queue.hint_open": "ouvrir",

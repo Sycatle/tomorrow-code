@@ -54,6 +54,13 @@ export function Kpis() {
     }
   };
 
+  const spend = () => {
+    const p = s();
+    if (!p || p.cache_hit_pct === null || p.cache_hit_pct === undefined) return "";
+    const usd = `$${(p.cost_micro_usd / 1_000_000).toFixed(2)}`;
+    return t("kpi.spend", { usd, pct: p.cache_hit_pct });
+  };
+
   return (
     <div class="kpis">
       <div class="kpi ok">
@@ -99,7 +106,7 @@ export function Kpis() {
           <b>{quotaValue()}</b>
           <Spark values={s()?.quota_trend ?? [0, 0]} label={quotaTitle()} />
         </span>
-        <span class="n">{quotaNote()}</span>
+        <span class="n">{[quotaNote(), spend()].filter(Boolean).join(" · ")}</span>
       </div>
     </div>
   );

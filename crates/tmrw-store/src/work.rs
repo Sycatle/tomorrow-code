@@ -336,6 +336,35 @@ impl Journal {
         )
     }
 
+    /// The cost and the cache of every call to the model since `since_ms` (milliseconds since
+    /// the epoch), whatever the session.
+    pub fn cost_since(&self, since_ms: i64) -> Result<SessionsCost, Error> {
+        let unsigned = |value: i64| u64::try_from(value).unwrap_or(0);
+        let mut cost = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+                 COALESCE(SUM(cost_micro_usd), 0)
+             FROM turn_usage WHERE created_at >= ?1",
+            [since_ms],
+            |row| {
+                Ok(SessionsCost {
+                    turns: unsigned(row.get(0)?),
+                    input_tokens: unsigned(row.get(1)?),
+                    output_tokens: unsigned(row.get(2)?),
+                    cost_micro_usd: unsigned(row.get(3)?),
+                    ..SessionsCost::default()
+                })
+            },
+        )?;
+        (cost.cache_read_tokens, cost.cache_input_tokens) = self.conn.query_row(
+            "SELECT COALESCE(SUM(read_tokens), 0),
+                 COALESCE(SUM(read_tokens + written_tokens + input_tokens), 0)
+             FROM cache_turns WHERE created_at >= ?1",
+            [since_ms],
+            |row| Ok((unsigned(row.get(0)?), unsigned(row.get(1)?))),
+        )?;
+        Ok(cost)
+    }
+
     /// The cost and the cache of `sessions`, the first 500 of them.
     pub fn sessions_cost(&self, sessions: &[String]) -> Result<SessionsCost, Error> {
         let sessions = &sessions[..sessions.len().min(MAX_SESSIONS)];

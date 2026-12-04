@@ -8,4 +8,13 @@ export type PeriodSummary = { id: PeriodId, from: number, to: number, delivered:
 /**
  * Share of the weekly quota used (or consumed during the absence for `SinceVisit`), in percent.
  */
-quota_pct: number, agent_secs: number, delivered_trend: Array<number>, agents_trend: Array<number>, quota_trend: Array<number>, feed_len: number, };
+quota_pct: number, agent_secs: number, delivered_trend: Array<number>, agents_trend: Array<number>, quota_trend: Array<number>, feed_len: number, 
+/**
+ * What the calls to the model cost over the period, in millionths of a dollar.
+ */
+cost_micro_usd: number, 
+/**
+ * The share of the input read from the prompt cache over the period, in percent; `None`
+ * before any call.
+ */
+cache_hit_pct: number | null, };
