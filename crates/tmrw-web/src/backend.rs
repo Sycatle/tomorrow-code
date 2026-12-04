@@ -150,6 +150,12 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The file the notice `id` of the inbox names: its name and its bytes. `Some(None)` when
+    /// there is no such notice or file, `None` when the backend has no inbox.
+    async fn attachment(&self, _id: &str) -> Option<Option<(String, Vec<u8>)>> {
+        None
+    }
+
     /// The delivery of the pull request `number`: `Some(None)` when no project has it, `None`
     /// when the backend cannot read pull requests.
     async fn delivery(&self, _number: u32) -> Option<Option<tmrw_web_types::Delivery>> {

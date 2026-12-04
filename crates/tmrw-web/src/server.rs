@@ -126,6 +126,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/history", get(history))
         .route("/api/prs", get(pull_requests))
         .route("/api/delivery", get(delivery))
+        .route("/api/attachment", get(attachment))
         .route("/api/discover", get(discover))
         .route("/api/bilan", get(bilan))
         .route("/api/objective", get(objective))
@@ -489,6 +490,33 @@ async fn objective(State(app): State<Arc<App>>, Query(query): Query<ObjectiveQue
         Ok(Some(None)) => StatusCode::NOT_FOUND.into_response(),
         Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct AttachmentQuery {
+    id: String,
+}
+
+/// The file a notice of the inbox names, downloaded.
+async fn attachment(State(app): State<Arc<App>>, Query(query): Query<AttachmentQuery>) -> Response {
+    match app.backend.attachment(&query.id).await {
+        Some(Some((name, bytes))) => {
+            let name = name.replace(['"', '\\', '\r', '\n'], "_");
+            (
+                [
+                    (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"{name}\""),
+                    ),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        Some(None) => StatusCode::NOT_FOUND.into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
     }
 }
 

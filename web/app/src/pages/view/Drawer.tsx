@@ -179,6 +179,21 @@ function Body(props: { d: Decision }) {
           </div>
         )}
       </Match>
+      <Match when={d().kind === "notice" ? (d() as Extract<Decision["detail"], { kind: "notice" }>) : null}>
+        {(x) => (
+          <>
+            <p style="margin:0 0 10px">{x().text}</p>
+            <Show when={x().download}>
+              {(href) => (
+                <a class="btn sm" href={href()} download="">
+                  <Icon name="file" />
+                  {x().file?.split("/").pop()}
+                </a>
+              )}
+            </Show>
+          </>
+        )}
+      </Match>
       <Match
         when={d().kind === "permission" ? (d() as Extract<Decision["detail"], { kind: "permission" }>) : null}
       >

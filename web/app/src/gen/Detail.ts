@@ -6,7 +6,7 @@ import type { Question } from "./Question";
 /**
  * What the drawer shows, by kind of decision.
  */
-export type Detail = { "kind": "delivery", proofs: Array<Proof>, } | { "kind": "scoping", questions: Array<Question>, } | { "kind": "budget", accounts: Array<string>, } | { "kind": "drift", levers: Array<Lever>, } | { "kind": "trust", streak: Array<boolean>, points: Array<string>, note: string, } | { "kind": "question", question: Question, } | { "kind": "permission", command: string, note: string, 
+export type Detail = { "kind": "delivery", proofs: Array<Proof>, } | { "kind": "scoping", questions: Array<Question>, } | { "kind": "budget", accounts: Array<string>, } | { "kind": "drift", levers: Array<Lever>, } | { "kind": "trust", streak: Array<boolean>, points: Array<string>, note: string, } | { "kind": "question", question: Question, } | { "kind": "notice", text: string, file: string | null, download: string | null, } | { "kind": "permission", command: string, note: string, 
 /**
  * The text an `Edit` or a `Write` proposes (`Proposal`), which `e` opens in the editor.
  */

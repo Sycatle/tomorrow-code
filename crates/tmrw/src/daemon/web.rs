@@ -1222,6 +1222,29 @@ impl Backend for DaemonBackend {
         })
     }
 
+    async fn attachment(&self, id: &str) -> Option<Option<(String, Vec<u8>)>> {
+        self.inbox.as_ref()?;
+        let journal = self.data.join("journal.db");
+        let id = id.to_owned();
+        let found = tokio::task::spawn_blocking(move || {
+            let entry = tmrw_store::Journal::open(journal)
+                .ok()?
+                .inbox_entry(&id)
+                .ok()??;
+            let file = PathBuf::from(entry.question["file"].as_str()?);
+            let size = std::fs::metadata(&file).ok()?.len();
+            if entry.kind != tmrw_core::InboxKind::Notice || size > ATTACHMENT_MAX {
+                return None;
+            }
+            let name = file.file_name()?.to_string_lossy().into_owned();
+            Some((name, std::fs::read(&file).ok()?))
+        })
+        .await
+        .ok()
+        .flatten();
+        Some(found)
+    }
+
     async fn delivery(&self, number: u32) -> Option<Option<tmrw_web_types::Delivery>> {
         let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
         let mut found = None;
@@ -1593,6 +1616,9 @@ const LEAVE: &str = "Laisser";
 /// The answer that takes the third rung.
 const HAND_OFF: &str = "Reprendre";
 
+/// The largest file a notice offers for download from the page.
+const ATTACHMENT_MAX: u64 = 100 * 1024 * 1024;
+
 /// The prefix of the decisions of the inbox in the Vue.
 const INBOX: &str = "inbox";
 /// The entries of the inbox the Vue shows, and how often it reads them again.
@@ -1671,6 +1697,16 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
                 options: options.clone(),
             }],
         },
+        _ if entry.kind == InboxKind::Notice => {
+            let file = question["file"].as_str().map(str::to_owned);
+            Detail::Notice {
+                text: text(pick("notice")).unwrap_or_default(),
+                download: file
+                    .as_ref()
+                    .map(|_| format!("/api/attachment?id={}", entry.id)),
+                file,
+            }
+        }
         _ => Detail::Question {
             question: Question {
                 text: title.clone(),
@@ -1950,6 +1986,14 @@ mod inbox_tests {
         let decision = inbox_decision(&notice).unwrap();
         assert_eq!(decision.title, "Le rapport `/p/rapport.pdf`");
         assert_eq!(decision.action, "Vu");
+        assert_eq!(
+            decision.detail,
+            Detail::Notice {
+                text: "Le rapport".to_owned(),
+                file: Some("/p/rapport.pdf".to_owned()),
+                download: Some("/api/attachment?id=e1".to_owned()),
+            }
+        );
         assert!(!decision.outside_envelope);
 
         let asked = entry(

@@ -77,6 +77,13 @@ pub enum Detail {
     Question {
         question: Question,
     },
+    /// A notice a session left (`SendUserFile`, `PushNotification`): its text and, when it
+    /// names a file, where the page downloads it.
+    Notice {
+        text: String,
+        file: Option<String>,
+        download: Option<String>,
+    },
     Permission {
         command: String,
         note: String,
