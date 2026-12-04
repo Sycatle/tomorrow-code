@@ -1029,6 +1029,42 @@ impl Backend for DaemonBackend {
         })
     }
 
+    async fn delivery(&self, number: u32) -> Option<Option<tmrw_web_types::Delivery>> {
+        let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
+        let mut found = None;
+        for root in &roots {
+            if let Some(delivery) = super::prs::delivery(root, number).await {
+                found = Some(delivery);
+                break;
+            }
+        }
+        let Some(mut delivery) = found else {
+            return Some(None);
+        };
+        if let Ok(journal) = tmrw_store::Journal::open(self.data.join("journal.db"))
+            && let Ok(Some(session)) = journal.session_for_pr(&number.to_string())
+        {
+            let ids = [session.clone()];
+            if let Ok(cost) = journal.sessions_cost(&ids) {
+                delivery.equiv_cents = cost.cost_micro_usd / 10_000;
+                delivery.cache_pct = cost
+                    .cache_hit_rate()
+                    .map_or(0, |rate| (rate * 100.0).round() as u32);
+            }
+            delivery.account = journal
+                .session_account(&session)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            if let Ok(times) = journal.prompt_times(&session)
+                && let (Some(first), Some(last)) = (times.first(), times.last())
+            {
+                delivery.secs = u32::try_from((last - first).max(0) / 1000).unwrap_or(u32::MAX);
+            }
+        }
+        Some(Some(delivery))
+    }
+
     fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {
         let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
         Some(

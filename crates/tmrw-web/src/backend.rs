@@ -145,6 +145,12 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The delivery of the pull request `number`: `Some(None)` when no project has it, `None`
+    /// when the backend cannot read pull requests.
+    async fn delivery(&self, _number: u32) -> Option<Option<tmrw_web_types::Delivery>> {
+        None
+    }
+
     /// The tickets of the projects, as their sources last showed them; `None` when the backend
     /// follows no source.
     fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {

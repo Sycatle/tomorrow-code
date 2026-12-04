@@ -50,7 +50,10 @@ pub fn starters(sessions: &[Session], project: Option<&str>, now: Timestamp) -> 
                 text: if paused {
                     format!("Reprends « {} » là où elle s'est arrêtée", session.title)
                 } else {
-                    format!("Reprends « {} », qui a échoué : {}", session.title, session.status)
+                    format!(
+                        "Reprends « {} », qui a échoué : {}",
+                        session.title, session.status
+                    )
                 },
             }
         })

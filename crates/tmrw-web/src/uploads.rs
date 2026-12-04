@@ -20,7 +20,13 @@ impl Uploads {
     pub fn keep(&self, name: &str, bytes: &[u8]) -> Result<String, String> {
         let clean: String = name
             .chars()
-            .map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' })
+            .map(|c| {
+                if c.is_alphanumeric() || "._-".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let clean = clean.trim_start_matches('.');
         let mut nonce = [0u8; 8];
@@ -49,7 +55,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let uploads = Uploads::new(dir.path().join("uploads"));
         let id = uploads.keep("../capture d'écran.png", b"png").unwrap();
-        assert!(id.ends_with("capture_d_écran.png") && !id.contains('/'), "{id}");
+        assert!(
+            id.ends_with("capture_d_écran.png") && !id.contains('/'),
+            "{id}"
+        );
         assert_eq!(std::fs::read(uploads.path(&id).unwrap()).unwrap(), b"png");
         assert!(uploads.path("../uploads").is_none());
         assert!(uploads.path("missing").is_none());

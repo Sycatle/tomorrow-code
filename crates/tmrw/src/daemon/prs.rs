@@ -5,7 +5,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
-use tmrw_web_types::{Check, CheckState, PrState, PullRequest};
+use tmrw_web_types::{
+    Autonomy, Check, CheckState, Delivery, DeliveryProof, DiffKind, DiffLine, FileChange, PrState,
+    PullRequest, TimelineEvent,
+};
 use tokio::process::Command;
 
 /// How long `gh` may take to answer.
@@ -67,6 +70,158 @@ pub(super) async fn retry(root: &Path, branch: &str) -> Result<(), String> {
     gh(root, &["run", "rerun", &id.to_string(), "--failed"])
         .await
         .map(drop)
+}
+
+/// The fields of `gh pr view --json` for a delivery.
+const VIEW: &str = "number,title,headRefName,additions,deletions,createdAt,mergedAt,commits,\
+                    statusCheckRollup";
+/// The files of a delivery with their first lines; the rest are counted only.
+const FILES: usize = 20;
+const LINES: usize = 40;
+
+/// The delivery of the pull request `number` of `root`, its diff cut to the first files.
+pub(super) async fn delivery(root: &Path, number: u32) -> Option<Delivery> {
+    let n = number.to_string();
+    let view = gh(root, &["pr", "view", &n, "--json", VIEW]).await.ok()?;
+    let diff = gh(root, &["pr", "diff", &n]).await.unwrap_or_default();
+    Some(parse_delivery(
+        &serde_json::from_str(&view).ok()?,
+        &diff,
+        &root.display().to_string(),
+    ))
+}
+
+fn parse_delivery(pr: &Value, diff: &str, project: &str) -> Delivery {
+    let at = |value: &Value| {
+        value
+            .as_str()
+            .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+            .map(jiff::Timestamp::as_second)
+    };
+    let created = at(&pr["createdAt"]).unwrap_or(0);
+    let merged = at(&pr["mergedAt"]);
+    let commits: Vec<&Value> = pr["commits"].as_array().into_iter().flatten().collect();
+    let mut timeline = vec![TimelineEvent {
+        at: created,
+        text: "PR ouverte".to_owned(),
+        key: true,
+        bad: false,
+    }];
+    timeline.extend(commits.iter().filter_map(|commit| {
+        Some(TimelineEvent {
+            at: at(&commit["committedDate"])?,
+            text: commit["messageHeadline"].as_str()?.to_owned(),
+            key: false,
+            bad: false,
+        })
+    }));
+    if let Some(merged) = merged {
+        timeline.push(TimelineEvent {
+            at: merged,
+            text: "Fusionnée".to_owned(),
+            key: true,
+            bad: false,
+        });
+    }
+    timeline.sort_by_key(|event| event.at);
+    let files = files(diff);
+    let count = |key: &str| u32::try_from(pr[key].as_u64().unwrap_or(0)).unwrap_or(u32::MAX);
+    Delivery {
+        number: u32::try_from(pr["number"].as_u64().unwrap_or(0)).unwrap_or(0),
+        title: pr["title"].as_str().unwrap_or_default().to_owned(),
+        project: project.to_owned(),
+        branch: pr["headRefName"].as_str().unwrap_or_default().to_owned(),
+        ticket: None,
+        objective: None,
+        autonomy: Autonomy::Balanced,
+        secs: 0,
+        waiting_since: merged.is_none().then_some(created),
+        merged: merged.is_some(),
+        changes: commits
+            .iter()
+            .filter_map(|commit| commit["messageHeadline"].as_str().map(str::to_owned))
+            .collect(),
+        proofs: pr["statusCheckRollup"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                let check = check(entry);
+                DeliveryProof {
+                    label: check.label,
+                    summary: match check.state {
+                        CheckState::Ok => "vert",
+                        CheckState::Bad => "rouge",
+                        CheckState::Running => "en cours",
+                        CheckState::Todo => "en attente",
+                    }
+                    .to_owned(),
+                    open: check.state == CheckState::Bad,
+                    body: Vec::new(),
+                }
+            })
+            .collect(),
+        files_total: u32::try_from(files.len()).unwrap_or(u32::MAX),
+        files: files.into_iter().take(FILES).collect(),
+        added: count("additions"),
+        removed: count("deletions"),
+        account: String::new(),
+        quota: String::new(),
+        equiv_cents: 0,
+        cache_pct: 0,
+        subagents: 0,
+        retries: 0,
+        timeline,
+    }
+}
+
+/// The files of a unified diff, each with its first hunk cut to [`LINES`] lines.
+fn files(diff: &str) -> Vec<FileChange> {
+    let mut files: Vec<FileChange> = Vec::new();
+    for line in diff.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git a/") {
+            let path = rest.split_once(" b/").map_or(rest, |(_, b)| b);
+            files.push(FileChange {
+                path: path.to_owned(),
+                added: 0,
+                removed: 0,
+                hunk: String::new(),
+                lines: Vec::new(),
+            });
+            continue;
+        }
+        let Some(file) = files.last_mut() else {
+            continue;
+        };
+        if line.starts_with("@@") {
+            if file.hunk.is_empty() {
+                file.hunk = line.to_owned();
+            }
+            continue;
+        }
+        if file.hunk.is_empty() {
+            continue;
+        }
+        let kind = match line.as_bytes().first() {
+            Some(b'+') => {
+                file.added += 1;
+                DiffKind::Added
+            }
+            Some(b'-') => {
+                file.removed += 1;
+                DiffKind::Removed
+            }
+            Some(b' ') => DiffKind::Context,
+            _ => continue,
+        };
+        if file.lines.len() < LINES {
+            file.lines.push(DiffLine {
+                kind,
+                text: line[1..].to_owned(),
+            });
+        }
+    }
+    files
 }
 
 /// A pull request of `gh pr list`, as the page shows it.
@@ -182,6 +337,20 @@ mod tests {
         assert_eq!(parsed.checks[1].label, "ci/lint");
         assert_eq!(parsed.created_at, 1_796_119_200);
         let draft = serde_json::json!({"number": 1, "title": "t", "isDraft": true});
+        let diff = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2\n--- a/src/a.rs\n+++ b/src/a.rs\n\
+                    @@ -1,2 +1,2 @@\n fn a() {}\n-old\n+new\n";
+        let mut view = pr.clone();
+        view["commits"] = serde_json::json!([
+            {"messageHeadline": "router", "committedDate": "2026-12-01T11:00:00Z"}
+        ]);
+        let delivery = parse_delivery(&view, diff, "/p");
+        assert!(!delivery.merged);
+        assert_eq!(delivery.changes, ["router"]);
+        assert_eq!(delivery.files[0].path, "src/a.rs");
+        assert_eq!((delivery.files[0].added, delivery.files[0].removed), (1, 1));
+        assert_eq!(delivery.files[0].lines.len(), 3);
+        assert!(delivery.proofs[0].open);
+        assert_eq!(delivery.timeline.len(), 2);
         assert_eq!(parse(&draft, "/p").unwrap().state, PrState::Draft);
     }
 }

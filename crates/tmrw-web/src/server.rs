@@ -125,6 +125,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/tickets", get(tickets))
         .route("/api/history", get(history))
         .route("/api/prs", get(pull_requests))
+        .route("/api/delivery", get(delivery))
         .route("/api/discover", get(discover))
         .route("/api/bilan", get(bilan))
         .route("/api/capacity", get(capacity))
@@ -473,6 +474,20 @@ async fn pull_requests(State(app): State<Arc<App>>) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+struct DeliveryQuery {
+    pr: u32,
+}
+
+/// The page of the delivery of a pull request.
+async fn delivery(State(app): State<Arc<App>>, Query(query): Query<DeliveryQuery>) -> Response {
+    match app.backend.delivery(query.pr).await {
+        Some(Some(delivery)) => Json(delivery).into_response(),
+        Some(None) => StatusCode::NOT_FOUND.into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
+    }
+}
+
 /// The tickets of every project.
 async fn tickets(State(app): State<Arc<App>>) -> Response {
     let backend = Arc::clone(&app.backend);
@@ -490,7 +505,12 @@ async fn starters(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
     let project = query.p.filter(|p| !p.is_empty());
     let sessions = app.backend.snapshot().sessions;
-    Json(crate::starters::starters(&sessions, project.as_deref(), now)).into_response()
+    Json(crate::starters::starters(
+        &sessions,
+        project.as_deref(),
+        now,
+    ))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -527,11 +547,17 @@ async fn extensions(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>)
 }
 
 async fn code_tree(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
-    on_code(&app, query.p.as_deref(), move |code, _| code.tree(&query.dir)).await
+    on_code(&app, query.p.as_deref(), move |code, _| {
+        code.tree(&query.dir)
+    })
+    .await
 }
 
 async fn code_file(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
-    on_code(&app, query.p.as_deref(), move |code, _| code.file(&query.path)).await
+    on_code(&app, query.p.as_deref(), move |code, _| {
+        code.file(&query.path)
+    })
+    .await
 }
 
 async fn code_preview(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {

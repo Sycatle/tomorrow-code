@@ -10,8 +10,8 @@ import { Rich } from "../session/Rich";
 import { Part } from "../session/Step";
 import "./delivery.css";
 
-async function load(): Promise<Delivery | null> {
-  const res = await fetch("/api/delivery");
+async function load(pr: string): Promise<Delivery | null> {
+  const res = await fetch(`/api/delivery?pr=${pr}`);
   return res.ok ? ((await res.json()) as Delivery) : null;
 }
 
