@@ -1295,3 +1295,18 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
 - **Projets.** La barre latérale liste tous les dossiers où une session a tourné selon le journal, en plus des
   sessions du daemon et des ajouts manuels ; les dossiers disparus, temporaires, de cache ou sous un `target/` sont
   écartés.
+
+## Sélection et lisibilité du TUI (2026-12-04)
+
+- **Sélection intégrée**, comme Claude Code : glisser sélectionne le récit (surbrillance qui suit le défilement,
+  défilement au bord), double clic un mot, triple clic une ligne ; la molette marche toujours. Au relâchement, le
+  texte part au presse-papiers (OSC 52, plus `wl-copy` ou `xclip` en local) avec l'avis « Copié ». On copie le texte
+  sans la mise en page : ni marques (⏺, ⎿, ›, heure du prompt), ni marge commune, et une ligne coupée par le retour
+  à la ligne redevient entière. Une touche efface la sélection ; Échap ne fait alors rien d'autre.
+- **Lisibilité** (planche `web/mockups/tui-lisibilite.html`, toutes les recommandations) : Markdown rendu comme
+  Claude Code, plus aéré (titre précédé d'une ligne vide, bloc de code sur fond teinté avec son langage, tableau à
+  filets fins, rien à gauche du texte) ; avis de démarrage regroupés par sorte avec où agir, instructions en un
+  compte ; ligne d'état en jauges courtes, l'heure de la limite en ambre seulement si l'allure l'atteint avant la
+  remise, et sans jauges quand le panneau latéral les montre ; ⏺ devant chaque réponse et prompt sur fond teinté ;
+  la ligne « mode direct » une fois par session puis au changement de profondeur ; la langue de l'interface suit
+  le réglage `language`, la locale en secours ; le panneau latéral masque ses sections vides.

@@ -16,6 +16,7 @@ const PREPARING: Localized = Localized::new(
     "Un message se prépare : attends-le",
     "A message is being prepared: wait for it",
 );
+const COPIED: Localized = Localized::new("Copié dans le presse-papiers", "Copied to clipboard");
 const SESSION_WAITS: Localized = Localized::new("{} t'attend", "{} waits");
 const WAKES: Localized = Localized::new("réveil à {}", "wakes at {}");
 const SESSIONS_WAIT: Localized = Localized::new("{} sessions t'attendent", "{} sessions wait");
@@ -58,6 +59,11 @@ pub(crate) fn queued_keys(lang: Lang) -> &'static str {
 /// A command or a prompt with mentions is still prepared: another one waits for it.
 pub(crate) fn preparing(lang: Lang) -> &'static str {
     PREPARING.get(lang)
+}
+
+/// The mouse selection went to the clipboard.
+pub(crate) fn copied(lang: Lang) -> &'static str {
+    COPIED.get(lang)
 }
 
 /// `fix the date parser waits`: another session waits for the user.

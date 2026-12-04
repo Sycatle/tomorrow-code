@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TUI : lisibilité</title>
+<style>
+  :root {
+    --page: #111113; --ink: #e4e4e7; --mute: #a1a1aa; --line: #27272a; --pick: #e4e4e7;
+    --term: #1e1e1e; --t-ink: #d4d4d4; --t-dim: #8b8b8b; --t-rule: #3a3a3a; --tint: #2c2c30;
+    --ok: #4ade80; --err: #f87171; --warn: #fbbf24; --teal: #2dd4bf; --acc: #c4b5fd; --yel: #e5c07b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 Inter, system-ui, sans-serif; padding-bottom: 72px; }
+  main { max-width: 1480px; margin: 0 auto; padding: 32px 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; text-align: center; }
+  .lead { color: var(--mute); text-align: center; margin: 0 auto; max-width: 860px; }
+  .part { text-align: center; margin: 56px 0 0; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+  section { margin-top: 36px; }
+  h2 { font-size: 17px; margin: 0 0 4px; text-align: center; }
+  .why { color: var(--mute); text-align: center; max-width: 860px; margin: 0 auto 14px; font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; cursor: pointer; background: #151517; }
+  .card:hover { border-color: #3f3f46; }
+  .card.on { border-color: var(--pick); background: #1b1b1e; }
+  .card h3 { font-size: 14px; margin: 0 0 2px; display: flex; gap: 8px; align-items: center; }
+  .card p { margin: 0 0 10px; color: var(--mute); font-size: 13px; }
+  .letter { display: inline-flex; width: 22px; height: 22px; border-radius: 11px; align-items: center; justify-content: center; background: #3f3f46; color: #fff; font: 700 12px Inter, sans-serif; flex: none; }
+  .card.on .letter { background: var(--pick); color: #111; }
+  .rec { color: var(--ok); font-weight: 600; font-size: 12px; }
+  .term { background: var(--term); color: var(--t-ink); border: 1px solid var(--line); border-radius: 6px;
+          font: 12px/1.6 "JetBrains Mono", ui-monospace, monospace; padding: 8px 0 6px; overflow: hidden; position: relative; }
+  .term .l { white-space: pre; padding: 0 10px; min-height: 1.6em; }
+  .term .row { display: flex; justify-content: space-between; gap: 12px; white-space: pre; padding: 0 10px; min-height: 1.6em; }
+  .term .input { border-top: 1px solid var(--t-rule); border-bottom: 1px solid var(--t-rule); padding: 2px 0; margin: 3px 0 4px; }
+  .term .sel { background: var(--tint); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; }
+  .cols > div + div { border-left: 1px solid var(--t-rule); }
+  .d { color: var(--t-dim); } .b { font-weight: 700; color: #f4f4f5; } .ok { color: var(--ok); } .err { color: var(--err); }
+  .warn { color: var(--warn); } .teal { color: var(--teal); } .acc { color: var(--acc); } .yel { color: var(--yel); }
+  .i { font-style: italic; } .h { font-weight: 700; color: #fff; } .code { color: #e5c07b; }
+  .u { text-decoration: underline; text-decoration-color: #6b6b6b; text-underline-offset: 2px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #18181b; border-top: 1px solid var(--line); padding: 10px 16px; display: flex; justify-content: center; gap: 12px; align-items: center; font-size: 13.5px; }
+  .bar code { font: 13px "JetBrains Mono", monospace; color: var(--ink); }
+  .bar button { background: var(--pick); color: #111; border: 0; border-radius: 6px; padding: 6px 12px; font: 600 13px Inter, sans-serif; cursor: pointer; }
+  .bar .mute { color: var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>TUI tmrw : lisibilité</h1>
+  <p class="lead">Tout part de ta capture (session dans ~/Workspace). Une option par question ; la réponse se compose en bas (<code>1B 2A…</code>). La sélection de texte est déjà tranchée (intégrée, copie au relâchement, texte sans mise en page) et en cours.</p>
+  <div id="root"></div>
+</main>
+<div class="bar"><span class="mute">Ta réponse :</span><code id="answer">—</code><button id="copy">Copier</button></div>
+<script>
+const d = (x) => `<span class="d">${x}</span>`, b = (x) => `<span class="b">${x}</span>`, ok = (x) => `<span class="ok">${x}</span>`,
+  err = (x) => `<span class="err">${x}</span>`, warn = (x) => `<span class="warn">${x}</span>`, teal = (x) => `<span class="teal">${x}</span>`,
+  acc = (x) => `<span class="acc">${x}</span>`, yel = (x) => `<span class="yel">${x}</span>`, u = (x) => `<span class="u">${x}</span>`;
+const line = (s) => {
+  let cls = '';
+  if (s.startsWith('~')) { cls = ' sel'; s = s.slice(1); }
+  if (s.includes('⇥')) { const [l, r] = s.split('⇥'); return `<div class="row${cls}"><span>${l}</span><span>${r}</span></div>`; }
+  return `<div class="l${cls}">${s || ' '}</div>`;
+};
+const lines = (a) => a.map(line).join('');
+const input = (t = '') => `<div class="input">${line(d('❯ ') + t)}</div>`;
+const term = (html, h) => `<div class="term"${h ? ` style="height:${h}px"` : ''}>${html}</div>`;
+const RULE = d('──────────────────────────────────────────────────────────');
+const MODE = `${yel('⏵⏵ auto mode on')} ${d('(shift+tab)')}`;
+const REC = ok('recommended');
+
+const c = (x) => `<span class="code">${x}</span>`, i = (x) => `<span class="i">${x}</span>`, h = (x) => `<span class="h">${x}</span>`;
+const Q = [
+  { n: 1, title: 'Markdown des réponses', why: 'Aujourd\'hui la réponse s\'affiche telle quelle : **, `, ## et | restent visibles, rien n\'est en gras. Même réponse dans les trois cartes.', opts: [
+    { t: 'Comme Claude Code', p: 'Gras, italique, `code` en couleur, titres en gras, puces, tableau aligné, bloc de code coloré.', h: 300, html: () => lines([
+      `${b('⏺')} ${b('Cause')}`,
+      `  Le snapshot prenait ${b('deux fois')} le verrou de la ${c('Vue')} : chaque`,
+      `  ${c('GET /api/snapshot')} restait bloqué.`, '',
+      `  • ${c('web.rs:812')} calcule les périodes avant`,
+      `  • le test ${i('snapshot_twice')} couvre le cas`, '',
+      `  ${d('let')} vue = self.${yel('vue')}();`, '',
+      `  ${b('Fichier')}  ${b('Lignes')}`,
+      `  web.rs   ${ok('+12')} ${err('−4')}`]) },
+    { t: 'Claude Code, plus aéré', rec: 1, p: 'Comme A, et : un titre a une ligne vide au-dessus, un bloc de code est sur un fond teinté pleine largeur avec son langage, un tableau a de fins filets. Rien à gauche du texte.', h: 300, html: () => lines([
+      `${b('⏺')} ${h('Cause')}`, '',
+      `  Le snapshot prenait ${b('deux fois')} le verrou de la ${c('Vue')} : chaque`,
+      `  ${c('GET /api/snapshot')} restait bloqué.`, '',
+      `  • ${c('web.rs:812')} calcule les périodes avant`,
+      `  • le test ${i('snapshot_twice')} couvre le cas`, '',
+      `~  ${d('let')} vue = self.${yel('vue')}();⇥${d('rust')}`, '',
+      `  ${b('Fichier')} ${d('│')} ${b('Lignes')}`,
+      `  ${d('────────┼────────')}`,
+      `  web.rs  ${d('│')} ${ok('+12')} ${err('−4')}`]) },
+    { t: 'Sobre', p: 'Seulement gras, italique et `code` ; titres, listes et tableaux restent en texte.', h: 300, html: () => lines([
+      `${b('⏺')} ${d('##')} ${b('Cause')}`,
+      `  Le snapshot prenait ${b('deux fois')} le verrou de la ${c('Vue')} : chaque`,
+      `  ${c('GET /api/snapshot')} restait bloqué.`, '',
+      `  - ${c('web.rs:812')} calcule les périodes avant`,
+      `  - le test ${i('snapshot_twice')} couvre le cas`, '',
+      `  ${d('let')} vue = self.${yel('vue')}();`, '',
+      `  | Fichier | Lignes |`, `  |---|---|`, `  | web.rs | +12 −4 |`]) },
+  ]},
+  { n: 2, title: 'Avis au démarrage', why: 'Ta capture : 8 lignes « permission rule … is ignored » séparées par des lignes vides, l\'erreur MCP avec ses types Rust, la liste complète des fichiers d\'instructions. Le détail reste toujours dans /warnings.', opts: [
+    { t: 'Une ligne courte par avis', p: 'Plus de ligne vide entre deux avis ; l\'erreur dit la cause en mots, sans la trace.', h: 250, html: () => lines([
+      `${warn('⚠ WebFetch(domain:github.com) ignorée : règle des réglages locaux')}`,
+      `${warn('⚠ WebFetch(domain:www.amazon.fr) ignorée : règle des réglages locaux')}`,
+      d('  … 6 autres pareilles'),
+      `${warn('⚠ MCP asap : connexion impossible (mcp.example.com)')}`,
+      d('Instructions : CLAUDE.md, 3 règles, MEMORY.md')]) },
+    { t: 'Regroupés par sorte', rec: 1, p: 'Une ligne par sorte d\'avis, avec où agir. Les instructions chargées tiennent en un compte.', h: 250, html: () => lines([
+      `${warn('⚠')} 8 règles WebFetch ignorées : seuls les réglages utilisateur ouvrent un hôte ${d('· /permissions')}`,
+      `${warn('⚠')} MCP asap hors ligne ${d('· réseau (mcp.example.com) · /mcp')}`,
+      d('5 fichiers d\'instructions · /memory')]) },
+    { t: 'Hors du récit', p: 'Rien dans le récit ; un compteur dans la ligne d\'état mène à /warnings.', h: 250, html: () => lines(['', '', '', '']) + input() + line(`${yel('⏵⏵ auto')} ${d('· ~/Workspace')} ${d('·')} ${warn('⚠ 9')} ${d('/warnings')}`) },
+  ]},
+  { n: 3, title: 'Ligne d\'état', why: 'Aujourd\'hui : « 5h 41% · at this pace: limit at 21:48, 2h 11m before the reset · 7d 19% · at this pace: limit at 06:54, 125h 5m before the reset », et le panneau latéral répète 5h et 7d.', opts: [
+    { t: 'Telle quelle', p: 'L\'allure complète des deux fenêtres, toujours.', html: () => line(`${yel('⏵⏵ auto mode on')} ${d('(shift+tab to cycle)')} ${d('·')} ${teal('~/Workspace')}⇥${d('5h 41% · at this pace: limit at 21:48, 2h 11m before…')}`) },
+    { t: 'Jauges courtes, allure si risque', rec: 1, p: 'Juste les pourcentages ; l\'heure de la limite n\'apparaît, en ambre, que si l\'allure l\'atteint avant la remise. Panneau ouvert : les jauges quittent la ligne d\'état.', html: () => line(`${yel('⏵⏵ auto')} ${d('(maj+tab)')} ${d('·')} ${teal('~/Workspace')}⇥${d('5h 41% · 7d 19%')}`) + line(d('à risque :')) + line(`${yel('⏵⏵ auto')} ${d('(maj+tab)')} ${d('·')} ${teal('~/Workspace')}⇥${warn('5h 82% → limite 21:48')} ${d('· 7d 19%')}`) },
+    { t: 'Mode et dossier seuls', p: 'Les quotas vivent dans le panneau latéral et /usage ; une alerte ambre seulement à 80 %.', html: () => line(`${yel('⏵⏵ auto')} ${d('(maj+tab)')} ${d('·')} ${teal('~/Workspace')}`) },
+  ]},
+  { n: 4, title: 'Structure du récit', why: 'Aujourd\'hui la réponse n\'a pas de repère : on la distingue mal des avis et des lignes grises autour.', opts: [
+    { t: 'Repères de Claude Code', rec: 1, p: '⏺ devant chaque réponse et chaque outil, ⎿ sous un résultat, ton prompt sur un fond teinté.', h: 210, html: () => lines([`~${b('› test')}⇥${d('20:09')}`, '',
+      `${b('⏺')} Reçu. Que veux-tu faire dans ${c('~/Workspace')} ?`, '',
+      `${ok('⏺')} Bash(cargo check -p tmrw)`, `  ${d('⎿')}  ${d('Finished dev in 41s')}`, '', d('✓ 2s · $0.09')]) },
+    { t: 'Sans marque', p: 'Comme aujourd\'hui : seule l\'indentation sépare la réponse du reste.', h: 210, html: () => lines([`${b('› test')}⇥${d('20:09')}`, '',
+      `  Reçu. Que veux-tu faire dans \`~/Workspace\` ?`, '',
+      `  ${ok('⏺')} Bash(cargo check -p tmrw)`, `  ${d('⎿')}  ${d('Finished dev in 41s')}`, '', d('  ✓ 2s · $0.09')]) },
+  ]},
+  { n: 5, title: 'La ligne « Direct mode … »', why: '« Direct mode: this directory, no ticket or worktree. /depth switches to autonomous. » s\'affiche sous chaque prompt.', opts: [
+    { t: 'Une fois par session', rec: 1, p: 'Sous le premier prompt, puis seulement quand la profondeur change.', html: () => lines([`~${b('› test')}`, d('Mode direct : ce dossier, sans ticket ni worktree. /depth pour l\'autonome.'), `${b('⏺')} Reçu.`, '', `~${b('› et maintenant ?')}`, `${b('⏺')} …`]) },
+    { t: 'Jamais', p: 'La profondeur se lit dans la ligne d\'état.', html: () => lines([`~${b('› test')}`, `${b('⏺')} Reçu.`, '', `~${b('› et maintenant ?')}`, `${b('⏺')} …`]) },
+  ]},
+  { n: 6, title: 'Langue de l\'interface', why: 'Ta locale est en_US, donc tmrw parle anglais ; ton réglage Claude Code dit pourtant « language »: « Français ». Tout le texte à l\'écran serait traduit, pas seulement les menus.', opts: [
+    { t: 'Suivre le réglage « language »', rec: 1, p: 'Le réglage des réponses décide aussi de l\'interface ; la locale ne sert qu\'en son absence.', html: () => lines([d('Fichiers modifiés · rien encore'), `${yel('⏵⏵ mode auto')} ${d('(maj+tab)')}`]) },
+    { t: 'La locale seule', p: 'Comme aujourd\'hui : LANG=fr_FR pour le français.', html: () => lines([d('Changed files · nothing yet'), `${yel('⏵⏵ auto mode on')} ${d('(shift+tab to cycle)')}`]) },
+    { t: 'Un réglage tmrw à part', p: '« ui.language » dans tmrw.jsonc, indépendant de la langue des réponses.', html: () => lines([d('"ui": { "language": "fr" }')]) },
+  ]},
+  { n: 7, title: 'Panneau latéral au repos', why: 'Ta capture : « Changed files · nothing yet » et « Plan · nothing yet » occupent le haut du panneau.', opts: [
+    { t: 'Sections vides masquées', rec: 1, p: 'Une section n\'apparaît que quand elle a du contenu ; au repos, seuls Contexte et Compte.', html: () => lines([b('Contexte'), d('claude-sonnet-5-5 · low · 2 %'), '', b('Compte'), d('5h 41 % · 7d 19 %')]) },
+    { t: 'Toutes, toujours', p: 'Comme aujourd\'hui : on sait où regarder, même vide.', html: () => lines([b('Changed files'), d('nothing yet'), '', b('Plan'), d('nothing yet'), '', b('Context'), d('claude-sonnet-5-5 · low'), d('ctx 2%')]) },
+  ]},
+];
+
+const root = document.getElementById('root');
+root.innerHTML = Q.map((q) => q.part ? `<p class="part">${q.part}</p>` : `
+  <section>
+    <h2>${q.n}. ${q.title}</h2>
+    <p class="why">${q.why}</p>
+    <div class="grid">${q.opts.map((o, i) => {
+      const L = String.fromCharCode(65 + i);
+      return `<div class="card" data-q="${q.n}" data-o="${L}"><h3><span class="letter">${L}</span>${o.t}${o.rec ? ' <span class="rec">recommandé</span>' : ''}</h3><p>${o.p}</p>${term(o.html(), o.h)}</div>`;
+    }).join('')}</div>
+  </section>`).join('');
+
+const KEY = 'tui-lisibilite-picks';
+let picks = {};
+try { picks = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+const qs = Q.filter((q) => q.n);
+const render = () => {
+  document.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', picks[c.dataset.q] === c.dataset.o));
+  const txt = qs.filter((q) => picks[q.n]).map((q) => `${q.n}${picks[q.n]}`).join(' ');
+  document.getElementById('answer').textContent = txt || '—';
+};
+root.addEventListener('click', (e) => {
+  const c = e.target.closest('.card'); if (!c) return;
+  picks[c.dataset.q] = picks[c.dataset.q] === c.dataset.o ? undefined : c.dataset.o;
+  try { localStorage.setItem(KEY, JSON.stringify(picks)); } catch {}
+  render();
+});
+document.getElementById('copy').onclick = () => navigator.clipboard?.writeText(document.getElementById('answer').textContent);
+render();
+</script>
+</body>
+</html>

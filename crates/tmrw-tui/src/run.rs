@@ -346,11 +346,39 @@ async fn edit(place: Place, cwd: PathBuf, input: &mut impl Keys) -> io::Result<R
     })
 }
 
-/// Hands `text` to the clipboard of the terminal (OSC 52), which works over SSH and tmux too.
+/// Hands `text` to the clipboard of the terminal (OSC 52), which works over SSH and tmux too;
+/// on a local desktop, to `wl-copy` or `xclip` as well, for the terminals that ignore OSC 52.
 fn copy(out: &mut impl Write, text: &str) -> io::Result<()> {
     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
     write!(out, "\x1b]52;c;{encoded}\x07")?;
-    out.flush()
+    out.flush()?;
+    if std::env::var_os("SSH_CONNECTION").is_none() {
+        let program: Option<(&str, &[&str])> = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            Some(("wl-copy", &[]))
+        } else if std::env::var_os("DISPLAY").is_some() {
+            Some(("xclip", &["-selection", "clipboard"]))
+        } else {
+            None
+        };
+        if let Some((program, args)) = program {
+            let text = text.to_owned();
+            std::thread::spawn(move || {
+                let child = std::process::Command::new(program)
+                    .args(args)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                if let Ok(mut child) = child {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(text.as_bytes());
+                    }
+                    let _ = child.wait();
+                }
+            });
+        }
+    }
+    Ok(())
 }
 
 /// What the tasks the loop starts come to.

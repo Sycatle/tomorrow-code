@@ -167,6 +167,7 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     let lang = app.lang();
     let flat = app.spinner().flat();
     let cursor = app.transcript_cursor();
+    let selection = app.selection().cloned();
     let (conversation, cache, viewport, links) = app.render_parts();
     let raw = conversation.raw();
     let mut starts = Vec::with_capacity(conversation.entries().len());
@@ -213,7 +214,21 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
             _ => shown.extend_from_slice(&lines[from..to]),
         }
     }
+    let widths: Vec<usize> = shown.iter().map(Line::width).collect();
     frame.render_widget(Paragraph::new(shown), area);
+    if let Some(selection) = selection {
+        let buffer = frame.buffer_mut();
+        for (row, width) in widths.into_iter().enumerate() {
+            let Some(columns) = selection.columns(first + row) else {
+                continue;
+            };
+            let end = columns.end.min(width.max(1)).min(area.width as usize);
+            for x in columns.start..end {
+                buffer[(area.x + x as u16, area.y + row as u16)].set_bg(theme.selection);
+            }
+        }
+    }
+    app.set_drawn(crate::selection::Drawn { area, first, total });
 }
 
 /// The rows of an element without the blank row that parts it from the next.
@@ -2790,6 +2805,7 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         Some(Hint::ShellRunning) => Some(words::footer::shell_running(lang)),
         Some(Hint::Preparing) => Some(words::footer::preparing(lang)),
         Some(Hint::TurnUnchanged) => Some(words::review::turn_unchanged(lang)),
+        Some(Hint::Copied) => Some(words::footer::copied(lang)),
         None => None,
     };
     // Claude Code parts the mode from what follows with a grey middle dot.

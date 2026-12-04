@@ -193,6 +193,8 @@ pub enum Hint {
     Preparing,
     /// The user asked the review of a turn that changed no file.
     TurnUnchanged,
+    /// The mouse selection went to the clipboard.
+    Copied,
 }
 
 /// What the host tells the screen outside of the core's events: what its background work
@@ -239,6 +241,10 @@ pub struct App {
     lines: LineCache,
     /// The paths of the last frame.
     links: Hyperlinks,
+    /// What the mouse selects in the conversation.
+    selector: crate::selection::Selector,
+    /// Where the last frame drew the conversation, when it did.
+    drawn: Option<crate::selection::Drawn>,
     /// What the host reports (the servers that connect); shown while no turn runs.
     status: Option<String>,
     /// When the running turn started.
@@ -506,6 +512,8 @@ impl App {
             viewport: Viewport::default(),
             lines: LineCache::default(),
             links: Hyperlinks::default(),
+            selector: crate::selection::Selector::default(),
+            drawn: None,
             status: None,
             turn_started: None,
             queue: Vec::new(),
@@ -2304,6 +2312,97 @@ impl App {
     /// A frame begins: the paths of the last one are gone.
     pub(crate) fn begin_frame(&mut self) {
         self.links.begin_frame();
+        self.drawn = None;
+    }
+
+    /// The frame drew the conversation there.
+    pub(crate) fn set_drawn(&mut self, drawn: crate::selection::Drawn) {
+        self.drawn = Some(drawn);
+    }
+
+    pub(crate) fn selection(&self) -> Option<&crate::selection::Selection> {
+        self.selector.selection()
+    }
+
+    /// Drops the selection; whether there was one.
+    pub(crate) fn clear_selection(&mut self) -> bool {
+        self.selector.clear()
+    }
+
+    /// The left button of the mouse went down, moved or came up at `x`, `y`. The selection is
+    /// the conversation's only: a press elsewhere drops it. Coming up, the selected text goes to
+    /// the clipboard.
+    pub(crate) fn mouse(&mut self, kind: crossterm::event::MouseEventKind, x: u16, y: u16) {
+        use crossterm::event::{MouseButton, MouseEventKind};
+        let Some(drawn) = self.drawn else {
+            self.selector.clear();
+            return;
+        };
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) => match drawn.covers(x, y) {
+                true => {
+                    if let Some(point) = drawn.point(x, y) {
+                        let row = self
+                            .rows(point.line..point.line + 1)
+                            .pop()
+                            .unwrap_or_default();
+                        self.selector.press(point, &row, std::time::Instant::now());
+                    }
+                }
+                false => {
+                    self.selector.clear();
+                }
+            },
+            MouseEventKind::Drag(MouseButton::Left) => {
+                // Past an edge, the view scrolls a line at a time under the mouse.
+                if y < drawn.area.y {
+                    self.viewport.scroll_up(1);
+                } else if y >= drawn.area.bottom() {
+                    self.viewport.scroll_down(1);
+                }
+                if let Some(point) = drawn.point(x, y) {
+                    self.selector.drag(point);
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                let Some(selection) = self.selector.release().cloned() else {
+                    return;
+                };
+                let (start, end) = selection.bounds();
+                let rows = self.rows(start.line..end.line + 1);
+                let text = crate::selection::text(&selection, &rows, drawn.area.width.into());
+                if !text.is_empty() {
+                    self.copy(text);
+                    self.hint = Some(Hint::Copied);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The text of the lines `range` of the conversation, as the last frame wrapped them.
+    fn rows(&self, range: std::ops::Range<usize>) -> Vec<String> {
+        let mut rows = Vec::new();
+        let mut start = 0;
+        for at in 0..self.conversation.entries().len() {
+            let lines = self.lines.lines(at);
+            let end = start + lines.len();
+            if end > range.start && start < range.end {
+                let from = range.start.saturating_sub(start);
+                let to = (range.end - start).min(lines.len());
+                rows.extend(lines[from..to].iter().map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect::<String>()
+                }));
+            }
+            if end >= range.end {
+                break;
+            }
+            start = end;
+        }
+        rows
     }
 
     /// What `area` shows was drawn over the conversation: no path under it is clickable.

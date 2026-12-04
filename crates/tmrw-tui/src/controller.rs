@@ -31,6 +31,21 @@ pub fn handle(app: &mut App, event: &Event) -> Vec<Command> {
     match event {
         Event::FocusGained => app.focus(true),
         Event::FocusLost => app.focus(false),
+        Event::Mouse(mouse)
+            if matches!(
+                mouse.kind,
+                MouseEventKind::Down(_) | MouseEventKind::Drag(_) | MouseEventKind::Up(_)
+            ) =>
+        {
+            app.mouse(mouse.kind, mouse.column, mouse.row);
+            return Vec::new();
+        }
+        // A key drops the selection; Esc does nothing else then.
+        Event::Key(key) if key.kind != KeyEventKind::Release && app.clear_selection() => {
+            if key.code == crossterm::event::KeyCode::Esc {
+                return Vec::new();
+            }
+        }
         _ => {}
     }
     // Releasing the key of the dictation ends it when it records while held.

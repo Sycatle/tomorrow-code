@@ -42,6 +42,7 @@ mod resume_point;
 mod review;
 mod rewrite;
 mod run;
+mod selection;
 mod shell;
 mod side_panel;
 mod skills;
