@@ -18,6 +18,9 @@ use super::protocol::{self, Request};
 
 /// How long a worker waits before it connects again to a daemon that went.
 const RECONNECT: Duration = Duration::from_secs(1);
+/// How long a terminal session waits between two tries: a daemon may start, or start again, at
+/// any time, and the web must see the session then.
+const RECONNECT_TERMINAL: Duration = Duration::from_secs(5);
 
 /// What the session says of itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,25 +77,36 @@ impl Control {
         });
     }
 
-    /// Talks to the daemon as long as the session lives. A worker whose daemon went (a restart:
-    /// its guardian kept it) connects again to the next one; with no daemon at the start, the
-    /// channel costs nothing.
+    /// Talks to the daemon as long as the session lives, and connects again to the next daemon
+    /// when one went or none ran yet: a worker (its guardian kept it through a restart) at once,
+    /// a terminal session every few seconds, one `connect` on a socket each time.
     async fn run(socket: PathBuf, id: String, cwd: PathBuf, mut link: Link) {
-        let Ok(stream) = UnixStream::connect(&socket).await else {
-            return;
+        let pause = if std::env::var_os("TMRW_JOB_ID").is_some() {
+            RECONNECT
+        } else {
+            RECONNECT_TERMINAL
         };
-        let worker = std::env::var_os("TMRW_JOB_ID").is_some();
-        let mut stream = Some(stream);
+        let mut stream = UnixStream::connect(&socket).await.ok();
         loop {
             if let Some(stream) = stream.take()
                 && Self::serve(stream, &id, &cwd, &mut link).await
             {
                 return;
             }
-            if !worker {
-                return;
+            let retry = tokio::time::sleep(pause);
+            tokio::pin!(retry);
+            loop {
+                tokio::select! {
+                    () = &mut retry => break,
+                    // The session ended while no daemon listened.
+                    changed = link.changes.changed() => if changed.is_err() {
+                        return;
+                    },
+                    // What happens meanwhile is for nobody: the page of the next daemon starts
+                    // from the journal.
+                    Some(_) = link.told.recv() => {}
+                }
             }
-            tokio::time::sleep(RECONNECT).await;
             stream = UnixStream::connect(&socket).await.ok();
         }
     }
@@ -254,18 +268,32 @@ impl Control {
                         sessions,
                     },
                     order = orders.recv(), if ordering => {
-                        match order {
-                            Some(command) => {
-                                let Some(commands) = ordered.upgrade() else {
-                                    return;
-                                };
-                                if commands.send(command).await.is_err() {
-                                    return;
+                        let Some(command) = order else {
+                            ordering = false;
+                            continue;
+                        };
+                        let Some(commands) = ordered.upgrade() else {
+                            return;
+                        };
+                        let shown = match &command {
+                            Command::Prompt { text, .. } => {
+                                if !news.is_closed() {
+                                    let _ = news.send(News::Prompt(text.clone()));
                                 }
+                                Some(Event::RemotePrompt {
+                                    session_id: session.clone(),
+                                    text: text.clone(),
+                                })
                             }
-                            None => ordering = false,
+                            _ => None,
+                        };
+                        if commands.send(command).await.is_err() {
+                            return;
                         }
-                        continue;
+                        match shown {
+                            Some(event) => event,
+                            None => continue,
+                        }
                     }
                 };
                 if sender.send(event).await.is_err() {

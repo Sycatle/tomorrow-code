@@ -1426,6 +1426,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         MissionView,
         AsideAnswer,
         Recap,
+        RemotePrompt,
         Error,
     )
 }

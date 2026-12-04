@@ -29,6 +29,9 @@ foi, et l'écart va dans « Écarts connus » (§ 10) jusqu'à correction.
   exigé : les pages de pilotage (Vue, Objectifs, Capacité, Journal, PR, Code) restent propres au web.
   - Toute action est une commande du core. Un test échoue si une commande du TUI n'a pas sa liaison web ; une PR
     qui ajoute une fonction au TUI la livre dans le web dans la même PR.
+  - **Sessions du terminal** (décidé le 2026-12-04) : une session lancée au TUI est suivie dans le web comme une
+    session du daemon, avec deux clients : récit (repris du journal si la page s'ouvre en cours de route), prompts et
+    réponses depuis le web, prompt du web affiché au terminal. Les projets incluent tous les dossiers du journal.
   - **Contrat des commandes de session** (décidé le 2026-12-03) : la commande du core passe telle quelle,
     `Command::Session { session, command }` de `tmrw-web-types` la transporte sans traduction (aucun doublon web).
     `ts-rs` est dérivé sur `tmrw_core::Command` derrière la feature `ts` de `tmrw-core`. Côté front,

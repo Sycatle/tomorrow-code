@@ -1284,3 +1284,14 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   comme dans `claude -p` 2.1.332.
 - Bascule : déclarée dans l'inbox et ici, binaire release installé dans `~/.local/bin/tmrw` ; l'utilisateur change ses
   habitudes lui-même.
+
+## Sessions du terminal dans le web (2026-12-04)
+
+- **Suivi complet à deux clients.** Une session lancée au terminal apparaît dans la Vue et dans Sessions, avec son
+  récit ; le web y envoie des prompts et répond à ses demandes pendant que le TUI tourne. Le TUI publie déjà son état
+  et ses événements au daemon par son canal de contrôle ; il s'y reconnecte désormais toutes les 5 s quand le daemon
+  manque ou redémarre, et la page d'une session ouverte en cours de route reprend son récit depuis le journal. Un
+  prompt venu du web s'affiche au terminal (`Event::RemotePrompt`) comme s'il y avait été tapé.
+- **Projets.** La barre latérale liste tous les dossiers où une session a tourné selon le journal, en plus des
+  sessions du daemon et des ajouts manuels ; les dossiers disparus, temporaires, de cache ou sous un `target/` sont
+  écartés.

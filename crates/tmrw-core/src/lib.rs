@@ -1063,6 +1063,12 @@ pub enum Event {
         question: String,
         answer: Option<String>,
     },
+    /// A prompt another client of the session sent (the web page of a terminal session): the
+    /// terminal shows it as if typed there. The core never sends it; the control channel does.
+    RemotePrompt {
+        session_id: SessionId,
+        text: String,
+    },
     /// The answer to [`Command::Recap`]; `None` when the model gave none, or the conversation is
     /// empty.
     Recap {

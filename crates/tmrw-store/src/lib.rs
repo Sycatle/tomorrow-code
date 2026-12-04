@@ -1082,6 +1082,15 @@ impl Journal {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The folders the sessions ran in, subagents left out: the projects the journal knows.
+    pub fn session_folders(&self) -> Result<Vec<String>, Error> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT DISTINCT cwd FROM sessions WHERE parent_id IS NULL ORDER BY cwd")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The session of `cwd` that received the most recent message. Subagent sessions are not
     /// candidates: resuming one would drop the conversation that launched it.
     pub fn latest_session(&self, cwd: &str) -> Result<Option<String>, Error> {

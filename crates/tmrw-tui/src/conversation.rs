@@ -1365,6 +1365,7 @@ impl Conversation {
             // The screen tells it in a notice.
             Event::Subtask { .. } => {}
             // The screen shows them over the conversation, out of it.
+            Event::RemotePrompt { text, .. } => self.say(text.clone()),
             Event::AsideAnswer { .. } | Event::Recap { .. } => {}
             // The report of a skill the person typed answers in place of the model.
             Event::SkillForked {

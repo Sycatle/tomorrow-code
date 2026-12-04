@@ -115,8 +115,8 @@ struct Page {
 }
 
 impl Page {
-    fn new(card: &Card) -> Self {
-        Self::new_from(page(card))
+    fn new(card: &Card, journal: &Path) -> Self {
+        Self::new_from(page(card, journal))
     }
 
     fn new_from(projection: SessionProjection) -> Self {
@@ -473,7 +473,7 @@ impl DaemonBackend {
                 };
                 pages
                     .entry(id.to_owned())
-                    .or_insert_with(|| Page::new(&card))
+                    .or_insert_with(|| Page::new(&card, &self.data.join("journal.db")))
             }
         };
         let now = std::time::SystemTime::now()
@@ -582,7 +582,8 @@ impl DaemonBackend {
         let cards = self.jobs.list();
         self.pages()
             .retain(|id, _| cards.iter().any(|card| &card.id == id));
-        let added = super::projects::ProjectList::new(&self.data).paths();
+        let mut added = super::projects::ProjectList::new(&self.data).paths();
+        added.extend(journal_folders(&self.data.join("journal.db")));
         let queued = self.queue.list();
         let deltas = self
             .vue()
@@ -766,12 +767,7 @@ impl DaemonBackend {
         })?;
         let card = self.card(&lead)?;
         let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok()?;
-        let messages: Vec<tmrw_provider::Message> = journal
-            .messages(id)
-            .ok()?
-            .iter()
-            .filter_map(|message| serde_json::from_str(&message.json).ok())
-            .collect();
+        let messages = journaled(&journal, id);
         let ended = task.ended_at.is_some() || journal.subagent_end(id).ok().flatten().is_some();
         let identity = SessionIdentity {
             id: SessionId(id.to_owned()),
@@ -953,7 +949,7 @@ impl Backend for DaemonBackend {
         Some(
             self.pages()
                 .entry(card.id.clone())
-                .or_insert_with(|| Page::new(&card))
+                .or_insert_with(|| Page::new(&card, &self.data.join("journal.db")))
                 .projection
                 .detail(),
         )
@@ -968,7 +964,7 @@ impl Backend for DaemonBackend {
         Some(
             self.pages()
                 .entry(card.id.clone())
-                .or_insert_with(|| Page::new(&card))
+                .or_insert_with(|| Page::new(&card, &self.data.join("journal.db")))
                 .follow(since),
         )
     }
@@ -1033,10 +1029,21 @@ impl Backend for DaemonBackend {
             Command::Intent { project: None, .. } => Ok(Some(Reply::AskProject)),
             Command::Session {
                 session,
-                command: tmrw_core::Command::Prompt { text, .. },
+                command: command @ tmrw_core::Command::Prompt { .. },
             } => {
-                self.jobs.reply(&session, &text).await.map_err(refused)?;
-                Ok(None)
+                // A session the daemon runs gets the text in its terminal; a terminal session of
+                // the person (no worker) over its control channel, as a command.
+                let typed = match &command {
+                    tmrw_core::Command::Prompt { text, .. } => {
+                        self.jobs.reply(&session, text).await.is_ok()
+                    }
+                    _ => false,
+                };
+                if typed || self.jobs.command(&session, &command) {
+                    Ok(None)
+                } else {
+                    Err(Rejected::new("the session is not connected"))
+                }
             }
             Command::ResolveDecision {
                 id, choice, note, ..
@@ -2175,8 +2182,79 @@ fn decisions(session: &str, projection: &SessionProjection, now: i64) -> Vec<Dec
 }
 
 /// The page of a session from its card: its head, before its events.
-fn page(card: &Card) -> SessionProjection {
-    SessionProjection::new(SessionIdentity {
+/// The folders the journal saw sessions in, as projects: those still there, out of the
+/// temporary and cache folders and of the build trees, which tests and benches fill.
+fn journal_folders(journal: &Path) -> Vec<String> {
+    let Some(folders) = tmrw_store::Journal::open(journal)
+        .ok()
+        .and_then(|journal| journal.session_folders().ok())
+    else {
+        return Vec::new();
+    };
+    let temp = std::env::temp_dir();
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
+    folders
+        .into_iter()
+        .filter(|folder| {
+            let path = Path::new(folder);
+            path.is_dir()
+                && !path.starts_with(&temp)
+                && !path.starts_with("/tmp")
+                && cache
+                    .as_deref()
+                    .is_none_or(|cache| !path.starts_with(cache))
+                && !path.components().any(|part| part.as_os_str() == "target")
+        })
+        .collect()
+}
+
+/// The page of a session the daemon hears of: what it already said, from the journal, when it
+/// started before the page (a terminal session, or any session after a restart of the daemon).
+fn page(card: &Card, journal: &Path) -> SessionProjection {
+    let messages = tmrw_store::Journal::open(journal)
+        .ok()
+        .map(|journal| journaled(&journal, &card.id))
+        .unwrap_or_default();
+    if messages.is_empty() {
+        return blank_page(card);
+    }
+    SessionProjection::replay(identity(card), &messages, false)
+}
+
+/// The messages of the session `id` as its page tells them: a row holds the blocks of a message
+/// under its role; what tmrw adds for the model alone (system messages, `<system-reminder>`
+/// blocks) is no prompt of the person.
+fn journaled(journal: &tmrw_store::Journal, id: &str) -> Vec<tmrw_provider::Message> {
+    journal
+        .messages(id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| row.role != tmrw_provider::Role::System)
+        .filter_map(|row| {
+            let content: Vec<tmrw_provider::ContentBlock> = serde_json::from_str(&row.json).ok()?;
+            let content: Vec<_> = content
+                .into_iter()
+                .filter(|block| {
+                    !matches!(block, tmrw_provider::ContentBlock::Text { text, .. }
+                        if text.trim_start().starts_with("<system-reminder>"))
+                })
+                .collect();
+            (!content.is_empty()).then_some(tmrw_provider::Message {
+                role: row.role,
+                content,
+            })
+        })
+        .collect()
+}
+
+fn blank_page(card: &Card) -> SessionProjection {
+    SessionProjection::new(identity(card))
+}
+
+fn identity(card: &Card) -> SessionIdentity {
+    SessionIdentity {
         id: SessionId(card.id.clone()),
         title: card.name.clone(),
         project: card.cwd.display().to_string(),
@@ -2187,7 +2265,7 @@ fn page(card: &Card) -> SessionProjection {
         journal: String::new(),
         permission: PermissionMode::Ask,
         started_at: card.started as i64,
-    })
+    }
 }
 
 /// The quiet hours of `channels.quietHours` in the user file, 22:00 to 08:00 unless set.
