@@ -1,5 +1,6 @@
 import { Show } from "solid-js";
 import { send } from "../../data";
+import { projectName } from "../../format";
 import type { Project } from "../../gen/Project";
 import type { TicketSource } from "../../gen/TicketSource";
 import { t } from "../../i18n";
@@ -15,7 +16,7 @@ export function NoSource(props: { project: Project }) {
   return (
     <div class="card empty-big">
       <Icon name="inbox" />
-      <b>{t("nosource.title", { project: props.project.id })}</b>
+      <b>{t("nosource.title", { project: projectName(props.project.id) })}</b>
       <p class="muted">{t("nosource.text")}</p>
       <div class="acts" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">
         <Show when={props.project.backlog_file}>

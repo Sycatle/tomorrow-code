@@ -53,7 +53,7 @@ export const fr = {
   "theme.colorblind": "Daltonien (bleu et orange)",
   "ctx.title": "Changer de projet",
   "ctx.all": "Tous les projets",
-  "ctx.summary": "{projects} projets · {hosts} hôtes",
+  "ctx.summary": "{projects} projets · {hosts} hôte(s)",
   "ctx.filter": "Projet…",
   "ctx.filter_aria": "Filtrer les projets",
   "ctx.none": "Aucun projet",

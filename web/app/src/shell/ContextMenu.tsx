@@ -68,7 +68,9 @@ export function ContextMenu() {
           <b>{currentProject() ? projectName(currentProject()?.id ?? "") : t("ctx.all")}</b>
           <small>
             {currentProject()
-              ? `${host(currentProject() as Project)?.name ?? ""} · ${currentProject()?.branch}`
+              ? [host(currentProject() as Project)?.name, currentProject()?.branch]
+                  .filter(Boolean)
+                  .join(" · ")
               : t("ctx.summary", { projects: state.projects.length, hosts: online() })}
           </small>
         </span>

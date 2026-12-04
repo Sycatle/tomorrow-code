@@ -6,6 +6,7 @@ import type { Ticket } from "../../gen/Ticket";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
 import { Lazy } from "../../lazy";
+import { Code } from "../../rich";
 import { href, project } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
 import { toast } from "../../ui";
@@ -64,7 +65,9 @@ function Row(props: { tk: Ticket }) {
       <span class={`st ${ST[tk().state]}`} />
       <span class="id">{ticketRef(tk().id)}</span>
       <span class="tx">
-        <b>{tk().title}</b>
+        <b>
+          <Code text={tk().title} />
+        </b>
         <small>
           <Show when={!project()}>
             <span class={`pdot p${p()?.color ?? 0}`} />

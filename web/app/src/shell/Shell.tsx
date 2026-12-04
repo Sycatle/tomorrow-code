@@ -43,7 +43,7 @@ const page = (ns: Namespace | Namespace[], load: () => Promise<{ default: Compon
   lazy(() => Promise.all([loadStrings(ns), load()]).then(([, m]) => m));
 const Sessions = page("sessions", () => import("../pages/sessions/Sessions"));
 const SessionPage = page("session", () => import("../pages/session/SessionPage"));
-const Tickets = page("tickets", () => import("../pages/tickets/Tickets"));
+const Tickets = page(["tickets", "goals"], () => import("../pages/tickets/Tickets"));
 const Capacite = page(["capacity", "onboarding"], () => import("../pages/capacite/Capacite"));
 const Journal = page(["journal", "onboarding"], () => import("../pages/journal/Journal"));
 const Artifacts = page([], () => import("../pages/artifacts/Artifacts"));

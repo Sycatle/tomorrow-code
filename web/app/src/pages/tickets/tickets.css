@@ -100,6 +100,19 @@
   white-space: nowrap;
   overflow: hidden;
 }
+.pg-tickets .tr .tx b code {
+  font: 0.92em var(--mono);
+  color: var(--muted);
+}
+.pg-tickets .tr .tx small > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pg-tickets .tr .tx small .i {
+  width: 12px;
+  height: 12px;
+}
 .pg-tickets .tr .lb {
   padding: 0 5px;
   border: 1px solid var(--border);

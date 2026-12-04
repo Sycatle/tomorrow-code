@@ -1712,7 +1712,7 @@ impl Vue {
                 .projects
                 .get(&path)
                 .cloned()
-                .unwrap_or_else(|| project(&path, self.projects.len()));
+                .unwrap_or_else(|| project(&path));
             projects.insert(path, project);
         }
         changes.extend(
@@ -1914,7 +1914,7 @@ fn session_cap() -> usize {
 }
 
 /// A folder the sessions work in, seen from the daemon: its branch, its backlog file.
-fn project(path: &str, index: usize) -> Project {
+fn project(path: &str) -> Project {
     let root = Path::new(path);
     let branch = std::fs::read_to_string(root.join(".git/HEAD"))
         .ok()
@@ -1929,7 +1929,8 @@ fn project(path: &str, index: usize) -> Project {
         host: "local".to_owned(),
         path: path.to_owned(),
         github: false,
-        color: 1 + (index % 3) as u8,
+        // From the path, so a project keeps its color from one start to the next.
+        color: 1 + (path.bytes().map(u32::from).sum::<u32>() % 3) as u8,
         branch,
         mode: None,
         autonomy: Autonomy::Balanced,
