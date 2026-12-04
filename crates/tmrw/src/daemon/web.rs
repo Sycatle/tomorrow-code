@@ -694,6 +694,16 @@ impl DaemonBackend {
             text.push_str(&format!("\n{url}"));
         }
         let reply = self.spawn(&watched.root.display().to_string(), text, Vec::new())?;
+        // The tracker shows it taken; it moving elsewhere afterwards is a conflict in the inbox.
+        // A backlog line has no such state: its box is checked by the delivering PR.
+        if ticket.source.starts_with("github:") {
+            self.work.write(
+                &watched.root,
+                &ticket.source,
+                &ticket.reference,
+                tmrw_work::TicketState::Working,
+            );
+        }
         if let (Reply::Started { session }, Ok(journal)) = (
             &reply,
             tmrw_store::Journal::open(self.data.join("journal.db")),

@@ -35,9 +35,19 @@ pub(super) struct Work {
     attached: Arc<AtomicUsize>,
 }
 
+/// A state tmrw writes to the source `source` of a project: the synchronisation remembers it, so
+/// that the source moving the ticket elsewhere afterwards is a conflict.
+#[derive(Debug)]
+struct Write {
+    source: String,
+    reference: TicketRef,
+    state: TicketState,
+}
+
 #[derive(Debug)]
 struct Project {
     now: Arc<Notify>,
+    writes: tokio::sync::mpsc::UnboundedSender<Write>,
     task: JoinHandle<()>,
     /// The id of its GitHub source, when it has one.
     github: Option<String>,
@@ -93,6 +103,7 @@ impl Work {
             return Ok(());
         }
         let now = Arc::new(Notify::new());
+        let (writes, wanted) = tokio::sync::mpsc::unbounded_channel();
         let source = github.as_ref().map(|repo| format!("github:{repo}"));
         let task = tokio::spawn(
             Synchroniser {
@@ -103,17 +114,42 @@ impl Work {
                 attached: self.attached.clone(),
                 now: now.clone(),
             }
-            .run(),
+            .run(wanted),
         );
         projects.insert(
             root,
             Project {
                 now,
+                writes,
                 task,
                 github: source,
             },
         );
         Ok(())
+    }
+
+    /// Moves the ticket `reference` of `source` (of the project at `root`) to `state` at the
+    /// source; false when the project is not watched or the reference is not one.
+    pub(super) fn write(
+        &self,
+        root: &Path,
+        source: &str,
+        reference: &str,
+        state: TicketState,
+    ) -> bool {
+        let Some(reference) = TicketRef::parse(reference) else {
+            return false;
+        };
+        self.lock().get(root).is_some_and(|project| {
+            project
+                .writes
+                .send(Write {
+                    source: source.to_owned(),
+                    reference,
+                    state,
+                })
+                .is_ok()
+        })
     }
 
     /// Watches `root` again with `github` as its only remote source, or stops watching it.
@@ -300,7 +336,7 @@ struct Synchroniser {
 }
 
 impl Synchroniser {
-    async fn run(self) {
+    async fn run(self, mut wanted: tokio::sync::mpsc::UnboundedReceiver<Write>) {
         let mut backlog = BacklogFile::locate(&self.root, None);
         if let (Some(file), Ok(journal)) = (backlog.as_mut(), Journal::open(&self.journal)) {
             let id = TicketSource::id(file).to_owned();
@@ -328,6 +364,33 @@ impl Synchroniser {
             tokio::select! {
                 () = tokio::time::sleep(every) => {}
                 () = self.now.notified() => {}
+                Some(write) = wanted.recv() => {
+                    let done = match (&mut backlog, &mut github) {
+                        (Some(file), _) if TicketSource::id(file) == write.source => {
+                            file.set_state(&write.reference, write.state).await
+                        }
+                        (_, Some(remote)) if TicketSource::id(remote) == write.source => {
+                            remote.set_state(&write.reference, write.state).await
+                        }
+                        _ => continue,
+                    };
+                    let event = match done {
+                        Ok(()) => {
+                            memories
+                                .entry(write.source.clone())
+                                .or_default()
+                                .sync
+                                .wrote(write.reference, write.state);
+                            continue;
+                        }
+                        Err(error) => WorkEvent::SyncFailed {
+                            source: write.source,
+                            message: error.to_string(),
+                        },
+                    };
+                    let line = json!({ "jsonrpc": "2.0", "method": "work", "params": event });
+                    let _ = self.events.send(line.to_string());
+                }
             }
         }
     }
@@ -371,6 +434,18 @@ fn record(
     let changes = memory.sync.compare(snapshot, &memory.last);
     let mut events = Vec::new();
     for conflict in changes.conflicts {
+        // The source has the last word; the person is told in the inbox what tmrw's write lost.
+        let notice = format!(
+            "Le ticket {} « {} » a changé à la source après l'écriture de tmrw : tmrw avait écrit {}, \
+             la source montre {}. La source fait foi.",
+            conflict.reference,
+            conflict.title,
+            conflict.written.as_str(),
+            conflict.seen.as_str()
+        );
+        journal
+            .record_inbox(&conflict_notice(source, &notice))
+            .map_err(|error| error.to_string())?;
         events.push(WorkEvent::TicketConflict {
             source: source.to_owned(),
             reference: conflict.reference.to_string(),
@@ -414,6 +489,26 @@ fn record(
     memory.objectives = Some(objectives);
     memory.last = snapshot.tickets().to_vec();
     Ok(events)
+}
+
+/// The notice of the inbox that tells a conflict of `source`.
+fn conflict_notice(source: &str, notice: &str) -> tmrw_core::InboxEntry {
+    let now = now_ms();
+    tmrw_core::InboxEntry {
+        id: crate::session::uuid(),
+        session: tmrw_core::SessionId(String::new()),
+        project: source.to_owned(),
+        kind: tmrw_core::InboxKind::Notice,
+        question: json!({ "notice": notice }),
+        recommendation: None,
+        reversible: true,
+        due_at: None,
+        state: tmrw_core::InboxState::Pending,
+        answer: None,
+        settled_by: None,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 fn observation(source: &str, ticket: &Ticket) -> TicketObservation {
@@ -464,6 +559,36 @@ fn ticket(row: &ObservedTicket) -> Option<Ticket> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ticket_the_source_moved_after_tmrw_wrote_it_is_told_in_the_inbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        let mut memory = Memory::default();
+        memory.sync.wrote(TicketRef::issue(7), TicketState::Working);
+        let closed = Ticket::new(TicketRef::issue(7), "Router", TicketState::Delivered);
+        let snapshot = Snapshot::new(Vec::new(), vec![closed]);
+        let events = record(&path, "github:o/r", &snapshot, &mut memory).unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, WorkEvent::TicketConflict { .. }))
+        );
+        let pending = Journal::open(&path)
+            .unwrap()
+            .inbox_pending(0, 10)
+            .unwrap()
+            .entries;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].kind, tmrw_core::InboxKind::Notice);
+        let notice = pending[0].question["notice"].as_str().unwrap();
+        assert!(
+            notice.contains("#7") && notice.contains("delivered"),
+            "{notice}"
+        );
+        let again = record(&path, "github:o/r", &snapshot, &mut memory).unwrap();
+        assert!(again.is_empty(), "told once");
+    }
 
     #[tokio::test]
     async fn the_tickets_of_a_project_come_from_its_backlog_once_watched() {
