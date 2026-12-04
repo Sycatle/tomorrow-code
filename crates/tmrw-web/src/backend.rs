@@ -114,6 +114,12 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The tickets of the projects, as their sources last showed them; `None` when the backend
+    /// follows no source.
+    fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {
+        None
+    }
+
     /// Where the files attached to a new session are kept; `None` when the backend takes none.
     fn uploads(&self) -> Option<crate::Uploads> {
         None

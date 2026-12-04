@@ -39,6 +39,16 @@ pub(super) struct Work {
 struct Project {
     now: Arc<Notify>,
     task: JoinHandle<()>,
+    /// The id of its GitHub source, when it has one.
+    github: Option<String>,
+}
+
+/// The last state the journal saw of a ticket of a watched project.
+pub(super) struct WatchedTicket {
+    pub(super) root: PathBuf,
+    pub(super) row: ObservedTicket,
+    /// The last session linked to it.
+    pub(super) session: Option<String>,
 }
 
 impl Work {
@@ -83,6 +93,7 @@ impl Work {
             return Ok(());
         }
         let now = Arc::new(Notify::new());
+        let source = github.as_ref().map(|repo| format!("github:{repo}"));
         let task = tokio::spawn(
             Synchroniser {
                 root: root.clone(),
@@ -94,8 +105,46 @@ impl Work {
             }
             .run(),
         );
-        projects.insert(root, Project { now, task });
+        projects.insert(
+            root,
+            Project {
+                now,
+                task,
+                github: source,
+            },
+        );
         Ok(())
+    }
+
+    /// The tickets of `roots`, each watched from now on: the last state the journal saw of
+    /// each, from the backlog file of the project and its GitHub source.
+    pub(super) fn tickets(&self, roots: &[PathBuf]) -> Vec<WatchedTicket> {
+        for root in roots {
+            let _ = self.watch(root.clone(), None);
+        }
+        let Some(journal) = self.journal.as_ref().and_then(|path| Journal::open(path).ok()) else {
+            return Vec::new();
+        };
+        let projects = self.lock();
+        let mut tickets = Vec::new();
+        for root in roots {
+            let backlog = BacklogFile::locate(root, None).map(|file| TicketSource::id(&file).to_owned());
+            let github = projects.get(root).and_then(|project| project.github.clone());
+            for source in backlog.into_iter().chain(github) {
+                for row in remembered(&journal, &source) {
+                    let session = journal
+                        .ticket_sessions(&source, &row.ticket.reference, PAGE)
+                        .ok()
+                        .and_then(|sessions| sessions.into_iter().last());
+                    tickets.push(WatchedTicket {
+                        root: root.clone(),
+                        row,
+                        session,
+                    });
+                }
+            }
+        }
+        tickets
     }
 
     /// Reads the sources of `root`, or of every project, at once.
@@ -369,4 +418,38 @@ fn ticket(row: &ObservedTicket) -> Option<Ticket> {
         ticket = ticket.in_objective(objective.clone());
     }
     Some(ticket)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_tickets_of_a_project_come_from_its_backlog_once_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(
+            root.join(BacklogFile::DEFAULT),
+            "## Objectif\n\n- [ ] Écrire le test\n- [x] Livrer\n",
+        )
+        .unwrap();
+        let work = Work::new(Some(dir.path().join("journal.db")), dir.path().join("visits"));
+        let mut tickets = work.tickets(std::slice::from_ref(&root));
+        for _ in 0..100 {
+            if tickets.len() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            tickets = work.tickets(std::slice::from_ref(&root));
+        }
+        let mut titles: Vec<(&str, &str)> = tickets
+            .iter()
+            .map(|ticket| (ticket.row.ticket.title.as_str(), ticket.row.ticket.state.as_str()))
+            .collect();
+        titles.sort_unstable();
+        assert_eq!(titles, [("Livrer", "delivered"), ("Écrire le test", "todo")]);
+        assert!(tickets.iter().all(|ticket| ticket.root == root));
+        work.shutdown();
+    }
 }

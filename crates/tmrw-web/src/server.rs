@@ -122,6 +122,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/settings", get(settings))
         .route("/api/extensions", get(extensions))
         .route("/api/starters", get(starters))
+        .route("/api/tickets", get(tickets))
         .route(
             "/api/upload",
             post(upload).layer(DefaultBodyLimit::max(crate::UPLOAD_MAX)),
@@ -391,6 +392,16 @@ async fn on_code<T: serde::Serialize + Send + 'static>(
     match tokio::task::spawn_blocking(move || read(crate::Code::new(root), id)).await {
         Ok(Ok(value)) => Json(value).into_response(),
         Ok(Err(error)) => (StatusCode::NOT_FOUND, error).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// The tickets of every project.
+async fn tickets(State(app): State<Arc<App>>) -> Response {
+    let backend = Arc::clone(&app.backend);
+    match tokio::task::spawn_blocking(move || backend.tickets()).await {
+        Ok(Some(tickets)) => Json(tickets).into_response(),
+        Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

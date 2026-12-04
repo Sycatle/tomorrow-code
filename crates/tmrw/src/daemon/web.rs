@@ -447,6 +447,39 @@ impl DaemonBackend {
     }
 }
 
+/// A ticket of the journal as the Tickets page shows it; `None` for a state it does not know.
+fn web_ticket(watched: super::work::WatchedTicket) -> Option<tmrw_web_types::Ticket> {
+    let observed = watched.row.ticket;
+    let state = match tmrw_work::TicketState::parse(&observed.state)? {
+        tmrw_work::TicketState::Waiting => SessionState::Waiting,
+        tmrw_work::TicketState::Working => SessionState::Working,
+        tmrw_work::TicketState::Paused => SessionState::Paused,
+        tmrw_work::TicketState::Todo => SessionState::Queued,
+        tmrw_work::TicketState::Delivered => SessionState::Done,
+    };
+    let source = match observed.source.strip_prefix("github:") {
+        Some(_) => format!("issue {}", observed.reference),
+        None => observed
+            .source
+            .strip_prefix("backlog:")
+            .map(Path::new)
+            .and_then(|file| file.strip_prefix(&watched.root).ok())
+            .map_or_else(|| observed.source.clone(), |file| file.display().to_string()),
+    };
+    Some(tmrw_web_types::Ticket {
+        id: format!("{} {}", observed.source, observed.reference),
+        title: observed.title,
+        objective: observed.objective,
+        project: watched.root.display().to_string(),
+        state,
+        session: watched.session,
+        source,
+        mine: false,
+        assignee: observed.assignee,
+        labels: observed.labels,
+    })
+}
+
 fn refused(error: RpcError) -> Rejected {
     Rejected::new(error.message)
 }
@@ -710,6 +743,17 @@ impl Backend for DaemonBackend {
     fn extensions(&self, project: Option<&str>) -> Option<tmrw_web_types::Extensions> {
         let project = project.filter(|id| self.vue().projects.contains_key(*id));
         Some(self.extensions_page().ok()?.list(project))
+    }
+
+    fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {
+        let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
+        Some(
+            self.work
+                .tickets(&roots)
+                .into_iter()
+                .filter_map(web_ticket)
+                .collect(),
+        )
     }
 
     fn uploads(&self) -> Option<tmrw_web::Uploads> {
