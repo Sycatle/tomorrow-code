@@ -861,3 +861,60 @@ async fn a_change_of_effort_during_the_wait_keeps_the_summary() {
     let events = session.turn("back with more effort").await;
     assert_eq!(chapters(&events).len(), 1, "{events:?}");
 }
+
+fn blocking_pre_compact(dir: &std::path::Path) -> tmrw_hooks::Hooks {
+    let settings = serde_json::json!({"hooks": {"PreCompact": [{"hooks": [
+        {"command": "echo 'not now' >&2; exit 2"}
+    ]}]}});
+    let mut set = tmrw_hooks::HookSet::default();
+    let warnings = set.add_settings(
+        tmrw_hooks::Origin::Settings(tmrw_policy::Source::User),
+        &settings,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let env = tmrw_hooks::HookEnv {
+        cwd: dir.to_path_buf(),
+        project_dir: dir.to_path_buf(),
+        spill_dir: dir.join("spill"),
+        transcript: None,
+        titles: None,
+        env_file: None,
+        mode: None,
+        stop_continuations: tmrw_hooks::STOP_CONTINUATIONS,
+        judge: None,
+        mcp: None,
+        observer: None,
+        network: None,
+    };
+    let conditions = tmrw_policy::Policy::new(tmrw_policy::Mode::Default, dir, None);
+    tmrw_hooks::Hooks::new(set, env, conditions)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pre_compact_hook_that_blocks_keeps_the_whole_conversation_at_the_return() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Cached::new();
+    let journal = Arc::new(RecordingJournal::default());
+    let core = core(provider.clone(), journal.clone(), RelayPolicy::default())
+        .with_hooks(blocking_pre_compact(dir.path()));
+    let mut session = Harness::open(&core, ResumedHistory::default());
+    habitual_absentee(&mut session, &provider, true).await;
+    session.away(Duration::from_secs(250)).await;
+    assert_eq!(provider.summaries(), 1);
+    session.away(AWAY).await;
+    // The hook is a real process: the clock runs while it does.
+    tokio::time::resume();
+
+    let events = session.turn("and now the next step").await;
+    assert!(ends_well(&events), "{:?}", events.last());
+    assert!(chapters(&events).is_empty(), "{events:?}");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::HookWarning { message, .. }
+                if message.starts_with("PreCompact hook blocked the compaction")
+        )),
+        "{events:?}"
+    );
+    assert_eq!(journal.chapters(), 0);
+}

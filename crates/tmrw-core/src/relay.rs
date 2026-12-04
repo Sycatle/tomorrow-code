@@ -355,6 +355,26 @@ impl Session {
         if decision.action != Action::Relay {
             return Ok(());
         }
+        // The chapter is a compaction: `PreCompact` hooks may block it, and the summary written
+        // ahead could not follow instructions they give, so the conversation then goes on whole.
+        match self.hooks.pre_compact("auto", None).await {
+            Ok(None) => {}
+            Ok(Some(_)) => return Ok(()),
+            Err(blocked) => {
+                return self
+                    .emit(Event::HookWarning {
+                        session_id: self.id.clone(),
+                        message: format!("{blocked}; the conversation goes on without a relay"),
+                    })
+                    .await;
+            }
+        }
+        let summary = match &prepared.summary {
+            Summarized::Text(summary) if self.hooks.hears_post_compact() => {
+                summary.clone().into_text()
+            }
+            _ => String::new(),
+        };
         let opaque = prepared.summary.is_opaque();
         let tokens_before = decision.inputs.prompt;
         let (chapter, tokens_after) = self
@@ -364,6 +384,7 @@ impl Session {
         if let Some(reminders) = self.reminders.as_mut() {
             reminders.summarized();
         }
+        self.hooks.post_compact("auto", || summary).await;
         self.emit(Event::Chapter {
             session_id: self.id.clone(),
             chapter,
