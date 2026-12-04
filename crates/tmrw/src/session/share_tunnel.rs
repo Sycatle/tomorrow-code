@@ -85,5 +85,10 @@ fn tailscale(args: &[&str]) -> Result<(), String> {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    Err(stderr.trim().lines().last().unwrap_or("tailscale failed").to_owned())
+    Err(stderr
+        .trim()
+        .lines()
+        .last()
+        .unwrap_or("tailscale failed")
+        .to_owned())
 }

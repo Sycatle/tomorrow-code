@@ -911,4 +911,3 @@ fn quiet_hours() -> Option<QuietHours> {
         Err(_) => Some(default),
     }
 }
-

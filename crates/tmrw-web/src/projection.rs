@@ -615,11 +615,7 @@ impl SessionProjection {
 
     /// `/rewind` cut the conversation before `prompt`: the turns from there go.
     fn rewind_cut(&mut self, prompt: &str, out: &mut Vec<DetailChange>) {
-        if let Some(at) = self
-            .turns
-            .iter()
-            .rposition(|turn| turn.user.text == prompt)
-        {
+        if let Some(at) = self.turns.iter().rposition(|turn| turn.user.text == prompt) {
             let from = self.turns[at].id.clone();
             self.turns.truncate(at);
             out.push(DetailChange::TurnsCut { from });
@@ -1409,4 +1405,3 @@ fn head_moved_notice(moved: &tmrw_core::HeadMoved) -> String {
 fn short(commit: &str) -> &str {
     commit.get(..8).unwrap_or(commit)
 }
-

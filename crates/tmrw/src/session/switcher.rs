@@ -922,7 +922,9 @@ impl SessionHost for Switcher {
             .map_err(|error| format!("cannot write the journal: {error}"))?
             .ok_or("the session has no message yet")?;
         let url = tunnel.open(&token)?;
-        Ok(format!("{url} (read only, 30 days, /share revoke closes it)"))
+        Ok(format!(
+            "{url} (read only, 30 days, /share revoke closes it)"
+        ))
     }
 
     fn activity_since(&self, since_ms: i64) -> Option<(u64, u64)> {

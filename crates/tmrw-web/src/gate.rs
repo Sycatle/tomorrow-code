@@ -116,10 +116,7 @@ mod tests {
     fn the_funnel_reads_shared_links_only() {
         let gate = Gate::new(&[], Some("box.tail1.ts.net"));
         let mut funnel = headers("box.tail1.ts.net:8443", None);
-        funnel.insert(
-            crate::access::FUNNEL_HEADER,
-            HeaderValue::from_static("?1"),
-        );
+        funnel.insert(crate::access::FUNNEL_HEADER, HeaderValue::from_static("?1"));
         assert!(gate.admits(&Method::GET, "/share/abc", &funnel));
         assert!(!gate.admits(&Method::POST, "/share/abc", &funnel));
         assert!(!gate.admits(&Method::GET, "/", &funnel));

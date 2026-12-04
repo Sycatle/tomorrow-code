@@ -55,10 +55,12 @@ pub fn run_if_requested() -> Option<u8> {
     let guardian = Guardian {
         socket: PathBuf::from(socket),
     };
-    Some(match guardian.run(Path::new(&program), &rest, Path::new(&cwd), size) {
-        Ok(()) => 0,
-        Err(_) => 1,
-    })
+    Some(
+        match guardian.run(Path::new(&program), &rest, Path::new(&cwd), size) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        },
+    )
 }
 
 /// Where the guardian of a worker listens, and where it leaves the end of the program.
@@ -158,19 +160,29 @@ impl Guardian {
                 MsgFlags::MSG_CMSG_CLOEXEC,
             )
             .map_err(io::Error::from)?;
-            let master = message.cmsgs().map_err(io::Error::from)?.find_map(|cmsg| match cmsg {
-                ControlMessageOwned::ScmRights(fds) => fds.first().copied(),
-                _ => None,
-            });
+            let master = message
+                .cmsgs()
+                .map_err(io::Error::from)?
+                .find_map(|cmsg| match cmsg {
+                    ControlMessageOwned::ScmRights(fds) => fds.first().copied(),
+                    _ => None,
+                });
             (message.bytes, master)
         };
         let master = master.ok_or_else(|| io::Error::other("the guardian sent no terminal"))?;
         let master = pty::received(master);
-        let line = header[..read].split(|byte| *byte == b'\n').next().unwrap_or_default();
+        let line = header[..read]
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap_or_default();
         let header: Value = serde_json::from_slice(line).map_err(io::Error::other)?;
-        let pid = header["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
+        let pid = header["pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok());
         let pid = pid.ok_or_else(|| io::Error::other("the guardian sent no pid"))?;
-        let kept = header["replay"].as_u64().and_then(|len| usize::try_from(len).ok());
+        let kept = header["replay"]
+            .as_u64()
+            .and_then(|len| usize::try_from(len).ok());
         let mut replay = vec![0u8; kept.unwrap_or(0).min(KEPT)];
         (&link).read_exact(&mut replay)?;
         link.set_read_timeout(None)?;

@@ -219,7 +219,10 @@ impl ShadowRepo {
         for variable in INHERITED {
             command.env_remove(variable);
         }
-        let output = command.output().ok().filter(|output| output.status.success())?;
+        let output = command
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
         let head = text(&output.stdout).trim().to_owned();
         (!head.is_empty()).then_some(head)
     }
