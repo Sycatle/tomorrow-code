@@ -283,6 +283,19 @@ export function SessionComposer(props: { d: SessionDetail }) {
   };
   setText(store(draftKey()) ?? "");
 
+  /** Ctrl-R: the prompts already sent that contain what was typed, newest first; Ctrl-R again
+   * goes further back, Esc puts the typed text back. */
+  const [search, setSearch] = createSignal<{ query: string; at: number; found: string[] } | null>(null);
+  const searchHistory = () => {
+    const now = search();
+    const query = now?.query ?? text();
+    const found = now?.found ?? history().filter((h) => h.toLowerCase().includes(query.toLowerCase()));
+    if (!found.length) return setSearch({ query, at: -1, found });
+    const at = now ? (now.at + 1) % found.length : 0;
+    setSearch({ query, at, found });
+    setText(found[at] ?? query);
+  };
+
   /** ↑ on an empty input takes the last queued prompt back to edit it; Alt-↑ moves it first. */
   const recall = (alt: boolean) => {
     const last = props.d.queued[props.d.queued.length - 1];
@@ -443,6 +456,15 @@ export function SessionComposer(props: { d: SessionDetail }) {
           </For>
         </div>
       </Show>
+      <Show when={search()}>
+        {(q) => (
+          <p class="cmp-search txt-sm">
+            {q().found.length
+              ? t("cmp.search", { query: q().query, n: q().at + 1, total: q().found.length })
+              : t("cmp.search_none", { query: q().query })}
+          </p>
+        )}
+      </Show>
       <textarea
         ref={field}
         rows="2"
@@ -474,6 +496,17 @@ export function SessionComposer(props: { d: SessionDetail }) {
             e.stopPropagation();
             return setMentions([]);
           }
+          if (e.ctrlKey && e.key === "r") {
+            e.preventDefault();
+            return searchHistory();
+          }
+          const searching = search();
+          if (searching && e.key === "Escape") {
+            e.stopPropagation();
+            setText(searching.query);
+            return setSearch(null);
+          }
+          if (searching) setSearch(null);
           if (e.ctrlKey && (e.key === "l" || e.key === "s")) {
             e.preventDefault();
             if (e.key === "s") keep(draftKey(), text());

@@ -123,6 +123,8 @@ export const fr = {
   "view.pilot_off": "Pilote auto en pause partout · les sessions finissent leur pas",
   "cmp.placeholder": "Demande, commande ou travail à lancer · / skill · @ agent ou fichier",
   "cmp.aria": "Message",
+  "cmp.search": "Recherche « {query} » : {n} sur {total} (Ctrl-R plus loin, Échap annule)",
+  "cmp.search_none": "Aucun prompt envoyé ne contient « {query} »",
   "cmp.attach": "Joindre un fichier ou une image",
   "cmp.mic": "Dictée vocale",
   "cmp.send": "Envoyer (Entrée)",

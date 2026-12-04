@@ -124,6 +124,8 @@ export const en: Record<CoreKey, string> = {
   "view.pilot_off": "Autopilot paused everywhere · sessions finish their step",
   "cmp.placeholder": "Ask, command or work to start · / skill · @ agent or file",
   "cmp.aria": "Message",
+  "cmp.search": "Search “{query}”: {n} of {total} (Ctrl-R further back, Esc cancels)",
+  "cmp.search_none": "No prompt sent contains “{query}”",
   "cmp.attach": "Attach a file or an image",
   "cmp.mic": "Voice dictation",
   "cmp.send": "Send (Enter)",
