@@ -53,6 +53,36 @@ impl StyleChoice {
         }
     }
 
+    /// What `initialize` tells before the session is opened: the style the settings of `cwd`
+    /// choose among the styles of the user and the project (the plugins are not loaded yet).
+    pub fn early(
+        cwd: &Path,
+        vars: &std::collections::HashMap<String, String>,
+        layers: &tmrw_policy::SettingLayers,
+    ) -> Value {
+        let set = |name: &str| {
+            vars.get(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        let home = set("HOME");
+        let config_dir =
+            set("CLAUDE_CONFIG_DIR").or_else(|| home.as_ref().map(|home| home.join(".claude")));
+        let root = tmrw_config::project_root(cwd, home.as_deref());
+        Self::read(
+            OutputStyles::load(&tmrw_context::StyleFolders::new(
+                config_dir.as_deref(),
+                &root,
+                cwd,
+                Vec::new(),
+            )),
+            &root,
+            config_dir.as_deref(),
+            layers,
+        )
+        .told()
+    }
+
     /// The name the settings choose.
     pub fn chosen(&self) -> String {
         self.chosen

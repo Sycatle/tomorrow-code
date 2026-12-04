@@ -208,6 +208,7 @@ impl Prompts {
         options: &mut RunOptions,
         stdin: Option<Stdin>,
         asking: Option<Asking>,
+        style: Option<Value>,
         initialized: &mut Option<Value>,
         out: &mut impl Write,
     ) -> Result<(Request, Self), String> {
@@ -229,7 +230,11 @@ impl Prompts {
                     Incoming::Control(request) if request["request"]["subtype"] == "initialize" => {
                         options.apply_initialize(&request["request"]);
                         *initialized = Some(request["request"].clone());
-                        initialize(&request, Told::default(), out)
+                        let told = Told {
+                            style: style.clone(),
+                            ..Told::default()
+                        };
+                        initialize(&request, told, out)
                             .map_err(|error| format!("cannot write stdout: {error}"))?;
                     }
                     Incoming::Control(request) => early.push_back(request),

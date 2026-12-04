@@ -35,6 +35,7 @@ mod message_display;
 mod mission;
 mod mode_record;
 mod output_style;
+pub(crate) use output_style::StyleChoice;
 mod permission_rules;
 mod permissions;
 mod plan;

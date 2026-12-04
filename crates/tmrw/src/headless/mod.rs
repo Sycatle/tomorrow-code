@@ -201,10 +201,14 @@ pub async fn run(
         .then(Control::new);
     let asking = control.as_ref().map(Control::asking);
     let mut initialized = None;
+    // An `initialize` read before the session opens tells the style its settings choose.
+    let style = (options.input_format() == InputFormat::StreamJson)
+        .then(|| crate::session::StyleChoice::early(&env.cwd, &env.vars, options.layers()));
     let (mut first, prompts) = match Prompts::open(
         &mut *options,
         env.stdin.take(),
         asking.clone(),
+        style,
         &mut initialized,
         out,
     )

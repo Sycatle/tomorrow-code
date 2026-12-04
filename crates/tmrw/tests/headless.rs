@@ -1707,6 +1707,7 @@ async fn successive_stream_json_messages_are_successive_turns_of_one_conversatio
 #[tokio::test]
 async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not_handle() {
     let sandbox = Sandbox::new();
+    write_project_settings(&sandbox, "settings.json", r#"{"outputStyle": "Concise"}"#);
     let control = |id: &str, subtype: &str| {
         json!({ "type": "control_request", "request_id": id, "request": { "subtype": subtype } })
             .to_string()
@@ -1733,6 +1734,14 @@ async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not
     assert_eq!(lines[0]["response"]["subtype"], "success");
     assert_eq!(lines[0]["response"]["request_id"], "r1");
     assert_eq!(lines[0]["response"]["response"]["commands"], json!([]));
+    // Read before the session opens, `initialize` already tells the style of the settings.
+    assert_eq!(lines[0]["response"]["response"]["output_style"], "Concise");
+    assert!(
+        lines[0]["response"]["response"]["available_output_styles"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Explanatory"))
+    );
     let refused = lines
         .iter()
         .find(|line| line["response"]["request_id"] == "r2")
