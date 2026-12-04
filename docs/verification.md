@@ -363,7 +363,8 @@ session suivante), ou vers le bas si remboursé ; jamais vers le haut en cours d
 - Prérequis : daemon, login.
 
 **T6.4 Remote.** `tmrw remote add <hôte>` : daemon distant sans secret copié, rattachement par tunnel SSH, aucun port TCP ouvert.
-- Vérif : *main*. `tmrw remote add build-host` ; `tmrw remote list` : hôte joignable, version, charge ; sur l'hôte
+- Vérif : *utilisateur* `TMRW_REMOTE=build-host bench/verif/t6-4-remote.sh` (ajout, daemon distant, liste, aucun port
+  public, identifiants de l'hôte inchangés). *main* : `tmrw remote add build-host` ; `tmrw remote list` : hôte joignable, version, charge ; sur l'hôte
   `ss -ltn | grep -c tmrw` vaut 0 et `find ~/.config/tmrw ~/.local/share/tmrw -name 'auth*'` ne contient rien copié
   de la machine locale (comparer les empreintes) ; `tmrw` se rattache et lance une session sur l'hôte.
 - Prérequis : `build-host` (ou autre hôte SSH), accès SSH par clé.
@@ -437,6 +438,18 @@ Parcours dans Chromium, `tmrw web`, puis voir `bench/README.md` pour les donnée
 
 **W7 Construction du client.** `pnpm -C web/app check` vert, types générés à jour.
 - Vérif : *auto lourd* `t7-w-webcheck.sh`.
+
+## Preuves que l'utilisateur lance (décision du 2026-12-04)
+
+- **l.400, fixtures des hooks interactifs.** `bench/verif/record-hooks.sh prepare <dossier>` prépare un projet jetable et
+  dit quoi faire dans `claude` (permission refusée, attente, tâche, worktree, fichier modifié, `/model`) ; puis
+  `bench/verif/record-hooks.sh collect <dossier>` anonymise et copie les entrées dans
+  `crates/tmrw-hooks/tests/fixtures/claude-real`. Rendre le diff de ce dossier.
+- **l.607, extension VS Code.** Dans VS Code avec l'extension Claude Code : réglage « Claude Process Wrapper » (`claudeProcessWrapper`) sur
+  le chemin de `target/release/tmrw` ; ouvrir le panneau Claude, envoyer « lis README.md et propose une ligne de plus » ;
+  le diff s'ouvre dans l'éditeur, l'accepter ; sélectionner trois lignes puis demander « que fait la sélection ? » ;
+  `@README.md` dans le prompt. Rendre une capture du diff et la sortie de `tmrw logs` ou du journal de la session.
+- **l.623, critère T6.4.** `TMRW_REMOTE=build-host bench/verif/t6-4-remote.sh` ; rendre sa sortie.
 
 ## Tableau de suivi
 
