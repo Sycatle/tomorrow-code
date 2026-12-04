@@ -27,6 +27,7 @@ mod interrupted;
 mod keymap;
 mod links;
 mod login;
+mod markdown;
 mod mcp;
 mod memory_panel;
 mod mentions;

@@ -866,10 +866,7 @@ fn shown_lines(
         Shown::Hidden => Vec::new(),
         Shown::Entry(entry) => entry_lines(entry, width, theme, lang, raw, flat, links),
         Shown::Prompt(text, turn) => {
-            let mut lines = block(text, width, "› ", Style::new().bold());
-            if let (Some(at), Some(first)) = (turn.at(), lines.first_mut()) {
-                *first = beside(first.clone(), narration::clock(at), width, theme);
-            }
+            let mut lines = prompt_lines(text, turn.at().map(narration::clock), width, theme);
             lines.push(Line::from(""));
             lines
         }
@@ -1049,7 +1046,7 @@ fn entry_lines(
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     match entry {
-        Entry::User(text) => lines.extend(block(text, width, "› ", Style::new().bold())),
+        Entry::User(text) => lines.extend(prompt_lines(text, None, width, theme)),
         // Raw: the text as the model wrote it, no gutter and no wrapping, so a selection copies it whole.
         Entry::Assistant(text) if raw => {
             lines.extend(text.lines().map(|line| Line::from(clean(line))))
@@ -1300,42 +1297,41 @@ fn block(text: &str, width: usize, lead: &str, style: Style) -> Vec<Line<'static
         .collect()
 }
 
-/// An answer: its text wrapped at the words, the code between fences coloured when the theme
-/// colours code (its language named after the fence), cut at the width rather than at the words.
+/// An answer as Markdown, its first row marked with ⏺ as Claude Code marks it.
 fn answer_lines(text: &str, width: usize, theme: Theme) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let mut code: Option<Option<crate::syntax::Highlighter>> = None;
-    let inner = width.saturating_sub(2).max(1);
-    for line in text.lines() {
-        if let Some(info) = crate::syntax::fence(line) {
-            code = match code {
-                Some(_) => None,
-                None => Some(
-                    crate::syntax::Grammar::named(info)
-                        .filter(|_| theme.syntax)
-                        .map(crate::syntax::Highlighter::new),
-                ),
-            };
-            lines.extend(block(line, width, "  ", Style::new().fg(theme.dim)));
-            continue;
-        }
-        match &mut code {
-            Some(Some(highlighter)) => {
-                let segments = highlighter.line(&clean(line), theme);
-                lines.extend(cut_segments(&segments, inner).into_iter().map(|row| {
-                    let mut spans = vec![Span::raw("  ")];
-                    spans.extend(row);
-                    Line::from(spans)
-                }));
-            }
-            _ => lines.extend(block(line, width, "  ", Style::new())),
-        }
+    let mut lines = crate::markdown::lines(text, width, theme);
+    if let Some(first) = lines.first_mut()
+        && first.spans.first().is_some_and(|lead| lead.content == "  ")
+    {
+        first.spans[0] = Span::styled("⏺ ", Style::new().add_modifier(Modifier::BOLD));
     }
     lines
 }
 
+/// The rows of a prompt of the user on the surface colour, the full width, with the time it was
+/// sent at the right of the first.
+fn prompt_lines(text: &str, at: Option<String>, width: usize, theme: Theme) -> Vec<Line<'static>> {
+    let mut lines = block(text, width, "› ", Style::new().bold());
+    if let (Some(at), Some(first)) = (at, lines.first_mut()) {
+        *first = beside(first.clone(), at, width, theme);
+    }
+    lines
+        .into_iter()
+        .map(|mut line| {
+            let pad = width.saturating_sub(line.width());
+            if pad > 0 {
+                line.spans.push(Span::raw(" ".repeat(pad)));
+            }
+            line.patch_style(Style::new().bg(theme.surface))
+        })
+        .collect()
+}
+
 /// Coloured runs cut into rows of `width` columns, at any character.
-fn cut_segments(segments: &[crate::syntax::Segment], width: usize) -> Vec<Vec<Span<'static>>> {
+pub(crate) fn cut_segments(
+    segments: &[crate::syntax::Segment],
+    width: usize,
+) -> Vec<Vec<Span<'static>>> {
     let mut rows = vec![Vec::new()];
     let mut used = 0;
     for (text, color) in segments {
@@ -3036,14 +3032,15 @@ mod tests {
         let text = "Here:\n```rust\nfn main() {}\n```\nDone.";
         let theme = Theme::default();
         let lines = answer_lines(text, 40, theme);
-        let code = &lines[2];
-        assert!(
-            code.spans
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].spans[0].content, "⏺ ");
+        let coloured = |lines: &[Line]| {
+            lines[1]
+                .spans
                 .iter()
-                .any(|span| span.content == "fn" && span.style.fg == Some(theme.accent)),
-            "{code:?}"
-        );
-        assert_eq!(lines[1].spans[1].style.fg, Some(theme.dim));
+                .any(|span| span.content == "fn" && span.style.fg == Some(theme.accent))
+        };
+        assert!(coloured(&lines), "{:?}", lines[1]);
         let plain = answer_lines(
             text,
             40,
@@ -3052,8 +3049,7 @@ mod tests {
                 ..theme
             },
         );
-        assert!(plain[2].spans.iter().all(|span| span.style.fg.is_none()));
-        assert_eq!(lines.len(), 5);
+        assert!(!coloured(&plain));
     }
 
     #[test]
@@ -3922,16 +3918,16 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             "Bash",
             serde_json::json!({"command": "ls"}),
         ));
-        assert!(screen(&mut app, 80, 12).contains("  alpha beta\n"));
+        assert!(screen(&mut app, 80, 12).contains("⏺ alpha beta\n"));
 
         app.on_event(&tool_result("t1", "done", false));
         app.on_event(&text("gamma"));
         let wide = screen(&mut app, 80, 12);
         assert!(wide.contains("Bash(ls) — done"), "{wide}");
-        assert!(wide.contains("  gamma"), "{wide}");
+        assert!(wide.contains("⏺ gamma"), "{wide}");
 
         let narrow = screen(&mut app, 8, 12);
-        assert!(narrow.contains("  alpha\n  beta"), "{narrow}");
+        assert!(narrow.contains("⏺ alpha\n  beta"), "{narrow}");
     }
 
     #[test]
@@ -4381,7 +4377,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let screen = screen(&mut app, 14, 10);
 
-        assert!(screen.contains("  alpha beta\n  gamma delta"), "{screen}");
+        assert!(screen.contains("⏺ alpha beta\n  gamma delta"), "{screen}");
     }
 
     #[test]

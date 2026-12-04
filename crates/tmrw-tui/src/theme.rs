@@ -48,6 +48,10 @@ pub struct Theme {
     pub plan_mode: Color,
     /// The background of the element under the cursor of a list: the whole line, never a bar.
     pub selection: Color,
+    /// The background of a code block and of the user's prompts.
+    pub surface: Color,
+    /// The `code` inside the text of an answer.
+    pub code: Color,
     /// The code of the answers and of the edits is coloured with these roles: off with
     /// `syntaxHighlightingDisabled` or `CLAUDE_CODE_SYNTAX_HIGHLIGHT=0`, Ctrl+T in `/theme`.
     pub syntax: bool,
@@ -73,6 +77,8 @@ impl Theme {
         accept_edits: Color::Indexed(141),
         plan_mode: Color::Indexed(66),
         selection: Color::Indexed(236),
+        surface: Color::Indexed(235),
+        code: Color::Indexed(180),
         syntax: true,
     };
 
@@ -90,6 +96,8 @@ impl Theme {
         accept_edits: Color::Indexed(93),
         plan_mode: Color::Indexed(23),
         selection: Color::Indexed(254),
+        surface: Color::Indexed(255),
+        code: Color::Indexed(94),
         syntax: true,
     };
 
@@ -123,6 +131,8 @@ impl Theme {
         accept_edits: Color::LightMagenta,
         plan_mode: Color::LightBlue,
         selection: Color::Indexed(240),
+        surface: Color::Indexed(237),
+        code: Color::LightYellow,
         syntax: true,
     };
 
@@ -139,6 +149,8 @@ impl Theme {
         accept_edits: Color::Indexed(54),
         plan_mode: Color::Indexed(17),
         selection: Color::Indexed(250),
+        surface: Color::Indexed(253),
+        code: Color::Indexed(52),
         syntax: true,
     };
 
