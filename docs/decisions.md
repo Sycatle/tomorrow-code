@@ -1216,3 +1216,12 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
 - bascule déclarée par le workflow si tout est vert : 0 ligne à faire, garde et perf vertes, critères automatiques verts,
   banc T2.17 tenu. Sinon, rapport de ce qui manque ;
 - plafond de 4 M de tokens de sortie : au-delà, plus de nouvelle tâche, on fait le point ; statut compact toutes les heures.
+
+## Cadrage des dernières lignes (2026-12-04)
+
+- `/rewind` : chaque instantané garde le HEAD de l'utilisateur ; `/rewind` prévient, sans bloquer, si le HEAD a changé
+  depuis le point choisi.
+- `/fast` reste manuel : le Router ne choisit pas le mode rapide en début de session.
+- `/share` : le lien passe par `tailscale funnel`, ouvert au partage et fermé à sa révocation.
+- Sessions détachées : un gardien de pty par worker, sur une socket Unix, pour qu'un daemon redémarré réadopte ses
+  workers.
