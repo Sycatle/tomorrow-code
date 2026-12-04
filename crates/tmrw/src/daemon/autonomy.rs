@@ -836,9 +836,9 @@ impl Executor {
     fn budget_use(&self, node: &TaskNode) -> Option<(f64, f64)> {
         let journal = tmrw_store::Journal::open(&self.journal).ok()?;
         let remaining = self.remaining_budget(&journal, node.ticket.as_deref()?)?;
-        let reference = tmrw_work::TicketRef::parse(node.ticket.as_deref()?.trim())?;
         let backlog = tmrw_work::BacklogFile::locate(&self.root, None)?;
         let source = tmrw_work::TicketSource::id(&backlog).to_owned();
+        let reference = ticket_reference(node.ticket.as_deref()?, &source)?;
         let limit = journal
             .ticket_budget_usd(&source, reference.as_str())
             .ok()??;
@@ -846,9 +846,9 @@ impl Executor {
     }
 
     fn remaining_budget(&self, journal: &tmrw_store::Journal, ticket: &str) -> Option<f64> {
-        let reference = tmrw_work::TicketRef::parse(ticket.trim())?;
         let backlog = tmrw_work::BacklogFile::locate(&self.root, None)?;
         let source = tmrw_work::TicketSource::id(&backlog).to_owned();
+        let reference = ticket_reference(ticket, &source)?;
         let limit = journal
             .ticket_budget_usd(&source, reference.as_str())
             .ok()??;
@@ -1183,5 +1183,39 @@ fn sample(root: &std::path::Path, registry: &AccountRegistry) -> Load {
         available_mb: machine.memory().map(|memory| memory.available_mb()),
         free_disk_mb: probe.disk().map(|disk| disk.free_mb()),
         windows,
+    }
+}
+
+/// The reference of `ticket` in the backlog `source`: as a user cites it (`#87`, `fp:…`), or as
+/// the pilot files it (`<source>#<reference>`).
+fn ticket_reference(ticket: &str, source: &str) -> Option<tmrw_work::TicketRef> {
+    let ticket = ticket.trim();
+    let reference = ticket
+        .strip_prefix(source)
+        .and_then(|rest| rest.strip_prefix('#'))
+        .unwrap_or(ticket);
+    tmrw_work::TicketRef::parse(reference)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_budget_of_a_ticket_reads_the_reference_the_pilot_files() {
+        let source = "backlog:/p/docs/backlog.md";
+        let reference = |ticket: &str| {
+            ticket_reference(ticket, source).map(|reference| reference.as_str().to_owned())
+        };
+        assert_eq!(reference("#87").as_deref(), Some("#87"));
+        assert_eq!(
+            reference("backlog:/p/docs/backlog.md#fp:0123456789abcdef").as_deref(),
+            Some("fp:0123456789abcdef")
+        );
+        assert_eq!(
+            reference("backlog:/p/docs/backlog.md##12").as_deref(),
+            Some("#12")
+        );
+        assert_eq!(reference("backlog:/autre.md#fp:0123456789abcdef"), None);
     }
 }
