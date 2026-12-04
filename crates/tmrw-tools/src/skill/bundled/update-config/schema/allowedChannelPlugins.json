@@ -1,0 +1,19 @@
+{
+  "description": "Managed-org allowlist of channel plugins. When set, replaces the default Anthropic allowlist — admins decide which plugins may push inbound messages. Undefined falls back to the default. Requires channelsEnabled: true.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "marketplace": {
+        "type": "string"
+      },
+      "plugin": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "marketplace",
+      "plugin"
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Precompute the compaction summary in the background before it is needed. Only applies when auto-compact is on.",
+  "type": "boolean"
+}

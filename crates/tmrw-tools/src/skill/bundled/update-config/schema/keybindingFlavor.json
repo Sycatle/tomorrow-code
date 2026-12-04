@@ -1,0 +1,8 @@
+{
+  "description": "Deprecated: no longer has any effect. The prompt's word-editing keys always follow Bash (readline) conventions.",
+  "type": "string",
+  "enum": [
+    "classic",
+    "readline"
+  ]
+}

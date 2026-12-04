@@ -1,0 +1,34 @@
+{
+  "description": "Add your organization's own tips to the spinner tip rotation. tips: strings or {id, text, cooldownSessions?, priority?} objects; tipsFile: a JSON file of the same; label: prefix shown before your tips; excludeDefault: if true, only show your tips (default: false).",
+  "type": "object",
+  "properties": {
+    "excludeDefault": {
+      "type": "boolean"
+    },
+    "tips": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "description": "{ id: stable id (letters, digits, \".\", \"_\", \"-\"; max 64), text: the tip (max 500 characters, one line), cooldownSessions?: sessions to wait before showing it again (default 0), priority?: tie-break weight among never-shown tips (default 0) }",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          }
+        ]
+      }
+    },
+    "tipsFile": {
+      "description": "Absolute or ~/ local path to a JSON file holding an array of tips (same shapes as `tips`); honored from user, --settings and on-disk managed settings only. Read once per CLI process (restart to pick up edits).",
+      "type": "string"
+    },
+    "label": {
+      "description": "Prefix shown before your tips in the spinner (default \"Tip\")",
+      "type": "string"
+    }
+  },
+  "additionalProperties": {}
+}

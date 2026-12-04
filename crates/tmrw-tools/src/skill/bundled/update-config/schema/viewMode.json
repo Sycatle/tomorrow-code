@@ -1,0 +1,9 @@
+{
+  "description": "Default transcript view mode on startup",
+  "type": "string",
+  "enum": [
+    "default",
+    "verbose",
+    "focus"
+  ]
+}

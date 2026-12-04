@@ -1,0 +1,21 @@
+{
+  "description": "Voice mode settings (hold-to-talk / tap-to-toggle dictation)",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "mode": {
+      "description": "'hold' (default): hold to talk. 'tap': tap to start, tap to stop+submit.",
+      "type": "string",
+      "enum": [
+        "hold",
+        "tap"
+      ]
+    },
+    "autoSubmit": {
+      "description": "Submit the prompt when hold-to-talk is released (hold mode only)",
+      "type": "boolean"
+    }
+  }
+}

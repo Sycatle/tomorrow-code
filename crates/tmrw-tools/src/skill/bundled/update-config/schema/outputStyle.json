@@ -1,0 +1,4 @@
+{
+  "description": "Controls the output style for assistant responses",
+  "type": "string"
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Whether to automatically approve all MCP servers in the project",
+  "type": "boolean"
+}

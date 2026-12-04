@@ -1,0 +1,4 @@
+{
+  "description": "Whether Claude responds after an input-box ! bash command runs. Set to false to add the command output to context without a response. Default: true.",
+  "type": "boolean"
+}

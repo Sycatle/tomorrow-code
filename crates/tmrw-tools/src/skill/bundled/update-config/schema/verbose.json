@@ -1,0 +1,4 @@
+{
+  "description": "Show full tool output instead of truncated summaries",
+  "type": "boolean"
+}

@@ -1,0 +1,16 @@
+{
+  "description": "Per-skill listing overrides keyed by skill name. \"name-only\" lists the skill without its description; \"user-invocable-only\" hides it from the model but keeps /name; \"off\" hides it from both. Absent = on.",
+  "type": "object",
+  "propertyNames": {
+    "type": "string"
+  },
+  "additionalProperties": {
+    "type": "string",
+    "enum": [
+      "on",
+      "name-only",
+      "user-invocable-only",
+      "off"
+    ]
+  }
+}

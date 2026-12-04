@@ -1,0 +1,7 @@
+{
+  "description": "Prevent claude-cli:// protocol handler registration with the OS",
+  "type": "string",
+  "enum": [
+    "disable"
+  ]
+}

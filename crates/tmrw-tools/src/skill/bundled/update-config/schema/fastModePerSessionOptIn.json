@@ -1,0 +1,4 @@
+{
+  "description": "When true, fast mode does not persist across sessions. Each session starts with fast mode off.",
+  "type": "boolean"
+}

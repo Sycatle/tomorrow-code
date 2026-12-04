@@ -1,0 +1,4 @@
+{
+  "description": "Enable voice mode (hold-to-talk dictation)",
+  "type": "boolean"
+}

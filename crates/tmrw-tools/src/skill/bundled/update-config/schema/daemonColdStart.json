@@ -1,0 +1,8 @@
+{
+  "description": "When no background service is running: 'transient' spawns one for this login session; 'ask' offers to install it persistently",
+  "type": "string",
+  "enum": [
+    "transient",
+    "ask"
+  ]
+}

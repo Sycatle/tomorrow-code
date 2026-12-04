@@ -1,0 +1,26 @@
+{
+  "description": "Enterprise denylist of MCP servers that are explicitly blocked. If a server is on the denylist, it will be blocked across all scopes including enterprise. An entry found only in a project's .claude/settings.json or .claude/settings.local.json does not apply to a server the organization provides (managed-mcp.json, managedMcpServers, or a plugin that managed settings list in enabledPlugins). Denylist takes precedence over allowlist - if a server is on both lists, it is denied.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "serverName": {
+        "description": "Name of the MCP server that is explicitly blocked",
+        "type": "string",
+        "minLength": 1
+      },
+      "serverCommand": {
+        "description": "Command array [command, ...args] to match exactly for blocked stdio servers",
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "serverUrl": {
+        "description": "URL pattern with wildcard support (e.g., \"https://*.example.com/*\") for blocked remote MCP servers. A pattern with no query also blocks the URL with any query, or with a trailing slash added or, if its path has no wildcard, removed.",
+        "type": "string"
+      }
+    }
+  }
+}

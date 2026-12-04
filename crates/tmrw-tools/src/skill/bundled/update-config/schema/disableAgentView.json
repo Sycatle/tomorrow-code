@@ -1,0 +1,4 @@
+{
+  "description": "Disable agent view (`claude agents`, `--bg`, /background, the on-demand daemon). Typically set in managed settings. Equivalent to CLAUDE_CODE_DISABLE_AGENT_VIEW=1.",
+  "type": "boolean"
+}

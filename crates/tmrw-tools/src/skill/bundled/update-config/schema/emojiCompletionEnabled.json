@@ -1,0 +1,4 @@
+{
+  "description": "When false, the :emoji: shortcode typeahead (the suggestion popup and the :name: inline replacement) is disabled. When absent or true, it is enabled.",
+  "type": "boolean"
+}

@@ -87,6 +87,11 @@ const DATAVIZ_FILES: [(&str, &str); 9] = [
     ),
 ];
 
+#[path = "bundled/claude_api_files.rs"]
+mod claude_api_files;
+#[path = "bundled/update_config_schema.rs"]
+mod update_config_schema;
+
 /// A bundled skill: its name, its `SKILL.md`, and the files beside it.
 type Bundled = (
     &'static str,
@@ -95,7 +100,7 @@ type Bundled = (
 );
 
 /// Each bundled skill.
-const SKILLS: [Bundled; 17] = [
+const SKILLS: [Bundled; 18] = [
     (
         "code-review",
         include_str!("bundled/code-review/SKILL.md"),
@@ -139,7 +144,12 @@ const SKILLS: [Bundled; 17] = [
     (
         "update-config",
         include_str!("bundled/update-config/SKILL.md"),
-        &[],
+        &update_config_schema::SCHEMA_FILES,
+    ),
+    (
+        "claude-api",
+        include_str!("bundled/claude-api/SKILL.md"),
+        &claude_api_files::CLAUDE_API_FILES,
     ),
     (
         "plugin-authoring",
@@ -193,6 +203,12 @@ pub fn disabled(setting: bool, variable: Option<&str>) -> bool {
 /// What stopped a file from being written.
 pub fn materialize(dir: &Path) -> std::io::Result<PathBuf> {
     let root = dir.join(env!("CARGO_PKG_VERSION"));
+    // Written last: the files of this build are all in place, nothing to read again.
+    let stamp = root.join(".complete");
+    let print = fingerprint();
+    if std::fs::read_to_string(&stamp).is_ok_and(|found| found == print) {
+        return Ok(root);
+    }
     for (name, skill, files) in SKILLS {
         let folder = root.join(name);
         let all = std::iter::once(("SKILL.md", skill)).chain(files.iter().copied());
@@ -207,5 +223,49 @@ pub fn materialize(dir: &Path) -> std::io::Result<PathBuf> {
             std::fs::write(&file, text)?;
         }
     }
+    std::fs::write(&stamp, print)?;
     Ok(root)
+}
+
+/// What tells the files of one build from another's under the same version: how many there
+/// are and their sizes.
+fn fingerprint() -> String {
+    let (mut count, mut bytes) = (0usize, 0usize);
+    for (_, skill, files) in SKILLS {
+        count += 1 + files.len();
+        bytes += skill.len() + files.iter().map(|(_, text)| text.len()).sum::<usize>();
+    }
+    format!("{count} {bytes}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bundled_skills_are_written_once_then_found_by_their_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = materialize(dir.path()).unwrap();
+        let api = root.join("claude-api");
+        assert!(api.join("shared/model-migration.md").is_file());
+        assert!(root.join("update-config/schema/sandbox.json").is_file());
+        let text = std::fs::read_to_string(api.join("SKILL.md")).unwrap();
+        let skill = crate::SkillDef::parse(
+            &text,
+            "claude-api",
+            api.join("SKILL.md"),
+            crate::Form::Skill,
+        );
+        assert!(
+            skill
+                .description()
+                .starts_with("Reference for the Claude API"),
+            "{}",
+            skill.description()
+        );
+        // A file removed after the stamp stays removed: the stamp says all is there.
+        std::fs::remove_file(api.join("SKILL.md")).unwrap();
+        materialize(dir.path()).unwrap();
+        assert!(!api.join("SKILL.md").exists());
+    }
 }

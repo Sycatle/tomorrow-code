@@ -1,0 +1,4 @@
+{
+  "description": "Stamp each message with its arrival time",
+  "type": "boolean"
+}

@@ -1,0 +1,8 @@
+{
+  "description": "Default shell for input-box ! commands. Defaults to 'bash' on all platforms (no Windows auto-flip).",
+  "type": "string",
+  "enum": [
+    "bash",
+    "powershell"
+  ]
+}

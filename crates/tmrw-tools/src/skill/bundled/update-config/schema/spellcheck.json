@@ -1,0 +1,23 @@
+{
+  "description": "Underline misspelled words in the prompt input as you type, using an installed aspell, hunspell or ispell (off unless \"enabled\" is true; does nothing if none is installed). Read from user, flag and managed settings only (the whole block from the highest-precedence of those applies); ignored in project .claude/settings.json and .claude/settings.local.json.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "description": "Turn on spell checking of the prompt input (default: false)",
+      "type": "boolean"
+    },
+    "checker": {
+      "description": "Which spell checker to run: \"aspell\", \"hunspell\", \"ispell\", or \"auto\" (default) for the first of those found on PATH",
+      "type": "string"
+    },
+    "language": {
+      "description": "Dictionary to use, passed to the checker as-is (aspell --lang, hunspell -d, ispell -d), e.g. \"en_GB\"; names are checker-specific (letters, digits and _ - . , only). Default: the checker's own default",
+      "type": "string"
+    },
+    "color": {
+      "description": "Color of misspelled words (they are also underlined): a terminal color name such as \"red\" or \"magenta\", \"#rrggbb\", \"rgb(r,g,b)\", \"ansi256(n)\" or \"ansi:<name>\". Default: the theme's error color",
+      "type": "string"
+    }
+  },
+  "additionalProperties": {}
+}

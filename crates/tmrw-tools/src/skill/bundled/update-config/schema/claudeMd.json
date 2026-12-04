@@ -1,0 +1,4 @@
+{
+  "description": "CLAUDE.md-style instructions injected as organization-managed memory. Only honored from managed/policy settings.",
+  "type": "string"
+}

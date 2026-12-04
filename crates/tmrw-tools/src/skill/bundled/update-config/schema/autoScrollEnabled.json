@@ -1,0 +1,4 @@
+{
+  "description": "Auto-scroll the conversation view to bottom (fullscreen mode only)",
+  "type": "boolean"
+}

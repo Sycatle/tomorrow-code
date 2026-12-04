@@ -1,0 +1,4 @@
+{
+  "description": "When false, prompt suggestions are disabled. When absent or true, prompt suggestions are enabled.",
+  "type": "boolean"
+}

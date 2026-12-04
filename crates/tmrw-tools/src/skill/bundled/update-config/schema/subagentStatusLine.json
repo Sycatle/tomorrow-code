@@ -1,0 +1,17 @@
+{
+  "description": "Deprecated: still works, and will stop working in a future release. Custom per-subagent status line shown in the agent panel; receives row context as JSON on stdin",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "command"
+    },
+    "command": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "type",
+    "command"
+  ]
+}

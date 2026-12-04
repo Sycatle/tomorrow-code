@@ -1,0 +1,4 @@
+{
+  "description": "Maximum Claude Code version allowed to start. If the running version is newer, Claude Code exits at startup with instructions to install an approved version. Only enforced from managed (policy) settings.",
+  "type": "string"
+}

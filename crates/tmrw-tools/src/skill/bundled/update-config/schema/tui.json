@@ -1,0 +1,8 @@
+{
+  "description": "Terminal UI renderer. \"fullscreen\" uses the flicker-free alt-screen renderer with virtualized scrollback (equivalent to CLAUDE_CODE_NO_FLICKER=1). \"default\" uses the classic main-screen renderer.",
+  "type": "string",
+  "enum": [
+    "default",
+    "fullscreen"
+  ]
+}

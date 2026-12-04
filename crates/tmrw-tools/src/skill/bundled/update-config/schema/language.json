@@ -1,0 +1,4 @@
+{
+  "description": "Preferred language for Claude responses and voice dictation (e.g., \"japanese\", \"spanish\")",
+  "type": "string"
+}

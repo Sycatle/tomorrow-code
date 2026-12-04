@@ -1,0 +1,4 @@
+{
+  "description": "Whether to disable syntax highlighting in diffs",
+  "type": "boolean"
+}

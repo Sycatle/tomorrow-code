@@ -1,0 +1,6 @@
+{
+  "description": "Auto-compact window size",
+  "type": "integer",
+  "minimum": 100000,
+  "maximum": 9007199254740991
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Disable Remote Control (claude.ai/code, `claude remote-control`, `--remote-control`/`--rc`, auto-start, and the in-session toggle). Typically set in managed settings.",
+  "type": "boolean"
+}

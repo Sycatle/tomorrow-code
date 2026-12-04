@@ -1,0 +1,4 @@
+{
+  "description": "Set to false to stop Claude Code from compacting a long conversation while the session is idle. Defaults to true.",
+  "type": "boolean"
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Whether file picker should respect .gitignore files (default: true). Note: .ignore files are always respected.",
+  "type": "boolean"
+}

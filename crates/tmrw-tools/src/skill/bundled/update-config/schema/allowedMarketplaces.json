@@ -1,0 +1,528 @@
+{
+  "description": "Alias for strictKnownMarketplaces (managed settings only): this key is read exactly as if it were spelled strictKnownMarketplaces. Do not set both in one file — if both appear, this key is ignored with a warning. Clients older than this alias ignore it, so keep using strictKnownMarketplaces when the allowlist must also bind older Claude Code versions.",
+  "type": "array",
+  "items": {
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "url"
+          },
+          "url": {
+            "description": "Direct URL to marketplace.json file",
+            "type": "string",
+            "format": "uri"
+          },
+          "headers": {
+            "description": "Custom HTTP headers (e.g., for authentication)",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "headersHelper": {
+            "description": "Command that prints a JSON object of HTTP headers (e.g. a short-lived auth token). Its output overrides `headers` and, like `headers`, is inherited by same-origin archive downloads from this marketplace. Runs from a fixed directory (the Claude config home, never the session's), so give a bare command found via PATH or an absolute path; it is re-run on later refreshes of this marketplace.",
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "source",
+          "url"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "github"
+          },
+          "repo": {
+            "description": "GitHub repository in owner/repo format. ONLY in the managed-settings policy lists (strictKnownMarketplaces / blockedMarketplaces) the owner-wildcard form \"owner/*\" matches every repository under exactly that owner. Everywhere else (marketplace add, extraKnownMarketplaces, known_marketplaces.json) the value must name a single repository — a wildcard is taken literally and fails to clone.",
+            "type": "string"
+          },
+          "ref": {
+            "description": "Git branch, tag or full commit id to use (e.g., \"main\", \"v1.0.0\"). Defaults to repository default branch. A full commit id (40 or 64 lowercase hex digits) holds the marketplace at that commit: refreshes and auto-updates do not move it. A branch or tag of the repository must hold the commit. Plugins listed with a remote source follow that source unless they name a `sha`. Reserved Anthropic marketplace names do not accept a commit id.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path to marketplace.json within repo (defaults to .claude-plugin/marketplace.json)",
+            "type": "string"
+          },
+          "sparsePaths": {
+            "description": "Directories to include via git sparse-checkout (cone mode). Use for monorepos where the marketplace lives in a subdirectory. Example: [\".claude-plugin\", \"plugins\"]. If omitted, the full repository is cloned.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skipLfs": {
+            "description": "Has no effect; accepted so existing settings keep working. Claude Code's own git never downloads Git LFS content: LFS-tracked files in the marketplace repository are checked out as pointer files whether or not this is set, and adding or updating the marketplace says how many were. To fetch their content, run `git lfs pull` in the marketplace's checkout under ~/.claude/plugins/marketplaces/.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "repo"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "git"
+          },
+          "url": {
+            "description": "Full git repository URL",
+            "type": "string"
+          },
+          "ref": {
+            "description": "Git branch, tag or full commit id to use (e.g., \"main\", \"v1.0.0\"). Defaults to repository default branch. A full commit id (40 or 64 lowercase hex digits) holds the marketplace at that commit: refreshes and auto-updates do not move it. A branch or tag of the repository must hold the commit. Plugins listed with a remote source follow that source unless they name a `sha`. Reserved Anthropic marketplace names do not accept a commit id.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path to marketplace.json within repo (defaults to .claude-plugin/marketplace.json)",
+            "type": "string"
+          },
+          "sparsePaths": {
+            "description": "Directories to include via git sparse-checkout (cone mode). Use for monorepos where the marketplace lives in a subdirectory. Example: [\".claude-plugin\", \"plugins\"]. If omitted, the full repository is cloned.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skipLfs": {
+            "description": "Has no effect; accepted so existing settings keep working. Claude Code's own git never downloads Git LFS content: LFS-tracked files in the marketplace repository are checked out as pointer files whether or not this is set, and adding or updating the marketplace says how many were. To fetch their content, run `git lfs pull` in the marketplace's checkout under ~/.claude/plugins/marketplaces/.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "url"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "npm"
+          },
+          "package": {
+            "description": "npm package containing marketplace.json (e.g. \"@acme/claude-marketplace\"). A scope wildcard such as \"@acme/*\" still parses in a managed list, so a list that holds one stays valid, but it matches no marketplace package.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "pattern": "^@[a-z0-9][a-z0-9-._]*\\/\\*$"
+              }
+            ]
+          },
+          "version": {
+            "description": "Version or range to fetch (e.g. \"1.4.0\", \"^1.4\"); defaults to the latest dist-tag",
+            "type": "string"
+          },
+          "registry": {
+            "description": "Registry URL. When adding a marketplace: a one-off registry override (otherwise your npm configuration decides). Under allowManagedPermissionRulesOnly, an npm marketplace keeps plugin allowed-tools only when both the entry and the registration pin this same registry.",
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "source",
+          "package"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "file"
+          },
+          "path": {
+            "description": "Local file path to marketplace.json",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "path"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "directory"
+          },
+          "path": {
+            "description": "Local directory containing .claude-plugin/marketplace.json",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "path"
+        ]
+      },
+      {
+        "description": "Policy-list sentinel for the ~/.claude/skills/ auto-load (@skills-dir plugins). In strictKnownMarketplaces: opt the scan back IN (by default any allowlist blocks it). In blockedMarketplaces: turn the scan OFF without otherwise restricting marketplaces. Only meaningful in those two managed-settings lists (areLocalPluginDirsAllowedByPolicy); known_marketplaces.json / marketplace add etc. ignore it.",
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "skills-dir"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "hostPattern"
+          },
+          "hostPattern": {
+            "description": "Regex pattern to match the host/domain extracted from any marketplace source type. For github sources, matches against github.com. For git sources (SSH or HTTPS), extracts the hostname from the URL. Use in strictKnownMarketplaces to allow all marketplaces from a specific host (e.g., \"^github\\.mycompany\\.com$\").",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "hostPattern"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "pathPattern"
+          },
+          "pathPattern": {
+            "description": "Regex pattern matched against the .path field of file and directory sources. Use in strictKnownMarketplaces to allow filesystem-based marketplaces alongside hostPattern restrictions for network sources. Use \".*\" to allow all filesystem paths, or a narrower pattern (e.g., \"^/opt/approved/\") to restrict to specific directories.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "pathPattern"
+        ]
+      },
+      {
+        "description": "Inline marketplace manifest defined directly in settings.json. The reconciler writes a synthetic marketplace.json to the cache; diffMarketplaces detects edits via isEqual on the stored source (the plugins array is inside this object, so edits surface as sourceChanged).",
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "settings"
+          },
+          "name": {
+            "description": "Marketplace name, as stored in known_marketplaces.json. A reserved name is refused per entry at load (revalidateReservedNameEntry); a look-alike name is judged when that marketplace's own catalog is parsed (catalogNameSchemaFor).",
+            "type": "string",
+            "minLength": 1
+          },
+          "plugins": {
+            "description": "Plugin entries declared inline in settings.json",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Plugin name as it appears in the target repository",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source": {
+                  "description": "Where to fetch the plugin from. Must be a remote source — relative paths have no marketplace repository to resolve against. Under allowManagedPermissionRulesOnly, a settings marketplace keeps its plugins' allowed-tools only when every npm entry here pins a `registry` on a bare package name; unpinned, the package resolves through the member's own npm config, and a non-bare spelling (an `npm:` alias, a `name@range`, a URL or git spec) packs as an exotic spec the pin does not bind — either way the marketplace vouches no tool grants.",
+                  "anyOf": [
+                    {
+                      "description": "Path to the plugin root, relative to the marketplace root (the directory containing .claude-plugin/, not .claude-plugin/ itself)",
+                      "type": "string",
+                      "pattern": "^\\.\\/.*"
+                    },
+                    {
+                      "description": "NPM package as plugin source",
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "const": "npm"
+                        },
+                        "package": {
+                          "description": "Package name (or url, or local path, or anything else that can be passed to `npm` as a package)",
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "version": {
+                          "description": "Specific version or version range (e.g., ^1.0.0, ~2.1.0)",
+                          "type": "string"
+                        },
+                        "registry": {
+                          "description": "Custom NPM registry URL (defaults to using system default, likely npmjs.org)",
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "package"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "const": "url"
+                        },
+                        "url": {
+                          "description": "Full git repository URL (https:// or git@)",
+                          "type": "string"
+                        },
+                        "ref": {
+                          "description": "Git branch or tag to use (e.g., \"main\", \"v1.0.0\"). Defaults to repository default branch.",
+                          "type": "string"
+                        },
+                        "sha": {
+                          "description": "Specific commit SHA to use",
+                          "type": "string",
+                          "minLength": 40,
+                          "maxLength": 40,
+                          "pattern": "^[a-f0-9]{40}$"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "url"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "const": "github"
+                        },
+                        "repo": {
+                          "description": "GitHub repository in owner/repo format",
+                          "type": "string"
+                        },
+                        "ref": {
+                          "description": "Git branch or tag to use (e.g., \"main\", \"v1.0.0\"). Defaults to repository default branch.",
+                          "type": "string"
+                        },
+                        "sha": {
+                          "description": "Specific commit SHA to use",
+                          "type": "string",
+                          "minLength": 40,
+                          "maxLength": 40,
+                          "pattern": "^[a-f0-9]{40}$"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "repo"
+                      ]
+                    },
+                    {
+                      "description": "Plugin located in a subdirectory of a larger repository (monorepo). Only the specified subdirectory is materialized; the rest of the repo is not downloaded.",
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "const": "git-subdir"
+                        },
+                        "url": {
+                          "description": "Git repository: GitHub owner/repo shorthand, https://, or git@ URL",
+                          "type": "string"
+                        },
+                        "path": {
+                          "description": "Subdirectory within the repo containing the plugin (e.g., \"tools/claude-plugin\"). Checked out sparsely — over https or ssh as a partial clone (--filter=tree:0) — to minimize bandwidth for monorepos.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "ref": {
+                          "description": "Git branch or tag to use (e.g., \"main\", \"v1.0.0\"). Defaults to repository default branch.",
+                          "type": "string"
+                        },
+                        "sha": {
+                          "description": "Specific commit SHA to use",
+                          "type": "string",
+                          "minLength": 40,
+                          "maxLength": 40,
+                          "pattern": "^[a-f0-9]{40}$"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "url",
+                        "path"
+                      ]
+                    },
+                    {
+                      "description": "Plugin distributed as a zip archive fetched over HTTPS — for hosting on any static file server or artifact repository (S3, GitLab, nginx) with no git or npm on the client. Authentication: the entry's own `headers` / `headersHelper` (bound to this URL), overlaid on the enclosing url-source marketplace's headers (static or `headersHelper`-minted) when the archive shares its origin.",
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "const": "archive"
+                        },
+                        "url": {
+                          "description": "HTTPS URL of a zip archive containing the plugin. The plugin root (the directory holding .claude-plugin/) may be at the top of the archive or nested one directory deep — a single wrapping directory is stripped.",
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "sha256": {
+                          "description": "SHA-256 digest of the archive. When set, every download is verified against it and the install is refused on mismatch. It also serves as the version identity when neither plugin.json nor the marketplace entry declares a `version`. Recommended. Note the update signal is the version string (plugin.json version, else the entry version, else this digest) — changing only the digest while a version is declared does not trigger an update.",
+                          "type": "string",
+                          "pattern": "^[0-9a-fA-F]{64}$"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "url"
+                      ]
+                    },
+                    {
+                      "description": "Plugin directory produced by a locally installed tool (e.g. an IDE that renders its plugin for the currently selected SDK). Claude Code runs the command, copies the directory it prints, and re-runs it in the background at startup to pick up changes.",
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "const": "command"
+                        },
+                        "command": {
+                          "description": "Shell command that prints the absolute path of the plugin directory on stdout (exactly one line) and exits 0. It must leave a complete plugin in that directory before exiting; the directory is copied into the plugin cache, so the printed path may change between runs (it is re-resolved on every install and update, and once per session in the background). Runs through the platform shell (sh on macOS/Linux, cmd.exe on Windows) from the user's home directory with Claude Code's subprocess environment.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        "timeout": {
+                          "description": "Seconds to wait for the command before giving up (default: 60)",
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 600
+                        },
+                        "mode": {
+                          "description": "copy (default): the printed directory is copied into the plugin cache and content-hashed, so it may be deleted afterwards. link: the cache entry links to the printed directory in place (no copy, no size limit; macOS/Linux) — for large exports; the directory must then stay valid while Claude Code runs, and a different printed path is what signals new content.",
+                          "type": "string",
+                          "enum": [
+                            "copy",
+                            "link"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "command"
+                      ]
+                    },
+                    {
+                      "description": "Placeholder for source types this Claude Code version does not recognize, or a known type whose fields failed validation (then `error` holds the reason). Never authored by hand — PluginMarketplaceSchema rewrites unparseable sources to this so the entry remains in marketplace.plugins (detectDelistedPlugins must not see it as removed). Install attempts fail at cachePlugin with an actionable message.",
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "const": "unsupported"
+                        },
+                        "error": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
+                    }
+                  ]
+                },
+                "description": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "strict": {
+                  "type": "boolean"
+                },
+                "engines": {
+                  "description": "Versions of its hosts this plugin runs on. \"claude-code\" is a semver range (e.g. \">=2.1.320\"): outside it, the plugin is not installed, updated or loaded. Other keys are ignored.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "headers": {
+                  "description": "HTTP headers sent when downloading this entry's `archive` source.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "headersHelper": {
+                  "description": "Command that prints a JSON object of HTTP headers for downloading this entry's `archive` source. Runs only when a user explicitly installs or updates this plugin. Unlike a catalog entry, an entry written here does not need `strict: false`: it is declared in a settings file, which has no manifest fields to inline. A declaration in project settings is not operator-authored, so request-routing and client-identity header names are still filtered there. Use an absolute path.",
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "required": [
+                "name",
+                "source"
+              ]
+            }
+          },
+          "owner": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "Display name of the plugin author or organization",
+                "type": "string",
+                "minLength": 1
+              },
+              "email": {
+                "description": "Contact email for support or feedback",
+                "type": "string"
+              },
+              "url": {
+                "description": "Website, GitHub profile, or organization URL",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "name",
+          "plugins"
+        ]
+      }
+    ]
+  }
+}

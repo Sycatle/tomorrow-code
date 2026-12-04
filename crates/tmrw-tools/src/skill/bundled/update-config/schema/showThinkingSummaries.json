@@ -1,0 +1,4 @@
+{
+  "description": "Request API-side thinking summaries and show them in the conversation and in the transcript view (ctrl+o). Set explicitly to override the default for your install.",
+  "type": "boolean"
+}

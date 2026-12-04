@@ -1,0 +1,4 @@
+{
+  "description": "Deprecated: Use attribution instead. Whether to include Claude's co-authored by attribution in commits and PRs (defaults to true)",
+  "type": "boolean"
+}

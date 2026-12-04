@@ -1,0 +1,4 @@
+{
+  "description": "Ramp mouse-wheel scroll speed during fast scrolls (fullscreen mode only)",
+  "type": "boolean"
+}

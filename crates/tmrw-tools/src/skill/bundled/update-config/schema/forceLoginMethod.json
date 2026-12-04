@@ -1,0 +1,9 @@
+{
+  "description": "Force a specific login method: \"claudeai\" for a Claude subscription (individual, Team, or Enterprise plans), \"console\" for Console billing, \"gateway\" for the Cloud gateway OIDC device flow",
+  "type": "string",
+  "enum": [
+    "claudeai",
+    "console",
+    "gateway"
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Start Remote Control bridge automatically each session",
+  "type": "boolean"
+}

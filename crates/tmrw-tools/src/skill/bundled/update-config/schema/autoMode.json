@@ -1,0 +1,38 @@
+{
+  "description": "Auto mode classifier prompt customization",
+  "type": "object",
+  "properties": {
+    "allow": {
+      "description": "Rules for the auto mode classifier allow section. Include the literal string \"$defaults\" to inherit the built-in rules at that position.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "soft_deny": {
+      "description": "Rules for the auto mode classifier SOFT BLOCK section — destructive/irreversible actions that user intent can clear. Include the literal string \"$defaults\" to inherit the built-in rules at that position.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "hard_deny": {
+      "description": "Rules for the auto mode classifier HARD BLOCK section — security boundaries that user intent does NOT clear. Include the literal string \"$defaults\" to inherit the built-in rules at that position.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "environment": {
+      "description": "Entries for the auto mode classifier environment section. Include the literal string \"$defaults\" to inherit the built-in entries at that position.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "classifyAllShell": {
+      "description": "When true, every Bash/PowerShell allow rule is suspended while auto mode is active so all shell commands are routed through the classifier (higher safety, more classifier calls). Default: false.",
+      "type": "boolean"
+    }
+  }
+}

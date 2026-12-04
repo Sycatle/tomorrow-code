@@ -1,0 +1,4 @@
+{
+  "description": "Emit OSC 9;4 progress sequences during long operations",
+  "type": "boolean"
+}

@@ -1,0 +1,40 @@
+{
+  "description": "Git worktree configuration: the CLI --worktree flag, EnterWorktree and agent isolation, plus the location Claude Code Desktop uses for SSH-session worktrees on this machine.",
+  "type": "object",
+  "properties": {
+    "symlinkDirectories": {
+      "description": "Directories to symlink from main repository to worktrees to avoid disk bloat. Must be explicitly configured - no directories are symlinked by default. Common examples: \"node_modules\", \".cache\", \".bin\"",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sparsePaths": {
+      "description": "Directories to include when creating worktrees, via git sparse-checkout (cone mode). Dramatically faster in large monorepos — only the listed paths are written to disk.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "baseRef": {
+      "description": "Which ref new worktrees branch from. 'fresh' (default) branches from origin/<default-branch> for a clean tree. 'head' branches from your current local HEAD so unpushed commits and feature-branch state are present. Applies to --worktree, EnterWorktree, and agent isolation.",
+      "type": "string",
+      "enum": [
+        "fresh",
+        "head"
+      ]
+    },
+    "bgIsolation": {
+      "description": "Isolation mode for background sessions in this repo. 'worktree' (default) blocks Edit/Write in the main checkout until EnterWorktree is called. 'none' lets background jobs edit the working copy directly.",
+      "type": "string",
+      "enum": [
+        "worktree",
+        "none"
+      ]
+    },
+    "location": {
+      "description": "Directory under which Claude Code Desktop creates the worktrees of SSH sessions that run on this machine (an absolute path or one starting with ~/), instead of <project>/.claude/worktrees. Read by the desktop app from the SSH host user settings; a location chosen in the desktop app's SSH connection settings takes precedence. The CLI (--worktree, EnterWorktree, agent isolation) does not read it yet.",
+      "type": "string"
+    }
+  }
+}

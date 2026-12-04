@@ -1,0 +1,52 @@
+{
+  "description": "Extra clickable footer badges that appear when a regex matches turn output (tool results and assistant responses). Read from user, flag, and managed settings only; ignored in project .claude/settings.json and local .claude/settings.local.json. At most 5 badges render; the oldest is displaced by newer matches and /clear removes them. Use to surface IDs printed by project CLIs as session links.",
+  "type": "array",
+  "items": {
+    "default": {
+      "type": "invalid-entry-stripped"
+    },
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "description": "Config variant. This client understands \"regex\": matches turn output and builds a URL from named capture groups. Entries with other variants are preserved but skipped at runtime.",
+            "type": "string",
+            "const": "regex"
+          },
+          "pattern": {
+            "description": "Regex matched against turn output (tool results and assistant text)",
+            "type": "string"
+          },
+          "url": {
+            "description": "Link target. {name} placeholders are filled from named regex capture groups, e.g. (?<id>...) -> {id}. Values are URL-encoded; the origin must be literal in the template. The scheme must be https, http, or a recognized editor or workspace deep-link scheme: vscode, vscode-insiders, cursor, windsurf, zed, jetbrains, idea, slack, linear, notion, figma.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Badge text. {name} placeholders filled from named capture groups; defaults to the full match.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "pattern",
+          "url"
+        ],
+        "additionalProperties": {}
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "description": "Config variant discriminator for entries this client does not understand; the entry is preserved as-is and skipped at runtime.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": {}
+      }
+    ]
+  }
+}

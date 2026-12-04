@@ -1,0 +1,10 @@
+{
+  "description": "Persisted effort level for supported models.",
+  "type": "string",
+  "enum": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+  ]
+}

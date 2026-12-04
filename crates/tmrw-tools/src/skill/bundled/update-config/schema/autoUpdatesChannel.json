@@ -1,0 +1,9 @@
+{
+  "description": "Release channel for auto-updates (latest or stable)",
+  "type": "string",
+  "enum": [
+    "latest",
+    "stable",
+    "rc"
+  ]
+}

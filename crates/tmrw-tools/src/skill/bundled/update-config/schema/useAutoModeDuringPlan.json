@@ -1,0 +1,4 @@
+{
+  "description": "Whether plan mode uses auto mode semantics when auto mode is available (default: true)",
+  "type": "boolean"
+}

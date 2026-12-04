@@ -1,0 +1,4 @@
+{
+  "description": "When true, fast mode is enabled. When absent or false, fast mode is off. On Vertex a saved value is ignored: use /fast each session.",
+  "type": "boolean"
+}

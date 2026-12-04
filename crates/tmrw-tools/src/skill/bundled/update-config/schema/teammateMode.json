@@ -1,0 +1,10 @@
+{
+  "description": "How spawned teammates execute (tmux, iterm2, in-process, auto)",
+  "type": "string",
+  "enum": [
+    "auto",
+    "tmux",
+    "iterm2",
+    "in-process"
+  ]
+}

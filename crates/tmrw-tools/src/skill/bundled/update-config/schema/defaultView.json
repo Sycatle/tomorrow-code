@@ -1,0 +1,8 @@
+{
+  "description": "Default transcript view: chat (SendUserMessage checkpoints only) or transcript (full)",
+  "type": "string",
+  "enum": [
+    "chat",
+    "transcript"
+  ]
+}

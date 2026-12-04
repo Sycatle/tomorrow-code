@@ -1,0 +1,4 @@
+{
+  "description": "JSON Schema reference for Claude Code settings",
+  "type": "string"
+}

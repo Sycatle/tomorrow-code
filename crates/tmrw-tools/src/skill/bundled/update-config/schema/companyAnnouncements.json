@@ -1,0 +1,7 @@
+{
+  "description": "Company announcements to display at startup (one will be randomly selected if multiple are provided)",
+  "type": "array",
+  "items": {
+    "type": "string"
+  }
+}

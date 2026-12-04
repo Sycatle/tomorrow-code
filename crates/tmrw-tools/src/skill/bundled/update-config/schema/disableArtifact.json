@@ -1,0 +1,4 @@
+{
+  "description": "Deprecated: use enableArtifact: false. Still honored — true turns Artifacts off; false is ignored.",
+  "type": "boolean"
+}

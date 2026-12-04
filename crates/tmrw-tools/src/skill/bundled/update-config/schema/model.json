@@ -1,0 +1,4 @@
+{
+  "description": "Override the default model used by Claude Code",
+  "type": "string"
+}

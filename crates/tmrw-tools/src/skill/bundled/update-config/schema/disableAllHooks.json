@@ -1,0 +1,4 @@
+{
+  "description": "Disable all hooks and statusLine execution: the hooks defined in settings files and by installed plugins. Features built into Claude Code are not hooks in this sense and keep working; each has its own switch.",
+  "type": "boolean"
+}

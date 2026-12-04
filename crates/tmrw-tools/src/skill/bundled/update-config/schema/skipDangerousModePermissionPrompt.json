@@ -1,0 +1,4 @@
+{
+  "description": "Whether the user has accepted the bypass permissions mode dialog",
+  "type": "boolean"
+}

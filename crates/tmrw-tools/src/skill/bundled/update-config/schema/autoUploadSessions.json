@@ -1,0 +1,4 @@
+{
+  "description": "Mirror local sessions to claude.ai as view-only (no remote control)",
+  "type": "boolean"
+}

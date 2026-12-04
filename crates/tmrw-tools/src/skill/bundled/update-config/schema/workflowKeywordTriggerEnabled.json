@@ -1,0 +1,4 @@
+{
+  "description": "Enable the \"ultracode\" keyword trigger: including the keyword in a prompt opts that turn into the Workflow tool. Set to false to disable the trigger. Default: true.",
+  "type": "boolean"
+}

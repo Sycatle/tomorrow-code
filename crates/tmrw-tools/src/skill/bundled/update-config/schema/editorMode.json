@@ -1,0 +1,8 @@
+{
+  "description": "Key binding mode for the prompt input",
+  "type": "string",
+  "enum": [
+    "normal",
+    "vim"
+  ]
+}

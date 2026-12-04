@@ -1,0 +1,4 @@
+{
+  "description": "IANA time zone for times shown in the UI, e.g. \"UTC\" or \"Europe/Dublin\". Default: the system time zone. An unknown name falls back to the system time zone.",
+  "type": "string"
+}

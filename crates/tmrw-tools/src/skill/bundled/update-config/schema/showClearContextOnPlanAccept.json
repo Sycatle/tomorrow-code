@@ -1,0 +1,4 @@
+{
+  "description": "When true, the plan-approval dialog offers a \"clear context\" option. Defaults to false.",
+  "type": "boolean"
+}

@@ -1,0 +1,19 @@
+{
+  "description": "Customize attribution text for commits and PRs. Each field defaults to the standard Claude Code attribution if not set. Set to false to hide all attribution, the same as { \"commit\": \"\", \"pr\": \"\", \"sessionUrl\": false }. Setting it to true is the same as leaving it out. Older Claude Code versions reject true or false here, so use the object form in settings files shared across versions.",
+  "type": "object",
+  "properties": {
+    "commit": {
+      "description": "Attribution text for git commits, including any trailers. Empty string hides attribution.",
+      "type": "string"
+    },
+    "pr": {
+      "description": "Attribution text for pull request descriptions. Empty string hides attribution.",
+      "type": "string"
+    },
+    "sessionUrl": {
+      "description": "Whether to append the claude.ai session link to commits and PRs created from web or Remote Control sessions (default: true). Set to false to omit the Claude-Session trailer and PR-body link.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": {}
+}

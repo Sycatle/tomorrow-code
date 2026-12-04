@@ -1,0 +1,4 @@
+{
+  "description": "Disable inline shell execution in skills and custom slash commands from user, project, or plugin sources. Commands are replaced with a placeholder instead of being run.",
+  "type": "boolean"
+}

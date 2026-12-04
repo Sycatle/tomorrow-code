@@ -1,0 +1,17 @@
+{
+  "description": "Custom file suggestion configuration for @ mentions",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "command"
+    },
+    "command": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "type",
+    "command"
+  ]
+}

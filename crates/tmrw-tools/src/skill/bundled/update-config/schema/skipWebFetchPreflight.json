@@ -1,0 +1,4 @@
+{
+  "description": "Skip the WebFetch blocklist check for enterprise environments with restrictive security policies",
+  "type": "boolean"
+}

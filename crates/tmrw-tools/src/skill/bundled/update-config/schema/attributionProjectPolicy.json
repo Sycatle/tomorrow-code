@@ -1,0 +1,10 @@
+{
+  "description": "Your organization's default for attributionProject. Only honored from managed settings (server-managed, MDM / OS policy, or managed-settings.json); ignored in user, project, local and --settings sources.",
+  "type": "object",
+  "properties": {
+    "default": {
+      "description": "The Project used when neither CLAUDE_CODE_ATTRIBUTION_PROJECT nor attributionProject names one: its ID, starting with \"claude_proj_\" or \"chan_\", or the UUID of a \"claude_proj_\" Project. Behind a Claude apps gateway that reports usage by group, a group name instead.",
+      "type": "string"
+    }
+  }
+}

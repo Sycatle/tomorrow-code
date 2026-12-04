@@ -1,0 +1,4 @@
+{
+  "description": "Show \"Cooked for Nm Ns\" after each assistant turn",
+  "type": "boolean"
+}

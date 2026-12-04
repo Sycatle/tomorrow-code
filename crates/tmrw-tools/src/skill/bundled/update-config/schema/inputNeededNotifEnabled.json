@@ -1,0 +1,4 @@
+{
+  "description": "Push to mobile when a permission prompt or question is waiting",
+  "type": "boolean"
+}

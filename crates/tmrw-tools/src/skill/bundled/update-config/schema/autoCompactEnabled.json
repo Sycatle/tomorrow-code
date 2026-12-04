@@ -1,0 +1,4 @@
+{
+  "description": "Automatically compact conversation when context fills",
+  "type": "boolean"
+}

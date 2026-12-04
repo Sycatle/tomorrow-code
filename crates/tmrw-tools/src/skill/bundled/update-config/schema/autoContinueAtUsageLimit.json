@@ -1,0 +1,4 @@
+{
+  "description": "When a claude.ai usage limit stops your session, wait for the limit to reset and continue the task automatically. When off, the limit dialog offers the wait as a choice instead.",
+  "type": "boolean"
+}

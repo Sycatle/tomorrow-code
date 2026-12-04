@@ -1,0 +1,6 @@
+{
+  "description": "Fraction of the context window (in characters) reserved for the skill listing sent to Claude (default: 0.01 = 1%). When the listing exceeds this, descriptions are shortened to fit. Raise to opt in to higher per-turn context cost.",
+  "type": "number",
+  "exclusiveMinimum": 0,
+  "maximum": 1
+}

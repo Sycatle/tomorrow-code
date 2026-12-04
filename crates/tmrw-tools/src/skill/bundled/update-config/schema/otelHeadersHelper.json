@@ -1,0 +1,4 @@
+{
+  "description": "Path to a script that outputs OpenTelemetry headers",
+  "type": "string"
+}

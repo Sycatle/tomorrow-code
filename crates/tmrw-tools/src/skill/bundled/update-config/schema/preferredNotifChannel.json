@@ -1,0 +1,13 @@
+{
+  "description": "Preferred OS notification channel",
+  "type": "string",
+  "enum": [
+    "auto",
+    "iterm2",
+    "terminal_bell",
+    "iterm2_with_bell",
+    "kitty",
+    "ghostty",
+    "notifications_disabled"
+  ]
+}

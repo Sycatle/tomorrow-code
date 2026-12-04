@@ -1,0 +1,5 @@
+{
+  "description": "Cloud gateway URL to pre-fill during login, alongside forceLoginMethod: \"gateway\". Honored from admin-controlled managed settings (MDM / managed-settings.json / policy helper) and, on a machine with none of those, from your own user settings; ignored in project, local, flag, and remote-delivered settings.",
+  "type": "string",
+  "minLength": 1
+}

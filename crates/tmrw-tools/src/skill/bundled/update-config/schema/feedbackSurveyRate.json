@@ -1,0 +1,6 @@
+{
+  "description": "Probability (0–1) that the session quality survey appears when eligible. 0.05 is a reasonable starting point.",
+  "type": "number",
+  "minimum": 0,
+  "maximum": 1
+}

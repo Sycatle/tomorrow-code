@@ -1,0 +1,29 @@
+{
+  "description": "Custom status line display configuration",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "command"
+    },
+    "command": {
+      "type": "string"
+    },
+    "padding": {
+      "type": "number"
+    },
+    "refreshInterval": {
+      "description": "Re-run the status line command every N seconds in addition to event-driven updates",
+      "type": "number",
+      "minimum": 1
+    },
+    "hideVimModeIndicator": {
+      "description": "Hide the built-in `-- INSERT --` / `-- VISUAL --` indicator below the prompt. Use this when your status line script renders `vim.mode` itself.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "type",
+    "command"
+  ]
+}

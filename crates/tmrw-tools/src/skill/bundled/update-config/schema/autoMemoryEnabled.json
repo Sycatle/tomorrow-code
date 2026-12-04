@@ -1,0 +1,4 @@
+{
+  "description": "Enable auto-memory for this project. When false, Claude will not read from or write to the auto-memory directory.",
+  "type": "boolean"
+}

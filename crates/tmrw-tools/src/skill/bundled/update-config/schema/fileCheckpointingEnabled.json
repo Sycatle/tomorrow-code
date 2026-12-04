@@ -1,0 +1,4 @@
+{
+  "description": "Snapshot files before edits so /rewind can restore them. In a session an SDK starts, only an administrator's false applies",
+  "type": "boolean"
+}

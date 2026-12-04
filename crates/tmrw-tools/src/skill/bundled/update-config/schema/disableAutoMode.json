@@ -1,0 +1,7 @@
+{
+  "description": "Disable auto mode",
+  "type": "string",
+  "enum": [
+    "disable"
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Include built-in commit and PR workflow instructions in Claude's system prompt (default: true)",
+  "type": "boolean"
+}

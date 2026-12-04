@@ -1,0 +1,4 @@
+{
+  "description": "Whether /rename updates the terminal tab title (defaults to true). Set to false to keep auto-generated topic titles.",
+  "type": "boolean"
+}

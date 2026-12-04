@@ -1,0 +1,4 @@
+{
+  "description": "Turn Artifacts on or off. Off in any of managed, --settings, or user settings wins; project and local settings can only turn it off. Unset defaults to on once the feature is available.",
+  "type": "boolean"
+}

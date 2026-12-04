@@ -1,0 +1,7 @@
+{
+  "description": "List of rejected MCP servers from .mcp.json",
+  "type": "array",
+  "items": {
+    "type": "string"
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "description": "Minimum version to stay on - prevents downgrades when switching to stable channel",
+  "type": "string"
+}

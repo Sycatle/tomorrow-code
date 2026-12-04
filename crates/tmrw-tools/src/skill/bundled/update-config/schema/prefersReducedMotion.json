@@ -1,0 +1,4 @@
+{
+  "description": "Reduce or disable animations for accessibility (spinner shimmer, flash effects, etc.)",
+  "type": "boolean"
+}

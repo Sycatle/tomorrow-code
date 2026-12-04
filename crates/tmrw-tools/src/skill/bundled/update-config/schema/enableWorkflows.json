@@ -1,0 +1,4 @@
+{
+  "description": "Enable or disable the Workflows feature for this user. Unset = default by plan once the feature is available.",
+  "type": "boolean"
+}

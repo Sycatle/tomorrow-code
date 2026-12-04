@@ -1,0 +1,10 @@
+{
+  "description": "Cloud session configuration",
+  "type": "object",
+  "properties": {
+    "defaultEnvironmentId": {
+      "description": "Default environment ID to use for cloud sessions",
+      "type": "string"
+    }
+  }
+}

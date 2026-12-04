@@ -1,0 +1,40 @@
+{
+  "description": "SSH connection configurations for remote environments. Typically set in managed settings by enterprise administrators to pre-configure SSH connections for team members.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "description": "Unique identifier for this SSH config. Used to match configs across settings sources.",
+        "type": "string"
+      },
+      "name": {
+        "description": "Display name for the SSH connection",
+        "type": "string"
+      },
+      "sshHost": {
+        "description": "SSH host in format \"user@hostname\" or \"hostname\", or a host alias from ~/.ssh/config",
+        "type": "string"
+      },
+      "sshPort": {
+        "description": "SSH port (default: 22)",
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "sshIdentityFile": {
+        "description": "Path to SSH identity file (private key)",
+        "type": "string"
+      },
+      "startDirectory": {
+        "description": "Default working directory on the remote host. Supports tilde expansion (e.g. ~/projects). If not specified, defaults to the remote user home directory. Can be overridden by the [dir] positional argument in `claude ssh <config> [dir]`.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "sshHost"
+    ]
+  }
+}

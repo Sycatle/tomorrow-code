@@ -1,0 +1,8 @@
+{
+  "description": "Prompt cache TTL for everything outside the main conversation — subagents, workflows, background and helper requests: \"5m\" or \"1h\". Unset = automatic (5 minutes unless ENABLE_PROMPT_CACHING_1H=1). The CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL environment variable takes precedence.",
+  "type": "string",
+  "enum": [
+    "5m",
+    "1h"
+  ]
+}

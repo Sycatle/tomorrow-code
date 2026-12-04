@@ -1,0 +1,4 @@
+{
+  "description": "Minimum Claude Code version required to start. If the running version is older, Claude Code exits at startup with instructions to update. Only enforced from managed (policy) settings.",
+  "type": "string"
+}
