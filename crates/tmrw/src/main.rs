@@ -64,6 +64,12 @@ async fn run() -> ExitCode {
     }
     init_logging();
     start_debug(&cli);
+    if let Some(problem) =
+        tmrw_provider::proxy_problem(io::stdin().is_terminal() || io::stdout().is_terminal())
+    {
+        eprintln!("Error: {problem}");
+        return ExitCode::FAILURE;
+    }
     match cli.command.take() {
         Some(Command::Logout { provider }) => match tmrw_provider::logout_native(provider.name()) {
             Ok(()) => {

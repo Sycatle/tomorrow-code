@@ -3,7 +3,11 @@
 //! `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (reqwest honours them itself),
 //! `NODE_EXTRA_CA_CERTS` (a PEM file of authorities added to the store), and
 //! `CLAUDE_CODE_CERT_STORE` (`system` adds the OS bundle), `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (mutual TLS, `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` for an encrypted key),
-//! `CLAUDE_CODE_PROXY_URL` (a proxy for every scheme).
+//! `CLAUDE_CODE_PROXY_URL` (a proxy for every scheme). A plain `host:port` in `HTTPS_PROXY` is
+//! taken as `http://host:port` when no terminal started tmrw, and stops it otherwise (or always
+//! under `CLAUDE_CODE_DISABLE_PROXY_SCHEME_REPAIR=1`), as a proxy URL that does not parse does.
+//! `CLAUDE_CODE_PROXY_RESOLVES_HOSTS` needs nothing: the client always hands the proxy the host
+//! name (`CONNECT host:443`), never an address it resolved.
 
 use std::time::Duration;
 
@@ -70,6 +74,21 @@ pub(crate) fn client() -> reqwest::ClientBuilder {
             Err(error) => tracing::warn!(%error, "CLAUDE_CODE_CLIENT_CERT left out"),
         }
     }
+    if let Some((_, value)) = https_proxy().filter(|(_, value)| !value.contains("://")) {
+        // A proxy set here turns off those reqwest reads itself: the HTTP one comes along.
+        let mut proxies = vec![reqwest::Proxy::https(format!("http://{value}"))];
+        if let Some(url) = ["http_proxy", "HTTP_PROXY"].into_iter().find_map(var) {
+            proxies.push(reqwest::Proxy::http(url));
+        }
+        for proxy in proxies {
+            match proxy {
+                Ok(proxy) => {
+                    builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_env()));
+                }
+                Err(error) => tracing::warn!(%error, "proxy left out"),
+            }
+        }
+    }
     if let Some(url) = var("CLAUDE_CODE_PROXY_URL") {
         match reqwest::Proxy::all(&url) {
             Ok(proxy) => builder = builder.proxy(proxy),
@@ -118,6 +137,43 @@ fn parse_headers(text: &str) -> Vec<(String, String)> {
         .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
         .filter(|(name, _)| !name.is_empty())
         .collect()
+}
+
+/// The HTTPS proxy of the environment, with the name of its variable, as Claude Code picks it.
+fn https_proxy() -> Option<(&'static str, String)> {
+    ["https_proxy", "HTTPS_PROXY"]
+        .into_iter()
+        .find_map(|name| var(name).map(|value| (name, value)))
+}
+
+/// What stops tmrw at startup in the proxy variables: a URL that does not parse, or a plain
+/// `host:port` in `HTTPS_PROXY` when a terminal started it (`terminal`) or repair is off.
+pub fn proxy_problem(terminal: bool) -> Option<String> {
+    let repair =
+        !terminal && var("CLAUDE_CODE_DISABLE_PROXY_SCHEME_REPAIR").as_deref() != Some("1");
+    let https = https_proxy();
+    let mut set: Vec<(&str, String)> = ["http_proxy", "HTTP_PROXY", "CLAUDE_CODE_PROXY_URL"]
+        .into_iter()
+        .filter_map(|name| var(name).map(|value| (name, value)))
+        .collect();
+    if let Some((name, value)) = https {
+        if !value.contains("://") {
+            if !repair {
+                return Some(format!(
+                    "{name} is not a URL: write it with its scheme, as http://{value}"
+                ));
+            }
+        } else {
+            set.push((name, value));
+        }
+    }
+    set.into_iter().find_map(|(name, value)| {
+        reqwest::Url::parse(&value)
+            .ok()
+            .filter(|url| url.host_str().is_some())
+            .is_none()
+            .then(|| format!("{name} is not a proxy URL that can be read: {value}"))
+    })
 }
 
 fn var(name: &str) -> Option<String> {

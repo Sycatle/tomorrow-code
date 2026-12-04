@@ -20,6 +20,7 @@ mod gemini;
 mod key_helper;
 mod loopback;
 mod network;
+pub use network::proxy_problem;
 mod openai;
 #[cfg(test)]
 mod prepare_cost;
