@@ -15,8 +15,8 @@ use tmrw_web::{
 };
 use tmrw_web_types::{
     Autonomy, Change, Command, Decision, DecisionKind, Delta, Detail, DetailDelta, PeriodId,
-    PeriodSummary, PermissionMode, Project, Question, Reply, Routine, Session, SessionDetail, SessionState, Signal, Snapshot,
-    TicketSource,
+    PeriodSummary, PermissionMode, Project, Question, Reply, Routine, Session, SessionDetail,
+    SessionState, Signal, Snapshot, TicketSource,
 };
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
@@ -55,7 +55,13 @@ pub async fn start(
             return None;
         }
     };
-    let backend = Arc::new(DaemonBackend::new(jobs, routines, work, dirs.data(), journal));
+    let backend = Arc::new(DaemonBackend::new(
+        jobs,
+        routines,
+        work,
+        dirs.data(),
+        journal,
+    ));
     let server = match WebServer::bind(&settings, backend.clone(), Devices::new(dirs.data())).await
     {
         Ok(server) => server,

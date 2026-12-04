@@ -546,8 +546,8 @@ impl Tool for Bash {
             return ReportedCall::plain(self.call_content(input));
         }
         ReportedCall::reported(Box::pin(async move {
-            let background = self.shells.is_some()
-                && input.get("run_in_background") == Some(&Value::Bool(true));
+            let background =
+                self.shells.is_some() && input.get("run_in_background") == Some(&Value::Bool(true));
             let watch = match self.edits.as_ref().filter(|_| !background) {
                 Some(watch) => watch.before().await.map(|before| (watch, before)),
                 None => None,

@@ -726,7 +726,11 @@ impl Harness {
         let language_servers = lsp_diagnostics.clone();
         let tasks_reminded = env.vars.get("CLAUDE_CODE_ENABLE_TASKS").map(String::as_str)
             != Some("false")
-            && env.vars.get("CLAUDE_CODE_TODO_REMINDER_MODE").map(String::as_str) != Some("off");
+            && env
+                .vars
+                .get("CLAUDE_CODE_TODO_REMINDER_MODE")
+                .map(String::as_str)
+                != Some("off");
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         if let Some(json) = options.layers().flag_json() {
             settings.paths = settings.paths.with_flag(json);
@@ -1157,7 +1161,9 @@ impl Harness {
             {
                 chain.push(Box::new(reminders::LspReminders::new(diagnostics.clone())));
             }
-            chain.push(Box::new(reminders::IdeReminders::new(reminded_channels.clone())));
+            chain.push(Box::new(reminders::IdeReminders::new(
+                reminded_channels.clone(),
+            )));
             if remind_tasks {
                 chain.push(Box::new(reminders::TaskReminders::new(
                     reminded_boards.clone(),
