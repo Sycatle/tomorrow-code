@@ -204,6 +204,35 @@ impl ShadowRepo {
         })
     }
 
+    /// The commit the user's own repository has checked out (`HEAD`), when the project is one.
+    /// The shadow git is not asked: this reads the project's `.git`.
+    pub fn user_head(&self) -> Option<String> {
+        let mut command = Command::new("git");
+        command
+            .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+            .current_dir(&self.work_tree)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        for variable in INHERITED {
+            command.env_remove(variable);
+        }
+        let output = command.output().ok().filter(|output| output.status.success())?;
+        let head = text(&output.stdout).trim().to_owned();
+        (!head.is_empty()).then_some(head)
+    }
+
+    /// The message of the snapshot under `reference`.
+    ///
+    /// # Errors
+    /// Git cannot read the repository.
+    pub fn message(&self, reference: &str) -> Result<String, ShadowError> {
+        self.run(&["log", "-1", "--format=%B", reference, "--"], None)
+            .map(|out| text(&out).into_owned())
+    }
+
     /// Packs the repository once it holds many loose objects: the alternates that point nowhere
     /// are dropped first, then `git gc` prunes what no snapshot reaches. A `gc` that fails (an
     /// unreadable object) is not tried again. Best effort: a snapshot never fails for it.

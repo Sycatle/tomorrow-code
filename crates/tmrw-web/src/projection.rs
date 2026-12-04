@@ -388,19 +388,19 @@ impl SessionProjection {
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
             Event::Rewound {
-                conversation: Ok(Some(prompt)),
+                head_moved: Some(moved),
+                conversation,
                 ..
             } => {
-                if let Some(at) = self
-                    .turns
-                    .iter()
-                    .rposition(|turn| turn.user.text == *prompt)
-                {
-                    let from = self.turns[at].id.clone();
-                    self.turns.truncate(at);
-                    out.push(DetailChange::TurnsCut { from });
+                self.notice("warn", head_moved_notice(moved), out);
+                if let Ok(Some(prompt)) = conversation {
+                    self.rewind_cut(prompt, out);
                 }
             }
+            Event::Rewound {
+                conversation: Ok(Some(prompt)),
+                ..
+            } => self.rewind_cut(prompt, out),
             Event::InboundHeld { from, .. } => {
                 self.state = SessionState::Waiting;
                 self.status = format!("attend l'accord pour un message de {from}");
@@ -610,6 +610,19 @@ impl SessionProjection {
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
             _ => {}
+        }
+    }
+
+    /// `/rewind` cut the conversation before `prompt`: the turns from there go.
+    fn rewind_cut(&mut self, prompt: &str, out: &mut Vec<DetailChange>) {
+        if let Some(at) = self
+            .turns
+            .iter()
+            .rposition(|turn| turn.user.text == prompt)
+        {
+            let from = self.turns[at].id.clone();
+            self.turns.truncate(at);
+            out.push(DetailChange::TurnsCut { from });
         }
     }
 
@@ -1382,3 +1395,18 @@ fn quota_pace(pace: &WindowPace) -> QuotaPace {
 fn money(usd: f64) -> String {
     format!("${usd:.2}")
 }
+
+/// What the user is told when `/rewind` put the files back over another commit of their git.
+fn head_moved_notice(moved: &tmrw_core::HeadMoved) -> String {
+    format!(
+        "Le HEAD git a changé depuis ce point ({} → {}) : les fichiers sont revenus quand même, à \
+         vérifier avec `git status`.",
+        short(&moved.from),
+        short(&moved.to)
+    )
+}
+
+fn short(commit: &str) -> &str {
+    commit.get(..8).unwrap_or(commit)
+}
+

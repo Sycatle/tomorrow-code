@@ -2802,8 +2802,16 @@ impl App {
                 }
             }
             Event::Rewound {
-                conversation, code, ..
-            } => slash::finish_rewind(self, conversation.clone(), code.clone()),
+                conversation,
+                code,
+                head_moved,
+                ..
+            } => {
+                slash::finish_rewind(self, conversation.clone(), code.clone());
+                if let Some(moved) = head_moved {
+                    slash::warn_head_moved(self, moved);
+                }
+            }
             Event::Diff { scope, patch, .. } => {
                 self.busy = None;
                 slash::finish_diff(self, *scope, patch.clone());

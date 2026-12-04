@@ -976,6 +976,21 @@ pub(crate) fn rewind(app: &mut App, back: usize, conversation: bool, code: bool)
     });
 }
 
+/// `/rewind` put the files back over another commit of the user's git than the one checked out
+/// then: told, not refused.
+pub(crate) fn warn_head_moved(app: &mut App, moved: &tmrw_core::HeadMoved) {
+    let short = |commit: &str| commit.get(..8).unwrap_or(commit).to_owned();
+    app.notice(
+        Level::Warning,
+        format!(
+            "Git HEAD moved since that point ({} -> {}): the files were restored anyway; check \
+             `git status`.",
+            short(&moved.from),
+            short(&moved.to)
+        ),
+    );
+}
+
 /// Shows what [`Command::Rewind`] came to.
 pub(crate) fn finish_rewind(
     app: &mut App,

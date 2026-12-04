@@ -32,6 +32,13 @@ pub enum Undo {
     Restored { paths: Vec<String> },
 }
 
+/// The commit the user's repository had checked out at a snapshot, and the one it has now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeadMoved {
+    pub from: String,
+    pub to: String,
+}
+
 /// Why the snapshots could not answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
@@ -135,14 +142,27 @@ impl Snapshots {
 
     /// Puts the files back as they were before the first snapshot taken at `since_ms` or later
     /// (`/rewind`), and forgets the snapshots from there on.
-    pub(crate) async fn restore_since(&self, since_ms: i64) -> Result<Undo, SnapshotError> {
+    /// Tells too whether the user's git moved to another commit since that snapshot: the files
+    /// go back all the same.
+    pub(crate) async fn restore_since(
+        &self,
+        since_ms: i64,
+    ) -> (Result<Undo, SnapshotError>, Option<HeadMoved>) {
         let since = u128::try_from(since_ms).unwrap_or_default();
-        self.blocking(move |checkpoints| match checkpoints.restore_since(since) {
-            Ok(Some(paths)) => Ok(Undo::Restored { paths }),
-            Ok(None) => Ok(Undo::Nothing),
-            Err(error) => Err(error.to_string()),
-        })
-        .await
+        let restored = self
+            .blocking(move |checkpoints| {
+                let moved = checkpoints.head_moved_since(since);
+                match checkpoints.restore_since(since) {
+                    Ok(Some(paths)) => Ok((Undo::Restored { paths }, moved)),
+                    Ok(None) => Ok((Undo::Nothing, None)),
+                    Err(error) => Err(error.to_string()),
+                }
+            })
+            .await;
+        match restored {
+            Ok((undo, moved)) => (Ok(undo), moved.map(|(from, to)| HeadMoved { from, to })),
+            Err(error) => (Err(error), None),
+        }
     }
 
     /// Tells the changes of `scope` with an [`Event::Diff`], without waiting: a turn that runs

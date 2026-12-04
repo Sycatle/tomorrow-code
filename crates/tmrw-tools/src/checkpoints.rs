@@ -135,6 +135,10 @@ impl Checkpoints {
             state.last_millis = millis;
             (format!("{}{millis:020}", Self::prefix(&state)), message)
         };
+        let message = match self.repo.user_head() {
+            Some(head) => format!("{message}\nhead: {head}"),
+            None => message,
+        };
         let failure = self.repo.snapshot(&reference, &message).err();
         let mut state = self.state();
         if failure.is_none() {
@@ -169,17 +173,7 @@ impl Checkpoints {
     /// # Errors
     /// The shadow git cannot restore, or no snapshot could be taken.
     pub fn restore_since(&self, since_ms: u128) -> Result<Option<Vec<String>>, ShadowError> {
-        let prefix = Self::prefix(&self.state());
-        let later: Vec<String> = self
-            .references()?
-            .into_iter()
-            .filter(|reference| {
-                reference
-                    .strip_prefix(&prefix)
-                    .and_then(|millis| millis.parse::<u128>().ok())
-                    .is_some_and(|millis| millis >= since_ms)
-            })
-            .collect();
+        let later = self.snapshots_since(since_ms)?;
         let Some(first) = later.first() else {
             return Ok(None);
         };
@@ -189,6 +183,36 @@ impl Checkpoints {
         }
         self.state().undone.clear();
         Ok(Some(touched))
+    }
+
+    /// The commit the user's repository had checked out at the first snapshot taken at
+    /// `since_ms` or later, and the one it has now, when they differ: `/rewind` puts the files
+    /// back over another commit. `None` when they are the same, or when either cannot be told.
+    pub fn head_moved_since(&self, since_ms: u128) -> Option<(String, String)> {
+        let first = self.snapshots_since(since_ms).ok()?.into_iter().next()?;
+        let message = self.repo.message(&first).ok()?;
+        let then = message
+            .lines()
+            .find_map(|line| line.strip_prefix("head: "))?
+            .trim()
+            .to_owned();
+        let now = self.repo.user_head()?;
+        (then != now).then_some((then, now))
+    }
+
+    /// The snapshots of the session taken at `since_ms` or later, oldest first.
+    fn snapshots_since(&self, since_ms: u128) -> Result<Vec<String>, ShadowError> {
+        let prefix = Self::prefix(&self.state());
+        Ok(self
+            .references()?
+            .into_iter()
+            .filter(|reference| {
+                reference
+                    .strip_prefix(&prefix)
+                    .and_then(|millis| millis.parse::<u128>().ok())
+                    .is_some_and(|millis| millis >= since_ms)
+            })
+            .collect())
     }
 
     /// Takes back the last [`Self::undo`] (or the last redo): the files go back as they were

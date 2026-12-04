@@ -1550,9 +1550,12 @@ async fn drive_session(
                 conversation,
                 code_since,
             } => {
-                let code = match code_since {
-                    Some(since) => Some(routes.snapshots.restore_since(since).await),
-                    None => None,
+                let (code, head_moved) = match code_since {
+                    Some(since) => {
+                        let (code, moved) = routes.snapshots.restore_since(since).await;
+                        (Some(code), moved)
+                    }
+                    None => (None, None),
                 };
                 let conversation = match conversation {
                     true => {
@@ -1566,6 +1569,7 @@ async fn drive_session(
                     session_id: session.id.clone(),
                     conversation,
                     code,
+                    head_moved,
                 }))
             }
             // The turn goes on where it was cut: its snapshot stays the one it took.

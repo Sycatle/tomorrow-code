@@ -121,7 +121,7 @@ pub use reminders::{Recalled, ReminderFactory, Reminders, Step, SubagentReminder
 pub use route::{CellTally, RouteCell, RouteDecision, StepEnd, StepKind, StepOutcome};
 pub use router::{Beta, Occupation, Router, RouterMode, Situation};
 pub use signals::{DeferredBrief, FirstStep, MaskCandidate, RouterSignals, Signal};
-pub use snapshots::{DiffScope, SnapshotError, Undo};
+pub use snapshots::{DiffScope, HeadMoved, SnapshotError, Undo};
 pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
 pub use subagent::{
     Child, Inherited, SubagentHost, Subagents, bill_side_call, report_worktree_conflict,
@@ -964,6 +964,9 @@ pub enum Event {
         session_id: SessionId,
         conversation: Result<Option<String>, String>,
         code: Option<Result<Undo, SnapshotError>>,
+        /// The user's git moved to another commit since the point the files went back to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head_moved: Option<HeadMoved>,
     },
     /// The changes [`Command::Diff`] asked for, as a unified diff; empty when there are none.
     Diff {
