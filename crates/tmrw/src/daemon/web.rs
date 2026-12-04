@@ -29,6 +29,8 @@ use super::work::Work;
 
 /// Deltas of the Vue kept for a client that comes back with its `seq`.
 const KEPT: usize = 512;
+/// How long a decision put aside stays out of the page.
+const SNOOZE: std::time::Duration = std::time::Duration::from_secs(3600);
 /// Room of the live feeds; a client further behind starts over from a snapshot.
 const LIVE: usize = 256;
 /// The name of the web in the daemon's visits, and the length of a day in seconds.
@@ -667,6 +669,16 @@ impl Backend for DaemonBackend {
             Command::ResolveDecision {
                 id, choice, note, ..
             } => self.resolve(&id, choice, note).map(|()| None),
+            Command::SnoozeDecision { id } => {
+                let deltas = self
+                    .vue()
+                    .snooze(&id)
+                    .ok_or_else(|| Rejected::new("no such decision"))?;
+                for delta in deltas {
+                    let _ = self.live.send(delta);
+                }
+                Ok(None)
+            }
             Command::Session { session, command } => {
                 if self.jobs.command(&session, &command) {
                     Ok(None)
@@ -980,6 +992,8 @@ struct Vue {
     projects: BTreeMap<String, Project>,
     /// The requests the sessions wait on, by `session/request`.
     decisions: BTreeMap<String, Decision>,
+    /// The decisions put aside (`SnoozeDecision`), until when.
+    snoozed: BTreeMap<String, (std::time::Instant, Decision)>,
     kept: VecDeque<Delta>,
 }
 
@@ -1060,6 +1074,7 @@ impl Vue {
             self.decisions.remove(&id);
             changes.push(Change::DecisionRemove { id });
         }
+        changes.extend(self.wake());
         self.number(changes)
     }
 
@@ -1078,12 +1093,48 @@ impl Vue {
             }
         }
         for decision in list {
+            if self.snoozed.contains_key(&decision.id) {
+                continue;
+            }
             if !self.decisions.contains_key(&decision.id) {
                 self.decisions.insert(decision.id.clone(), decision.clone());
                 changes.push(Change::DecisionUpsert { value: decision });
             }
         }
         self.number(changes)
+    }
+
+    /// Puts the decision `id` aside for [`SNOOZE`]; the deltas it took.
+    fn snooze(&mut self, id: &str) -> Option<Vec<Delta>> {
+        let decision = self.decisions.remove(id)?;
+        let until = std::time::Instant::now() + SNOOZE;
+        self.snoozed.insert(id.to_owned(), (until, decision));
+        Some(self.number(vec![Change::DecisionRemove { id: id.to_owned() }]))
+    }
+
+    /// Brings back the decisions whose snooze ran out and whose session still waits.
+    fn wake(&mut self) -> Vec<Change> {
+        let now = std::time::Instant::now();
+        let due: Vec<String> = self
+            .snoozed
+            .iter()
+            .filter(|(_, (until, _))| *until <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut changes = Vec::new();
+        for id in due {
+            let Some((_, decision)) = self.snoozed.remove(&id) else {
+                continue;
+            };
+            let waits = id
+                .split_once('/')
+                .is_some_and(|(session, _)| self.rows.contains_key(session));
+            if waits {
+                self.decisions.insert(id, decision.clone());
+                changes.push(Change::DecisionUpsert { value: decision });
+            }
+        }
+        changes
     }
 
     fn number(&mut self, changes: Vec<Change>) -> Vec<Delta> {
@@ -1282,5 +1333,60 @@ fn quiet_hours() -> Option<QuietHours> {
     match tmrw_config::Config::load(&cwd, dirs.config()).channels() {
         Ok(channels) => channels.quiet.map(|(from, to)| QuietHours { from, to }),
         Err(_) => Some(default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waiting(session: &str) -> Decision {
+        Decision {
+            id: format!("{session}/r1"),
+            kind: DecisionKind::Permission,
+            title: "Bash : rm -rf target".to_owned(),
+            context: String::new(),
+            impact: 50,
+            impact_label: String::new(),
+            signal: Signal::Warn,
+            estimate_secs: 0,
+            created_at: 0,
+            action: "Autoriser".to_owned(),
+            objective: None,
+            project: None,
+            outside_envelope: false,
+            detail: Detail::Permission {
+                command: "rm -rf target".to_owned(),
+                note: String::new(),
+                proposal: None,
+            },
+        }
+    }
+
+    #[test]
+    fn a_snoozed_decision_leaves_the_vue_and_comes_back_when_its_time_is_up() {
+        let mut vue = Vue::default();
+        vue.rows.insert(
+            "s1".to_owned(),
+            serde_json::from_value(serde_json::json!({
+                "id": "s1", "title": "t", "project": "/p", "branch": "main",
+                "state": "waiting", "status": "", "account": "", "started_at": 0,
+                "ended_at": null, "objective": null, "ticket": null, "segments": []
+            }))
+            .unwrap(),
+        );
+        vue.decide("s1", vec![waiting("s1")]);
+        let removed = vue.snooze("s1/r1").unwrap();
+        assert!(matches!(&removed[0].change, Change::DecisionRemove { id } if id == "s1/r1"));
+        assert!(vue.decisions.is_empty());
+        vue.decide("s1", vec![waiting("s1")]);
+        assert!(vue.decisions.is_empty(), "the session asks again, it stays aside");
+        assert!(vue.wake().is_empty());
+
+        vue.snoozed.get_mut("s1/r1").unwrap().0 = std::time::Instant::now();
+        let back = vue.wake();
+        assert!(matches!(&back[0], Change::DecisionUpsert { value } if value.id == "s1/r1"));
+        assert!(vue.decisions.contains_key("s1/r1"));
+        assert!(vue.snooze("absent").is_none());
     }
 }
