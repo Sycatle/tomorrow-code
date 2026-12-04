@@ -172,17 +172,25 @@ impl Importer {
             sources = Source::ALL.to_vec();
         }
         let items = self.plan(&sources);
+        let claude = if self.claude_dir.is_dir() {
+            format!(
+                "Claude Code: read in place from {}, nothing to import.\n",
+                self.claude_dir.display()
+            )
+        } else {
+            String::new()
+        };
         if items.is_empty() {
             let names = sources
                 .iter()
                 .map(|source| source.label())
                 .collect::<Vec<_>>()
                 .join(", ");
-            return (format!("Nothing to import from {names}.\n"), false);
+            return (format!("{claude}Nothing to import from {names}.\n"), false);
         }
         if dry_run {
             return (
-                render("Would import (dry run, nothing written):", &items),
+                claude + &render("Would import (dry run, nothing written):", &items),
                 false,
             );
         }

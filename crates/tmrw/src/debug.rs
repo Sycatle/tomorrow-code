@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use serde_json::{Map, Value};
 use tmrw_config::{Dirs, Schema, SettingsStore};
+use tmrw_policy::SettingsFiles;
 use tmrw_tools::{ExtensionRoots, Skills};
 
 use crate::cli::DebugCommand;
@@ -86,15 +88,29 @@ impl Debug {
         Ok(())
     }
 
+    /// The settings files as a session reads them (tmrw's, `~/.claude`, the project's, the local
+    /// ones), merged from the least specific to the most: objects merge, lists add up, other
+    /// values are replaced.
     fn config(&self, out: &mut impl Write) -> Result<(), String> {
-        let all = self.store().list(None).map_err(|error| error.to_string())?;
-        for (_, settings) in all {
-            for setting in settings {
-                writeln!(out, "{} = {}", setting.setting().key(), setting.shown())
-                    .map_err(|error| error.to_string())?;
+        let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| self.home.as_ref().map(|home| home.join(".claude")));
+        let mut merged = Value::Object(Map::new());
+        let user = SettingsFiles::read_user_tmrw(self.dirs.config());
+        let rest = claude_dir.map(|dir| SettingsFiles::read(&self.cwd, &dir));
+        for found in std::iter::once(&user).chain(rest.as_ref()) {
+            if let Some(why) = found.unreadable() {
+                return Err(why.to_string());
+            }
+            for file in found.files() {
+                let value = serde_json::from_str::<Value>(file.json())
+                    .map_err(|error| format!("{}: {error}", file.path().display()))?;
+                merge(&mut merged, value);
             }
         }
-        Ok(())
+        let text = serde_json::to_string_pretty(&merged).map_err(|error| error.to_string())?;
+        writeln!(out, "{text}").map_err(|error| error.to_string())
     }
 
     fn file(&self, path: &Path, out: &mut impl Write) -> std::io::Result<()> {
@@ -241,5 +257,30 @@ impl Debug {
         step("journal", out, &|| {
             drop(tmrw_store::Journal::open(self.dirs.journal()))
         })
+    }
+}
+
+/// Lays `over` onto `base`: objects merge key by key, lists add the items they lack, other values
+/// are replaced.
+fn merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    Some(slot) => merge(slot, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (Value::Array(base), Value::Array(over)) => {
+            for item in over {
+                if !base.contains(&item) {
+                    base.push(item);
+                }
+            }
+        }
+        (base, over) => *base = over,
     }
 }
