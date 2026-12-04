@@ -387,6 +387,15 @@ impl SessionProjection {
                 });
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
+            Event::PermissionWithdrawn { id, .. } => {
+                let before = self.permissions.len();
+                self.permissions.retain(|permission| &permission.id != id);
+                if self.permissions.len() != before {
+                    out.push(DetailChange::PermissionsSet {
+                        permissions: self.permissions.clone(),
+                    });
+                }
+            }
             Event::Rewound {
                 head_moved: Some(moved),
                 conversation,
@@ -1271,6 +1280,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         ContextChanged,
         ContextDecision,
         PermissionRequest,
+        PermissionWithdrawn,
         InboundHeld,
         DecisionParked,
         DecisionSettled,

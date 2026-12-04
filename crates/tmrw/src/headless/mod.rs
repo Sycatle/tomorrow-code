@@ -840,7 +840,9 @@ impl Turns {
                 }
                 // The headless run has no one to ask: the permissions refuse, or put the call to
                 // the `--permission-prompt-tool`, before they would.
-                Event::PermissionRequest { .. } | Event::InboundHeld { .. } => {}
+                Event::PermissionRequest { .. }
+                | Event::PermissionWithdrawn { .. }
+                | Event::InboundHeld { .. } => {}
                 // `-p` parks nothing: it refuses as `claude -p` does.
                 Event::DecisionParked { .. } | Event::DecisionSettled { .. } => {}
                 // The diff is the screen's; `claude -p` prints none, and the hooks have it.

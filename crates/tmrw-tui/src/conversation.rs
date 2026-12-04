@@ -1259,7 +1259,9 @@ impl Conversation {
             | Event::Waiting { .. }
             | Event::Plan { .. } => {}
             // The dialog shows it, not the conversation.
-            Event::PermissionRequest { .. } | Event::InboundHeld { .. } => {}
+            Event::PermissionRequest { .. }
+            | Event::PermissionWithdrawn { .. }
+            | Event::InboundHeld { .. } => {}
             // The inbox shows them in its own places, not in the conversation.
             Event::DecisionParked { .. } | Event::DecisionSettled { .. } => {}
             // The screen tells them, as the answers of `/undo` and `/diff`.

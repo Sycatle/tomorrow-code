@@ -2941,6 +2941,7 @@ impl App {
                 self.dialog
                     .push(id.clone(), question.clone(), call.clone(), typing);
             }
+            Event::PermissionWithdrawn { id, .. } => self.dialog.withdraw(id),
             // A message of another session waits for approval: the same dialog asks, and the
             // answer goes to the desk that holds it.
             Event::InboundHeld {

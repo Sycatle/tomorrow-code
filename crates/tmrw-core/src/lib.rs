@@ -789,6 +789,12 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<String>,
     },
+    /// The question `id` of a `PermissionRequest` needs no answer any more: it was settled
+    /// elsewhere (the diff accepted or rejected in the IDE) or its call went away.
+    PermissionWithdrawn {
+        session_id: SessionId,
+        id: String,
+    },
     /// A message from another session waits for the user: `preview` is its first line. The
     /// terminal asks, the web shows it; the answer goes to the host's `InboundDesk`.
     InboundHeld {

@@ -540,6 +540,21 @@ impl Dialog {
         }
     }
 
+    /// The question `id` needs no answer any more: it leaves, and the next one comes to the front.
+    pub fn withdraw(&mut self, id: &str) {
+        let front = self.queue.front().is_some_and(|pending| pending.id == id);
+        self.queue.retain(|pending| pending.id != id);
+        self.waiting.retain(|pending| pending.id != id);
+        if front {
+            self.selected = 0;
+            self.instruction = None;
+            self.draft = None;
+            self.scope = RuleScope::default();
+            self.scroll = 0;
+            self.shown = self.is_open().then(Instant::now);
+        }
+    }
+
     /// Drops every question: the session is over.
     pub fn clear(&mut self) {
         self.queue.clear();

@@ -142,6 +142,8 @@ pub struct Permissions {
     hosts: Arc<HostQuestions>,
     /// The judge of the calls no rule settles, once the provider is known (#73).
     judge: Arc<OnceLock<Arc<GrayZone>>>,
+    /// The IDE that shows the diff of an edit while the person is asked, once the servers start.
+    ide: Arc<OnceLock<super::ide_diff::IdeDiff>>,
     /// Jev's reading of the outputs from outside, when there is a Jev.
     injection: Arc<OnceLock<Arc<InjectionGuard>>>,
     /// What each turn read from outside the project, and the hosts each session reached (#72).
@@ -332,6 +334,7 @@ impl Permissions {
             skill_turns: SkillTurns::default(),
             hosts: Arc::default(),
             judge: Arc::default(),
+            ide: Arc::default(),
             injection: Arc::default(),
             exposure: Arc::default(),
         }
@@ -604,6 +607,11 @@ impl Permissions {
     /// there to answer them (`--permission-prompt-tool`). Only the first one set counts.
     pub fn delegate(&self, prompter: PromptTool) {
         let _ = self.prompter.set(prompter);
+    }
+
+    /// Shows the diff of an edit in the IDE while the person is asked, from now on.
+    pub(super) fn show_diffs_in(&self, ide: super::ide_diff::IdeDiff) {
+        let _ = self.ide.set(ide);
     }
 
     /// Puts the calls no rule settles to `zone` before the person (#73).
@@ -1506,7 +1514,28 @@ impl Permissions {
                 }),
             },
         };
-        match ask_user(question).await {
+        let shown = self
+            .ide
+            .get()
+            .and_then(|ide| ide.propose(tool, &input, current));
+        let answer = match shown {
+            None => ask_user(question).await,
+            // The first to answer, the IDE or the screen, settles the call; the tab closes.
+            Some(shown) => {
+                let answer = tokio::select! {
+                    answer = ask_user(question) => answer,
+                    Some(verdict) = shown.open() => Some(match verdict {
+                        super::ide_diff::Verdict::Accepted(updated_input) => {
+                            Answer::Edited { updated_input }
+                        }
+                        super::ide_diff::Verdict::Rejected => Answer::Deny { instruction: None },
+                    }),
+                };
+                shown.close();
+                answer
+            }
+        };
+        match answer {
             None => Err(self.unanswered(ask)),
             Some(Answer::Allow) => Ok(Admitted::asked(input)),
             Some(Answer::Edited { updated_input }) if updated_input == input => {

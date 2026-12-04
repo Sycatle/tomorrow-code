@@ -25,6 +25,7 @@ mod gray_zone;
 mod hook_mcp;
 mod hooks;
 mod hosts;
+mod ide_diff;
 mod interface;
 mod judge;
 pub(crate) mod main_agent;
@@ -795,6 +796,9 @@ impl Harness {
         let (mut services, mcp_warnings) =
             Services::start(settings, &guard, startup, subagents).await?;
         hook_mcp.install(services.mcp_control().roster());
+        if ide_diff::IdeDiff::wanted(&judge_vars) {
+            permissions.show_diffs_in(ide_diff::IdeDiff::new(services.mcp_control().roster()));
+        }
         // The skills the servers serve join as `server:skill`.
         services
             .mcp_control()

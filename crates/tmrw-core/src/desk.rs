@@ -77,7 +77,8 @@ impl Shared {
     }
 }
 
-/// Forgets a question when its call is dropped, answered or not.
+/// Forgets a question when its call is dropped, answered or not. One that goes unanswered (its
+/// call settled it otherwise, or went away) is withdrawn from the hosts that show it.
 struct Waiting {
     shared: Arc<Shared>,
     id: String,
@@ -85,7 +86,12 @@ struct Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        self.shared.pending().remove(&self.id);
+        if self.shared.pending().remove(&self.id).is_some() {
+            let _ = self.shared.events.try_send(Event::PermissionWithdrawn {
+                session_id: self.shared.session.clone(),
+                id: self.id.clone(),
+            });
+        }
     }
 }
 
