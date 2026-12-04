@@ -1251,3 +1251,12 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   `render`) et un CDP partiel (`obscura serve`). Son rendu est un moteur indépendant (CSS de longue traîne, certaines
   API web et le WebGL diffèrent de Chromium). Il entre comme backend optionnel, avec `TMRW_CHROME_BACKEND=obscura` ;
   chrome-devtools reste le backend par défaut.
+- `mcp serve` (l.462) : les enregistrements des commandes de fond de `--transport http` (`background-commands`,
+  extension `anthropic/backgroundCommands`) sont hors périmètre, comme `--session-tunnel` : ils ne servent qu'aux
+  workers hébergés d'Anthropic.
+- Coéquipiers (l.307) : visibles dans le daemon et le web en lecture seule, comme sessions enfants de leur chef
+  (journal, état), sans pilotage distinct.
+- Fixtures de hooks (l.400) : `PermissionDenied` et `TeammateIdle`, que `claude -p` ne déclenche pas, sont écrites
+  d'après le schéma du binaire 2.1.332 et marquées comme dérivées.
+- Web (l.631) : `JoinHost` (appairage par code à six chiffres, `tmrw daemon --join`), `MoveUp` (file de sessions
+  à plafond réglable) et `ApplyLever` (leviers calculés depuis la prévision de l'objectif) sont implémentés.
