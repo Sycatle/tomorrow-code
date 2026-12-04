@@ -253,6 +253,7 @@ export function detailFor(s: Session): SessionDetail {
       total_k: 200,
       free_k: 108,
       compaction_k: 40,
+      pins: ["Les commits n'ont jamais de ligne Co-Authored-By."],
       groups: [
         {
           name: "Système",

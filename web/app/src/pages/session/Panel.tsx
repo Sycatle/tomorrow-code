@@ -81,6 +81,12 @@ function ContextView(props: { c: ContextMap; session: string }) {
           />
         </div>
       </div>
+      <Show when={props.c.pins.length}>
+        <div class="label">{t("session.pins")}</div>
+        <ul class="pins">
+          <For each={props.c.pins}>{(pin) => <li>{pin}</li>}</For>
+        </ul>
+      </Show>
       <div class="muted" style="font-size:var(--fs-xs);display:flex;gap:6px;align-items:center;margin:6px 0">
         {t("session.autocompact")}
         <input

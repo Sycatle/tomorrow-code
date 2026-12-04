@@ -1182,6 +1182,9 @@ pub struct ContextMap {
     pub free_k: u32,
     pub compaction_k: u32,
     pub groups: Vec<ContextGroup>,
+    /// The facts pinned with `/pin`, kept word for word through the compactions.
+    #[serde(default)]
+    pub pins: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

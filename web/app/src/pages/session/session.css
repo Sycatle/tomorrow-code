@@ -669,3 +669,8 @@
   margin: 0 0 4px;
   color: var(--muted);
 }
+.pins {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  font-size: var(--fs-xs);
+}

@@ -102,6 +102,7 @@ impl SessionProjection {
                 free_k: 0,
                 compaction_k: 0,
                 groups: Vec::new(),
+                pins: Vec::new(),
             },
             context_pct: 0,
             cache_pct: 0,
@@ -300,6 +301,17 @@ impl SessionProjection {
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
             Event::Context { report, .. } => self.context_report(report, out),
+            Event::ContextChanged {
+                change: tmrw_core::ContextChange::Pinned { text },
+                ..
+            } => {
+                if !self.context.pins.contains(text) {
+                    self.context.pins.push(text.clone());
+                }
+                out.push(DetailChange::ContextSet {
+                    context: self.context.clone(),
+                });
+            }
             Event::Compacted {
                 tokens_before,
                 tokens_after,
@@ -934,7 +946,9 @@ impl SessionProjection {
         let k = |tokens: u64| (tokens / 1000) as u32;
         let parts = &report.parts;
         let used = report.measured.unwrap_or_else(|| parts.total());
+        let pins = std::mem::take(&mut self.context.pins);
         self.context = ContextMap {
+            pins,
             total_k: k(report.window),
             free_k: k(report.window.saturating_sub(used)),
             compaction_k: k(report.quality),

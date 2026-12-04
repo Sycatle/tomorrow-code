@@ -26,7 +26,7 @@ const empty = (): SessionDetail => ({
   team: [],
   todos: [],
   files: [],
-  context: { total_k: 0, free_k: 0, compaction_k: 0, groups: [] },
+  context: { total_k: 0, free_k: 0, compaction_k: 0, groups: [], pins: [] },
   queued: [],
   waiting: null,
   mission: [],
