@@ -9,6 +9,7 @@ mod channels;
 mod client;
 pub mod control;
 mod federation;
+pub mod guard;
 pub(crate) mod intent;
 pub mod jobs;
 mod log;

@@ -4,7 +4,8 @@
 //! keystroke. The events and prompts of the session go to the daemon too, for the web pages, and
 //! the commands of a web client come back.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tmrw_core::{Command, Event, SessionId, Topic, WaitingSession};
@@ -14,6 +15,9 @@ use tokio::sync::{mpsc, watch};
 
 use super::jobs::{BEAT_EVERY, JobState};
 use super::protocol::{self, Request};
+
+/// How long a worker waits before it connects again to a daemon that went.
+const RECONNECT: Duration = Duration::from_secs(1);
 
 /// What the session says of itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,16 +74,38 @@ impl Control {
         });
     }
 
-    async fn run(socket: PathBuf, id: String, cwd: PathBuf, link: Link) {
-        let Link {
-            mut changes,
-            mut told,
-            waiting,
-            ordered,
-        } = link;
+    /// Talks to the daemon as long as the session lives. A worker whose daemon went (a restart:
+    /// its guardian kept it) connects again to the next one; with no daemon at the start, the
+    /// channel costs nothing.
+    async fn run(socket: PathBuf, id: String, cwd: PathBuf, mut link: Link) {
         let Ok(stream) = UnixStream::connect(&socket).await else {
             return;
         };
+        let worker = std::env::var_os("TMRW_JOB_ID").is_some();
+        let mut stream = Some(stream);
+        loop {
+            if let Some(stream) = stream.take()
+                && Self::serve(stream, &id, &cwd, &mut link).await
+            {
+                return;
+            }
+            if !worker {
+                return;
+            }
+            tokio::time::sleep(RECONNECT).await;
+            stream = UnixStream::connect(&socket).await.ok();
+        }
+    }
+
+    /// One connection to the daemon: `true` when the session ended, `false` when the daemon
+    /// went.
+    async fn serve(stream: UnixStream, id: &str, cwd: &Path, link: &mut Link) -> bool {
+        let Link {
+            changes,
+            told,
+            waiting,
+            ordered,
+        } = link;
         let (read, mut write) = stream.into_split();
         let mut lines = BufReader::new(read).lines();
         let mut beat = tokio::time::interval(BEAT_EVERY);
@@ -105,13 +131,13 @@ impl Control {
             state_line(&changes.borrow_and_update()),
         );
         if write.write_all(&first).await.is_err() {
-            return;
+            return false;
         }
         loop {
             let line = tokio::select! {
                 changed = changes.changed() => {
                     if changed.is_err() {
-                        return;
+                        return true;
                     }
                     let params = state_line(&changes.borrow_and_update());
                     send(protocol::JOB_STATE, params)
@@ -133,11 +159,11 @@ impl Control {
                         }
                         continue;
                     }
-                    _ => return,
+                    _ => return false,
                 },
             };
             if write.write_all(&line).await.is_err() {
-                return;
+                return false;
             }
         }
     }

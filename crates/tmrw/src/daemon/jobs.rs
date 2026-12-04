@@ -16,6 +16,7 @@ use tmrw_core::{Inbox, InboxKind, Parked, SessionId, WaitingSession};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use super::protocol::{REFUSED, RpcError};
+use super::guard::{self, Adopted, Guardian};
 use super::pty::Pty;
 
 /// How often a session says it is alive.
@@ -326,6 +327,9 @@ impl Jobs {
             .filter_map(|(id, job)| job.lost.take().map(|state| (id.clone(), state)))
             .collect();
         for (id, state) in lost {
+            if self.adopt(&id, state) {
+                continue;
+            }
             let launch = {
                 let mut inner = self.lock();
                 let Some(job) = inner.jobs.get_mut(&id) else {
@@ -347,6 +351,53 @@ impl Jobs {
                 tracing::warn!("cannot recover {id}: {error:?}");
             }
         }
+    }
+
+    /// Takes back the worker of `id` from its guardian, which kept it while no daemon ran: the
+    /// session goes on where it was. A worker that ended meanwhile is exited with its end.
+    /// `false` when there is no guardian to ask: the session is started again.
+    fn adopt(self: &Arc<Self>, id: &str, state: JobState) -> bool {
+        let guardian = Guardian::of(&self.dir, id);
+        let adopted = match guardian.adopt() {
+            Ok(adopted) => adopted,
+            Err(_) => {
+                let Some(success) = guardian.ended() else {
+                    return false;
+                };
+                guardian.clean();
+                let mut inner = self.lock();
+                if let Some(job) = inner.jobs.get_mut(id) {
+                    job.card.updated = now();
+                    if success {
+                        job.card.crashes = 0;
+                    } else {
+                        job.card.crashes += 1;
+                    }
+                    self.notice_end(&job.card, success);
+                    self.write_card(&job.card);
+                }
+                self.broadcast(&mut inner);
+                return true;
+            }
+        };
+        let pid = adopted.pid;
+        let worker = match self.take_over(id, guardian, adopted) {
+            Ok(worker) => worker,
+            Err(error) => {
+                tracing::warn!("cannot adopt the worker of {id}: {error}");
+                return false;
+            }
+        };
+        let mut inner = self.lock();
+        if let Some(job) = inner.jobs.get_mut(id) {
+            job.worker = Some(worker);
+            job.card.pid = Some(pid);
+            job.card.state = state;
+            job.card.updated = now();
+            self.write_card(&job.card);
+        }
+        self.broadcast(&mut inner);
+        true
     }
 
     /// What a session did, as it said it; nobody may listen.
@@ -457,11 +508,35 @@ impl Jobs {
         if !env.iter().any(|(name, _)| name == "TERM") {
             env.push(("TERM".to_owned(), "xterm-256color".to_owned()));
         }
-        let (pty, mut child) =
-            Pty::spawn(&launch.exe, &launch.argv(), &launch.cwd, &env, START_SIZE)
-                .map_err(|error| refusal(format!("cannot start the session: {error}")))?;
-        let pid = child.id().unwrap_or_default();
-        let ring = Arc::new(Mutex::new(Ring::default()));
+        let guardian = Guardian::of(&self.dir, &launch.id);
+        let (adopted, mut process) = guardian
+            .start(&launch.exe, &launch.argv(), &launch.cwd, &env, START_SIZE)
+            .map_err(|error| refusal(format!("cannot start the session: {error}")))?;
+        // The guardian outlives a daemon that goes; while this one runs, it reaps it.
+        tokio::spawn(async move {
+            let _ = process.wait().await;
+        });
+        self.take_over(&launch.id, guardian, adopted)
+            .map_err(|error| refusal(format!("cannot start the session: {error}")))
+    }
+
+    /// Reads the terminal a guardian handed over, and waits for the end it tells.
+    fn take_over(
+        self: &Arc<Self>,
+        id: &str,
+        guardian: Guardian,
+        adopted: Adopted,
+    ) -> std::io::Result<Worker> {
+        let Adopted {
+            master,
+            pid,
+            replay,
+            link,
+        } = adopted;
+        let pty = Pty::from_master(master)?;
+        let mut ring = Ring::default();
+        ring.push(&replay);
+        let ring = Arc::new(Mutex::new(ring));
         let (output, _) = broadcast::channel(256);
         let reading = pty.clone();
         let (ring_for_reader, output_for_reader) = (ring.clone(), output.clone());
@@ -479,10 +554,11 @@ impl Jobs {
             }
         });
         let jobs = self.clone();
-        let id = launch.id.clone();
+        let id = id.to_owned();
         tokio::spawn(async move {
-            let status = child.wait().await;
-            jobs.exited(&id, pid, status.is_ok_and(|status| status.success()));
+            let success = guard::wait_end(link, guardian.clone()).await;
+            guardian.clean();
+            jobs.exited(&id, pid, success);
         });
         Ok(Worker {
             pty,

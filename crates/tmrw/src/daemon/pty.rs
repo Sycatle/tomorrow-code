@@ -3,7 +3,7 @@
 //! child, and the window size.
 #![allow(
     unsafe_code,
-    reason = "TIOCSCTTY in the child before exec, and the window size ioctls: no safe wrapper exists"
+    reason = "TIOCSCTTY in the child before exec, the window size ioctls and the descriptor a guardian sends: no safe wrapper exists"
 )]
 
 use std::io;
@@ -37,9 +37,8 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// Runs `program` with its three standard streams on a new terminal of `cols` x `rows`, as
-    /// the leader of a session whose controlling terminal it is. The environment is exactly
-    /// `env`.
+    /// Runs `program` with its three standard streams on a new terminal of `size`, as the leader
+    /// of a session whose controlling terminal it is. The environment is exactly `env`.
     ///
     /// # Errors
     /// The terminal cannot be opened or the program cannot start.
@@ -48,38 +47,25 @@ impl Pty {
         args: &[String],
         cwd: &Path,
         env: &[(String, String)],
-        (cols, rows): (u16, u16),
+        size: (u16, u16),
     ) -> io::Result<(Self, tokio::process::Child)> {
-        let pair = openpty(&winsize(cols, rows), None).map_err(io::Error::from)?;
-        fcntl(pair.master.as_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))
-            .map_err(io::Error::from)?;
-        fcntl(pair.master.as_fd(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK))
-            .map_err(io::Error::from)?;
-        let mut command = std::process::Command::new(program);
-        command
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .envs(env.iter().map(|(name, value)| (name, value)))
-            .stdin(Stdio::from(pair.slave.try_clone()?))
-            .stdout(Stdio::from(pair.slave.try_clone()?))
-            .stderr(Stdio::from(pair.slave));
-        // SAFETY: only async-signal-safe calls run between fork and exec: setsid and ioctl.
-        unsafe {
-            command.pre_exec(|| {
-                nix::unistd::setsid().map_err(io::Error::from)?;
-                if nix::libc::ioctl(0, nix::libc::TIOCSCTTY as _, 0) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        let (master, command) = prepare(program, args, cwd, env, size)?;
         let child = tokio::process::Command::from(command).spawn()?;
+        Ok((Self::from_master(master)?, child))
+    }
+
+    /// The terminal whose master side is `master`: one a guardian handed over.
+    ///
+    /// # Errors
+    /// The descriptor cannot be made non-blocking or registered with the runtime.
+    pub fn from_master(master: OwnedFd) -> io::Result<Self> {
+        fcntl(master.as_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).map_err(io::Error::from)?;
+        fcntl(master.as_fd(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).map_err(io::Error::from)?;
         let master = Arc::new(
             // SAFETY: the master is owned by the `AsyncFd` and stays open as long as it lives.
-            unsafe { AsyncFd::register(pair.master) }.map_err(|error| error.into_parts().1)?,
+            unsafe { AsyncFd::register(master) }.map_err(|error| error.into_parts().1)?,
         );
-        Ok((Self { master }, child))
+        Ok(Self { master })
     }
 
     /// Reads what the program wrote; 0 or an error when it is gone.
@@ -123,6 +109,64 @@ impl Pty {
             .map(drop)
             .map_err(io::Error::from)
     }
+}
+
+/// Owns the terminal descriptor a guardian just sent over its socket.
+pub fn received(fd: std::os::fd::RawFd) -> OwnedFd {
+    use std::os::fd::FromRawFd;
+    // SAFETY: the descriptor was just received with `SCM_RIGHTS` and nothing else owns it.
+    unsafe { OwnedFd::from_raw_fd(fd) }
+}
+
+/// Runs `program` on a new terminal, without a runtime: what the guardian of a background session
+/// does. Returns the master side (non-blocking) and the program.
+///
+/// # Errors
+/// The terminal cannot be opened or the program cannot start.
+pub fn spawn_blocking(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    size: (u16, u16),
+) -> io::Result<(OwnedFd, std::process::Child)> {
+    let (master, mut command) = prepare(program, args, cwd, env, size)?;
+    let child = command.spawn()?;
+    Ok((master, child))
+}
+
+/// A new terminal of `cols` x `rows`, and the command that runs `program` on it as the leader of
+/// a session whose controlling terminal it is, with exactly `env`.
+fn prepare(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    (cols, rows): (u16, u16),
+) -> io::Result<(OwnedFd, std::process::Command)> {
+    let pair = openpty(&winsize(cols, rows), None).map_err(io::Error::from)?;
+    fcntl(pair.master.as_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).map_err(io::Error::from)?;
+    fcntl(pair.master.as_fd(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).map_err(io::Error::from)?;
+    let mut command = std::process::Command::new(program);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::from(pair.slave.try_clone()?))
+        .stdout(Stdio::from(pair.slave.try_clone()?))
+        .stderr(Stdio::from(pair.slave));
+    // SAFETY: only async-signal-safe calls run between fork and exec: setsid and ioctl.
+    unsafe {
+        command.pre_exec(|| {
+            nix::unistd::setsid().map_err(io::Error::from)?;
+            if nix::libc::ioctl(0, nix::libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok((pair.master, command))
 }
 
 /// The size of the terminal on standard input, in columns and rows.

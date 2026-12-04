@@ -30,6 +30,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 const LOG_LIMIT: u64 = 8 << 20;
 
 fn main() -> ExitCode {
+    // The guardian of a background session's terminal: no runtime, no thread.
+    if let Some(code) = tmrw::daemon::guard::run_if_requested() {
+        return ExitCode::from(code);
+    }
     // The sandbox runs this binary inside itself, as its helper: before any thread starts.
     if let Some(code) = tmrw_sandbox::run_helper() {
         return ExitCode::from(code);

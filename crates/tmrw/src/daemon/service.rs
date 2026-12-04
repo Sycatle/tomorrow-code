@@ -53,7 +53,7 @@ impl Service {
         exec.push_str(" run --origin service");
         let text = format!(
             "[Unit]\nDescription=Tomorrow Code background sessions\n\n[Service]\nExecStart={exec}\n\
-             Restart=on-failure\n\n[Install]\nWantedBy=default.target\n"
+             Restart=on-failure\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
         );
         if let Some(dir) = self.unit.parent() {
             std::fs::create_dir_all(dir)

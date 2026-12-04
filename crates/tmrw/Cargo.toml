@@ -29,7 +29,7 @@ globset.workspace = true
 jiff.workspace = true
 notify.workspace = true
 mimalloc.workspace = true
-nix = { workspace = true, features = ["user", "term", "ioctl", "fs"] }
+nix = { workspace = true, features = ["user", "term", "ioctl", "fs", "socket", "uio", "poll"] }
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
 opentelemetry-otlp.workspace = true
