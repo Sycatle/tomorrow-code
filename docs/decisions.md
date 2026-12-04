@@ -1234,3 +1234,15 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
 - Coloration syntaxique (l.503) : tmrw colore les blocs de code et les diffs au TUI, avec la bascule de `/theme`.
 - Preuves dans l'environnement de l'utilisateur (l.400, l.607, l.623) : tmrw en prépare les scripts et la marche à
   suivre, l'utilisateur les lance et rend les sorties.
+
+## Cadrage des derniers chantiers (2026-12-04, suite)
+
+- Budget JS du web : relevé de 40 à 45 Ko brotli, pour les six lignes qui attendent le front (l.141, l.258, l.357,
+  l.396, l.439, l.467) et la suite.
+- SDK (l.483) : SDK Python en plus du TypeScript, à parité avec Claude Code ; un SDK Rust est hors périmètre,
+  `tmrw-core` s'utilisant déjà en Rust.
+- Router (l.234) : en mode `on`, il change aussi de modèle à une frontière (cache froid, nouvelle session,
+  compaction), par le Switcher qui reconstruit la session sur la famille choisie, avec `PreModelSwitch` de source
+  `auto` ; un modèle explicite reste figé (décision router-mode).
+- Installation de plugin par commande de marketplace avec `--accept-command` (l.430) et volet tmux par coéquipier
+  (l.307) : implémentés.

@@ -89,7 +89,7 @@ foi, et l'écart va dans « Écarts connus » (§ 10) jusqu'à correction.
       tunnel TLS, à documenter dans Système > Appareils.
     - Pas de Web Push (§ 6.4, aucun service tiers) : titre, favicon, ntfy, e-mail, plus le badge d'icône.
   - **Légèreté, priorité absolue** (resserre la sobriété ci-dessus, bloquant au build dès le lot W0) :
-    - la Vue charge ≤ 40 Ko de JS et ≤ 14 Ko de CSS compressés (coque et Vue ; les autres pages chargent le leur) ; seul Solid est en dépendance runtime,
+    - la Vue charge ≤ 45 Ko de JS (relevé de 40 le 2026-12-04) et ≤ 14 Ko de CSS compressés (coque et Vue ; les autres pages chargent le leur) ; seul Solid est en dépendance runtime,
       routeur maison, icônes Lucide inline ;
     - HTML et CSS critique inline, JS différé, découpage par route, deux polices au premier écran ;
     - premier rendu utile ≤ 300 ms en local, ≤ 1 s sur téléphone ; aucune tâche longue > 50 ms ;
