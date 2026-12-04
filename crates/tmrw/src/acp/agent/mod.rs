@@ -614,15 +614,29 @@ fn initialize(_params: &Value) -> Value {
 /// # Errors
 /// The connection failed.
 pub async fn serve(launch: Arc<dyn Launch>) -> Result<(), Error> {
+    serve_on(
+        launch,
+        tokio::io::BufReader::new(tokio::io::stdin()),
+        tokio::io::stdout(),
+    )
+    .await
+}
+
+/// Serves ACP on `reader` and `writer` until the client closes them.
+///
+/// # Errors
+/// The connection failed.
+pub async fn serve_on<R, W>(launch: Arc<dyn Launch>, reader: R, writer: W) -> Result<(), Error>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let state = Arc::new(State {
         launch,
         sessions: Mutex::new(HashMap::new()),
         writes_files: AtomicBool::new(false),
     });
-    let mut rpc = Rpc::new(
-        tokio::io::BufReader::new(tokio::io::stdin()),
-        tokio::io::stdout(),
-    );
+    let mut rpc = Rpc::new(reader, writer);
     let peer = rpc.peer();
     while let Some(incoming) = rpc.next().await {
         match incoming {
