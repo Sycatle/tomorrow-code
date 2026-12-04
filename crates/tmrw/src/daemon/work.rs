@@ -33,6 +33,9 @@ pub(super) struct Work {
     projects: Mutex<HashMap<PathBuf, Project>>,
     events: broadcast::Sender<String>,
     attached: Arc<AtomicUsize>,
+    /// The target date each source gives its objectives (a milestone's `due_on`), in seconds,
+    /// by objective id.
+    dues: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 /// A state tmrw writes to the source `source` of a project: the synchronisation remembers it, so
@@ -69,7 +72,17 @@ impl Work {
             projects: Mutex::new(HashMap::new()),
             events: broadcast::channel(256).0,
             attached: Arc::new(AtomicUsize::new(0)),
+            dues: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// The target date the source of the objective `id` gives it, in seconds.
+    pub(super) fn due(&self, id: &str) -> Option<i64> {
+        self.dues
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .copied()
     }
 
     /// The deltas, as notification lines.
@@ -113,6 +126,7 @@ impl Work {
                 events: self.events.clone(),
                 attached: self.attached.clone(),
                 now: now.clone(),
+                dues: self.dues.clone(),
             }
             .run(wanted),
         );
@@ -333,6 +347,7 @@ struct Synchroniser {
     events: broadcast::Sender<String>,
     attached: Arc<AtomicUsize>,
     now: Arc<Notify>,
+    dues: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 impl Synchroniser {
@@ -399,6 +414,19 @@ impl Synchroniser {
         let id = source.id().to_owned();
         let events = match source.snapshot().await {
             Ok(snapshot) => {
+                let project = self.root.display().to_string();
+                let mut dues = self
+                    .dues
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for objective in snapshot.objectives() {
+                    let key = super::objectives::id(&project, objective.name());
+                    match objective.due() {
+                        Some(at_ms) => dues.insert(key, at_ms / 1000),
+                        None => dues.remove(&key),
+                    };
+                }
+                drop(dues);
                 let memory = memories.entry(id.clone()).or_default();
                 record(&self.journal, &id, &snapshot, memory).unwrap_or_else(|message| {
                     vec![WorkEvent::SyncFailed {

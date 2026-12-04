@@ -597,10 +597,6 @@ async fn stream_json_with_a_tool_matches_the_recorded_sequence_and_shapes() {
             "Monitor",
             "PushNotification",
             "ReportFindings",
-            "TaskCreate",
-            "TaskGet",
-            "TaskList",
-            "TaskUpdate",
             "TeamCreate",
             "TeamDelete",
             "Workflow"
@@ -2613,15 +2609,7 @@ async fn fifty_mcp_tools_leave_the_prefix_alone_and_are_found_with_tool_search()
         .take_while(|name| !name.starts_with("mcp__"))
         .copied()
         .collect::<Vec<_>>();
-    for name in [
-        "ListMcpResourcesTool",
-        "Monitor",
-        "ReadMcpResourceTool",
-        "TaskCreate",
-        "TaskGet",
-        "TaskList",
-        "TaskUpdate",
-    ] {
+    for name in ["ListMcpResourcesTool", "Monitor", "ReadMcpResourceTool"] {
         assert!(built_in.contains(&name), "{built_in:?}");
     }
     let mcp = &names[built_in.len()..];
@@ -2910,10 +2898,6 @@ async fn without_mcp_servers_only_the_built_in_deferred_tools_are_deferred() {
             "Monitor",
             "PushNotification",
             "ReportFindings",
-            "TaskCreate",
-            "TaskGet",
-            "TaskList",
-            "TaskUpdate",
             "TeamCreate",
             "TeamDelete",
             "Workflow"

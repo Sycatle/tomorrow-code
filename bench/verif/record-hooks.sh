@@ -53,6 +53,8 @@ import json, sys
 src, dst, home, work = sys.argv[1:5]
 text = open(src).read()
 value, _ = json.JSONDecoder().raw_decode(text.lstrip())
+# Ajouté par la session Claude Code qui a lancé `claude`, pas par le contrat des hooks.
+value.pop("scratchpad_dir", None)
 out = json.dumps(value).replace(work, "/home/user/work/rec").replace(home, "/home/user")
 open(dst, "w").write(out + "\n")
 PY

@@ -716,7 +716,7 @@ impl Harness {
             .vars
             .get("CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP")
             .is_some_and(|value| truthy(value));
-        let tasks = subagents::TaskTools::from_vars(&env.vars);
+        let tasks = subagents::TaskTools::from_vars(&env.vars, audience == Audience::Headless);
         let glob = tmrw_tools::Glob::from_vars(env.cwd.clone(), &env.vars)
             .with_dirs(permissions.working_dirs())
             .with_read_denials(permissions.read_denials());
@@ -1126,6 +1126,14 @@ impl Harness {
                 ]);
                 Vec::new()
             }
+            Audience::Headless if tasks == subagents::TaskTools::Off => vec![
+                planning::ENTER,
+                planning::EXIT,
+                "TaskCreate",
+                "TaskGet",
+                "TaskList",
+                "TaskUpdate",
+            ],
             Audience::Headless | Audience::Inbox => vec![planning::ENTER, planning::EXIT],
         };
         let (reminded_skills, reminded_cwd, reminded_permissions, reminded_style) = (

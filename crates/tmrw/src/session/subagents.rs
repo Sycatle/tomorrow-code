@@ -198,17 +198,22 @@ pub enum TaskTools {
     Board,
     /// `TodoWrite`, which rewrites the whole list at each call.
     TodoWrite,
+    /// None: `claude -p` 2.1.332 offers no task tool, and names a call to one as disabled.
+    Off,
 }
 
 impl TaskTools {
-    /// Claude Code's default, unless `CLAUDE_CODE_ENABLE_TASKS` is false.
-    pub fn from_vars(vars: &std::collections::HashMap<String, String>) -> Self {
+    /// Claude Code's default: the board, but none in `-p` (`headless`) unless
+    /// `CLAUDE_CODE_ENABLE_TASKS` is true; `TodoWrite` when it is false.
+    pub fn from_vars(vars: &std::collections::HashMap<String, String>, headless: bool) -> Self {
         match vars
             .get("CLAUDE_CODE_ENABLE_TASKS")
             .map(|value| value.trim().to_ascii_lowercase())
             .as_deref()
         {
             Some("0" | "false" | "no" | "off") => Self::TodoWrite,
+            Some("1" | "true" | "yes" | "on") => Self::Board,
+            _ if headless => Self::Off,
             _ => Self::Board,
         }
     }

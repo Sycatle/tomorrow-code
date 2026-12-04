@@ -142,10 +142,14 @@ impl Project {
                 cwd: self.work(),
                 journal: self.dir.path().join("data/journal.db"),
                 stdin: None,
-                vars: HashMap::from([(
-                    "HOME".to_string(),
-                    self.dir.path().join("home").display().to_string(),
-                )]),
+                vars: HashMap::from([
+                    (
+                        "HOME".to_string(),
+                        self.dir.path().join("home").display().to_string(),
+                    ),
+                    // The task hooks are tried in `-p`, which offers the task tools only so.
+                    ("CLAUDE_CODE_ENABLE_TASKS".to_string(), "true".to_string()),
+                ]),
                 account: None,
                 local: false,
                 trust: Default::default(),
@@ -1185,7 +1189,10 @@ Guard the shell.
         .await;
 
     assert_eq!(code, 0);
-    assert_eq!(lines_in(&log), ["every", "once", "every"]);
+    // The hooks of one event run at once, as in Claude Code: their order in the log is free.
+    let mut lines = lines_in(&log);
+    lines.sort();
+    assert_eq!(lines, ["every", "every", "once"]);
 }
 
 #[tokio::test]

@@ -657,7 +657,10 @@ impl DaemonBackend {
         objectives
             .into_iter()
             .map(|objective| {
-                let target = modes.target(&objective.id);
+                // The date the person set wins over the milestone's.
+                let target = modes
+                    .target(&objective.id)
+                    .or_else(|| self.work.due(&objective.id));
                 let piloted = Some(objective.project.as_str()) == root.as_deref();
                 super::objectives::aimed(objective, target, piloted)
             })
