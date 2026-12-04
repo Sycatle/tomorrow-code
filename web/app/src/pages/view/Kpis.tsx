@@ -56,9 +56,9 @@ export function Kpis() {
 
   const spend = () => {
     const p = s();
-    if (!p || p.cache_hit_pct === null || p.cache_hit_pct === undefined) return "";
-    const usd = `$${(p.cost_micro_usd / 1_000_000).toFixed(2)}`;
-    return t("kpi.spend", { usd, pct: p.cache_hit_pct });
+    return p?.cache_hit_pct == null
+      ? ""
+      : t("kpi.spend", { usd: `$${(p.cost_micro_usd / 1e6).toFixed(2)}`, pct: p.cache_hit_pct });
   };
 
   return (

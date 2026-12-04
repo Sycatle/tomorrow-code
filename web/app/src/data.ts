@@ -22,7 +22,7 @@ const empty = (): Snapshot => ({
   periods: [],
   capacity: [],
   routines: [],
-  settings: { autopilot: true, auto_switch: true },
+  settings: { autopilot: true, auto_switch: true, quiet_hours: null },
 });
 
 export const [state, setState] = createStore<Snapshot>(empty());

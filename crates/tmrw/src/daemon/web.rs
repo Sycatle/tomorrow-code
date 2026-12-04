@@ -15,8 +15,8 @@ use tmrw_web::{
 };
 use tmrw_web_types::{
     Autonomy, Change, Command, Decision, DecisionKind, Delta, Detail, DetailDelta, PeriodId,
-    PeriodSummary, PermissionMode, Project, Question, Reply, Routine, Session, SessionDetail,
-    SessionState, Signal, Snapshot, TicketSource,
+    PeriodSummary, PermissionMode, Project, Question, QuietHours, Reply, Routine, Session,
+    SessionDetail, SessionState, Settings, Signal, Snapshot, TicketSource,
 };
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
@@ -413,6 +413,10 @@ impl Backend for DaemonBackend {
             sessions: vue.rows.values().cloned().collect(),
             routines: vue.routines.values().cloned().collect(),
             periods: self.periods(),
+            settings: Settings {
+                quiet_hours: quiet_hours(),
+                ..Settings::default()
+            },
             ..Snapshot::default()
         }
     }
@@ -891,3 +895,20 @@ fn page(card: &Card) -> SessionProjection {
         started_at: card.started as i64,
     })
 }
+
+/// The quiet hours of `channels.quietHours` in the user file, 22:00 to 08:00 unless set.
+fn quiet_hours() -> Option<QuietHours> {
+    let default = QuietHours {
+        from: 22 * 60,
+        to: 8 * 60,
+    };
+    let Ok(dirs) = tmrw_config::Dirs::from_env() else {
+        return Some(default);
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    match tmrw_config::Config::load(&cwd, dirs.config()).channels() {
+        Ok(channels) => channels.quiet.map(|(from, to)| QuietHours { from, to }),
+        Err(_) => Some(default),
+    }
+}
+

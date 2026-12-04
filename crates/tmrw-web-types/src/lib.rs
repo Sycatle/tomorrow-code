@@ -468,6 +468,18 @@ pub struct PeriodSummary {
 pub struct Settings {
     pub autopilot: bool,
     pub auto_switch: bool,
+    /// `channels.quietHours`: no system notification from the page inside them. `None` when the
+    /// user turned them off.
+    #[serde(default)]
+    pub quiet_hours: Option<QuietHours>,
+}
+
+/// Quiet hours, in minutes since midnight; `from` after `to` spans midnight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QuietHours {
+    pub from: u16,
+    pub to: u16,
 }
 
 /// State of the Vue at `seq`; deltas then continue from `seq + 1`.

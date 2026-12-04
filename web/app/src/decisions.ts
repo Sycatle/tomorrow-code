@@ -8,34 +8,25 @@ import { toast } from "./ui";
 
 const LEAVE_MS = 280;
 
-/** The default quiet hours of the channels (22:00 to 08:00): no system notification inside them. */
-function quiet(): boolean {
-  const h = new Date().getHours();
-  return h >= 22 || h < 8;
-}
-
-/** In the desktop shell (a Chromium app window), a decision that arrives out of sight is a system notification. */
-function notifyShell(count: number): void {
-  if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden || quiet()) return;
-  if (!("Notification" in window)) return;
-  if (Notification.permission === "default") void Notification.requestPermission();
-  if (Notification.permission === "granted")
-    new Notification("tmrw", { body: t("ctx.waiting_n", { n: count }) });
-}
-
-/** A scheduled run that ends out of sight is a system notification; a click opens its session. */
-function notifyRun(prompt: string, session: string, outcome: "done" | "failed"): void {
-  if (!window.matchMedia("(display-mode: standalone)").matches || !document.hidden || quiet()) return;
-  if (!("Notification" in window)) return;
+/**
+ * In the desktop shell (a Chromium app window), what happens out of sight is a system notification, outside the
+ * quiet hours of the channels (`channels.quietHours`, sent by the daemon); a click opens `open`.
+ */
+function notify(title: string, body: string, open?: string): void {
+  const q = state.settings.quiet_hours;
+  const d = new Date();
+  const m = d.getHours() * 60 + d.getMinutes();
+  if (q && (q.from <= q.to ? m >= q.from && m < q.to : m >= q.from || m < q.to)) return;
+  if (!matchMedia("(display-mode: standalone)").matches || !document.hidden || !("Notification" in window))
+    return;
   if (Notification.permission === "default") void Notification.requestPermission();
   if (Notification.permission !== "granted") return;
-  const n = new Notification(t(outcome === "failed" ? "plan.notify_failed" : "plan.notify_done"), {
-    body: prompt.split("\n")[0],
-  });
-  n.onclick = () => {
-    window.focus();
-    navigate(`/session?s=${session}`);
-  };
+  const n = new Notification(title, { body });
+  if (open)
+    n.onclick = () => {
+      window.focus();
+      navigate(open);
+    };
 }
 
 createRoot(() => {
@@ -47,7 +38,12 @@ createRoot(() => {
     for (const r of state.routines) {
       for (const run of r.runs) {
         if (run.outcome === "running") now.set(run.session, r.prompt);
-        else if (primed && running.has(run.session)) notifyRun(r.prompt, run.session, run.outcome);
+        else if (primed && running.has(run.session))
+          notify(
+            t(run.outcome === "failed" ? "plan.notify_failed" : "plan.notify_done"),
+            r.prompt.split("\n")[0] ?? "",
+            `/session?s=${run.session}`,
+          );
       }
     }
     running.clear();
@@ -90,7 +86,7 @@ export const queue = createRoot(() => {
     }
     const fresh = ids.filter((id) => !known.has(id));
     for (const id of fresh) known.add(id);
-    if (fresh.length > 0) notifyShell(fresh.length);
+    if (fresh.length > 0) notify("tmrw", t("ctx.waiting_n", { n: fresh.length }));
     if (fresh.length > 0 && reading()) setHeld((s) => withIds(s, fresh));
   });
   createEffect(() => {

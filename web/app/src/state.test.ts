@@ -33,7 +33,7 @@ const empty = (): Snapshot => ({
   periods: [],
   capacity: [],
   routines: [],
-  settings: { autopilot: true, auto_switch: true },
+  settings: { autopilot: true, auto_switch: true, quiet_hours: null },
 });
 
 describe("applyDelta", () => {
