@@ -1,6 +1,6 @@
 import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { send, state } from "../../data";
-import { ago } from "../../format";
+import { ago, projectName, ticketRef } from "../../format";
 import type { SessionState } from "../../gen/SessionState";
 import type { Ticket } from "../../gen/Ticket";
 import type { Key } from "../../i18n";
@@ -62,18 +62,20 @@ function Row(props: { tk: Ticket }) {
   return (
     <div class="tr">
       <span class={`st ${ST[tk().state]}`} />
-      <span class="id">{tk().id}</span>
+      <span class="id">{ticketRef(tk().id)}</span>
       <span class="tx">
         <b>{tk().title}</b>
         <small>
           <Show when={!project()}>
             <span class={`pdot p${p()?.color ?? 0}`} />
-            {tk().project}
+            {projectName(tk().project)}
           </Show>
           <For each={tk().labels}>{(l) => <span class="lb">{l}</span>}</For>
           <Show when={tk().source}>
             <span>
-              <Logo name="github" />
+              <Show when={/^(issue|PR) /.test(tk().source)} fallback={<Icon name="file" />}>
+                <Logo name="github" />
+              </Show>
               {tk().source}
             </span>
           </Show>
@@ -197,7 +199,8 @@ export default function Tickets() {
                   fallback={
                     <>
                       <Icon name="file" />
-                      <b>{p.id}</b> · docs/backlog.md · {t("tickets.read_now")}
+                      <b title={p.path}>{projectName(p.id)}</b> · {p.backlog_file ?? "docs/backlog.md"} ·{" "}
+                      {t("tickets.read_now")}
                     </>
                   }
                 >

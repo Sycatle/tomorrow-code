@@ -1,5 +1,6 @@
 import { createMemo, createResource, For, Show } from "solid-js";
 import { state } from "../../data";
+import { projectName } from "../../format";
 import type { Starter } from "../../gen/Starter";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
@@ -58,7 +59,7 @@ export default function Nouvelle() {
             <Show when={scoped()} fallback={<span class="strong">{t("ctx.all")}</span>}>
               {(p) => (
                 <>
-                  <span class={`pdot p${p().color}`} /> <span class="strong">{p().id}</span>
+                  <span class={`pdot p${p().color}`} /> <span class="strong">{projectName(p().id)}</span>
                 </>
               )}
             </Show>{" "}
@@ -103,7 +104,7 @@ export default function Nouvelle() {
                 <span>
                   <Show when={!project()}>
                     <span class={`pdot p${state.projects.find((p) => p.id === s.project)?.color ?? 0}`} />{" "}
-                    {s.project} ·{" "}
+                    {projectName(s.project)} ·{" "}
                   </Show>
                   {s.sub}
                 </span>

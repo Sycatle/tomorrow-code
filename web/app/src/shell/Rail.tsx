@@ -1,5 +1,6 @@
 import { For, type JSX, Show } from "solid-js";
 import { state } from "../data";
+import { projectName } from "../format";
 import { t } from "../i18n";
 import { BUILD, GLOBAL, GLOBAL_ONLY_IN_PROJECT, NEW_SESSION, type Page, PILOT } from "../nav";
 import { href, path, project } from "../router";
@@ -72,7 +73,7 @@ export function Rail() {
                 {(p) => (
                   <a class="proj" href={href("/", p.id)} title={p.id}>
                     <span class={`pdot p${p.color}`} />
-                    <span class="txt">{p.id}</span>
+                    <span class="txt">{projectName(p.id)}</span>
                     <Show when={waits(p.id) > 0}>
                       <span class="pa" title={t("ctx.waiting_n", { n: waits(p.id) })} />
                     </Show>

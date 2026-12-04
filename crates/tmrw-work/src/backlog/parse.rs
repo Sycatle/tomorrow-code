@@ -81,7 +81,7 @@ pub(super) fn parse(text: &str) -> (Vec<Objective>, Vec<Line>) {
             pending = Some(Pending {
                 indent,
                 done,
-                text: rest.trim().to_owned(),
+                text: unnumbered(rest.trim()).to_owned(),
                 first_line: normalize(rest),
                 at,
                 objective: objective.clone(),
@@ -199,6 +199,14 @@ fn checkbox(line: &str) -> Option<(bool, &str)> {
     (rest.is_empty() || rest.starts_with(' ')).then_some((done, rest))
 }
 
+/// `Skills (#35).` for `1. Skills (#35).`: the number of an ordered list says nothing of the ticket.
+fn unnumbered(text: &str) -> &str {
+    match text.split_once(". ") {
+        Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
+        _ => text,
+    }
+}
+
 fn is_list_item(line: &str) -> bool {
     ["- ", "* ", "+ "]
         .iter()
@@ -244,6 +252,7 @@ mod tests {
         assert_eq!(tickets[3].parent(), None);
         assert!(tickets[3].is_delivered());
         assert_eq!(tickets[4].reference().as_str(), "#35");
+        assert_eq!(tickets[4].title(), "Skills (#35, #36).");
         assert_eq!(tickets[4].section(), Some("Lots"));
         assert_eq!(tickets[4].objective(), Some("Phase 3"));
     }

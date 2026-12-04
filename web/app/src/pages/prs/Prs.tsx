@@ -1,6 +1,6 @@
 import { createResource, For, Show } from "solid-js";
 import { send, state } from "../../data";
-import { age } from "../../format";
+import { age, projectName } from "../../format";
 import type { PrState } from "../../gen/PrState";
 import type { PullRequest } from "../../gen/PullRequest";
 import type { PullRequests } from "../../gen/PullRequests";
@@ -42,7 +42,7 @@ function Row(props: { pr: PullRequest }) {
           <Show when={!project()}>
             <span>
               <span class={`pdot p${pj()?.color ?? 0}`} />
-              {pr().project}
+              {projectName(pr().project)}
             </span>
           </Show>
           <span class="mono">{pr().branch} → main</span>

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { isEmpty, send, state } from "../../data";
-import { DAY, nowSecs, plainDate, shortDate, startOfDay } from "../../format";
+import { DAY, nowSecs, plainDate, projectName, shortDate, startOfDay } from "../../format";
 import type { Autopilot } from "../../gen/Autopilot";
 import type { Health } from "../../gen/Health";
 import type { Objective } from "../../gen/Objective";
@@ -299,7 +299,7 @@ export default function Objectifs() {
                   onClick={() => setProject(p.id)}
                 >
                   <span class={`pdot p${p.color}`} />
-                  {p.id}
+                  {projectName(p.id)}
                 </button>
               )}
             </For>

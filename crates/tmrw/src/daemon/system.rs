@@ -118,7 +118,7 @@ fn host(data: &Path, pool_bytes: u64, places: usize) -> HostReport {
     }
 }
 
-fn hostname() -> String {
+pub(super) fn hostname() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
         .map(|name| name.trim().to_owned())

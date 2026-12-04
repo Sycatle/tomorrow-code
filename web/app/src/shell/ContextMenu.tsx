@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { state } from "../data";
+import { projectName } from "../format";
 import type { Project } from "../gen/Project";
 import type { Session } from "../gen/Session";
 import { t } from "../i18n";
@@ -64,7 +65,7 @@ export function ContextMenu() {
           {(p) => <span class={dot(p())} />}
         </Show>
         <span class="name">
-          <b>{currentProject()?.id ?? t("ctx.all")}</b>
+          <b>{currentProject() ? projectName(currentProject()?.id ?? "") : t("ctx.all")}</b>
           <small>
             {currentProject()
               ? `${host(currentProject() as Project)?.name ?? ""} · ${currentProject()?.branch}`
@@ -123,7 +124,7 @@ export function ContextMenu() {
                     >
                       <span class={dot(p)} />
                       <span class="l">
-                        <b>{p.id}</b>
+                        <b>{projectName(p.id)}</b>
                         <small>{p.path}</small>
                       </span>
                       <Show when={p.github}>

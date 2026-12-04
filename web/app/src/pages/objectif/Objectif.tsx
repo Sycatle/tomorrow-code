@@ -1,6 +1,6 @@
 import { createMemo, createResource, For, Show } from "solid-js";
 import { send, state } from "../../data";
-import { clock, plainDate } from "../../format";
+import { clock, plainDate, ticketRef } from "../../format";
 import type { Autopilot } from "../../gen/Autopilot";
 import type { ObjectiveDetail } from "../../gen/ObjectiveDetail";
 import type { SessionState } from "../../gen/SessionState";
@@ -280,7 +280,7 @@ export default function Objectif() {
                                 }
                               >
                                 <span class={`st ${ST[g.state]}`} />
-                                <span class="id">{tk.id}</span>
+                                <span class="id">{ticketRef(tk.id)}</span>
                                 <span class="tx">
                                   <b>{tk.title}</b>
                                   <Show when={sub()}>

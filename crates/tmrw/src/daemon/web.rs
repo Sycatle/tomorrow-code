@@ -15,7 +15,7 @@ use tmrw_web::{
 };
 use tmrw_web_types::{
     Autonomy, Change, Command, Decision, DecisionKind, Delta, Detail, DetailDelta, PeriodId,
-    PeriodSummary, PermissionMode, Project, Question, QuietHours, Reply, Routine, Session,
+    Host, PeriodSummary, PermissionMode, Project, Question, QuietHours, Reply, Routine, Session,
     SessionDetail, SessionState, Settings, Signal, Snapshot, TicketSource,
 };
 use tokio::sync::broadcast;
@@ -908,6 +908,14 @@ impl Backend for DaemonBackend {
         let vue = self.vue();
         Snapshot {
             seq: vue.seq,
+            hosts: vec![Host {
+                id: "local".to_owned(),
+                name: super::system::hostname(),
+                detail: "local".to_owned(),
+                online: true,
+                slots: u32::try_from(session_cap()).unwrap_or(u32::MAX),
+                cpu_pct: 0,
+            }],
             accounts,
             projects: vue
                 .projects

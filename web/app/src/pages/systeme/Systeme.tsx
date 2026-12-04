@@ -1,6 +1,6 @@
 import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { ask, isEmpty, send, state } from "../../data";
-import { ago, clock, nowSecs } from "../../format";
+import { ago, clock, nowSecs, projectName } from "../../format";
 import type { Access } from "../../gen/Access";
 import type { AuditKind } from "../../gen/AuditKind";
 import type { HostReport } from "../../gen/HostReport";
@@ -134,7 +134,7 @@ function Host(props: { h: HostReport; mutate: () => void }) {
             {(p) => (
               <span>
                 <span class={`pdot p${p.color}`} />
-                {p.id}
+                {projectName(p.id)}
               </span>
             )}
           </For>

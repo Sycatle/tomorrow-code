@@ -76,6 +76,9 @@
 .pg-tickets .tr .id {
   font: var(--fs-xs) var(--mono);
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pg-tickets .tr .tx {
   min-width: 0;
