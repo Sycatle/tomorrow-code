@@ -117,6 +117,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/pair", post(pair))
         .route("/api/pairing", get(pairing))
         .route("/api/devices", get(devices))
+        .route("/api/system", get(system))
         .route("/api/access", get(access))
         .route("/api/welcome", get(welcome))
         .route("/share/{token}", get(share))
@@ -350,6 +351,17 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// The System page: the backend's host, the sandbox and the journal, with the paired devices.
+async fn system(State(app): State<Arc<App>>, Extension(me): Extension<Identity>) -> Response {
+    match app.backend.system().await {
+        Some(mut report) => {
+            report.devices = app.devices.list(&me);
+            Json(report).into_response()
+        }
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
+    }
 }
 
 async fn devices(State(app): State<Arc<App>>, Extension(me): Extension<Identity>) -> Response {

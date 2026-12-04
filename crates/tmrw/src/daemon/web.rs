@@ -575,6 +575,12 @@ impl Backend for DaemonBackend {
                 self.routine(&id, if paused { "pause" } else { "resume" })
             }
             Command::DeleteRoutine { id } => self.routine(&id, "rm"),
+            Command::CleanWorktrees { .. } => {
+                let projects: Vec<PathBuf> =
+                    self.jobs.list().into_iter().map(|card| card.cwd).collect();
+                super::system::clean(&projects).await;
+                Ok(None)
+            }
             Command::RevokeDevice { name } => {
                 Devices::new(&self.data)
                     .revoke_named(&name)
@@ -583,6 +589,19 @@ impl Backend for DaemonBackend {
             }
             _ => Err(Rejected::new("the daemon does not run this command yet")),
         }
+    }
+
+    async fn system(&self) -> Option<tmrw_web_types::SystemReport> {
+        let cards = self.jobs.list();
+        let projects: Vec<PathBuf> = cards.iter().map(|card| card.cwd.clone()).collect();
+        let titles = |id: &str| {
+            cards
+                .iter()
+                .find(|card| card.id == id)
+                .map(|card| card.name.clone())
+                .unwrap_or_else(|| id.chars().take(8).collect())
+        };
+        Some(super::system::report(&self.data, &projects, &titles).await)
     }
 
     async fn delete_session(&self, id: &str) -> Result<(), Rejected> {

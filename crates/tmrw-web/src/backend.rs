@@ -93,6 +93,12 @@ pub trait Backend: Send + Sync + 'static {
     }
 
     /// What the API reads of the workspace; `None` when the daemon gives none.
+    /// What the System page shows of the host, without the devices, which the server adds;
+    /// `None` when the backend has no host to report.
+    async fn system(&self) -> Option<tmrw_web_types::SystemReport> {
+        None
+    }
+
     fn workspace(&self) -> Option<Arc<Workspace>> {
         None
     }

@@ -1,0 +1,310 @@
+//! What the System page of the web shows of the machine that serves it (`GET /api/system`): the
+//! host and its resources, the warm pools of worktrees of its projects, the sandbox of the user's
+//! settings, and the security journal of the last week.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use tmrw_tools::security::Grantor;
+use tmrw_tools::{Refusal, SecurityEvent};
+use tmrw_web_types::{
+    AuditEvent, AuditKind, HostReport, MaintenanceRow, Rich, SandboxMode, SandboxNamespaces,
+    SandboxReport, SystemReport,
+};
+
+/// How far back the security journal goes, and how many decisions it shows.
+const AUDIT_DAYS: i64 = 7;
+const AUDIT_ROWS: usize = 200;
+
+/// The page, for the sessions of `projects` and the journal of `data`. The devices are the
+/// server's to add.
+pub(super) async fn report(
+    data: &Path,
+    projects: &[PathBuf],
+    titles: &(dyn Fn(&str) -> String + Sync),
+) -> SystemReport {
+    let (bytes, places) = pools(projects).await;
+    SystemReport {
+        sandbox: Some(sandbox()),
+        hosts: vec![host(data, bytes, places)],
+        devices: Vec::new(),
+        maintenance: maintenance(data),
+        audit: audit(data, titles),
+    }
+}
+
+fn host(data: &Path, pool_bytes: u64, places: usize) -> HostReport {
+    let probe = tmrw_config::Probe::new(data);
+    let machine = probe.light();
+    let cpus = machine.cpus().max(1);
+    let cpu_pct = probe
+        .load_average()
+        .map(|load| ((load / cpus as f64) * 100.0).round().clamp(0.0, 100.0) as u32);
+    let memory = machine.memory();
+    let ram_pct = memory
+        .filter(|memory| memory.total_mb() > 0)
+        .map(|memory| percent(memory.total_mb() - memory.available_mb(), memory.total_mb()));
+    let ram_label = memory.map(|memory| {
+        format!(
+            "{} / {}",
+            gigabytes(memory.total_mb() - memory.available_mb()),
+            gigabytes(memory.total_mb())
+        )
+    });
+    let disk = probe.disk();
+    let disk_pct = disk
+        .as_ref()
+        .filter(|disk| disk.total_mb() > 0)
+        .map(|disk| percent(disk.total_mb() - disk.free_mb(), disk.total_mb()));
+    let disk_label = disk.as_ref().map(|disk| {
+        format!(
+            "{} / {}",
+            gigabytes(disk.total_mb() - disk.free_mb()),
+            gigabytes(disk.total_mb())
+        )
+    });
+    let journal: u64 = ["journal.db", "journal.db-wal"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(data.join(name)).ok())
+        .map(|meta| meta.len())
+        .sum();
+    let clean_note = (places > 0).then(|| {
+        format!(
+            "Les worktrees chauds des projets pèsent {} ({places} places).",
+            gigabytes(pool_bytes / (1 << 20))
+        )
+    });
+    HostReport {
+        host: hostname(),
+        cpu_pct,
+        ram_pct,
+        ram_label,
+        disk_pct,
+        disk_label,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        update_to: None,
+        uptime_secs: std::fs::read_to_string("/proc/uptime")
+            .ok()
+            .and_then(|text| text.split_whitespace().next()?.parse::<f64>().ok())
+            .map(|secs| secs as u64),
+        slots: cpus as u32,
+        journal_label: (journal > 0).then(|| gigabytes(journal / (1 << 20))),
+        note: None,
+        last_seen: None,
+        clean_note,
+    }
+}
+
+fn hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "localhost".to_owned())
+}
+
+fn percent(part: u64, whole: u64) -> u32 {
+    ((part as f64 / whole as f64) * 100.0).round() as u32
+}
+
+/// `mb` in the words of the page: `19,5 Go`, `640 Mo`.
+fn gigabytes(mb: u64) -> String {
+    match mb {
+        0..1024 => format!("{mb} Mo"),
+        _ => format!("{:.1} Go", mb as f64 / 1024.0).replace('.', ","),
+    }
+}
+
+/// The repositories of `projects`, each with the service of its warm pool, sized as `doctor`
+/// sizes it.
+fn services(projects: &[PathBuf]) -> Vec<(PathBuf, tmrw_worktree::Worktrees)> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let roots: BTreeSet<PathBuf> = projects
+        .iter()
+        .map(|cwd| tmrw_config::project_root(cwd, home.as_deref()))
+        .collect();
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    roots
+        .into_iter()
+        .map(|root| {
+            let settings = tmrw_worktree::WorktreeSettings::load(&root, home.as_deref());
+            let unsized_pool = settings.pool.is_none();
+            let service = tmrw_worktree::Worktrees::new(tmrw_hooks::Hooks::default(), settings);
+            if unsized_pool {
+                service.auto_pool(cores);
+            }
+            (root, service)
+        })
+        .collect()
+}
+
+/// What the warm pools of the repositories of `projects` weigh, and their places.
+async fn pools(projects: &[PathBuf]) -> (u64, usize) {
+    let (mut bytes, mut places) = (0, 0);
+    for (root, service) in services(projects) {
+        let slots = service.slots(&root).await;
+        places += slots.len();
+        bytes += slots.iter().map(|slot| slot.bytes).sum::<u64>();
+    }
+    (bytes, places)
+}
+
+/// `CleanWorktrees` of the page: the pools over their weight limit lose the ignored files of
+/// their free places. How many places were purged.
+pub(super) async fn clean(projects: &[PathBuf]) -> usize {
+    let mut purged = 0;
+    for (root, service) in services(projects) {
+        purged += service.clean(&root).await;
+    }
+    purged
+}
+
+/// The sandbox of the user's settings: `sandbox` of `tmrw.jsonc`, else of Claude Code's.
+fn sandbox() -> SandboxReport {
+    let block = user_sandbox();
+    let flag = |key: &str, default: bool| {
+        block
+            .as_ref()
+            .and_then(|block| block.get(key)?.as_bool())
+            .unwrap_or(default)
+    };
+    let enabled = flag("enabled", false);
+    let mode = match (enabled, flag("autoAllowBashIfSandboxed", true)) {
+        (false, _) => SandboxMode::Off,
+        (true, true) => SandboxMode::AutoAllow,
+        (true, false) => SandboxMode::Regular,
+    };
+    let excluded = block
+        .as_ref()
+        .and_then(|block| block.get("excludedCommands")?.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|pattern| pattern.as_str().map(str::to_owned))
+        .collect();
+    let bwrap = tmrw_sandbox::bwrap_path();
+    SandboxReport {
+        mode,
+        strict: !flag("allowUnsandboxedCommands", true),
+        excluded,
+        bwrap: bwrap.as_ref().map(|path| path.display().to_string()),
+        unix_sockets: block
+            .as_ref()
+            .and_then(|block| block.pointer("/network/allowAllUnixSockets")?.as_bool())
+            .unwrap_or(false),
+        namespaces: match (enabled, bwrap.is_some()) {
+            (false, _) => SandboxNamespaces::NotChecked,
+            (true, true) => SandboxNamespaces::Working,
+            (true, false) => SandboxNamespaces::NotWorking,
+        },
+        reason: (enabled && bwrap.is_none())
+            .then(|| "bubblewrap (bwrap) is missing: install the bubblewrap package".to_owned()),
+    }
+}
+
+fn user_sandbox() -> Option<serde_json::Value> {
+    let dirs = tmrw_config::Dirs::from_env().ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| home.join(".claude")));
+    let files = dirs
+        .map(|dirs| dirs.config().join("tmrw.jsonc"))
+        .into_iter()
+        .chain(claude.map(|dir| dir.join("settings.json")));
+    files
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .filter_map(|text| {
+            serde_json::from_str::<serde_json::Value>(&tmrw_config::jsonc_to_json(&text)).ok()
+        })
+        .find_map(|settings| settings.get("sandbox").cloned())
+}
+
+/// What the daemon keeps up by itself, as the page lists it.
+fn maintenance(data: &Path) -> Vec<MaintenanceRow> {
+    vec![
+        MaintenanceRow {
+            id: "retention".to_owned(),
+            title: "Rétention".to_owned(),
+            detail: format!(
+                "Journal dans {} · `tmrw db` le purge et le compacte",
+                data.join("journal.db").display()
+            ),
+        },
+        MaintenanceRow {
+            id: "diag".to_owned(),
+            title: "Diagnostic".to_owned(),
+            detail: "`tmrw doctor` vérifie l'installation, les réglages et le pool de worktrees"
+                .to_owned(),
+        },
+    ]
+}
+
+/// The security decisions of the last week, the latest first.
+fn audit(data: &Path, titles: &(dyn Fn(&str) -> String + Sync)) -> Vec<AuditEvent> {
+    let since = jiff::Timestamp::now().as_millisecond() - AUDIT_DAYS * 86_400_000;
+    let query = tmrw_store::AuditQuery::default().between(Some(since), None);
+    let Ok(found) = tmrw_store::Journal::open(data.join("journal.db"))
+        .and_then(|journal| journal.audit(&query))
+    else {
+        return Vec::new();
+    };
+    found
+        .iter()
+        .rev()
+        .take(AUDIT_ROWS)
+        .map(|entry| {
+            let (kind, label) = kind(&entry.event);
+            let (tool, _) = entry.event.call();
+            AuditEvent {
+                at: entry.at_ms / 1000,
+                kind,
+                label: label.to_owned(),
+                text: Rich::from(format!("`{tool}` {}", entry.event.summary())),
+                session: titles(&entry.session_id),
+            }
+        })
+        .collect()
+}
+
+fn kind(event: &SecurityEvent) -> (AuditKind, &'static str) {
+    match event {
+        SecurityEvent::Judge(_) => (AuditKind::Judge, "Juge"),
+        SecurityEvent::Deferred(_) => (AuditKind::Human, "Différé par un hook"),
+        SecurityEvent::Refused(refused) => match refused.refusal() {
+            Refusal::Judge { .. } => (AuditKind::Judge, "Refus du juge"),
+            Refusal::Sandbox => (AuditKind::Sandbox, "Sandbox"),
+            Refusal::Person => (AuditKind::Human, "Refus humain"),
+            _ => (AuditKind::Deny, "Refus par règle"),
+        },
+        SecurityEvent::Granted(granted) => match granted.by() {
+            Grantor::Person => (AuditKind::Human, "Accord humain"),
+            _ => (AuditKind::Rule, "Accord"),
+        },
+        SecurityEvent::Unsandboxed(_) => (AuditKind::Sandbox, "Hors sandbox"),
+        SecurityEvent::Masked(_) => (AuditKind::Secret, "Secret masqué"),
+        SecurityEvent::Untrusted(_) => (AuditKind::Untrusted, "Contenu non fiable"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_as_the_page_writes_them() {
+        assert_eq!(gigabytes(640), "640 Mo");
+        assert_eq!(gigabytes(19_968), "19,5 Go");
+        assert_eq!(percent(1, 4), 25);
+    }
+
+    #[tokio::test]
+    async fn the_page_has_this_host_and_an_empty_journal_reads_as_no_decision() {
+        let data = tempfile::tempdir().unwrap();
+        let report = report(data.path(), &[], &|id| id.to_owned()).await;
+        assert_eq!(report.hosts.len(), 1);
+        assert_eq!(report.hosts[0].version, env!("CARGO_PKG_VERSION"));
+        assert!(report.hosts[0].clean_note.is_none());
+        assert!(report.audit.is_empty());
+        assert!(report.sandbox.is_some());
+    }
+}
