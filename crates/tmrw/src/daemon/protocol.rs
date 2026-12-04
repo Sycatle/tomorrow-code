@@ -22,6 +22,8 @@ pub(crate) const JOB_ATTACH: &str = "job.attach";
 pub(crate) const JOB_REPLY: &str = "job.reply";
 pub(crate) const JOB_STATE: &str = "job.state";
 pub(crate) const JOB_BEAT: &str = "job.beat";
+/// What a session does, event by event, and the prompts it gets: a notification, unanswered.
+pub(crate) const JOB_NEWS: &str = "job.news";
 pub(crate) const BATCH_START: &str = "batch.start";
 pub(crate) const INTENT_LAUNCH: &str = "intent.launch";
 pub(crate) const WORK_WATCH: &str = "work.watch";

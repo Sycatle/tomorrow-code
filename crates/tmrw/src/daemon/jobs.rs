@@ -28,6 +28,8 @@ const RING: usize = 256 * 1024;
 const TERM_WAIT: Duration = Duration::from_secs(5);
 /// Consecutive crashes after which a session is not started again (worker_crash_loop).
 const MAX_CRASHES: u32 = 3;
+/// Room of the news feed; a listener further behind loses some and says so.
+const NEWS: usize = 4096;
 const CRASH_LOOP: &str = "worker crashed repeatedly; use respawn to try again";
 /// What a recovered worker is told when it was in the middle of a turn.
 const CONTINUE: &str = "Go on with what you were doing when I interrupted you.";
@@ -232,6 +234,8 @@ pub struct Jobs {
     changed: watch::Sender<()>,
     /// Where the end of a background session is parked, once the daemon has a journal.
     ends: OnceLock<Inbox>,
+    /// What the sessions do, event by event, for the web pages: `{id, event}` or `{id, prompt}`.
+    news: broadcast::Sender<Value>,
 }
 
 impl std::fmt::Debug for Jobs {
@@ -261,6 +265,7 @@ impl Jobs {
             inner: Mutex::default(),
             changed: watch::channel(()).0,
             ends: OnceLock::new(),
+            news: broadcast::channel(NEWS).0,
         });
         let entries = std::fs::read_dir(&jobs.dir).into_iter().flatten().flatten();
         let mut inner = jobs.lock();
@@ -342,6 +347,33 @@ impl Jobs {
                 tracing::warn!("cannot recover {id}: {error:?}");
             }
         }
+    }
+
+    /// What a session did, as it said it; nobody may listen.
+    pub fn news(&self, params: Value) {
+        if self.news.receiver_count() > 0 {
+            let _ = self.news.send(params);
+        }
+    }
+
+    /// The news of the sessions, from now on.
+    pub fn follow_news(&self) -> broadcast::Receiver<Value> {
+        self.news.subscribe()
+    }
+
+    /// Hands `command` to the session `id` over its control channel; `false` when it has none.
+    pub fn command(&self, id: &str, command: &tmrw_core::Command) -> bool {
+        let line = json!({
+            "jsonrpc": "2.0",
+            "method": "command",
+            "params": { "command": command },
+        })
+        .to_string();
+        self.lock()
+            .subscribers
+            .values()
+            .find(|subscriber| subscriber.session.as_deref() == Some(id))
+            .is_some_and(|subscriber| subscriber.sender.send(line).is_ok())
     }
 
     /// Wakes on each change of a card.

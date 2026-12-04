@@ -394,6 +394,10 @@ impl Connection {
                 state.jobs.disconnect(connection);
                 return;
             }
+            if request.method == protocol::JOB_NEWS {
+                state.jobs.news(request.params);
+                continue;
+            }
             if request.method == protocol::WORK_WATCH && work.is_none() {
                 work = Some((state.work.subscribe(), Attended::new(state.clone())));
             }

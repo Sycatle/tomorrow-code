@@ -124,6 +124,11 @@ impl SessionProjection {
         }
     }
 
+    /// The number of the last delta.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
     /// Turns that left the window since the start: the journal holds them.
     pub fn dropped(&self) -> u64 {
         self.dropped

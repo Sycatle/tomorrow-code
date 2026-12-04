@@ -1,8 +1,9 @@
 //! The web server of the daemon (spec 2-web § 1): `tmrw-web` bound on 127.0.0.1, on the port of
 //! `web.port`, with a backend on the daemon's sessions. The Vue lists the sessions of [`Jobs`] and
-//! follows their cards; a session page gives the head of the session, without its turns yet.
+//! follows their cards; a session page projects the events its worker sends over the control
+//! channel, from the moment the daemon hears them.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -59,12 +60,13 @@ pub async fn start(
         log(&format!("[web] listening on http://{address}"));
     }
     let follow = tokio::spawn(backend.clone().follow_cards());
+    let news = tokio::spawn(backend.clone().follow_news());
     let serve = tokio::spawn(async move {
         if let Err(error) = server.serve(std::future::pending()).await {
             log(&format!("[web] stopped: {error}"));
         }
     });
-    Some(vec![follow, serve])
+    Some(vec![follow, news, serve])
 }
 
 /// The backend of the server on the daemon's sessions.
@@ -77,8 +79,60 @@ struct DaemonBackend {
     shelf: Option<Arc<dyn tmrw_tools::ArtifactShelf>>,
     vue: Mutex<Vue>,
     live: broadcast::Sender<Delta>,
-    /// The feed of the session pages, on which nothing comes yet.
-    pages: broadcast::Sender<DetailDelta>,
+    /// The pages of the sessions heard since the daemon started.
+    pages: Mutex<HashMap<String, Page>>,
+}
+
+/// A session page: its projection, the deltas kept for a client that comes back, the live feed.
+struct Page {
+    projection: SessionProjection,
+    kept: VecDeque<DetailDelta>,
+    live: broadcast::Sender<DetailDelta>,
+}
+
+impl Page {
+    fn new(card: &Card) -> Self {
+        Self {
+            projection: page(card),
+            kept: VecDeque::new(),
+            live: broadcast::channel(LIVE).0,
+        }
+    }
+
+    fn take(&mut self, deltas: Vec<DetailDelta>) {
+        for delta in deltas {
+            if self.kept.len() == KEPT {
+                self.kept.pop_front();
+            }
+            self.kept.push_back(delta.clone());
+            let _ = self.live.send(delta);
+        }
+    }
+
+    /// The deltas after `since`, then the live feed; `Lost` when some left the window.
+    fn follow(&self, since: Option<u64>) -> Follow<DetailDelta> {
+        let live = self.live.subscribe();
+        let seq = self.projection.seq();
+        let Some(since) = since.filter(|since| *since != seq) else {
+            return Follow::From {
+                missed: Vec::new(),
+                live,
+            };
+        };
+        let oldest = self.kept.front().map_or(seq + 1, |delta| delta.seq);
+        if since > seq || oldest > since + 1 {
+            return Follow::Lost;
+        }
+        Follow::From {
+            missed: self
+                .kept
+                .iter()
+                .filter(|delta| delta.seq > since)
+                .cloned()
+                .collect(),
+            live,
+        }
+    }
 }
 
 impl DaemonBackend {
@@ -99,7 +153,52 @@ impl DaemonBackend {
             }),
             vue: Mutex::new(Vue::default()),
             live: broadcast::channel(LIVE).0,
-            pages: broadcast::channel(LIVE).0,
+            pages: Mutex::default(),
+        }
+    }
+
+    fn pages(&self) -> MutexGuard<'_, HashMap<String, Page>> {
+        self.pages.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Projects what the sessions do on their pages, until the daemon ends. A feed that lagged
+    /// leaves holes: the pages start over.
+    async fn follow_news(self: Arc<Self>) {
+        let mut news = self.jobs.follow_news();
+        loop {
+            match news.recv().await {
+                Ok(item) => self.hear(&item),
+                Err(broadcast::error::RecvError::Lagged(_)) => self.pages().clear(),
+                Err(broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    }
+
+    fn hear(&self, item: &serde_json::Value) {
+        let Some(id) = item["id"].as_str() else {
+            return;
+        };
+        let mut pages = self.pages();
+        let page = match pages.get_mut(id) {
+            Some(page) => page,
+            None => {
+                let Some(card) = self.card(id) else {
+                    return;
+                };
+                pages
+                    .entry(id.to_owned())
+                    .or_insert_with(|| Page::new(&card))
+            }
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        if let Some(text) = item["prompt"].as_str() {
+            page.projection.submitted(text.to_owned(), now as i64);
+        } else if let Ok(event) = serde_json::from_value::<tmrw_core::Event>(item["event"].clone())
+        {
+            let deltas = page.projection.apply(&event, now);
+            page.take(deltas);
         }
     }
 
@@ -121,9 +220,10 @@ impl DaemonBackend {
 
     /// Puts the Vue in line with the cards and the routines, and sends the deltas it took.
     fn sync(&self) {
-        let deltas = self
-            .vue()
-            .refresh(&self.jobs.list(), self.routines.listing());
+        let cards = self.jobs.list();
+        self.pages()
+            .retain(|id, _| cards.iter().any(|card| &card.id == id));
+        let deltas = self.vue().refresh(&cards, self.routines.listing());
         for delta in deltas {
             let _ = self.live.send(delta);
         }
@@ -188,18 +288,24 @@ impl Backend for DaemonBackend {
     }
 
     fn session(&self, id: &str) -> Option<SessionDetail> {
-        self.card(id).map(|card| page(&card).detail())
+        let card = self.card(id)?;
+        Some(
+            self.pages()
+                .entry(card.id.clone())
+                .or_insert_with(|| Page::new(&card))
+                .projection
+                .detail(),
+        )
     }
 
     fn follow_session(&self, id: &str, since: Option<u64>) -> Option<Follow<DetailDelta>> {
-        self.card(id)?;
-        Some(match since {
-            None | Some(0) => Follow::From {
-                missed: Vec::new(),
-                live: self.pages.subscribe(),
-            },
-            Some(_) => Follow::Lost,
-        })
+        let card = self.card(id)?;
+        Some(
+            self.pages()
+                .entry(card.id.clone())
+                .or_insert_with(|| Page::new(&card))
+                .follow(since),
+        )
     }
 
     fn artifacts(&self) -> Option<Arc<dyn tmrw_tools::ArtifactShelf>> {
@@ -265,6 +371,13 @@ impl Backend for DaemonBackend {
             } => {
                 self.jobs.reply(&session, &text).await.map_err(refused)?;
                 Ok(None)
+            }
+            Command::Session { session, command } => {
+                if self.jobs.command(&session, &command) {
+                    Ok(None)
+                } else {
+                    Err(Rejected::new("the session is not connected"))
+                }
             }
             Command::BranchSession { id } => {
                 let card = self
@@ -454,7 +567,7 @@ fn row(card: &Card) -> Session {
     }
 }
 
-/// The page of a session from its card: its head, without turns.
+/// The page of a session from its card: its head, before its events.
 fn page(card: &Card) -> SessionProjection {
     SessionProjection::new(SessionIdentity {
         id: SessionId(card.id.clone()),
