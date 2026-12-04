@@ -125,6 +125,11 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// What the projects took of the spending; `None` when the backend keeps no journal.
+    fn capacity(&self) -> Option<tmrw_web_types::CapacityReport> {
+        None
+    }
+
     /// The review of `period`; `None` when the backend keeps no journal.
     fn bilan(&self, _period: tmrw_web_types::BilanPeriod) -> Option<tmrw_web_types::Bilan> {
         None

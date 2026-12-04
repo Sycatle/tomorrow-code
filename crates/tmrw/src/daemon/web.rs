@@ -799,6 +799,17 @@ impl Backend for DaemonBackend {
         Some(super::journal_page::JournalPage::new(&journal, &projects, &rows).history(&filter))
     }
 
+    fn capacity(&self) -> Option<tmrw_web_types::CapacityReport> {
+        let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok()?;
+        let (projects, _) = self.journal_scope();
+        let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+        let to = now.timestamp().as_second();
+        let midnight = now
+            .start_of_day()
+            .map_or(to - to % DAY, |day| day.timestamp().as_second());
+        Some(super::capacity::report(&journal, &projects, to, midnight))
+    }
+
     fn bilan(&self, period: tmrw_web_types::BilanPeriod) -> Option<tmrw_web_types::Bilan> {
         let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok()?;
         let (projects, rows) = self.journal_scope();

@@ -22,6 +22,7 @@ mod routines;
 mod server;
 mod service;
 pub mod sessions;
+mod capacity;
 mod extensions;
 mod journal_page;
 mod projects;

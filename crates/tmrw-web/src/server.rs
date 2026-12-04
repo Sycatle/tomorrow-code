@@ -127,6 +127,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/prs", get(pull_requests))
         .route("/api/discover", get(discover))
         .route("/api/bilan", get(bilan))
+        .route("/api/capacity", get(capacity))
         .route(
             "/api/upload",
             post(upload).layer(DefaultBodyLimit::max(crate::UPLOAD_MAX)),
@@ -419,6 +420,16 @@ async fn history(State(app): State<Arc<App>>, Query(query): Query<HistoryQuery>)
     let read = move || backend.history(&query.q, state, repo.as_deref());
     match tokio::task::spawn_blocking(read).await {
         Ok(Some(history)) => Json(history).into_response(),
+        Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// The Capacity page.
+async fn capacity(State(app): State<Arc<App>>) -> Response {
+    let backend = Arc::clone(&app.backend);
+    match tokio::task::spawn_blocking(move || backend.capacity()).await {
+        Ok(Some(report)) => Json(report).into_response(),
         Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
