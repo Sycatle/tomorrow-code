@@ -1246,3 +1246,8 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   `auto` ; un modèle explicite reste figé (décision router-mode).
 - Installation de plugin par commande de marketplace avec `--accept-command` (l.430) et volet tmux par coéquipier
   (l.307) : implémentés.
+- Obscura (l.467), évalué le 2026-12-04 : moteur headless en Rust sous licence Apache-2.0, avec un serveur MCP stdio
+  (`obscura mcp` : navigate, snapshot, click, fill, evaluate, console, network, screenshot et pdf dans la version
+  `render`) et un CDP partiel (`obscura serve`). Son rendu est un moteur indépendant (CSS de longue traîne, certaines
+  API web et le WebGL diffèrent de Chromium). Il entre comme backend optionnel, avec `TMRW_CHROME_BACKEND=obscura` ;
+  chrome-devtools reste le backend par défaut.

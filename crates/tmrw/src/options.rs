@@ -602,18 +602,43 @@ impl RunOptions {
 
 /// `--chrome`: the browser server as an inline `--mcp-config` entry, ahead of the user's own so
 /// that a server of the same name wins. The backend is chrome-devtools unless
-/// `TMRW_CHROME_BACKEND=playwright`; `wayland` adds the computer-use server instead.
+/// `TMRW_CHROME_BACKEND` names another: `playwright`, `obscura` (the Rust headless browser, its
+/// `obscura mcp` on the PATH), or `wayland`, the computer-use server.
 fn chrome_config(enabled: bool) -> Option<String> {
-    if !enabled {
-        return None;
-    }
-    let (name, package) = match std::env::var("TMRW_CHROME_BACKEND").as_deref() {
-        Ok("wayland") => ("wayland", "wayland-mcp"),
-        Ok("playwright") => ("playwright", "@playwright/mcp@latest"),
-        _ => ("chrome-devtools", "chrome-devtools-mcp@latest"),
+    enabled.then(|| chrome_server(std::env::var("TMRW_CHROME_BACKEND").ok().as_deref()).to_string())
+}
+
+/// The `mcpServers` entry of the browser backend `backend`.
+fn chrome_server(backend: Option<&str>) -> serde_json::Value {
+    let (name, command, args): (&str, &str, &[&str]) = match backend {
+        Some("wayland") => ("wayland", "uvx", &["wayland-mcp"]),
+        Some("playwright") => ("playwright", "npx", &["-y", "@playwright/mcp@latest"]),
+        Some("obscura") => ("obscura", "obscura", &["mcp"]),
+        _ => (
+            "chrome-devtools",
+            "npx",
+            &["-y", "chrome-devtools-mcp@latest"],
+        ),
     };
-    Some(
-        serde_json::json!({"mcpServers": {name: {"command": if name == "wayland" { "uvx" } else { "npx" }, "args": if name == "wayland" { vec![package] } else { vec!["-y", package] }}}})
-            .to_string(),
-    )
+    serde_json::json!({"mcpServers": {name: {"command": command, "args": args}}})
+}
+
+#[cfg(test)]
+mod chrome_tests {
+    use super::chrome_server;
+
+    #[test]
+    fn each_browser_backend_is_its_own_mcp_server() {
+        assert_eq!(
+            chrome_server(None)["mcpServers"]["chrome-devtools"]["command"],
+            "npx"
+        );
+        let obscura = &chrome_server(Some("obscura"))["mcpServers"]["obscura"];
+        assert_eq!(obscura["command"], "obscura");
+        assert_eq!(obscura["args"], serde_json::json!(["mcp"]));
+        assert_eq!(
+            chrome_server(Some("wayland"))["mcpServers"]["wayland"]["args"],
+            serde_json::json!(["wayland-mcp"])
+        );
+    }
 }

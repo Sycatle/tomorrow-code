@@ -305,8 +305,8 @@ pub struct Cli {
     #[arg(long, num_args = 1.., value_name = "CONFIGS")]
     pub mcp_config: Vec<String>,
 
-    /// Enable the browser integration (the chrome-devtools MCP server; TMRW_CHROME_BACKEND=playwright
-    /// picks Playwright)
+    /// Enable the browser integration (the chrome-devtools MCP server; TMRW_CHROME_BACKEND=playwright,
+    /// obscura or wayland picks another)
     #[arg(long, overrides_with = "no_chrome")]
     pub chrome: bool,
 
