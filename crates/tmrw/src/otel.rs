@@ -418,20 +418,50 @@ impl Otel {
 impl Otel {
     /// Passes the session's events on, exporting them as they go by; what the exporters hold is
     /// sent when the events end.
+    ///
+    /// The commands go through as well: each prompt the person sends is logged as a
+    /// `user_prompt` event. They pass in a task of their own, so that a full channel on one side
+    /// never holds the other.
     pub fn relay(
         mut self,
         mut events: tokio::sync::mpsc::Receiver<Event>,
-    ) -> tokio::sync::mpsc::Receiver<Event> {
+        commands: tokio::sync::mpsc::Sender<tmrw_core::Command>,
+    ) -> (
+        tokio::sync::mpsc::Receiver<Event>,
+        tokio::sync::mpsc::Sender<tmrw_core::Command>,
+    ) {
         let (sender, relayed) = tokio::sync::mpsc::channel(events.max_capacity());
+        let (typed, mut heard) = tokio::sync::mpsc::channel(commands.max_capacity());
+        let (prompts, mut said) = tokio::sync::mpsc::unbounded_channel::<String>();
         tokio::spawn(async move {
-            while let Some(event) = events.recv().await {
-                self.observe(&event);
-                if sender.send(event).await.is_err() {
+            while let Some(command) = heard.recv().await {
+                if let tmrw_core::Command::Prompt { text, .. } = &command {
+                    let _ = prompts.send(text.clone());
+                }
+                if commands.send(command).await.is_err() {
                     break;
                 }
             }
         });
-        relayed
+        tokio::spawn(async move {
+            let mut listening = true;
+            loop {
+                tokio::select! {
+                    event = events.recv() => {
+                        let Some(event) = event else { break };
+                        self.observe(&event);
+                        if sender.send(event).await.is_err() {
+                            break;
+                        }
+                    }
+                    text = said.recv(), if listening => match text {
+                        Some(text) => self.prompt(&text),
+                        None => listening = false,
+                    },
+                }
+            }
+        });
+        (relayed, typed)
     }
 }
 

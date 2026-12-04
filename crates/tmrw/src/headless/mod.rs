@@ -484,6 +484,9 @@ async fn drive(
             output::wakeup_fields(&mut line, wakeup, &request.input.text);
             emit(out, &line)?;
         }
+        if let Some(otel) = &mut turns.otel {
+            otel.prompt(&request.input.text);
+        }
         let expansion = match options.disable_slash_commands() {
             true => Expansion::Prompt(request.input.text),
             false if request.input.text.trim() == "/recap" => {
