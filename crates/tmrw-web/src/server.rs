@@ -123,6 +123,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/extensions", get(extensions))
         .route("/api/starters", get(starters))
         .route("/api/tickets", get(tickets))
+        .route("/api/history", get(history))
+        .route("/api/bilan", get(bilan))
         .route(
             "/api/upload",
             post(upload).layer(DefaultBodyLimit::max(crate::UPLOAD_MAX)),
@@ -392,6 +394,46 @@ async fn on_code<T: serde::Serialize + Send + 'static>(
     match tokio::task::spawn_blocking(move || read(crate::Code::new(root), id)).await {
         Ok(Ok(value)) => Json(value).into_response(),
         Ok(Err(error)) => (StatusCode::NOT_FOUND, error).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    #[serde(default)]
+    q: String,
+    state: Option<String>,
+    repo: Option<String>,
+}
+
+/// The history of the sessions by day.
+async fn history(State(app): State<Arc<App>>, Query(query): Query<HistoryQuery>) -> Response {
+    let state = query
+        .state
+        .filter(|state| !state.is_empty())
+        .and_then(|state| serde_json::from_value(serde_json::Value::String(state)).ok());
+    let repo = query.repo.filter(|repo| !repo.is_empty());
+    let backend = Arc::clone(&app.backend);
+    let read = move || backend.history(&query.q, state, repo.as_deref());
+    match tokio::task::spawn_blocking(read).await {
+        Ok(Some(history)) => Json(history).into_response(),
+        Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct BilanQuery {
+    period: Option<tmrw_web_types::BilanPeriod>,
+}
+
+/// The review of a period, the week when none is given.
+async fn bilan(State(app): State<Arc<App>>, Query(query): Query<BilanQuery>) -> Response {
+    let period = query.period.unwrap_or(tmrw_web_types::BilanPeriod::Week);
+    let backend = Arc::clone(&app.backend);
+    match tokio::task::spawn_blocking(move || backend.bilan(period)).await {
+        Ok(Some(bilan)) => Json(bilan).into_response(),
+        Ok(None) => StatusCode::NOT_IMPLEMENTED.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

@@ -1161,6 +1161,24 @@ pub struct SessionSummary {
     pub pr: Option<i64>,
 }
 
+impl SessionSummary {
+    /// Its title: the name it was given, the small model's, or its first prompt, cut at 80
+    /// characters.
+    pub fn title(&self) -> String {
+        let first = || {
+            let blocks: Vec<serde_json::Value> = serde_json::from_str(self.opening.last()?).ok()?;
+            Some(blocks.first()?["text"].as_str()?.to_owned())
+        };
+        let text = self
+            .custom_title
+            .clone()
+            .or_else(|| self.ai_title.clone())
+            .or_else(first)
+            .unwrap_or_else(|| "Untitled".to_owned());
+        text.chars().take(80).collect()
+    }
+}
+
 /// A prompt the person typed, as ↑ and Ctrl+R find it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedPrompt {

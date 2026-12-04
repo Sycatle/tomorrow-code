@@ -189,17 +189,7 @@ impl Live {
 
 /// The title of a listed session: the name it was given, the small model's, or its first prompt.
 fn title(session: &SessionSummary) -> String {
-    let first = || {
-        let blocks: Vec<Value> = serde_json::from_str(session.opening.last()?).ok()?;
-        Some(blocks.first()?["text"].as_str()?.to_owned())
-    };
-    let text = session
-        .custom_title
-        .clone()
-        .or_else(|| session.ai_title.clone())
-        .or_else(first)
-        .unwrap_or_else(|| "Untitled".to_owned());
-    text.chars().take(80).collect()
+    session.title()
 }
 
 struct State {

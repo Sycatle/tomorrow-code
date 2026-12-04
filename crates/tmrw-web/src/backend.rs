@@ -114,6 +114,22 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The sessions of the history by day, those that match `q`, `state` and `repo`; `None`
+    /// when the backend keeps no journal.
+    fn history(
+        &self,
+        _q: &str,
+        _state: Option<tmrw_web_types::SessionState>,
+        _repo: Option<&str>,
+    ) -> Option<tmrw_web_types::History> {
+        None
+    }
+
+    /// The review of `period`; `None` when the backend keeps no journal.
+    fn bilan(&self, _period: tmrw_web_types::BilanPeriod) -> Option<tmrw_web_types::Bilan> {
+        None
+    }
+
     /// The tickets of the projects, as their sources last showed them; `None` when the backend
     /// follows no source.
     fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {

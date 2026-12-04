@@ -23,6 +23,7 @@ mod server;
 mod service;
 pub mod sessions;
 mod extensions;
+mod journal_page;
 mod settings_page;
 mod system;
 pub mod teleport;

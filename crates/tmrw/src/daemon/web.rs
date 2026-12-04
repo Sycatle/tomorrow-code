@@ -397,6 +397,15 @@ impl DaemonBackend {
         ))
     }
 
+    /// The projects and the sessions of the page, for the Journal page.
+    fn journal_scope(&self) -> (Vec<String>, Vec<tmrw_web_types::Session>) {
+        let vue = self.vue();
+        (
+            vue.projects.keys().cloned().collect(),
+            vue.rows.values().cloned().collect(),
+        )
+    }
+
     /// The prompt, followed by the paths of the files the web attached, which the model reads.
     fn with_attachments(&self, text: String, ids: &[String]) -> String {
         let uploads = tmrw_web::Uploads::new(self.data.join("uploads"));
@@ -743,6 +752,29 @@ impl Backend for DaemonBackend {
     fn extensions(&self, project: Option<&str>) -> Option<tmrw_web_types::Extensions> {
         let project = project.filter(|id| self.vue().projects.contains_key(*id));
         Some(self.extensions_page().ok()?.list(project))
+    }
+
+    fn history(
+        &self,
+        q: &str,
+        state: Option<SessionState>,
+        repo: Option<&str>,
+    ) -> Option<tmrw_web_types::History> {
+        let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok()?;
+        let (projects, rows) = self.journal_scope();
+        let filter = super::journal_page::Filter {
+            q: q.to_owned(),
+            state,
+            repo: repo.map(str::to_owned),
+        };
+        Some(super::journal_page::JournalPage::new(&journal, &projects, &rows).history(&filter))
+    }
+
+    fn bilan(&self, period: tmrw_web_types::BilanPeriod) -> Option<tmrw_web_types::Bilan> {
+        let journal = tmrw_store::Journal::open(self.data.join("journal.db")).ok()?;
+        let (projects, rows) = self.journal_scope();
+        let now = jiff::Timestamp::now().as_second();
+        Some(super::journal_page::JournalPage::new(&journal, &projects, &rows).bilan(period, now))
     }
 
     fn tickets(&self) -> Option<Vec<tmrw_web_types::Ticket>> {
