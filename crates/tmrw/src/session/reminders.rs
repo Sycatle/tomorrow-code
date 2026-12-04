@@ -8,7 +8,7 @@ use serde_json::Value;
 use tmrw_context::{Changes, Nested};
 use tmrw_core::{Recalled, Reminders, Step};
 use tmrw_provider::ContentBlock;
-use tmrw_tools::{DeferredAnnouncer, LspDiagnostics, Skills};
+use tmrw_tools::{DeferredAnnouncer, LspDiagnostics, Skills, TaskBoards};
 
 use super::hooks::InstructionsHeard;
 use super::permissions::Permissions;
@@ -258,6 +258,75 @@ impl LspReminders {
 impl Reminders for LspReminders {
     fn after(&mut self, _step: Step<'_>) -> Option<String> {
         self.diagnostics.take()
+    }
+}
+
+/// Model messages without a task call, and since the last reminder, before the next one: the
+/// `TURNS_SINCE_WRITE` and `TURNS_BETWEEN_REMINDERS` of Claude Code 2.1.330.
+const TASK_TURNS: u32 = 10;
+
+const TASK_REMINDER: &str = "The task tools haven't been used recently. If you're working on \
+tasks that would benefit from tracking progress, consider using TaskCreate to add new tasks and \
+TaskUpdate to update task status (set to in_progress when starting, completed when done). Also \
+consider cleaning up the task list if it has become stale. Only use these if relevant to the \
+current work. This is just a gentle reminder - ignore if not applicable.";
+
+/// The reminder of Claude Code 2.1.330 when the task tools have not been called for ten
+/// messages of the model, with the tasks of the board.
+pub struct TaskReminders {
+    boards: TaskBoards,
+    session: String,
+    /// Messages of the model since a task call, and since the last reminder.
+    since_use: u32,
+    since_reminder: u32,
+    /// Whether the model's last message called `TaskCreate` or `TaskUpdate`.
+    used: bool,
+    /// Whether the model has answered yet: the first prompt follows no message of it.
+    started: bool,
+}
+
+impl TaskReminders {
+    /// A resumed conversation counts from its resumption.
+    pub fn new(boards: TaskBoards, session: String, past: &[Recalled]) -> Self {
+        Self {
+            boards,
+            session,
+            since_use: 0,
+            since_reminder: 0,
+            used: false,
+            started: !past.is_empty(),
+        }
+    }
+}
+
+impl Reminders for TaskReminders {
+    fn after(&mut self, _step: Step<'_>) -> Option<String> {
+        if !std::mem::replace(&mut self.started, true) {
+            return None;
+        }
+        self.since_reminder += 1;
+        self.since_use = match std::mem::take(&mut self.used) {
+            true => 0,
+            false => self.since_use + 1,
+        };
+        if self.since_use < TASK_TURNS || self.since_reminder < TASK_TURNS {
+            return None;
+        }
+        self.since_reminder = 0;
+        let tasks = self.boards.lines(&self.session);
+        Some(match tasks.is_empty() {
+            true => TASK_REMINDER.to_owned(),
+            false => format!(
+                "{TASK_REMINDER}\n\nHere are the existing tasks:\n{}",
+                tasks.join("\n")
+            ),
+        })
+    }
+
+    fn called(&mut self, _id: &str, tool: &str, _input: &Value) {
+        if matches!(tool, "TaskCreate" | "TaskUpdate") {
+            self.used = true;
+        }
     }
 }
 

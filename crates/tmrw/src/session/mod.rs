@@ -724,6 +724,9 @@ impl Harness {
         let lsp = tmrw_tools::Lsp::new(env.cwd.clone(), env.vars.clone(), lsp_servers, warnings);
         let lsp_diagnostics = lsp.as_ref().map(tmrw_tools::Lsp::diagnostics);
         let language_servers = lsp_diagnostics.clone();
+        let tasks_reminded = env.vars.get("CLAUDE_CODE_ENABLE_TASKS").map(String::as_str)
+            != Some("false")
+            && env.vars.get("CLAUDE_CODE_TODO_REMINDER_MODE").map(String::as_str) != Some("off");
         let mut settings = Settings::new(env.cwd.clone(), env.vars);
         if let Some(json) = options.layers().flag_json() {
             settings.paths = settings.paths.with_flag(json);
@@ -1111,6 +1114,10 @@ impl Harness {
         let offered = selection.clone();
         let instruction_files = discovery.discovers();
         let heard = hooks::InstructionsHeard::new(guard.hooks(), &instructions);
+        // As in Claude Code: `CLAUDE_CODE_ENABLE_TASKS=false` or
+        // `CLAUDE_CODE_TODO_REMINDER_MODE=off` turn the reminder of the task tools off.
+        let remind_tasks = offered.keeps("TaskUpdate") && tasks_reminded;
+        let reminded_boards = boards.clone();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
             let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![Box::new(
                 planning::PlanReminders::new(plans.clone(), id.0.clone(), past),
@@ -1146,6 +1153,13 @@ impl Harness {
                 .filter(|_| offered.keeps("Bash") || offered.keeps("PowerShell"))
             {
                 chain.push(Box::new(reminders::LspReminders::new(diagnostics.clone())));
+            }
+            if remind_tasks {
+                chain.push(Box::new(reminders::TaskReminders::new(
+                    reminded_boards.clone(),
+                    id.0.clone(),
+                    past,
+                )));
             }
             // Last: what it told is read back from the end of the message on a resume.
             chain.push(Box::new(reminded_style.reminders(past)));

@@ -123,6 +123,18 @@ impl TaskBoards {
         boards.boards.entry(root).or_default().clone()
     }
 
+    /// The tasks of the board of `session`, one line each as Claude Code lists them in its
+    /// reminder: `#id. [status] subject`.
+    pub fn lines(&self, session: &str) -> Vec<String> {
+        let board = self.board(session);
+        let board = board.lock();
+        board
+            .tasks
+            .values()
+            .map(|task| format!("#{}. [{}] {}", task.id, task.status.name(), task.subject))
+            .collect()
+    }
+
     /// `child`, a subagent launched by `parent`, shares its board.
     pub fn adopt(&self, child: &str, parent: &str) {
         if child != parent {
