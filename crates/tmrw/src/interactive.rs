@@ -241,11 +241,10 @@ pub async fn run(
     let (updates, news) = mpsc::unbounded_channel();
     let store = AuthStore::new(AuthStore::default_path());
     app = app
-        .with_login(Arc::new(ScreenLogin::new(
-            login_settings,
-            store,
-            updates.clone(),
-        )))
+        .with_login(Arc::new(
+            ScreenLogin::new(login_settings, store, updates.clone())
+                .with_success(harness.auth_success()),
+        ))
         .with_mcp(harness.mcp(updates.clone()));
     if let Some(search) = &search {
         app = app.with_session_picker(search);

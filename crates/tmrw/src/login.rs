@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -97,6 +97,8 @@ pub struct ScreenLogin {
     /// The attempt `/login` began, until its code is pasted.
     attempt: Mutex<Option<LoginAttempt>>,
     updates: UnboundedSender<Update>,
+    /// Told when a login succeeds: the `auth_success` notification hooks.
+    succeeded: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl ScreenLogin {
@@ -111,7 +113,15 @@ impl ScreenLogin {
             store,
             attempt: Mutex::default(),
             updates,
+            succeeded: None,
         }
+    }
+
+    /// Calls `succeeded` after each login that succeeds.
+    #[must_use]
+    pub fn with_success(mut self, succeeded: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.succeeded = Some(succeeded);
+        self
     }
 
     fn attempt(&self) -> std::sync::MutexGuard<'_, Option<LoginAttempt>> {
@@ -141,14 +151,20 @@ impl Login for ScreenLogin {
             return;
         };
         let (store, updates) = (self.store.clone(), self.updates.clone());
+        let succeeded = self.succeeded.clone();
         tokio::spawn(async move {
             let notice = match attempt.finish(&store, &code).await {
-                Ok(()) => Update::Notice(
-                    Level::Info,
-                    "Logged in. Requests without a named account use this login from now on, \
+                Ok(()) => {
+                    if let Some(succeeded) = &succeeded {
+                        succeeded();
+                    }
+                    Update::Notice(
+                        Level::Info,
+                        "Logged in. Requests without a named account use this login from now on, \
                      before any apiKeyHelper."
-                        .into(),
-                ),
+                            .into(),
+                    )
+                }
                 Err(error) => {
                     Update::Notice(Level::Error, format!("/login failed: {}", error.message))
                 }

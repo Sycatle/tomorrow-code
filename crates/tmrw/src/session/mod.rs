@@ -258,6 +258,8 @@ pub struct Harness {
     worktrees: worktree::SessionWorktrees,
     /// The scheduled prompts of the session.
     schedule: Schedule,
+    /// The hooks of the session and its id, for the `Notification`s the host gives.
+    notify: (tmrw_hooks::Hooks, String),
 }
 
 impl Harness {
@@ -1393,6 +1395,7 @@ impl Harness {
                 language_servers,
                 worktrees: session_worktrees.clone(),
                 schedule,
+                notify: (guard.hooks().clone(), info.id.clone()),
             },
             connection: Connection { commands, events },
             info,
@@ -1459,6 +1462,20 @@ impl Harness {
     /// them: `/undo` takes back what the model did, not what the user did.
     pub fn shell(&self) -> Arc<dyn Shell> {
         Arc::new(self.shell.clone())
+    }
+
+    /// `Notification` of type `auth_success`, for a login that succeeded in the session.
+    pub fn auth_success(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let (hooks, session) = self.notify.clone();
+        Arc::new(move || {
+            hooks::notify(
+                &hooks,
+                &session,
+                "auth_success",
+                "Authentication succeeded",
+                None,
+            );
+        })
     }
 
     /// What the `statusMessage` of the hook that runs says, for the line that waits.
