@@ -541,15 +541,27 @@ fn refused(error: RpcError) -> Rejected {
 #[async_trait]
 impl Backend for DaemonBackend {
     fn snapshot(&self) -> Snapshot {
+        let registry = tmrw_config::Dirs::from_env()
+            .ok()
+            .map(|dirs| dirs.accounts_registry());
+        let accounts = registry
+            .as_deref()
+            .map(super::accounts::listed)
+            .unwrap_or_default();
+        let auto_switch = registry
+            .as_deref()
+            .is_some_and(super::accounts::switches);
         let vue = self.vue();
         Snapshot {
             seq: vue.seq,
+            accounts,
             projects: vue.projects.values().cloned().collect(),
             decisions: vue.decisions.values().cloned().collect(),
             sessions: vue.rows.values().cloned().collect(),
             routines: vue.routines.values().cloned().collect(),
             periods: self.periods(),
             settings: Settings {
+                auto_switch,
                 quiet_hours: quiet_hours(),
                 ..Settings::default()
             },
@@ -779,6 +791,14 @@ impl Backend for DaemonBackend {
                 tokio::task::spawn_blocking(move || page.set(&name, project.as_deref(), enabled))
                     .await
                     .map_err(|error| Rejected::new(error.to_string()))?
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::SwitchAccount { to, .. } => {
+                let dirs = tmrw_config::Dirs::from_env()
+                    .map_err(|_| Rejected::new("there is no folder of tmrw for the accounts"))?;
+                super::accounts::switch(&dirs.accounts_registry(), &to)
+                    .await
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
