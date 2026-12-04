@@ -362,9 +362,7 @@ impl DaemonBackend {
         self.pages()
             .retain(|id, _| cards.iter().any(|card| &card.id == id));
         let added = super::projects::ProjectList::new(&self.data).paths();
-        let deltas = self
-            .vue()
-            .refresh(&cards, self.routines.listing(), &added);
+        let deltas = self.vue().refresh(&cards, self.routines.listing(), &added);
         for delta in deltas {
             let _ = self.live.send(delta);
         }
@@ -421,7 +419,10 @@ impl DaemonBackend {
             .tickets(&roots)
             .into_iter()
             .find(|watched| {
-                format!("{} {}", watched.row.ticket.source, watched.row.ticket.reference) == id
+                format!(
+                    "{} {}",
+                    watched.row.ticket.source, watched.row.ticket.reference
+                ) == id
             })
             .ok_or_else(|| Rejected::new(format!("no ticket {id}")))?;
         let ticket = &watched.row.ticket;
@@ -520,7 +521,10 @@ fn web_ticket(watched: super::work::WatchedTicket) -> Option<tmrw_web_types::Tic
             .strip_prefix("backlog:")
             .map(Path::new)
             .and_then(|file| file.strip_prefix(&watched.root).ok())
-            .map_or_else(|| observed.source.clone(), |file| file.display().to_string()),
+            .map_or_else(
+                || observed.source.clone(),
+                |file| file.display().to_string(),
+            ),
     };
     Some(tmrw_web_types::Ticket {
         id: format!("{} {}", observed.source, observed.reference),
@@ -550,14 +554,21 @@ impl Backend for DaemonBackend {
             .as_deref()
             .map(super::accounts::listed)
             .unwrap_or_default();
-        let auto_switch = registry
-            .as_deref()
-            .is_some_and(super::accounts::switches);
+        let auto_switch = registry.as_deref().is_some_and(super::accounts::switches);
         let vue = self.vue();
         Snapshot {
             seq: vue.seq,
             accounts,
-            projects: vue.projects.values().cloned().collect(),
+            projects: vue
+                .projects
+                .values()
+                .cloned()
+                .map(|mut project| {
+                    (project.ticket_source, project.repo) =
+                        self.work.source(Path::new(&project.path));
+                    project
+                })
+                .collect(),
             decisions: vue.decisions.values().cloned().collect(),
             sessions: vue.rows.values().cloned().collect(),
             routines: vue.routines.values().cloned().collect(),
@@ -689,7 +700,9 @@ impl Backend for DaemonBackend {
                 Ok(None)
             }
             Command::SetSessionAccount { id, account } => {
-                let name = account.rsplit_once('/').map_or(account.as_str(), |(_, name)| name);
+                let name = account
+                    .rsplit_once('/')
+                    .map_or(account.as_str(), |(_, name)| name);
                 self.jobs
                     .relaunch_with(&id, exe(), "account", name)
                     .await
@@ -863,6 +876,40 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::ConnectSource { project, source } => {
+                let root = PathBuf::from(&project);
+                if !self.vue().projects.contains_key(&project) {
+                    return Err(Rejected::new(format!("{project} is not a project")));
+                }
+                let github = match source {
+                    TicketSource::None => None,
+                    TicketSource::BacklogFile => {
+                        let file = root.join(tmrw_work::BacklogFile::DEFAULT);
+                        if tmrw_work::BacklogFile::locate(&root, None).is_none() {
+                            if let Some(dir) = file.parent() {
+                                std::fs::create_dir_all(dir)
+                                    .map_err(|e| Rejected::new(e.to_string()))?;
+                            }
+                            std::fs::write(&file, "# Backlog\n")
+                                .map_err(|e| Rejected::new(e.to_string()))?;
+                        }
+                        Some(None)
+                    }
+                    TicketSource::GithubIssues => {
+                        let repo = super::projects::github_remote(&root).ok_or_else(|| {
+                            Rejected::new(format!("{project} has no GitHub remote"))
+                        })?;
+                        Some(Some(repo))
+                    }
+                    TicketSource::GithubProjects | TicketSource::Linear => {
+                        return Err(Rejected::new(
+                            "the daemon reads tickets from a backlog file or GitHub issues only",
+                        ));
+                    }
+                };
+                self.work.connect(root, github).map_err(Rejected::new)?;
+                Ok(None)
+            }
             Command::SyncTickets { project } => {
                 for root in self.vue().projects.keys() {
                     let _ = self.work.watch(PathBuf::from(root), None);
@@ -964,11 +1011,15 @@ impl Backend for DaemonBackend {
 
     async fn pull_requests(&self) -> Option<tmrw_web_types::PullRequests> {
         let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
-        let lists = futures::future::join_all(roots.iter().map(|root| super::prs::list(root))).await;
+        let lists =
+            futures::future::join_all(roots.iter().map(|root| super::prs::list(root))).await;
         let mut items: Vec<tmrw_web_types::PullRequest> = lists.into_iter().flatten().collect();
         if let Ok(journal) = tmrw_store::Journal::open(self.data.join("journal.db")) {
             for pr in &mut items {
-                pr.session = journal.session_for_pr(&pr.number.to_string()).ok().flatten();
+                pr.session = journal
+                    .session_for_pr(&pr.number.to_string())
+                    .ok()
+                    .flatten();
             }
         }
         items.sort_by_key(|pr| std::cmp::Reverse(pr.created_at));
@@ -1433,7 +1484,10 @@ mod tests {
         assert!(matches!(&removed[0].change, Change::DecisionRemove { id } if id == "s1/r1"));
         assert!(vue.decisions.is_empty());
         vue.decide("s1", vec![waiting("s1")]);
-        assert!(vue.decisions.is_empty(), "the session asks again, it stays aside");
+        assert!(
+            vue.decisions.is_empty(),
+            "the session asks again, it stays aside"
+        );
         assert!(vue.wake().is_empty());
 
         vue.snoozed.get_mut("s1/r1").unwrap().0 = std::time::Instant::now();

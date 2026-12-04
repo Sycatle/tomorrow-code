@@ -32,7 +32,13 @@ pub(super) async fn list(root: &Path) -> Vec<PullRequest> {
 pub(super) async fn merge(root: &Path, number: u32) -> Result<(), String> {
     gh(
         root,
-        &["pr", "merge", &number.to_string(), "--merge", "--delete-branch"],
+        &[
+            "pr",
+            "merge",
+            &number.to_string(),
+            "--merge",
+            "--delete-branch",
+        ],
     )
     .await
     .map(drop)
@@ -42,7 +48,16 @@ pub(super) async fn merge(root: &Path, number: u32) -> Result<(), String> {
 pub(super) async fn retry(root: &Path, branch: &str) -> Result<(), String> {
     let out = gh(
         root,
-        &["run", "list", "--branch", branch, "--limit", "1", "--json", "databaseId"],
+        &[
+            "run",
+            "list",
+            "--branch",
+            branch,
+            "--limit",
+            "1",
+            "--json",
+            "databaseId",
+        ],
     )
     .await?;
     let id = serde_json::from_str::<Vec<Value>>(&out)
@@ -82,7 +97,10 @@ fn parse(pr: &Value, project: &str) -> Option<PullRequest> {
         title: pr["title"].as_str()?.to_owned(),
         project: project.to_owned(),
         branch: pr["headRefName"].as_str().unwrap_or_default().to_owned(),
-        author: pr["author"]["login"].as_str().unwrap_or_default().to_owned(),
+        author: pr["author"]["login"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         ticket: None,
         added: count("additions"),
         removed: count("deletions"),
@@ -99,7 +117,11 @@ fn parse(pr: &Value, project: &str) -> Option<PullRequest> {
 /// A check run (`conclusion`, `status`) or a commit status (`state`).
 fn check(entry: &Value) -> Check {
     let word = |key: &str| entry[key].as_str().unwrap_or_default().to_ascii_uppercase();
-    let state = match (word("conclusion").as_str(), word("status").as_str(), word("state").as_str()) {
+    let state = match (
+        word("conclusion").as_str(),
+        word("status").as_str(),
+        word("state").as_str(),
+    ) {
         ("SUCCESS" | "NEUTRAL" | "SKIPPED", _, _) | (_, _, "SUCCESS") => CheckState::Ok,
         ("FAILURE" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE", _, _)
         | (_, _, "FAILURE" | "ERROR") => CheckState::Bad,
@@ -153,7 +175,10 @@ mod tests {
         let parsed = parse(&pr, "/p").unwrap();
         assert_eq!(parsed.state, PrState::Blocked);
         let states: Vec<CheckState> = parsed.checks.iter().map(|check| check.state).collect();
-        assert_eq!(states, [CheckState::Bad, CheckState::Ok, CheckState::Running]);
+        assert_eq!(
+            states,
+            [CheckState::Bad, CheckState::Ok, CheckState::Running]
+        );
         assert_eq!(parsed.checks[1].label, "ci/lint");
         assert_eq!(parsed.created_at, 1_796_119_200);
         let draft = serde_json::json!({"number": 1, "title": "t", "isDraft": true});

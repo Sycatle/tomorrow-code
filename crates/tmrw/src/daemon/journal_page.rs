@@ -87,7 +87,10 @@ impl<'a> JournalPage<'a> {
         let mut days: BTreeMap<i64, Vec<HistoryItem>> = BTreeMap::new();
         for item in self.items() {
             let kept = filter.state.is_none_or(|state| item.state == state)
-                && filter.repo.as_ref().is_none_or(|repo| item.project == *repo)
+                && filter
+                    .repo
+                    .as_ref()
+                    .is_none_or(|repo| item.project == *repo)
                 && (needle.is_empty()
                     || format!("{} {}", item.title, item.result)
                         .to_lowercase()
@@ -150,7 +153,9 @@ impl<'a> JournalPage<'a> {
                     .rows
                     .iter()
                     .filter(|row| row.project == *project)
-                    .filter(|row| matches!(row.state, SessionState::Working | SessionState::Waiting))
+                    .filter(|row| {
+                        matches!(row.state, SessionState::Working | SessionState::Waiting)
+                    })
                     .count() as u32,
                 note: String::new(),
             })
@@ -216,7 +221,8 @@ impl<'a> JournalPage<'a> {
             };
             after = end;
             found.extend(page.into_iter().filter(|row| {
-                row.ticket.state == "delivered" && row.previous_state.as_deref() != Some("delivered")
+                row.ticket.state == "delivered"
+                    && row.previous_state.as_deref() != Some("delivered")
             }));
             if found.len() >= TRANSITIONS {
                 break;

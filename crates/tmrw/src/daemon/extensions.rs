@@ -104,11 +104,12 @@ impl ExtensionsPage {
                     Some(item(ExtensionKind::Mcp, &name, scope, at.describe(), !off))
                 }),
         );
-        let instructions = std::iter::once((self.claude.join("CLAUDE.md"), USER.to_owned()))
-            .chain(project.into_iter().flat_map(|id| {
+        let instructions = std::iter::once((self.claude.join("CLAUDE.md"), USER.to_owned())).chain(
+            project.into_iter().flat_map(|id| {
                 ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"]
                     .map(|name| (root.join(name), id.to_owned()))
-            }));
+            }),
+        );
         items.extend(
             instructions
                 .filter(|(file, _)| file.is_file())
@@ -143,12 +144,21 @@ impl ExtensionsPage {
             .rev()
             .filter_map(|file| serde_json::from_str(file.json()).ok())
             .collect();
-        SkillOverrides::from_settings(settings.iter().filter_map(|file| file.get("skillOverrides")))
+        SkillOverrides::from_settings(
+            settings
+                .iter()
+                .filter_map(|file| file.get("skillOverrides")),
+        )
     }
 
     /// `SetExtension`: a skill is hidden (`skillOverrides`, `off`) or shown again, in the
     /// project's local settings or the user's; a server is cut or connected again for the project.
-    pub(super) fn set(&self, name: &str, project: Option<&str>, enabled: bool) -> Result<(), String> {
+    pub(super) fn set(
+        &self,
+        name: &str,
+        project: Option<&str>,
+        enabled: bool,
+    ) -> Result<(), String> {
         let listed = self.list(project);
         let found = listed
             .items
@@ -230,17 +240,31 @@ mod tests {
             .expect("the project's skill is listed");
         assert_eq!(deploy.scope, id);
         assert!(deploy.enabled);
-        assert!(listed.items.iter().any(|item| {
-            item.kind == ExtensionKind::Instruction && item.name == "CLAUDE.md"
-        }));
+        assert!(
+            listed.items.iter().any(|item| {
+                item.kind == ExtensionKind::Instruction && item.name == "CLAUDE.md"
+            })
+        );
         assert!(page.list(None).items.iter().all(|item| item.scope == USER));
 
         page.set("deploy", Some(&id), false).unwrap();
         let off = page.list(Some(&id));
-        assert!(!off.items.iter().find(|item| item.name == "deploy").unwrap().enabled);
+        assert!(
+            !off.items
+                .iter()
+                .find(|item| item.name == "deploy")
+                .unwrap()
+                .enabled
+        );
         page.set("deploy", Some(&id), true).unwrap();
         let on = page.list(Some(&id));
-        assert!(on.items.iter().find(|item| item.name == "deploy").unwrap().enabled);
+        assert!(
+            on.items
+                .iter()
+                .find(|item| item.name == "deploy")
+                .unwrap()
+                .enabled
+        );
         assert!(page.set("CLAUDE.md", Some(&id), false).is_err());
         assert!(page.set("nothing", Some(&id), false).is_err());
     }

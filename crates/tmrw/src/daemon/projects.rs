@@ -46,7 +46,11 @@ impl ProjectList {
 /// The workspace folder: `~/Workspace` when it exists, else the home.
 pub(super) fn workspace(home: &Path) -> PathBuf {
     let usual = home.join("Workspace");
-    if usual.is_dir() { usual } else { home.to_path_buf() }
+    if usual.is_dir() {
+        usual
+    } else {
+        home.to_path_buf()
+    }
 }
 
 /// The folders of `workspace` that are not projects yet, with what each holds, and `repos` to
@@ -95,7 +99,10 @@ fn detect(folder: &Path) -> Vec<Detection> {
                 None => found.push(line(false, "pas de dépôt GitHub".to_owned())),
             }
         }
-        Err(_) => found.push(line(false, "pas de git : tmrw peut l'initialiser".to_owned())),
+        Err(_) => found.push(line(
+            false,
+            "pas de git : tmrw peut l'initialiser".to_owned(),
+        )),
     }
     if folder.join(".claude").is_dir() {
         found.push(line(true, ".claude/".to_owned()));
@@ -112,7 +119,7 @@ fn detect(folder: &Path) -> Vec<Detection> {
 }
 
 /// `owner/repo` of the first GitHub remote of `.git/config`.
-fn github_remote(folder: &Path) -> Option<String> {
+pub(super) fn github_remote(folder: &Path) -> Option<String> {
     let config = std::fs::read_to_string(folder.join(".git/config")).ok()?;
     config.lines().find_map(|line| {
         let url = line.trim().strip_prefix("url = ")?;
@@ -120,7 +127,11 @@ fn github_remote(folder: &Path) -> Option<String> {
             .strip_prefix("git@github.com:")
             .or_else(|| url.strip_prefix("https://github.com/"))
             .or_else(|| url.strip_prefix("ssh://git@github.com/"))?;
-        Some(path.trim_end_matches('/').trim_end_matches(".git").to_owned())
+        Some(
+            path.trim_end_matches('/')
+                .trim_end_matches(".git")
+                .to_owned(),
+        )
     })
 }
 
@@ -175,7 +186,14 @@ pub(super) async fn add(
                 run(
                     &folder,
                     "gh",
-                    &["repo", "create", plain(&name)?, "--private", "--source", "."],
+                    &[
+                        "repo",
+                        "create",
+                        plain(&name)?,
+                        "--private",
+                        "--source",
+                        ".",
+                    ],
                 )
                 .await?;
             }
@@ -267,7 +285,11 @@ mod tests {
         assert_eq!(list.paths(), [made.display().to_string()]);
         let known = list.paths();
         let again = discover(&workspace, &known, Vec::new());
-        assert_eq!(again.folders.len(), 1, "the new project is not offered again");
+        assert_eq!(
+            again.folders.len(),
+            1,
+            "the new project is not offered again"
+        );
 
         let refused = NewProject::Create {
             name: "../out".into(),

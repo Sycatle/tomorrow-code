@@ -116,20 +116,61 @@ impl Work {
         Ok(())
     }
 
+    /// Watches `root` again with `github` as its only remote source, or stops watching it.
+    pub(super) fn connect(
+        &self,
+        root: PathBuf,
+        github: Option<Option<String>>,
+    ) -> Result<(), String> {
+        if let Some(project) = self.lock().remove(&root) {
+            project.task.abort();
+        }
+        match github {
+            Some(github) => self.watch(root, github),
+            None => Ok(()),
+        }
+    }
+
+    /// The source of tickets of `root` the page shows: its GitHub repository when it has one,
+    /// else its backlog file when it is watched.
+    pub(super) fn source(&self, root: &Path) -> (tmrw_web_types::TicketSource, Option<String>) {
+        use tmrw_web_types::TicketSource as Shown;
+        let projects = self.lock();
+        let Some(project) = projects.get(root) else {
+            return (Shown::None, None);
+        };
+        match project
+            .github
+            .as_deref()
+            .and_then(|id| id.strip_prefix("github:"))
+        {
+            Some(repo) => (Shown::GithubIssues, Some(repo.to_owned())),
+            None if BacklogFile::locate(root, None).is_some() => (Shown::BacklogFile, None),
+            None => (Shown::None, None),
+        }
+    }
+
     /// The tickets of `roots`, each watched from now on: the last state the journal saw of
     /// each, from the backlog file of the project and its GitHub source.
     pub(super) fn tickets(&self, roots: &[PathBuf]) -> Vec<WatchedTicket> {
         for root in roots {
             let _ = self.watch(root.clone(), None);
         }
-        let Some(journal) = self.journal.as_ref().and_then(|path| Journal::open(path).ok()) else {
+        let Some(journal) = self
+            .journal
+            .as_ref()
+            .and_then(|path| Journal::open(path).ok())
+        else {
             return Vec::new();
         };
         let projects = self.lock();
         let mut tickets = Vec::new();
         for root in roots {
-            let backlog = BacklogFile::locate(root, None).map(|file| TicketSource::id(&file).to_owned());
-            let github = projects.get(root).and_then(|project| project.github.clone());
+            let backlog =
+                BacklogFile::locate(root, None).map(|file| TicketSource::id(&file).to_owned());
+            let github = projects
+                .get(root)
+                .and_then(|project| project.github.clone());
             for source in backlog.into_iter().chain(github) {
                 for row in remembered(&journal, &source) {
                     let session = journal
@@ -434,7 +475,10 @@ mod tests {
             "## Objectif\n\n- [ ] Écrire le test\n- [x] Livrer\n",
         )
         .unwrap();
-        let work = Work::new(Some(dir.path().join("journal.db")), dir.path().join("visits"));
+        let work = Work::new(
+            Some(dir.path().join("journal.db")),
+            dir.path().join("visits"),
+        );
         let mut tickets = work.tickets(std::slice::from_ref(&root));
         for _ in 0..100 {
             if tickets.len() == 2 {
@@ -445,11 +489,32 @@ mod tests {
         }
         let mut titles: Vec<(&str, &str)> = tickets
             .iter()
-            .map(|ticket| (ticket.row.ticket.title.as_str(), ticket.row.ticket.state.as_str()))
+            .map(|ticket| {
+                (
+                    ticket.row.ticket.title.as_str(),
+                    ticket.row.ticket.state.as_str(),
+                )
+            })
             .collect();
         titles.sort_unstable();
-        assert_eq!(titles, [("Livrer", "delivered"), ("Écrire le test", "todo")]);
+        assert_eq!(
+            titles,
+            [("Livrer", "delivered"), ("Écrire le test", "todo")]
+        );
         assert!(tickets.iter().all(|ticket| ticket.root == root));
+        let shown = |work: &Work| work.source(&root).0;
+        assert_eq!(shown(&work), tmrw_web_types::TicketSource::BacklogFile);
+        work.connect(root.clone(), Some(Some("me/project".to_owned())))
+            .unwrap();
+        assert_eq!(
+            work.source(&root),
+            (
+                tmrw_web_types::TicketSource::GithubIssues,
+                Some("me/project".to_owned())
+            )
+        );
+        work.connect(root.clone(), None).unwrap();
+        assert_eq!(shown(&work), tmrw_web_types::TicketSource::None);
         work.shutdown();
     }
 }

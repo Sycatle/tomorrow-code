@@ -13,8 +13,15 @@ const TOP: usize = 5;
 const READ: usize = 100;
 
 /// The report up to `now`, `midnight` being the start of today (seconds).
-pub(super) fn report(journal: &Journal, projects: &[String], now: i64, midnight: i64) -> CapacityReport {
-    let starts: Vec<i64> = (0..=DAYS).map(|back| midnight - (DAYS - 1 - back) * DAY).collect();
+pub(super) fn report(
+    journal: &Journal,
+    projects: &[String],
+    now: i64,
+    midnight: i64,
+) -> CapacityReport {
+    let starts: Vec<i64> = (0..=DAYS)
+        .map(|back| midnight - (DAYS - 1 - back) * DAY)
+        .collect();
     let spent = |project: &str, since: i64| {
         journal
             .activity_since(project, since * 1000)
@@ -45,7 +52,9 @@ pub(super) fn report(journal: &Journal, projects: &[String], now: i64, midnight:
             let window = |start: i64| journal.cost_since(start * 1000).unwrap_or_default();
             let (from, to) = (window(starts[day]), window(starts[day + 1]));
             let read = from.cache_read_tokens.saturating_sub(to.cache_read_tokens);
-            let input = from.cache_input_tokens.saturating_sub(to.cache_input_tokens);
+            let input = from
+                .cache_input_tokens
+                .saturating_sub(to.cache_input_tokens);
             DayLoad {
                 day: starts[day],
                 shares: load.iter().map(|cost| percent(*cost, sum)).collect(),
@@ -78,7 +87,9 @@ fn top(journal: &Journal, projects: &[String], since: i64) -> Vec<TopSession> {
         .flatten()
         .filter(|summary| summary.last_message_ms >= since * 1000)
         .filter_map(|summary| {
-            let cost = journal.sessions_cost(std::slice::from_ref(&summary.id)).ok()?;
+            let cost = journal
+                .sessions_cost(std::slice::from_ref(&summary.id))
+                .ok()?;
             let first = journal
                 .prompt_times(&summary.id)
                 .ok()
@@ -108,7 +119,11 @@ fn top(journal: &Journal, projects: &[String], since: i64) -> Vec<TopSession> {
         })
         .collect();
     found.sort_by_key(|(cost, _)| std::cmp::Reverse(*cost));
-    found.into_iter().take(TOP).map(|(_, session)| session).collect()
+    found
+        .into_iter()
+        .take(TOP)
+        .map(|(_, session)| session)
+        .collect()
 }
 
 fn percent(part: u64, whole: u64) -> u32 {

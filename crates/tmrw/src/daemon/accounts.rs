@@ -75,7 +75,9 @@ pub(super) async fn switch(path: &Path, to: &str) -> Result<(), String> {
 
 fn view(account: &tmrw_provider::Account) -> Account {
     let percent = |window: Option<&tmrw_provider::Window>| {
-        window.map_or(0, |window| (window.utilization * 100.0).round().clamp(0.0, 100.0) as u8)
+        window.map_or(0, |window| {
+            (window.utilization * 100.0).round().clamp(0.0, 100.0) as u8
+        })
     };
     let reset = |window: Option<&tmrw_provider::Window>| {
         window
