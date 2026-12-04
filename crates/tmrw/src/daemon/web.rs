@@ -900,6 +900,15 @@ impl Backend for DaemonBackend {
             .map(super::accounts::listed)
             .unwrap_or_default();
         let auto_switch = registry.as_deref().is_some_and(super::accounts::switches);
+        // Everything that reads the page itself comes first: the guard below is not reentrant.
+        let periods = self.periods();
+        let objectives = self.piloted(super::objectives::list(
+            &self.web_tickets(),
+            tmrw_store::Journal::open(self.data.join("journal.db"))
+                .ok()
+                .as_ref(),
+            jiff::Timestamp::now().as_second(),
+        ));
         let vue = self.vue();
         Snapshot {
             seq: vue.seq,
@@ -917,14 +926,8 @@ impl Backend for DaemonBackend {
             decisions: vue.decisions.values().cloned().collect(),
             sessions: vue.rows.values().cloned().collect(),
             routines: vue.routines.values().cloned().collect(),
-            periods: self.periods(),
-            objectives: self.piloted(super::objectives::list(
-                &self.web_tickets(),
-                tmrw_store::Journal::open(self.data.join("journal.db"))
-                    .ok()
-                    .as_ref(),
-                jiff::Timestamp::now().as_second(),
-            )),
+            periods,
+            objectives,
             settings: Settings {
                 auto_switch,
                 autopilot: self.modes().load().global,
