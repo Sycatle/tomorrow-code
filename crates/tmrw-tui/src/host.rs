@@ -22,6 +22,11 @@ pub enum Switch {
     Model(String),
     /// The same, chosen in the model picker: `PreModelSwitch` hooks read `source: "picker"`.
     Picked(String),
+    /// The same, asked for by a client of the SDK (`set_model`): `source: "sdk"`.
+    Sdk(String),
+    /// The same as `Model`, once the person confirmed what a `PreModelSwitch` hook asked: the
+    /// hooks are not asked again.
+    Confirmed(String),
     /// The same conversation on the model the Router chose at a frontier (cache cold, new
     /// session): `PreModelSwitch` hooks read `source: "auto"`.
     Routed(String),
@@ -201,6 +206,12 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     /// A message for the user.
     fn remember_effort(&self, _model: &str, _effort: Option<Effort>) -> Result<(), String> {
         Err("the effort cannot be remembered in this session".to_owned())
+    }
+
+    /// The model a `PreModelSwitch` hook asked the person to confirm a switch to, when the last
+    /// switch stopped on that question.
+    fn take_confirmation(&self) -> Option<String> {
+        None
     }
 
     /// The model the Router switches to before the next prompt, when the cache is cold and the

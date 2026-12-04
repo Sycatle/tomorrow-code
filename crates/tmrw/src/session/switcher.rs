@@ -460,6 +460,8 @@ struct Inner {
     router: tmrw_core::RouterMode,
     /// A person chose the model (`--model`, `/model`): the Router leaves it.
     pinned: std::sync::atomic::AtomicBool,
+    /// The model a `PreModelSwitch` hook asked the person to confirm a switch to.
+    asked: Mutex<Option<String>>,
     /// The conversation was compacted since its last call: its prefix is cold, a frontier.
     compacted: std::sync::atomic::AtomicBool,
     active: ActiveModel,
@@ -549,6 +551,7 @@ impl Switcher {
                 router: setup.router,
                 pinned: std::sync::atomic::AtomicBool::new(setup.pinned),
                 compacted: std::sync::atomic::AtomicBool::default(),
+                asked: Mutex::default(),
                 active: setup.active,
                 boards: setup.boards,
                 shells: setup.shells,
@@ -737,7 +740,12 @@ impl Inner {
 
     /// The change of model `switch` makes, when it changes it.
     fn model_switch(&self, switch: &Switch) -> Result<Option<ModelSwitch>, String> {
-        let (Switch::Model(name) | Switch::Picked(name) | Switch::Routed(name)) = switch else {
+        let (Switch::Model(name)
+        | Switch::Picked(name)
+        | Switch::Sdk(name)
+        | Switch::Confirmed(name)
+        | Switch::Routed(name)) = switch
+        else {
             return Ok(None);
         };
         let to = self.target(name)?;
@@ -747,6 +755,7 @@ impl Inner {
                 .with_call(self.last_call())
                 .from_picker(matches!(switch, Switch::Picked(_)))
                 .from_router(matches!(switch, Switch::Routed(_)))
+                .from_sdk(matches!(switch, Switch::Sdk(_)))
         }))
     }
 
@@ -772,14 +781,20 @@ impl Inner {
             Switch::New => Some(SessionStart::Clear),
             Switch::Resume(_) => Some(SessionStart::Resume),
             Switch::Branch(_) => Some(SessionStart::Fork),
-            Switch::Model(_) | Switch::Picked(_) | Switch::Routed(_) => None,
+            Switch::Model(_)
+            | Switch::Picked(_)
+            | Switch::Sdk(_)
+            | Switch::Confirmed(_)
+            | Switch::Routed(_) => None,
         };
         let (model, id) = match &switch {
             Switch::New => (model, None),
             Switch::Resume(id) => (model, Some(id.clone())),
-            Switch::Model(name) | Switch::Picked(name) | Switch::Routed(name) => {
-                (self.target(name)?, Some(here))
-            }
+            Switch::Model(name)
+            | Switch::Picked(name)
+            | Switch::Sdk(name)
+            | Switch::Confirmed(name)
+            | Switch::Routed(name) => (self.target(name)?, Some(here)),
             Switch::Branch(args) => (model, Some(self.branch(&here, branch_args(args).0)?)),
         };
         let name = match &switch {
@@ -791,7 +806,11 @@ impl Inner {
         // A conversation that goes on shows what it already shows.
         let past = if matches!(
             switch,
-            Switch::Model(_) | Switch::Picked(_) | Switch::Routed(_)
+            Switch::Model(_)
+                | Switch::Picked(_)
+                | Switch::Sdk(_)
+                | Switch::Confirmed(_)
+                | Switch::Routed(_)
         ) {
             Vec::new()
         } else {
@@ -826,6 +845,14 @@ impl SessionHost for Switcher {
             .iter()
             .map(|account| (account.provider.clone(), account.name.clone()))
             .collect()
+    }
+
+    fn take_confirmation(&self) -> Option<String> {
+        self.inner
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     fn routed(&self) -> Option<String> {
@@ -1197,18 +1224,37 @@ impl SessionHost for Switcher {
             Switch::Resume(_) => Some("resume"),
             // The conversation goes on in the branch; the one it left stays in `/resume`.
             Switch::Branch(_) => None,
-            Switch::Model(_) | Switch::Picked(_) | Switch::Routed(_) => None,
+            Switch::Model(_)
+            | Switch::Picked(_)
+            | Switch::Sdk(_)
+            | Switch::Confirmed(_)
+            | Switch::Routed(_) => None,
         };
-        if matches!(switch, Switch::Model(_) | Switch::Picked(_)) {
+        if matches!(
+            switch,
+            Switch::Model(_) | Switch::Picked(_) | Switch::Sdk(_) | Switch::Confirmed(_)
+        ) {
             inner
                 .pinned
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         Box::pin(async move {
             let changed = inner.model_switch(&switch)?;
-            if let Some(changed) = &changed {
+            if let Some(changed) = &changed
+                && !matches!(switch, Switch::Confirmed(_))
+            {
                 let session = inner.current().id.clone();
-                super::hooks::pre_model_switch(&inner.template.hooks, &session, changed).await?;
+                let verdict =
+                    super::hooks::pre_model_switch(&inner.template.hooks, &session, changed).await;
+                if let Err(stop) = verdict {
+                    if stop.ask
+                        && let Switch::Model(name) | Switch::Picked(name) = &switch
+                    {
+                        *inner.asked.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(name.clone());
+                    }
+                    return Err(stop.message);
+                }
             }
             if let Some(reason) = ending {
                 let session = inner.current().id.clone();

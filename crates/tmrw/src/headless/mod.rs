@@ -491,7 +491,7 @@ async fn drive(
         // `set_model`: the conversation goes on with the model the client chose; else, at a
         // frontier, the Router may move it to another.
         let switch = match link.host.take_model() {
-            Some(model) => Some((model.clone(), Switch::Model(model))),
+            Some(model) => Some((model.clone(), Switch::Sdk(model))),
             None => harness
                 .host()
                 .routed()

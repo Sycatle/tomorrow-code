@@ -789,28 +789,40 @@ impl tmrw_tools::IdleGate for TeammateIdle {
     }
 }
 
+/// Why a `PreModelSwitch` hook stopped a switch: what to tell the person, and whether the hook
+/// only asked for a confirmation, which the terminal client gives and the others cannot.
+#[derive(Debug)]
+pub struct SwitchStop {
+    pub message: String,
+    pub ask: bool,
+}
+
 /// `PreModelSwitch`, before `/model` makes `switch` in session `session`: `Err` with what to
-/// tell the person when a hook refuses it. Nothing here can ask the person to confirm: an `ask`
-/// refuses, as on the surfaces of Claude Code that cannot ask.
+/// tell the person when a hook refuses it or asks to confirm it.
 pub async fn pre_model_switch(
     hooks: &Hooks,
     session: &str,
     switch: &ModelSwitch,
-) -> Result<(), String> {
+) -> Result<(), SwitchStop> {
     if !hooks.listens(HookEvent::PreModelSwitch) {
         return Ok(());
     }
     let fire = switch.describe(Fire::new(HookEvent::PreModelSwitch, session));
-    let reason = match hooks.fire(fire).await.switch_verdict() {
+    let (reason, ask) = match hooks.fire(fire).await.switch_verdict() {
         SwitchVerdict::Proceed => return Ok(()),
-        SwitchVerdict::Block(reason) => reason,
-        SwitchVerdict::Ask(reason) => reason
-            .unwrap_or_else(|| "confirmation required, and this session cannot ask".to_owned()),
+        SwitchVerdict::Block(reason) => (reason, false),
+        SwitchVerdict::Ask(reason) => (
+            reason.unwrap_or_else(|| "confirmation required".to_owned()),
+            true,
+        ),
     };
-    Err(format!(
-        "Model switch to {} was blocked by a PreModelSwitch hook: {reason}",
-        switch.to()
-    ))
+    Err(SwitchStop {
+        message: format!(
+            "Model switch to {} was blocked by a PreModelSwitch hook: {reason}",
+            switch.to()
+        ),
+        ask,
+    })
 }
 
 /// `InstructionsLoaded` for each instruction file session `session` read as it started, in
@@ -1206,26 +1218,26 @@ mod tests {
         };
         let switch =
             ModelSwitch::new("claude-sonnet-5-5", "claude-opus-4-8", "claude-opus-4-8").unwrap();
-        let refused = pre_model_switch(&hooks("echo 'Retired.' >&2; exit 2"), "s", &switch).await;
+        let refused = pre_model_switch(&hooks("echo 'Retired.' >&2; exit 2"), "s", &switch)
+            .await
+            .unwrap_err();
         assert_eq!(
-            refused,
-            Err(
-                "Model switch to claude-opus-4-8 was blocked by a PreModelSwitch hook: \
-                 [echo 'Retired.' >&2; exit 2]: Retired.\n"
-                    .into()
-            )
+            refused.message,
+            "Model switch to claude-opus-4-8 was blocked by a PreModelSwitch hook: \
+             [echo 'Retired.' >&2; exit 2]: Retired.\n"
         );
+        assert!(!refused.ask);
         let ask = json!({"hookSpecificOutput": {"hookEventName": "PreModelSwitch", "permissionDecision": "ask"}});
-        let asked = pre_model_switch(&hooks(&format!("echo '{ask}'")), "s", &switch).await;
+        let asked = pre_model_switch(&hooks(&format!("echo '{ask}'")), "s", &switch)
+            .await
+            .unwrap_err();
         assert_eq!(
-            asked,
-            Err(
-                "Model switch to claude-opus-4-8 was blocked by a PreModelSwitch hook: \
-                 confirmation required, and this session cannot ask"
-                    .into()
-            )
+            asked.message,
+            "Model switch to claude-opus-4-8 was blocked by a PreModelSwitch hook: \
+             confirmation required"
         );
-        assert_eq!(pre_model_switch(&hooks("true"), "s", &switch).await, Ok(()));
+        assert!(asked.ask);
+        assert!(pre_model_switch(&hooks("true"), "s", &switch).await.is_ok());
     }
 
     #[test]

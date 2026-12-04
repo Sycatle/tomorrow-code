@@ -49,6 +49,8 @@ pub struct ModelSwitch {
     picker: bool,
     /// The Router made it, at a frontier: `source` is `auto`.
     routed: bool,
+    /// A client of the SDK asked for it (`set_model`): `source` is `sdk`.
+    sdk: bool,
 }
 
 /// The last call to the model, as `PreModelSwitch` hooks weigh the cost of a switch by it.
@@ -72,6 +74,7 @@ impl ModelSwitch {
             call: None,
             picker: false,
             routed: false,
+            sdk: false,
         })
     }
 
@@ -86,6 +89,13 @@ impl ModelSwitch {
     #[must_use]
     pub fn from_router(mut self, routed: bool) -> Self {
         self.routed = routed;
+        self
+    }
+
+    /// This switch, asked for by a client of the SDK (`set_model`).
+    #[must_use]
+    pub fn from_sdk(mut self, sdk: bool) -> Self {
+        self.sdk = sdk;
         self
     }
 
@@ -111,10 +121,11 @@ impl ModelSwitch {
             .field("requested_model", self.requested.as_str())
             .field(
                 "source",
-                match (self.routed, self.picker) {
-                    (true, _) => "auto",
-                    (false, true) => "picker",
-                    (false, false) => "command",
+                match (self.routed, self.sdk, self.picker) {
+                    (true, _, _) => "auto",
+                    (false, true, _) => "sdk",
+                    (false, false, true) => "picker",
+                    (false, false, false) => "command",
                 },
             );
         let pricing = tmrw_provider::Pricing::of(&self.to);

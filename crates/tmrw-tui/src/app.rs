@@ -2030,7 +2030,11 @@ impl App {
     /// The host opened the session `switch` led to: the screen is now that session's.
     pub fn enter(&mut self, switch: &Switch, header: Header, past: &[Message]) {
         match switch {
-            Switch::Model(_) | Switch::Picked(_) | Switch::Routed(_) => {
+            Switch::Model(_)
+            | Switch::Picked(_)
+            | Switch::Sdk(_)
+            | Switch::Confirmed(_)
+            | Switch::Routed(_) => {
                 self.conversation.use_model(&header.model);
                 let notice = match switch {
                     Switch::Routed(_) => format!(
@@ -2103,7 +2107,27 @@ impl App {
     /// The host could not open the session.
     pub fn switch_failed(&mut self, message: &str) {
         self.next_name = None;
-        self.notice(Level::Error, message);
+        let asked = self.host().and_then(|host| host.take_confirmation());
+        let Some(model) = asked else {
+            self.notice(Level::Error, message);
+            return;
+        };
+        let reason = message
+            .split_once(": ")
+            .map_or(message, |(_, reason)| reason)
+            .to_owned();
+        let items = vec![
+            Item::new(
+                Picked::ConfirmSwitch(model.clone()),
+                format!("Switch to {model}"),
+                "",
+            ),
+            Item::new(Picked::NeverMind, format!("Keep {}", self.header.model), ""),
+        ];
+        self.pick(
+            Picker::new("A PreModelSwitch hook asks to confirm the switch", items)
+                .with_note(reason),
+        );
     }
 
     pub(crate) fn pager(&self) -> Option<&Pager> {
@@ -4049,6 +4073,7 @@ impl App {
                         self.request(Switch::Picked(name));
                     }
                     Some(Picked::Session(id)) => self.request(Switch::Resume(id)),
+                    Some(Picked::ConfirmSwitch(model)) => self.request(Switch::Confirmed(model)),
                     Some(Picked::Effort(effort)) => self.choose_effort(effort, true),
                     Some(Picked::Command(name)) => return self.run_from_palette(&name),
                     Some(Picked::Unfold { palette: true }) => self.open_palette_with(true),

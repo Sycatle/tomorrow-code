@@ -3091,9 +3091,14 @@ mod tests {
         models: Vec<String>,
         sessions: Vec<SessionEntry>,
         efforts: Vec<Reasoning>,
+        asked: std::sync::Mutex<Option<String>>,
     }
 
     impl SessionHost for FakeHost {
+        fn take_confirmation(&self) -> Option<String> {
+            self.asked.lock().unwrap().take()
+        }
+
         fn models(&self) -> Vec<String> {
             self.models.clone()
         }
@@ -3117,6 +3122,7 @@ mod tests {
 
     fn hosted_with(models: &[&str], sessions: &[(&str, &str)], efforts: &[Reasoning]) -> App {
         let host = FakeHost {
+            asked: std::sync::Mutex::new(None),
             efforts: efforts.to_vec(),
             models: models.iter().map(|name| (*name).to_owned()).collect(),
             sessions: sessions
@@ -3204,6 +3210,30 @@ mod tests {
 
         assert!(app.picker().is_none());
         assert_eq!(app.take_switch(), Some(Switch::Picked("haiku".into())));
+    }
+
+    #[test]
+    fn a_switch_a_hook_asks_to_confirm_is_confirmed_in_a_picker() {
+        let host = Arc::new(FakeHost {
+            asked: std::sync::Mutex::new(Some("opus".into())),
+            ..FakeHost::default()
+        });
+        let mut app = App::new(Header {
+            model: "m".into(),
+            session_id: "current".into(),
+            permission_mode: "default".into(),
+            cwd: "/".into(),
+            effort: None,
+        })
+        .with_host(host);
+        app.switch_failed("Model switch to opus was blocked by a PreModelSwitch hook: costly");
+        let picker = app.picker().expect("a confirmation");
+        assert_eq!(picker.chosen(), Some(&Choice::ConfirmSwitch("opus".into())));
+        assert_eq!(app.apply(Action::Submit), None);
+        assert_eq!(app.take_switch(), Some(Switch::Confirmed("opus".into())));
+        // A plain refusal is only told.
+        app.switch_failed("Model switch to opus was blocked by a PreModelSwitch hook: no");
+        assert!(app.picker().is_none());
     }
 
     #[test]

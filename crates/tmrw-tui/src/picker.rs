@@ -40,6 +40,8 @@ pub(crate) enum Choice {
     Theme(String),
     /// Leave things as they are.
     NeverMind,
+    /// Switch to this model, which a `PreModelSwitch` hook asked to confirm.
+    ConfirmSwitch(String),
     /// A prompt typed earlier, back into the input (Ctrl+R).
     Prompt(String),
     /// `/add-dir <path>`: the directory added for this session, or remembered in the local
