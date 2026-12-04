@@ -870,7 +870,11 @@ impl Backend for DaemonBackend {
                 self.work.sync(project.as_deref().map(Path::new));
                 Ok(None)
             }
-            Command::GiveToAgent { ticket } => self.give_to_agent(&ticket).map(Some),
+            // The daemon has no queue of sessions: what the page shows queued are the tickets to do,
+            // and starting one now gives it to an agent.
+            Command::GiveToAgent { ticket } | Command::StartNow { id: ticket } => {
+                self.give_to_agent(&ticket).map(Some)
+            }
             Command::RetryPr { number } => {
                 let pr = self.open_pr(number).await?;
                 super::prs::retry(Path::new(&pr.project), &pr.branch)
