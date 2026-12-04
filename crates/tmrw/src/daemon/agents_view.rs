@@ -103,9 +103,18 @@ impl AgentsHost for Host<'_> {
         let Ok(jobs) = scheduler.list() else {
             return Vec::new();
         };
+        let paused: Vec<String> = match self.routine("list", "").await {
+            Ok(Value::Array(listed)) => listed
+                .iter()
+                .filter(|routine| routine["paused"] == true)
+                .filter_map(|routine| routine["id"].as_str().map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        };
         let zone = TimeZone::system();
         jobs.iter()
             .map(|job| PlannedCard {
+                paused: paused.iter().any(|id| id == job.id()),
                 id: job.id().to_owned(),
                 label: job.prompt().lines().next().unwrap_or_default().to_owned(),
                 cron: job.cron().human(),
@@ -168,6 +177,11 @@ impl AgentsHost for Host<'_> {
             AgentsAction::RemoveRoutine(id) => done(
                 self.routine("rm", &id).await,
                 format!("Removed routine {id}"),
+            ),
+            AgentsAction::PauseRoutine(id, paused) => done(
+                self.routine(if paused { "pause" } else { "resume" }, &id)
+                    .await,
+                format!("{} routine {id}", if paused { "Paused" } else { "Resumed" }),
             ),
             AgentsAction::Remove(id) => done(
                 call(self.paths, protocol::JOB_RM, json!({ "target": id })).await,

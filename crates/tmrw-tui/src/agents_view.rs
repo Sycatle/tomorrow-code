@@ -44,6 +44,8 @@ pub struct PlannedCard {
     pub cron: String,
     /// Seconds since the epoch of its next fire; `None` when nothing is left to fire.
     pub next: Option<u64>,
+    /// A paused routine does not fire until it is resumed.
+    pub paused: bool,
 }
 
 /// The group a session is shown under.
@@ -87,6 +89,8 @@ pub enum AgentsAction {
     /// Fires a routine now.
     RunRoutine(String),
     RemoveRoutine(String),
+    /// Pauses the routine (`true`) or resumes it.
+    PauseRoutine(String, bool),
 }
 
 /// What the person is typing, if anything.
@@ -245,10 +249,11 @@ impl AgentsView {
     }
 
     fn planned_key(&mut self, code: KeyCode) -> Step {
-        let id = self
+        let selected = self
             .planned_sorted()
             .get(self.planned_selected)
-            .map(|card| card.id.clone());
+            .map(|card| (card.id.clone(), card.paused));
+        let id = selected.as_ref().map(|(id, _)| id.clone());
         match code {
             KeyCode::Char('q') | KeyCode::Esc => return Step::Quit,
             KeyCode::Up | KeyCode::Char('k') => {
@@ -263,6 +268,11 @@ impl AgentsView {
             }
             KeyCode::Char('d') => {
                 return id.map_or(Step::Stay, |id| Step::Do(AgentsAction::RemoveRoutine(id)));
+            }
+            KeyCode::Char('p') => {
+                return selected.map_or(Step::Stay, |(id, paused)| {
+                    Step::Do(AgentsAction::PauseRoutine(id, !paused))
+                });
             }
             _ => {}
         }
@@ -343,7 +353,7 @@ impl AgentsView {
         );
         let line = match &self.typing {
             Typing::No if self.notice.is_empty() && self.on_planned => Line::from(Span::styled(
-                "enter run now · d remove · tab sessions · q quit",
+                "enter run now · p pause · d remove · tab sessions · q quit",
                 dim,
             )),
             Typing::No if self.notice.is_empty() => Line::from(Span::styled(
@@ -367,14 +377,17 @@ impl AgentsView {
             Style::new().fg(theme.dim).add_modifier(Modifier::BOLD),
         ))];
         for (index, card) in self.planned_sorted().into_iter().take(3).enumerate() {
-            let when = card.next.map_or("never".to_owned(), |at| {
-                let left = at.saturating_sub(self.now);
-                match left {
-                    0..=3_599 => format!("in {} min", left / 60),
-                    3_600..=86_399 => format!("in {} h", left / 3_600),
-                    _ => format!("in {} d", left / DAY),
-                }
-            });
+            let when = card.next.filter(|_| !card.paused).map_or(
+                if card.paused { "paused" } else { "never" }.to_owned(),
+                |at| {
+                    let left = at.saturating_sub(self.now);
+                    match left {
+                        0..=3_599 => format!("in {} min", left / 60),
+                        3_600..=86_399 => format!("in {} h", left / 3_600),
+                        _ => format!("in {} d", left / DAY),
+                    }
+                },
+            );
             let mut style = Style::new();
             if self.on_planned && index == self.planned_selected {
                 style = style.bg(theme.selection);
