@@ -118,6 +118,18 @@ impl HookEvent {
                 | InstructionsLoaded
                 | CwdChanged
                 | FileChanged
+                | ConfigChange
+                | PreCompact
+                | PostCompact
+                | PreModelSwitch
+                | PostModelSwitch
+                | Notification
+                | TaskCreated
+                | TaskCompleted
+                | WorktreeCreate
+                | WorktreeRemove
+                | Elicitation
+                | ElicitationResult
         )
     }
 

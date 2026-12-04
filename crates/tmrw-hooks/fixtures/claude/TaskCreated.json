@@ -1,0 +1,10 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-home-user-work-rec/s1.jsonl",
+ "cwd": "/home/user/work/rec",
+ "prompt_id": "8d083ffa-87a5-42ac-b0f2-ba8001c2020a",
+ "hook_event_name": "TaskCreated",
+ "task_id": "1",
+ "task_subject": "essai",
+ "task_description": "essai"
+}

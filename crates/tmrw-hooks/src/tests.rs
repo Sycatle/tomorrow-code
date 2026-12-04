@@ -954,6 +954,34 @@ const RECORDED: &[(&str, &str)] = &[
         "FileChanged",
         include_str!("../fixtures/claude/FileChanged.json"),
     ),
+    (
+        "Elicitation",
+        include_str!("../fixtures/claude/Elicitation.json"),
+    ),
+    (
+        "ElicitationResult",
+        include_str!("../fixtures/claude/ElicitationResult.json"),
+    ),
+    (
+        "Notification",
+        include_str!("../fixtures/claude/Notification.json"),
+    ),
+    (
+        "TaskCreated",
+        include_str!("../fixtures/claude/TaskCreated.json"),
+    ),
+    (
+        "TaskCompleted",
+        include_str!("../fixtures/claude/TaskCompleted.json"),
+    ),
+    (
+        "WorktreeCreate",
+        include_str!("../fixtures/claude/WorktreeCreate.json"),
+    ),
+    (
+        "WorktreeRemove",
+        include_str!("../fixtures/claude/WorktreeRemove.json"),
+    ),
 ];
 
 /// Fields the session adds around the event's own, which the replay does not feed.

@@ -1,0 +1,10 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-home-user-work-rec/s1.jsonl",
+ "cwd": "/home/user/work/rec",
+ "prompt_id": "e72f8d91-f6f9-415a-96e2-ca8fbaceeff8",
+ "hook_event_name": "ElicitationResult",
+ "mcp_server_name": "ask",
+ "mode": "form",
+ "action": "cancel"
+}

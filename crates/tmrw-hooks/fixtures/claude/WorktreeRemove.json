@@ -1,0 +1,8 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-home-user-work-rec/s1.jsonl",
+ "cwd": "/home/user/work/rec/.worktrees/agent-s1-1796397554",
+ "prompt_id": "e72f8d91-f6f9-415a-96e2-ca8fbaceeff8",
+ "hook_event_name": "WorktreeRemove",
+ "worktree_path": "/home/user/work/rec/.worktrees/agent-s1-1796397554"
+}
