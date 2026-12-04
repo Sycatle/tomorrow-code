@@ -124,6 +124,16 @@ impl SessionProjection {
         }
     }
 
+    /// The questions of the model that wait for an answer.
+    pub fn asks(&self) -> &[tmrw_web_types::Ask] {
+        &self.asks
+    }
+
+    /// The permissions that wait for an answer.
+    pub fn permissions(&self) -> &[tmrw_web_types::Permission] {
+        &self.permissions
+    }
+
     /// The number of the last delta.
     pub fn seq(&self) -> u64 {
         self.seq

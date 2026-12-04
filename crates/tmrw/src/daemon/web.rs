@@ -14,8 +14,9 @@ use tmrw_web::{
     Terminals, WebServer, WebSettings,
 };
 use tmrw_web_types::{
-    Change, Command, Delta, DetailDelta, PermissionMode, Reply, Routine, Session, SessionDetail,
-    SessionState, Snapshot,
+    Autonomy, Change, Command, Decision, DecisionKind, Delta, Detail, DetailDelta, PermissionMode,
+    Project, Question, Reply, Routine, Session, SessionDetail, SessionState, Signal, Snapshot,
+    TicketSource,
 };
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
@@ -198,7 +199,79 @@ impl DaemonBackend {
         } else if let Ok(event) = serde_json::from_value::<tmrw_core::Event>(item["event"].clone())
         {
             let deltas = page.projection.apply(&event, now);
+            if deltas.is_empty() {
+                return;
+            }
             page.take(deltas);
+            let decisions = decisions(id, &page.projection, now as i64);
+            drop(pages);
+            let deltas = self.vue().decide(id, decisions);
+            for delta in deltas {
+                let _ = self.live.send(delta);
+            }
+        }
+    }
+
+    /// Answers the request a decision of the Vue stands for, in its session.
+    fn resolve(
+        &self,
+        id: &str,
+        choice: Option<String>,
+        note: Option<String>,
+    ) -> Result<(), Rejected> {
+        let (session, request) = id
+            .split_once('/')
+            .ok_or_else(|| Rejected::new("no such decision"))?;
+        let answer = {
+            let pages = self.pages();
+            let page = pages
+                .get(session)
+                .ok_or_else(|| Rejected::new("no such decision"))?;
+            if let Some(ask) = page.projection.asks().iter().find(|ask| ask.id == request) {
+                let replies = ask
+                    .questions
+                    .iter()
+                    .filter_map(|question| {
+                        let picked = choice
+                            .clone()
+                            .or_else(|| question.options.first().map(|o| o.label.clone()))?;
+                        Some((
+                            question.question.clone(),
+                            tmrw_tools::Reply::Picked(vec![picked]),
+                        ))
+                    })
+                    .collect();
+                tmrw_tools::Answer::Replied {
+                    replies,
+                    notes: std::collections::BTreeMap::new(),
+                }
+            } else if page
+                .projection
+                .permissions()
+                .iter()
+                .any(|p| p.id == request)
+            {
+                match note.filter(|note| !note.trim().is_empty()) {
+                    Some(instruction) => tmrw_tools::Answer::Deny {
+                        instruction: Some(instruction),
+                    },
+                    None if choice.as_deref() == Some("deny") => {
+                        tmrw_tools::Answer::Deny { instruction: None }
+                    }
+                    None => tmrw_tools::Answer::Allow,
+                }
+            } else {
+                return Err(Rejected::new("the decision was already settled"));
+            }
+        };
+        let command = tmrw_core::Command::Permission {
+            id: request.to_owned(),
+            answer,
+        };
+        if self.jobs.command(session, &command) {
+            Ok(())
+        } else {
+            Err(Rejected::new("the session is not connected"))
         }
     }
 
@@ -272,6 +345,8 @@ impl Backend for DaemonBackend {
         let vue = self.vue();
         Snapshot {
             seq: vue.seq,
+            projects: vue.projects.values().cloned().collect(),
+            decisions: vue.decisions.values().cloned().collect(),
             sessions: vue.rows.values().cloned().collect(),
             routines: vue.routines.values().cloned().collect(),
             ..Snapshot::default()
@@ -372,6 +447,9 @@ impl Backend for DaemonBackend {
                 self.jobs.reply(&session, &text).await.map_err(refused)?;
                 Ok(None)
             }
+            Command::ResolveDecision {
+                id, choice, note, ..
+            } => self.resolve(&id, choice, note).map(|()| None),
             Command::Session { session, command } => {
                 if self.jobs.command(&session, &command) {
                     Ok(None)
@@ -461,6 +539,10 @@ struct Vue {
     seq: u64,
     rows: BTreeMap<String, Session>,
     routines: BTreeMap<String, Routine>,
+    /// The folders the sessions work in.
+    projects: BTreeMap<String, Project>,
+    /// The requests the sessions wait on, by `session/request`.
+    decisions: BTreeMap<String, Decision>,
     kept: VecDeque<Delta>,
 }
 
@@ -502,6 +584,68 @@ impl Vue {
                 }),
         );
         self.routines = routines;
+        let mut projects = BTreeMap::new();
+        for card in cards {
+            let path = card.cwd.display().to_string();
+            if projects.contains_key(&path) {
+                continue;
+            }
+            let project = self
+                .projects
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| project(&path, self.projects.len()));
+            projects.insert(path, project);
+        }
+        changes.extend(
+            projects
+                .iter()
+                .filter(|(id, project)| self.projects.get(*id) != Some(project))
+                .map(|(_, project)| Change::ProjectUpsert {
+                    value: project.clone(),
+                }),
+        );
+        self.projects = projects;
+        let gone: Vec<String> = self
+            .decisions
+            .keys()
+            .filter(|id| {
+                id.split_once('/')
+                    .is_none_or(|(session, _)| !self.rows.contains_key(session))
+            })
+            .cloned()
+            .collect();
+        for id in gone {
+            self.decisions.remove(&id);
+            changes.push(Change::DecisionRemove { id });
+        }
+        self.number(changes)
+    }
+
+    /// Puts the decisions of `session` in line with `list`; the deltas it took.
+    fn decide(&mut self, session: &str, list: Vec<Decision>) -> Vec<Delta> {
+        let prefix = format!("{session}/");
+        let mut changes: Vec<Change> = self
+            .decisions
+            .keys()
+            .filter(|id| id.starts_with(&prefix) && !list.iter().any(|d| &d.id == *id))
+            .map(|id| Change::DecisionRemove { id: id.clone() })
+            .collect();
+        for change in &changes {
+            if let Change::DecisionRemove { id } = change {
+                self.decisions.remove(id);
+            }
+        }
+        for decision in list {
+            if self.decisions.get(&decision.id).is_none() {
+                self.decisions.insert(decision.id.clone(), decision.clone());
+                changes.push(Change::DecisionUpsert { value: decision });
+            }
+        }
+        self.number(changes)
+    }
+
+    fn number(&mut self, changes: Vec<Change>) -> Vec<Delta> {
         changes
             .into_iter()
             .map(|change| {
@@ -565,6 +709,107 @@ fn row(card: &Card) -> Session {
         ticket: None,
         segments: Vec::new(),
     }
+}
+
+/// A folder the sessions work in, seen from the daemon: its branch, its backlog file.
+fn project(path: &str, index: usize) -> Project {
+    let root = Path::new(path);
+    let branch = std::fs::read_to_string(root.join(".git/HEAD"))
+        .ok()
+        .and_then(|head| {
+            head.trim()
+                .strip_prefix("ref: refs/heads/")
+                .map(str::to_owned)
+        })
+        .unwrap_or_default();
+    Project {
+        id: path.to_owned(),
+        host: "local".to_owned(),
+        path: path.to_owned(),
+        github: false,
+        color: 1 + (index % 3) as u8,
+        branch,
+        mode: None,
+        autonomy: Autonomy::Balanced,
+        ticket_source: TicketSource::None,
+        repo: None,
+        synced_at: None,
+        backlog_file: root
+            .join("docs/backlog.md")
+            .is_file()
+            .then(|| "docs/backlog.md".to_owned()),
+        slots: 0,
+        tickets: 0,
+        pull_requests: 0,
+        extensions: 0,
+        ahead: 0,
+    }
+}
+
+/// The requests the session waits on, as decisions of the Vue.
+fn decisions(session: &str, projection: &SessionProjection, now: i64) -> Vec<Decision> {
+    let head = projection.head();
+    let decision = |request: &str, kind, title: String, action: String, detail, signal| Decision {
+        id: format!("{session}/{request}"),
+        kind,
+        title,
+        context: head.title.clone(),
+        impact: 50,
+        impact_label: String::new(),
+        signal,
+        estimate_secs: 0,
+        created_at: now,
+        action,
+        objective: None,
+        project: Some(head.project.clone()),
+        outside_envelope: false,
+        detail,
+    };
+    let mut list: Vec<Decision> = projection
+        .permissions()
+        .iter()
+        .map(|p| {
+            let mut d = decision(
+                &p.id,
+                DecisionKind::Permission,
+                format!("{} : {}", p.tool, p.summary),
+                "Autoriser".to_owned(),
+                Detail::Permission {
+                    command: p.summary.clone(),
+                    note: p.caution.clone().unwrap_or_else(|| p.reason.clone()),
+                    proposal: None,
+                },
+                if p.irreversible {
+                    Signal::Bad
+                } else {
+                    Signal::Warn
+                },
+            );
+            d.outside_envelope = p.irreversible;
+            d
+        })
+        .collect();
+    list.extend(projection.asks().iter().filter_map(|ask| {
+        let first = ask.questions.first()?;
+        Some(decision(
+            &ask.id,
+            DecisionKind::Question,
+            first.question.clone(),
+            first
+                .options
+                .first()
+                .map(|o| o.label.clone())
+                .unwrap_or_default(),
+            Detail::Question {
+                question: Question {
+                    text: first.question.clone(),
+                    options: first.options.iter().map(|o| o.label.clone()).collect(),
+                },
+            },
+            Signal::Good,
+        ))
+    }));
+    list
 }
 
 /// The page of a session from its card: its head, before its events.
