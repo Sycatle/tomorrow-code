@@ -64,7 +64,13 @@ export function Foot(props: { d: SessionDetail; effort?: string }) {
       <For each={props.d.quota ?? []}>
         {(q) => <Gauge label={q.window} pct={q.used_pct} mark={q.expected_pct} note={paceNote(q)} />}
       </For>
-      <span class="keys">{t("session.keys")}</span>
+      <span class="keys">
+        {props.d.permissions.length || props.d.asks.length
+          ? t("session.keys_waiting")
+          : props.d.head.state === "working"
+            ? t("session.keys_working")
+            : t("session.keys")}
+      </span>
       <Show when={others() > 0}>
         <a class="waits" href={href("/")}>
           {t("session.waiting_others", { n: others() })}

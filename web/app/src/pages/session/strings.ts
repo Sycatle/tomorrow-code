@@ -120,7 +120,10 @@ export const fr = {
   "session.pill.effort": "Effort",
   "session.waiting_others": "{n} autre(s) session(s) t'attendent",
   "session.keys":
-    "Entrée envoie · Maj-Tab mode · Alt-Entrée en file · / commandes · Échap interrompt · p panneau",
+    "Entrée envoie · Maj-Tab mode · / commandes · Ctrl-R historique · Ctrl-G plein écran · p panneau · ? aide",
+  "session.keys_working":
+    "Échap interrompt · Entrée met en file · Alt-Entrée file stricte · o inspecter le tour",
+  "session.keys_waiting": "Une demande attend : réponds sur sa carte · Échap interrompt",
   "session.slash.usage": "Usage incorrect : /help liste les commandes",
   "session.slash.help":
     "/compact [consignes] · /autocompact on|off|n · /context · /full · /pin texte · /cost · /status · /effort auto|low…max · /fast [off] · /resume [id ou texte] · /branch · /rename nom · /undo · /diff [session] · /config réglages du projet · /exit termine la session · /clear (/reset, /new) nouvelle session",
@@ -311,7 +314,10 @@ export const en: Record<keyof typeof fr, string> = {
   "session.footmode.auto": "⏵⏵ auto mode",
   "session.footmode.plan": "⏸ plan mode",
   "session.pill.effort": "Effort",
-  "session.keys": "Enter sends · Shift-Tab mode · Alt-Enter queues · / commands · Esc interrupts · p panel",
+  "session.keys":
+    "Enter sends · Shift-Tab mode · / commands · Ctrl-R history · Ctrl-G full screen · p panel · ? help",
+  "session.keys_working": "Esc interrupts · Enter queues · Alt-Enter strict queue · o inspect the turn",
+  "session.keys_waiting": "A request waits: answer on its card · Esc interrupts",
   "session.waiting_others": "{n} other session(s) waiting for you",
   "session.slash.usage": "Wrong usage: /help lists the commands",
   "session.slash.help":
