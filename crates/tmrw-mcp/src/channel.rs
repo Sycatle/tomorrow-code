@@ -111,8 +111,18 @@ struct Shared {
     /// The servers that passed the checks, with the peer to relay permission prompts to.
     admitted: Mutex<HashMap<String, Admitted>>,
     refusals: Mutex<HashMap<String, String>>,
-    /// The last `selection_changed` of the IDE: file and text.
-    selection: Mutex<Option<(String, String)>>,
+    /// The last `selection_changed` of the IDE, while text is selected.
+    selection: Mutex<Option<IdeSelection>>,
+}
+
+/// Text selected in the IDE, as its last `selection_changed` told it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdeSelection {
+    pub file: String,
+    pub text: String,
+    /// The first line selected, from 1, and the last.
+    pub first: u64,
+    pub last: u64,
 }
 
 struct Admitted {
@@ -318,14 +328,35 @@ impl Channels {
             "selection_changed" => {
                 let file = params["filePath"].as_str().unwrap_or_default().to_string();
                 let text = params["text"].as_str().unwrap_or_default().to_string();
-                *lock(&self.shared.selection) = (!text.is_empty()).then_some((file, text));
+                let (start, end) = (&params["selection"]["start"], &params["selection"]["end"]);
+                // As Claude Code counts: a selection that ends at the start of a line leaves
+                // that line out.
+                let lines = start["line"]
+                    .as_u64()
+                    .zip(end["line"].as_u64())
+                    .map(|(from, to)| {
+                        let count = (to + 1).saturating_sub(from);
+                        let count = match end["character"].as_u64() {
+                            Some(0) => count.saturating_sub(1),
+                            _ => count,
+                        };
+                        (from + 1, from + count.max(1))
+                    });
+                *lock(&self.shared.selection) = lines
+                    .filter(|_| !text.is_empty() && !file.is_empty())
+                    .map(|(first, last)| IdeSelection {
+                        file,
+                        text,
+                        first,
+                        last,
+                    });
             }
             _ => {}
         }
     }
 
-    /// The text selected in the IDE, with its file, as of the last notification.
-    pub fn ide_selection(&self) -> Option<(String, String)> {
+    /// The text selected in the IDE, as of the last notification.
+    pub fn ide_selection(&self) -> Option<IdeSelection> {
         lock(&self.shared.selection).clone()
     }
 

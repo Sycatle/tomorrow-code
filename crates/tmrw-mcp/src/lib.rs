@@ -29,7 +29,7 @@ mod transport;
 mod wait;
 mod ws;
 
-pub use channel::{ChannelPolicy, Channels, Inbound, PermissionRequest};
+pub use channel::{ChannelPolicy, Channels, IdeSelection, Inbound, PermissionRequest};
 pub use config::{ConfigError, Paths, Scope, declared, import_server};
 pub use elicit::{ElicitationAnswer, ElicitationHooks, ElicitationRequest};
 pub use handler::Roots;

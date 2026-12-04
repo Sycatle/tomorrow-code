@@ -1118,6 +1118,7 @@ impl Harness {
         // `CLAUDE_CODE_TODO_REMINDER_MODE=off` turn the reminder of the task tools off.
         let remind_tasks = offered.keeps("TaskUpdate") && tasks_reminded;
         let reminded_boards = boards.clone();
+        let reminded_channels = channels.clone();
         let reminders: ReminderFactory = Arc::new(move |id: &SessionId, past: &[Recalled]| {
             let mut chain: Vec<Box<dyn tmrw_core::Reminders>> = vec![Box::new(
                 planning::PlanReminders::new(plans.clone(), id.0.clone(), past),
@@ -1154,6 +1155,7 @@ impl Harness {
             {
                 chain.push(Box::new(reminders::LspReminders::new(diagnostics.clone())));
             }
+            chain.push(Box::new(reminders::IdeReminders::new(reminded_channels.clone())));
             if remind_tasks {
                 chain.push(Box::new(reminders::TaskReminders::new(
                     reminded_boards.clone(),

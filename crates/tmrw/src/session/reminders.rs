@@ -261,6 +261,48 @@ impl Reminders for LspReminders {
     }
 }
 
+/// What of a selection in the IDE the model reads, as Claude Code cuts it.
+const SELECTION_CHARS: usize = 2000;
+
+/// The text selected in the IDE, told with the next prompt as Claude Code tells it, once per
+/// selection.
+pub struct IdeReminders {
+    channels: tmrw_mcp::Channels,
+    told: Option<tmrw_mcp::IdeSelection>,
+}
+
+impl IdeReminders {
+    pub fn new(channels: tmrw_mcp::Channels) -> Self {
+        Self {
+            channels,
+            told: None,
+        }
+    }
+}
+
+impl Reminders for IdeReminders {
+    fn after(&mut self, step: Step<'_>) -> Option<String> {
+        if !matches!(step, Step::Prompt(_)) {
+            return None;
+        }
+        let selection = self.channels.ide_selection()?;
+        if self.told.as_ref() == Some(&selection) {
+            return None;
+        }
+        let text = match selection.text.char_indices().nth(SELECTION_CHARS) {
+            Some((cut, _)) => format!("{}\n... (truncated)", &selection.text[..cut]),
+            None => selection.text.clone(),
+        };
+        let told = format!(
+            "The user selected the lines {} to {} from {}:\n{text}\nThis may or may not be \
+             related to the current task.",
+            selection.first, selection.last, selection.file
+        );
+        self.told = Some(selection);
+        Some(told)
+    }
+}
+
 /// Model messages without a task call, and since the last reminder, before the next one: the
 /// `TURNS_SINCE_WRITE` and `TURNS_BETWEEN_REMINDERS` of Claude Code 2.1.330.
 const TASK_TURNS: u32 = 10;
