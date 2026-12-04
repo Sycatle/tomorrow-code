@@ -1,8 +1,8 @@
 //! The depth an intention starts at: direct (a small task, in the current directory, with no
 //! ticket, worktree or framing) or autonomous (a big task: framing, then autonomous work).
 
-/// Words that say a task spans a project, not a spot of it.
-const BIG: [&str; 12] = [
+/// Words that say a task spans a project, not a spot of it, in English and in French.
+const BIG: &[&str] = &[
     "refactor",
     "migrate",
     "migration",
@@ -15,6 +15,29 @@ const BIG: [&str; 12] = [
     "integrate",
     "across",
     "every",
+    "system",
+    "tests",
+    "application",
+    "service",
+    "authentication",
+    "refactorise",
+    "refactoriser",
+    "migre",
+    "migrer",
+    "réécris",
+    "réécrire",
+    "implémente",
+    "implémenter",
+    "refonte",
+    "construis",
+    "construire",
+    "fonctionnalité",
+    "intègre",
+    "intégrer",
+    "partout",
+    "chaque",
+    "système",
+    "authentification",
 ];
 
 /// An intention longer than this, in words, is a big task whatever it says.
@@ -27,18 +50,18 @@ pub enum Depth {
 }
 
 impl Depth {
-    /// The depth chosen for an intention: autonomous when it is long, lists several steps or
-    /// names a project-wide change, direct otherwise.
+    /// The depth chosen for an intention: autonomous when it is long, lists several steps, or
+    /// names a project-wide change (two such words, or one in a long sentence), direct otherwise.
     pub fn choose(intention: &str) -> Self {
         let words = intention
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty());
-        let (count, big) = words.fold((0, false), |(count, big), word| {
+        let (count, big) = words.fold((0, 0), |(count, big), word| {
             let word = word.to_lowercase();
-            (count + 1, big || BIG.contains(&word.as_str()))
+            (count + 1, big + usize::from(BIG.contains(&word.as_str())))
         });
         let steps = intention.lines().filter(|line| is_step(line)).count();
-        if count > LONG_WORDS || steps >= 3 || big && count > 12 {
+        if count > LONG_WORDS || steps >= 3 || big >= 2 || big == 1 && count > 12 {
             Self::Autonomous
         } else {
             Self::Direct
@@ -83,6 +106,12 @@ mod tests {
     fn a_small_task_is_direct_and_a_list_is_autonomous() {
         assert_eq!(Depth::choose("fix the typo in the readme"), Depth::Direct);
         assert_eq!(Depth::choose("- a\n- b\n- c"), Depth::Autonomous);
+        assert_eq!(
+            Depth::choose("ajoute un système de comptes avec tests"),
+            Depth::Autonomous
+        );
+        assert_eq!(Depth::choose("renomme la variable x en y"), Depth::Direct);
+        assert_eq!(Depth::choose("fix the failing tests"), Depth::Direct);
         assert_eq!(Depth::Direct.toggled(), Depth::Autonomous);
     }
 }
