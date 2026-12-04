@@ -100,6 +100,8 @@ struct DaemonBackend {
     live: broadcast::Sender<Delta>,
     /// The pages of the sessions heard since the daemon started.
     pages: Mutex<HashMap<String, Page>>,
+    /// The sessions waiting for a place of agent.
+    queue: super::queue::SessionQueue,
     /// The inbox of the journal: what the sessions parked (budgets, escalations, notices), shown
     /// as decisions of the Vue and settled from the page.
     inbox: Option<tmrw_core::Inbox>,
@@ -187,6 +189,30 @@ impl DaemonBackend {
             vue: Mutex::new(Vue::default()),
             live: broadcast::channel(LIVE).0,
             pages: Mutex::default(),
+            queue: super::queue::SessionQueue::new(session_cap()),
+        }
+    }
+
+    /// The sessions that take a place of agent: those that start, work or wait for an answer.
+    fn running(&self) -> usize {
+        self.jobs
+            .list()
+            .iter()
+            .filter(|card| {
+                matches!(
+                    card.state,
+                    JobState::Starting | JobState::Working | JobState::Waiting
+                )
+            })
+            .count()
+    }
+
+    /// Starts the sessions of the queue while places are free.
+    fn drain(&self) {
+        while let Some(queued) = self.queue.next(self.running()) {
+            if let Err(error) = self.launch(queued) {
+                tracing::warn!("a queued session did not start: {error}");
+            }
         }
     }
 
@@ -466,6 +492,7 @@ impl DaemonBackend {
     async fn follow_cards(self: Arc<Self>) {
         let mut changes = self.jobs.changes();
         loop {
+            self.drain();
             self.sync();
             if changes.changed().await.is_err() {
                 break;
@@ -480,7 +507,10 @@ impl DaemonBackend {
         self.pages()
             .retain(|id, _| cards.iter().any(|card| &card.id == id));
         let added = super::projects::ProjectList::new(&self.data).paths();
-        let deltas = self.vue().refresh(&cards, self.routines.listing(), &added);
+        let queued = self.queue.list();
+        let deltas = self
+            .vue()
+            .refresh(&cards, &queued, self.routines.listing(), &added);
         for delta in deltas {
             let _ = self.live.send(delta);
         }
@@ -667,15 +697,40 @@ impl DaemonBackend {
     }
 
     fn spawn(&self, project: &str, text: String, args: Vec<String>) -> Result<Reply, Rejected> {
-        let cwd = PathBuf::from(project);
-        if !cwd.is_dir() {
+        if !Path::new(project).is_dir() {
             return Err(Rejected::new(format!("{project} is not a folder")));
         }
-        let id = crate::session::uuid();
+        let queued = super::queue::Queued {
+            id: crate::session::uuid(),
+            project: project.to_owned(),
+            text,
+            args,
+            at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs()),
+        };
+        if self.queue.has_room(self.running()) {
+            return self.launch(queued);
+        }
+        // Every place is taken: it starts as soon as one frees, in its turn.
+        let id = queued.id.clone();
+        self.queue.push(queued);
+        self.sync();
+        Ok(Reply::Started { session: id })
+    }
+
+    fn launch(&self, queued: super::queue::Queued) -> Result<Reply, Rejected> {
+        let super::queue::Queued {
+            id,
+            project,
+            text,
+            args,
+            ..
+        } = queued;
         let launch = Launch {
             id: id.clone(),
             name: None,
-            cwd,
+            cwd: PathBuf::from(project),
             exe: std::env::current_exe().unwrap_or_default(),
             args,
             prompt: Some(text).filter(|text| !text.trim().is_empty()),
@@ -1155,11 +1210,23 @@ impl Backend for DaemonBackend {
                 self.work.sync(project.as_deref().map(Path::new));
                 Ok(None)
             }
-            // The daemon has no queue of sessions: what the page shows queued are the tickets to do,
-            // and starting one now gives it to an agent.
-            Command::GiveToAgent { ticket } | Command::StartNow { id: ticket } => {
-                self.give_to_agent(&ticket).map(Some)
+            Command::MoveUp { id } => {
+                if !self.queue.move_up(&id) {
+                    return Err(Rejected::new(format!("{id} is not in the queue")));
+                }
+                self.sync();
+                Ok(None)
             }
+            // A queued session starts beyond the ceiling, once; a ticket to do goes to an agent.
+            Command::StartNow { id } => match self.queue.take(&id) {
+                Some(queued) => {
+                    let reply = self.launch(queued);
+                    self.sync();
+                    reply.map(Some)
+                }
+                None => self.give_to_agent(&id).map(Some),
+            },
+            Command::GiveToAgent { ticket } => self.give_to_agent(&ticket).map(Some),
             Command::RetryPr { number } => {
                 let pr = self.open_pr(number).await?;
                 super::prs::retry(Path::new(&pr.project), &pr.branch)
@@ -1434,10 +1501,21 @@ struct Vue {
 impl Vue {
     /// Puts the rows in line with the cards; the deltas it took.
     /// `added` are the projects added by hand, which have no session yet.
-    fn refresh(&mut self, cards: &[Card], routines: Vec<Routine>, added: &[String]) -> Vec<Delta> {
+    fn refresh(
+        &mut self,
+        cards: &[Card],
+        queued: &[super::queue::Queued],
+        routines: Vec<Routine>,
+        added: &[String],
+    ) -> Vec<Delta> {
         let rows: BTreeMap<String, Session> = cards
             .iter()
             .map(|card| (card.id.clone(), row(card)))
+            .chain(
+                queued
+                    .iter()
+                    .map(|queued| (queued.id.clone(), queued_row(queued))),
+            )
             .collect();
         let mut changes: Vec<Change> = self
             .rows
@@ -1643,6 +1721,45 @@ fn row(card: &Card) -> Session {
         ticket: None,
         segments: Vec::new(),
     }
+}
+
+/// A session waiting for a place, as the Sessions page shows it.
+fn queued_row(queued: &super::queue::Queued) -> Session {
+    let title: String = queued
+        .text
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(60)
+        .collect();
+    Session {
+        id: queued.id.clone(),
+        title,
+        project: queued.project.clone(),
+        branch: String::new(),
+        state: SessionState::Queued,
+        status: "démarre dès qu'une place se libère".to_owned(),
+        account: String::new(),
+        started_at: queued.at as i64,
+        ended_at: None,
+        objective: None,
+        ticket: None,
+        segments: Vec::new(),
+    }
+}
+
+/// The places of agents: `maxConcurrent` of the user's settings, else eight.
+fn session_cap() -> usize {
+    let Ok(dirs) = tmrw_config::Dirs::from_env() else {
+        return super::queue::DEFAULT_CAP;
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    tmrw_config::Config::load(&cwd, dirs.config())
+        .max_concurrent()
+        .ok()
+        .flatten()
+        .unwrap_or(super::queue::DEFAULT_CAP)
 }
 
 /// A folder the sessions work in, seen from the daemon: its branch, its backlog file.

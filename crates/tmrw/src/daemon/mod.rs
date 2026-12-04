@@ -26,6 +26,7 @@ mod projects;
 pub(crate) mod protocol;
 mod prs;
 mod pty;
+mod queue;
 mod review;
 mod routines;
 mod server;
