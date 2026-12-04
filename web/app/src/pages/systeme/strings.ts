@@ -8,7 +8,8 @@ export const fr = {
   "sys.add_2": "Elle affiche un code à 6 chiffres ; saisis-le ici :",
   "sys.add_3":
     "Les projets de la machine apparaissent dans le sélecteur ; tes réglages globaux s'y appliquent.",
-  "sys.joined": "gpu-box rejoint ta flotte · 2 projets détectés",
+  "sys.joined": "{host} rejoint ta flotte",
+  "sys.join_failed": "Aucune machine n'a ce code : relance `tmrw daemon --join` dessus",
   "sys.update_avail": "{v} dispo",
   "sys.unreachable":
     "Injoignable depuis {since}. Ses sessions sont en pause, rien n'est perdu : le journal reprend au retour de la machine.",
@@ -97,7 +98,8 @@ export const en: Record<keyof typeof fr, string> = {
   "sys.add_then": "then",
   "sys.add_2": "It shows a 6-digit code; type it here:",
   "sys.add_3": "The machine's projects appear in the selector; your global settings apply to it.",
-  "sys.joined": "gpu-box joined your fleet · 2 projects detected",
+  "sys.joined": "{host} joined your fleet",
+  "sys.join_failed": "No machine holds this code: run `tmrw daemon --join` on it again",
   "sys.update_avail": "{v} available",
   "sys.unreachable":
     "Unreachable since {since}. Its sessions are paused, nothing is lost: the journal resumes when the machine is back.",

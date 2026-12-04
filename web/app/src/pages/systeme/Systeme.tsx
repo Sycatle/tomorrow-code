@@ -1,5 +1,5 @@
 import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
-import { isEmpty, send, state } from "../../data";
+import { ask, isEmpty, send, state } from "../../data";
 import { ago, clock, nowSecs } from "../../format";
 import type { Access } from "../../gen/Access";
 import type { AuditKind } from "../../gen/AuditKind";
@@ -351,10 +351,17 @@ export default function Systeme() {
                           ref={(el) => queueMicrotask(() => el.focus())}
                           onInput={(e) => {
                             if (e.currentTarget.value.length === 6) {
-                              void send({ cmd: "join_host", code: e.currentTarget.value });
+                              const code = e.currentTarget.value;
                               e.currentTarget.value = "";
                               setAdding(false);
-                              toast(t("sys.joined"));
+                              void ask({ cmd: "join_host", code }).then((reply) => {
+                                if (reply?.reply === "answer") {
+                                  toast(t("sys.joined", { host: reply.text }));
+                                  void refetch();
+                                } else {
+                                  toast(t("sys.join_failed"));
+                                }
+                              });
                             }
                           }}
                         />

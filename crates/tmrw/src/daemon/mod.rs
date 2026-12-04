@@ -62,6 +62,9 @@ pub struct DaemonArgs {
     /// Log file (default: $XDG_STATE_HOME/tmrw/daemon.log)
     #[arg(long, global = true, value_name = "PATH")]
     log_file: Option<PathBuf>,
+    /// Show a six-digit code to type in the System page of the web, to join that daemon's fleet
+    #[arg(long)]
+    join: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -86,6 +89,9 @@ enum DaemonCommand {
     Status,
     /// Tail the daemon log (Ctrl-C to stop)
     Logs,
+    /// Whether this machine waits with that code of `--join` (spends it); asked over SSH
+    #[command(hide = true)]
+    JoinCheck { code: String },
     /// Shut down the supervisor and terminate background sessions
     Stop {
         /// Also stop a transient (non-service) daemon
@@ -206,6 +212,21 @@ pub async fn run(
     err: &mut impl Write,
 ) -> i32 {
     let log_file = args.log_file.clone();
+    if args.join {
+        return match crate::join::JoinCode::new(dirs.state()).issue() {
+            Ok(code) => {
+                let _ = writeln!(
+                    out,
+                    "Code : {code}\nSaisis-le dans Système > Ajouter une machine, dans les 5 minutes.\nLe daemon qui le reçoit doit joindre cette machine par SSH (un `Host` de son ~/.ssh/config)."
+                );
+                0
+            }
+            Err(error) => {
+                let _ = writeln!(err, "cannot keep the code: {error}");
+                1
+            }
+        };
+    }
     let paths = DaemonPaths::from_dirs(dirs, args.log_file);
     let command = match args.command {
         Some(command) => command,
@@ -215,7 +236,7 @@ pub async fn run(
         None => {
             let _ = writeln!(
                 err,
-                "Usage: tmrw daemon <run|install|uninstall|start|restart|status|logs|stop> [options]. See `tmrw daemon --help`."
+                "Usage: tmrw daemon <run|install|uninstall|start|restart|status|logs|stop> [options], or `tmrw daemon --join`. See `tmrw daemon --help`."
             );
             return 1;
         }
@@ -239,6 +260,9 @@ pub async fn run(
                 1
             }
         },
+        DaemonCommand::JoinCheck { code } => {
+            i32::from(!crate::join::JoinCode::new(dirs.state()).redeem(&code))
+        }
         DaemonCommand::Stop { any, keep_workers } => {
             stop(&paths, any, keep_workers, out, err).await
         }

@@ -1137,6 +1137,17 @@ impl Backend for DaemonBackend {
                 self.modes().set_global(enabled).map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::JoinHost { code } => {
+                let dirs = tmrw_config::Dirs::from_env()
+                    .map_err(|_| Rejected::new("there is no folder of tmrw for the hosts"))?;
+                let host = crate::remote::join(&dirs, &code)
+                    .await
+                    .map_err(Rejected::new)?;
+                Ok(Some(Reply::Answer {
+                    text: host,
+                    actions: Vec::new(),
+                }))
+            }
             Command::ForgetHost { host } => {
                 let dirs = tmrw_config::Dirs::from_env()
                     .map_err(|_| Rejected::new("there is no folder of tmrw for the hosts"))?;
@@ -1289,7 +1300,6 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
-            _ => Err(Rejected::new("the daemon does not run this command yet")),
         }
     }
 

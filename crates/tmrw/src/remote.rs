@@ -314,6 +314,59 @@ async fn install_binary(ssh: &Ssh, host: &str) -> Result<(), String> {
         .ok_or_else(|| format!("cannot put the binary in place on {host}"))
 }
 
+/// The host of `~/.ssh/config` that holds `code` from `tmrw daemon --join`, added to the fleet
+/// with the extensions of `~/.claude`; its name.
+pub(crate) async fn join(dirs: &Dirs, code: &str) -> Result<String, String> {
+    if !crate::join::well_formed(code) {
+        return Err("the code has six digits".into());
+    }
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let config = std::fs::read_to_string(Path::new(&home).join(".ssh/config")).unwrap_or_default();
+    let store = RemoteStore(dirs.config().join("remotes.json"));
+    let known = store.load().hosts;
+    let candidates: Vec<String> = crate::join::ssh_hosts(&config)
+        .into_iter()
+        .filter(|host| !known.contains(host))
+        .collect();
+    if candidates.is_empty() {
+        return Err("no host of ~/.ssh/config is left to join".into());
+    }
+    let ssh = Ssh::from_config(dirs);
+    let asks = candidates.iter().map(|host| {
+        let ssh = ssh.clone();
+        async move {
+            let mut command = ssh.command_with(
+                &["-o", "BatchMode=yes"],
+                host,
+                &[REMOTE_BIN, "daemon", "join-check", code],
+            );
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let holds = tokio::time::timeout(PROBE, command.status())
+                .await
+                .is_ok_and(|status| status.is_ok_and(|status| status.success()));
+            holds.then(|| host.clone())
+        }
+    });
+    let host = futures::future::join_all(asks)
+        .await
+        .into_iter()
+        .flatten()
+        .next()
+        .ok_or("no host holds this code: run `tmrw daemon --join` on it again")?;
+    if let Err(error) = copy_extensions(&ssh, &host).await {
+        tracing::warn!("extensions not copied to {host}: {error}");
+    }
+    let mut remotes = store.load();
+    remotes.hosts.push(host.clone());
+    store
+        .save(&remotes)
+        .map_err(|error| format!("cannot write {}: {error}", store.0.display()))?;
+    Ok(host)
+}
+
 /// The extensions of `~/.claude` that exist, as a tar stream into the host's `~/.claude`.
 async fn copy_extensions(ssh: &Ssh, host: &str) -> Result<(), String> {
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;

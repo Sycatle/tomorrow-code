@@ -22,6 +22,7 @@ pub mod headless;
 pub mod import;
 pub mod interactive;
 pub mod jev;
+pub(crate) mod join;
 pub mod login;
 pub mod mcp_serve;
 pub mod model_settings;
