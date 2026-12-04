@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
@@ -120,6 +121,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/system", get(system))
         .route("/api/settings", get(settings))
         .route("/api/extensions", get(extensions))
+        .route(
+            "/api/upload",
+            post(upload).layer(DefaultBodyLimit::max(crate::UPLOAD_MAX)),
+        )
         .route("/api/tree", get(code_tree))
         .route("/api/file", get(code_file))
         .route("/api/preview", get(code_preview))
@@ -385,6 +390,28 @@ async fn on_code<T: serde::Serialize + Send + 'static>(
     match tokio::task::spawn_blocking(move || read(crate::Code::new(root), id)).await {
         Ok(Ok(value)) => Json(value).into_response(),
         Ok(Err(error)) => (StatusCode::NOT_FOUND, error).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    #[serde(default)]
+    name: String,
+}
+
+/// A file attached to a new session: kept, and its id returned for the start to name.
+async fn upload(
+    State(app): State<Arc<App>>,
+    Query(query): Query<UploadQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(uploads) = app.backend.uploads() else {
+        return StatusCode::NOT_IMPLEMENTED.into_response();
+    };
+    match tokio::task::spawn_blocking(move || uploads.keep(&query.name, &body)).await {
+        Ok(Ok(id)) => Json(serde_json::json!({ "id": id })).into_response(),
+        Ok(Err(error)) => (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

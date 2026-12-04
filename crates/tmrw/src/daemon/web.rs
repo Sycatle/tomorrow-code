@@ -397,6 +397,20 @@ impl DaemonBackend {
         ))
     }
 
+    /// The prompt, followed by the paths of the files the web attached, which the model reads.
+    fn with_attachments(&self, text: String, ids: &[String]) -> String {
+        let uploads = tmrw_web::Uploads::new(self.data.join("uploads"));
+        let paths: Vec<String> = ids
+            .iter()
+            .filter_map(|id| uploads.path(id))
+            .map(|path| format!("- {}", path.display()))
+            .collect();
+        if paths.is_empty() {
+            return text;
+        }
+        format!("{text}\n\nAttached files:\n{}", paths.join("\n"))
+    }
+
     /// The Code page of a project the daemon knows.
     fn code(&self, project: &str) -> Result<tmrw_web::Code, Rejected> {
         self.vue()
@@ -519,7 +533,8 @@ impl Backend for DaemonBackend {
                 if let Some(cents) = session.budget_cents.filter(|cents| *cents > 0) {
                     args.push(format!("--max-budget-usd={:.2}", cents as f64 / 100.0));
                 }
-                self.spawn(&session.project, session.text, args).map(Some)
+                let text = self.with_attachments(session.text, &session.attachments);
+                self.spawn(&session.project, text, args).map(Some)
             }
             Command::Intent {
                 text, autonomous, ..
@@ -695,6 +710,10 @@ impl Backend for DaemonBackend {
     fn extensions(&self, project: Option<&str>) -> Option<tmrw_web_types::Extensions> {
         let project = project.filter(|id| self.vue().projects.contains_key(*id));
         Some(self.extensions_page().ok()?.list(project))
+    }
+
+    fn uploads(&self) -> Option<tmrw_web::Uploads> {
+        Some(tmrw_web::Uploads::new(self.data.join("uploads")))
     }
 
     fn code_root(&self, project: Option<&str>) -> Option<(String, PathBuf)> {
