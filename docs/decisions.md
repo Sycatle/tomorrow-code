@@ -1260,3 +1260,7 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   d'après le schéma du binaire 2.1.332 et marquées comme dérivées.
 - Web (l.631) : `JoinHost` (appairage par code à six chiffres, `tmrw daemon --join`), `MoveUp` (file de sessions
   à plafond réglable) et `ApplyLever` (leviers calculés depuis la prévision de l'objectif) sont implémentés.
+- Plan B effectif (l.235, 356) : le daemon applique le choix de la personne à toutes les sessions garées sur un
+  crédit refusé, pas seulement à celle qui a demandé. La clé API relance la session sur ce compte (`--account`) ;
+  un autre provider la relance sur son premier modèle (`--model`), qui compacte d'abord la conversation reprise
+  (`/compact` de handoff) puis continue. Réessayer ou enregistrer une clé laisse la session où elle est.

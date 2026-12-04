@@ -112,7 +112,7 @@ pub use narrative::{
 };
 pub use outputs::BoundedOutputs;
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
-pub use planb::{Choices, PlanB, ProviderChoice};
+pub use planb::{Choices, PlanB, ProviderChoice, notice as plan_b_notice};
 pub use postmortem::{Failure, Motif, Postmortem};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};

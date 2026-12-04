@@ -21,6 +21,7 @@ mod journal_page;
 mod log;
 mod objectives;
 mod pilot;
+mod plan_b;
 mod planning;
 mod projects;
 pub(crate) mod protocol;

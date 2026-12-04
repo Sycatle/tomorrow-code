@@ -250,6 +250,79 @@ impl DaemonBackend {
         self.jobs.reply(session, &text).await.map_err(refused)
     }
 
+    /// Settles the plan B decision `entry` and every other one still pending with the option the
+    /// person picked, then moves each parked session where the answer says: the API key account,
+    /// or the model of another provider, which takes the conversation over compacted.
+    async fn plan_b(
+        &self,
+        inbox: &tmrw_core::Inbox,
+        entry: &tmrw_core::InboxEntry,
+        picked: Option<&str>,
+    ) -> Result<(), Rejected> {
+        let answer = super::plan_b::answer(&entry.question, entry.recommendation.as_ref(), picked);
+        let journal = self.data.join("journal.db");
+        let pending = tokio::task::spawn_blocking(move || {
+            tmrw_store::Journal::open(journal)
+                .and_then(|journal| journal.inbox_pending(0, INBOX_SHOWN))
+                .map(|page| page.entries)
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default();
+        let mut parked: Vec<tmrw_core::InboxEntry> = pending
+            .into_iter()
+            .filter(|other| other.kind == tmrw_core::InboxKind::PlanB && other.id != entry.id)
+            .collect();
+        parked.insert(0, entry.clone());
+        let key = super::plan_b::api_key_account();
+        for decision in parked {
+            let notice = tmrw_core::plan_b_notice(&decision.id, Some(&answer));
+            let session = decision.session.0.clone();
+            match super::plan_b::switch(&answer, key.as_deref(), &notice) {
+                Some(switch) => {
+                    inbox
+                        .settle(&decision.id, answer.clone(), tmrw_core::SettledBy::Person)
+                        .await
+                        .map_err(Rejected::new)?;
+                    if self
+                        .jobs
+                        .relaunch_with(
+                            &session,
+                            std::env::current_exe().unwrap_or_default(),
+                            switch.flag,
+                            &switch.value,
+                        )
+                        .await
+                        .is_ok()
+                    {
+                        for text in &switch.typed {
+                            let _ = self.jobs.reply(&session, text).await;
+                        }
+                    }
+                }
+                None => {
+                    let decide = tmrw_core::Command::Decide {
+                        id: decision.id.clone(),
+                        answer: answer.clone(),
+                    };
+                    if !self.jobs.command(&session, &decide) {
+                        inbox
+                            .settle(&decision.id, answer.clone(), tmrw_core::SettledBy::Person)
+                            .await
+                            .map_err(Rejected::new)?;
+                    }
+                }
+            }
+            let deltas = self
+                .vue()
+                .decide_one_less(&format!("{INBOX}/{}", decision.id));
+            for delta in deltas {
+                let _ = self.live.send(delta);
+            }
+        }
+        Ok(())
+    }
+
     /// Puts the entries the inbox holds in the Vue, until the daemon ends.
     async fn follow_inbox(self: Arc<Self>) {
         loop {
@@ -294,6 +367,9 @@ impl DaemonBackend {
         .ok_or_else(|| Rejected::new("no such decision"))?;
         if entry.kind == tmrw_core::InboxKind::Escalation && choice.as_deref() != Some(LEAVE) {
             self.hand_off(&entry, note.as_deref()).await?;
+        }
+        if entry.kind == tmrw_core::InboxKind::PlanB {
+            return self.plan_b(inbox, &entry, choice.as_deref()).await;
         }
         let answer = inbox_answer(&entry, choice, note);
         // A session that runs here settles it itself and gets the answer back.
@@ -1889,6 +1965,7 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
         InboxKind::Permission => return None,
     };
     let title = match entry.kind {
+        InboxKind::PlanB => "Abonnement refusé pour ce client : comment continuer ?".to_owned(),
         InboxKind::Escalation => format!(
             "Session bloquée : la reprendre sur {} ?",
             question["model"].as_str().unwrap_or("le modèle fort")
@@ -1907,6 +1984,12 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
     let mut options: Vec<String> = match entry.kind {
         InboxKind::Notice => vec!["Vu".to_owned()],
         InboxKind::Escalation => vec![HAND_OFF.to_owned(), LEAVE.to_owned()],
+        InboxKind::PlanB => question["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(super::plan_b::label)
+            .collect(),
         _ => pick("options")
             .and_then(|options| options.as_array().cloned())
             .unwrap_or_default()
@@ -1914,7 +1997,11 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
             .filter_map(label)
             .collect(),
     };
-    if let Some(recommended) = entry.recommendation.as_ref().and_then(label) {
+    let recommended = match entry.kind {
+        InboxKind::PlanB => entry.recommendation.as_ref().and_then(super::plan_b::label),
+        _ => entry.recommendation.as_ref().and_then(label),
+    };
+    if let Some(recommended) = recommended {
         options.retain(|option| *option != recommended);
         options.insert(0, recommended);
     }

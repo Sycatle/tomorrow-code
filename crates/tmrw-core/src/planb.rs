@@ -130,11 +130,7 @@ impl PlanB {
                 parked.decision = None;
                 std::mem::take(&mut parked.sessions)
             };
-            let text = format!(
-                "<system-notification>Decision {}: {}</system-notification>",
-                settled.id,
-                answer_text(settled.answer.as_ref())
-            );
+            let text = notice(&settled.id, settled.answer.as_ref());
             for (_, commands) in sessions {
                 let Some(commands) = commands.upgrade() else {
                     continue;
@@ -151,6 +147,14 @@ impl PlanB {
             let _ = plan.inbox.applied(&settled.id).await;
         });
     }
+}
+
+/// What a session parked on the decision `id` is told of its answer.
+pub fn notice(id: &str, answer: Option<&Value>) -> String {
+    format!(
+        "<system-notification>Decision {id}: {}</system-notification>",
+        answer_text(answer)
+    )
 }
 
 fn answer_text(answer: Option<&Value>) -> String {
