@@ -160,6 +160,13 @@ async fn run() -> ExitCode {
             debug,
             verbose,
         })) => {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            if transport == tmrw::cli::ServeTransport::Http
+                && !tmrw::mcp_serve::transport_placed(&args)
+            {
+                eprintln!("{}", tmrw::mcp_serve::MISPLACED_TRANSPORT);
+                return ExitCode::FAILURE;
+            }
             let vars = tmrw_config::Env::from_process().into_vars();
             let serve = tmrw::mcp_serve::Serve {
                 transport,
