@@ -49,6 +49,7 @@ mod recall;
 mod reminders;
 mod router_signals;
 mod rule_secret;
+mod share_tunnel;
 mod rules;
 mod selection;
 mod services;

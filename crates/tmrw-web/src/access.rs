@@ -1,6 +1,7 @@
 //! How a phone reaches this machine (spec 2-web § 1): Tailscale Serve over HTTPS, or an SSH
 //! tunnel. tmrw only reads: it asks the `tailscale` CLI for the name of the machine and for what it
-//! serves, and tells the user the command to run. The public Funnel is never accepted.
+//! serves, and tells the user the command to run. The public Funnel is accepted only for a `/share`
+//! link, which `/share` publishes on its own port.
 
 use serde_json::Value;
 use tmrw_web_types::{Access, AccessState};

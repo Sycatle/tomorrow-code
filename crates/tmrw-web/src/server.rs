@@ -139,7 +139,10 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
     } else {
         request.method()
     };
-    if !app.gate.admits(method, request.headers()) {
+    if !app
+        .gate
+        .admits(method, request.uri().path(), request.headers())
+    {
         return StatusCode::FORBIDDEN.into_response();
     }
     // The front and the exchange of a code are open: the page that pairs must load first.

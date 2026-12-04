@@ -48,12 +48,15 @@ impl Journal {
             .optional()?)
     }
 
-    /// Revokes every link of the session; how many there were.
-    pub fn revoke_shares(&self, session_id: &str) -> Result<usize, Error> {
-        Ok(self.conn.execute(
-            "DELETE FROM share_links WHERE session_id = ?1",
-            [session_id],
-        )?)
+    /// Revokes every link of the session; the tokens they had.
+    pub fn revoke_shares(&self, session_id: &str) -> Result<Vec<String>, Error> {
+        let mut statement = self
+            .conn
+            .prepare("DELETE FROM share_links WHERE session_id = ?1 RETURNING token")?;
+        let tokens = statement
+            .query_map([session_id], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(tokens)
     }
 
     /// The page a link opens: the session as read-only text, `None` when the token opens nothing.

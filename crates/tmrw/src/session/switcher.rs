@@ -907,20 +907,22 @@ impl SessionHost for Switcher {
     fn share(&self, session_id: &str, revoke: bool) -> Result<String, String> {
         let journal = Journal::open(&self.inner.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;
+        let tunnel = super::share_tunnel::ShareTunnel::from_config(&self.inner.cwd);
         if revoke {
             let closed = journal
                 .revoke_shares(session_id)
                 .map_err(|error| format!("cannot write the journal: {error}"))?;
-            return Ok(format!("{closed} link(s) revoked"));
+            for token in &closed {
+                tunnel.close(token);
+            }
+            return Ok(format!("{} link(s) revoked", closed.len()));
         }
         let token = journal
             .create_share(session_id)
             .map_err(|error| format!("cannot write the journal: {error}"))?
             .ok_or("the session has no message yet")?;
-        let host = tailnet_name().ok_or("Tailscale is not running: use tmrw export")?;
-        Ok(format!(
-            "https://{host}/share/{token} (read only, 30 days, /share revoke closes it)"
-        ))
+        let url = tunnel.open(&token)?;
+        Ok(format!("{url} (read only, 30 days, /share revoke closes it)"))
     }
 
     fn activity_since(&self, since_ms: i64) -> Option<(u64, u64)> {
@@ -1260,17 +1262,6 @@ fn title(opening: &[String]) -> String {
                 }
             },
         )
-}
-
-/// The MagicDNS name of this machine, from the `tailscale` CLI.
-fn tailnet_name() -> Option<String> {
-    let output = std::process::Command::new("tailscale")
-        .args(["status", "--json"])
-        .output()
-        .ok()?;
-    let status: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let name = status["Self"]["DNSName"].as_str()?.trim_end_matches('.');
-    (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[cfg(test)]
