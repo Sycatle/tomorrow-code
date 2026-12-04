@@ -69,7 +69,7 @@ pub async fn run(
     result?;
     Ok(Leaving::new(
         app.exit(),
-        app.has_work(),
+        (app.has_work(), app.is_running()),
         app.header().session_id.clone(),
         app.teleport_host().map(str::to_owned),
         app.lang(),

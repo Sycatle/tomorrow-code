@@ -339,7 +339,15 @@ async fn hand_over(leaving: &tmrw_tui::Leaving, prompt: Option<&str>) {
             }
         }
         (Exit::Background, Some(paths)) => {
-            match crate::daemon::sessions::hand_off(paths, &leaving.session, prompt, true).await {
+            match crate::daemon::sessions::hand_off(
+                paths,
+                &leaving.session,
+                prompt,
+                true,
+                leaving.turn,
+            )
+            .await
+            {
                 Ok(done) => attached = done,
                 Err(message) => {
                     eprintln!("Error: ended instead of moving to the background: {message}")
@@ -352,9 +360,15 @@ async fn hand_over(leaving: &tmrw_tui::Leaving, prompt: Option<&str>) {
             }
         }
         (Exit::Closed, Some(paths)) if leaving.working && !in_worker => {
-            attached = crate::daemon::sessions::hand_off(paths, &leaving.session, prompt, false)
-                .await
-                .unwrap_or(false);
+            attached = crate::daemon::sessions::hand_off(
+                paths,
+                &leaving.session,
+                prompt,
+                false,
+                leaving.turn,
+            )
+            .await
+            .unwrap_or(false);
         }
         _ => {}
     }

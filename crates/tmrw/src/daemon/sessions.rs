@@ -341,6 +341,7 @@ pub async fn hand_off(
     id: &str,
     prompt: Option<&str>,
     start: bool,
+    turn: bool,
 ) -> Result<bool, String> {
     let mut client = if start {
         ensure(paths).await?
@@ -357,7 +358,8 @@ pub async fn hand_off(
         cwd: std::env::current_dir().unwrap_or_default(),
         exe: std::env::current_exe().unwrap_or_default(),
         args: worker_args(std::env::args().skip(1), prompt),
-        prompt: None,
+        // The turn the screen left goes on in the worker.
+        prompt: turn.then(|| super::jobs::CONTINUE.to_owned()),
         env,
         resume_from: Some(id.to_owned()),
     };

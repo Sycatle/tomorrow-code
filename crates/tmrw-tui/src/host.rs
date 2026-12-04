@@ -46,6 +46,8 @@ pub struct Leaving {
     pub exit: Exit,
     /// Something was still at work: leaving passes to the background when the daemon runs.
     pub working: bool,
+    /// A turn was running: the worker that takes the session over goes on with it.
+    pub turn: bool,
     pub session: String,
     /// The host `/teleport` named, when the exit is `Exit::Teleport`.
     pub teleport: Option<String>,
@@ -56,7 +58,7 @@ pub struct Leaving {
 impl Leaving {
     pub(crate) fn new(
         exit: Exit,
-        working: bool,
+        (working, turn): (bool, bool),
         session: String,
         teleport: Option<String>,
         lang: tmrw_config::Lang,
@@ -65,6 +67,7 @@ impl Leaving {
         Self {
             exit,
             working,
+            turn,
             session,
             teleport,
             lang,

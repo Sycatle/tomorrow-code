@@ -32,8 +32,9 @@ const MAX_CRASHES: u32 = 3;
 /// Room of the news feed; a listener further behind loses some and says so.
 const NEWS: usize = 4096;
 const CRASH_LOOP: &str = "worker crashed repeatedly; use respawn to try again";
-/// What a recovered worker is told when it was in the middle of a turn.
-const CONTINUE: &str = "Go on with what you were doing when I interrupted you.";
+/// What a worker is told when it takes a session over in the middle of a turn: recovered after
+/// a crash, or handed over by a screen that closed (`/background`).
+pub(super) const CONTINUE: &str = "Go on with what you were doing when I interrupted you.";
 /// The terminal a worker starts in, until someone attaches.
 const START_SIZE: (u16, u16) = (120, 40);
 
