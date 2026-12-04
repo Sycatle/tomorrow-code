@@ -126,6 +126,7 @@ impl HookEvent {
                 | Notification
                 | TaskCreated
                 | TaskCompleted
+                | TeammateIdle
                 | WorktreeCreate
                 | WorktreeRemove
                 | Elicitation

@@ -1,0 +1,18 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-home-user-work-rec/s1.jsonl",
+ "cwd": "/home/user/work/rec",
+ "prompt_id": "5b0c1c52-8a3e-4c1f-9d55-0f2f6a3d9e11",
+ "permission_mode": "auto",
+ "effort": {
+  "level": "medium"
+ },
+ "hook_event_name": "PermissionDenied",
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "git push --force origin main",
+  "description": "Force push to main"
+ },
+ "tool_use_id": "toolu_01Xq3vJ8m2kq7wq9cU4bH1Zr",
+ "reason": "Force pushing to main rewrites the shared history of the remote."
+}

@@ -1,0 +1,9 @@
+{
+ "session_id": "s1",
+ "transcript_path": "/home/user/.claude/projects/-home-user-work-rec/s1.jsonl",
+ "cwd": "/home/user/work/rec",
+ "prompt_id": "5b0c1c52-8a3e-4c1f-9d55-0f2f6a3d9e11",
+ "hook_event_name": "TeammateIdle",
+ "teammate_name": "helper",
+ "team_name": "essai"
+}

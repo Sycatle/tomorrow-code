@@ -982,6 +982,16 @@ const RECORDED: &[(&str, &str)] = &[
         "WorktreeRemove",
         include_str!("../fixtures/claude/WorktreeRemove.json"),
     ),
+    // Not recorded: written after the schema and the caller in the 2.1.332 binary, as `claude -p`
+    // fires neither (the auto mode's classifier refuses; `TeamCreate` is not offered).
+    (
+        "PermissionDenied",
+        include_str!("../fixtures/claude/PermissionDenied.json"),
+    ),
+    (
+        "TeammateIdle",
+        include_str!("../fixtures/claude/TeammateIdle.json"),
+    ),
 ];
 
 /// Fields the session adds around the event's own, which the replay does not feed.
