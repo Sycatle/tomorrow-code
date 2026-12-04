@@ -16,6 +16,7 @@ use super::{data_folder, read_json};
 use crate::cli::{MarketplaceCommand, PluginCommand, PluginScope};
 
 /// The files `tmrw plugin` reads and writes: those of `~/.claude` and of the project.
+#[derive(Clone)]
 pub struct PluginHome {
     /// `~/.claude`, or `$CLAUDE_CONFIG_DIR`.
     config_dir: PathBuf,
@@ -24,7 +25,9 @@ pub struct PluginHome {
     /// What a marketplace's relative path is relative to.
     cwd: PathBuf,
     /// What the person said ahead of a command source's run (`-y`, `--accept-command`).
-    consent: std::cell::RefCell<super::command_source::Consent>,
+    consent: std::sync::Arc<std::sync::Mutex<super::command_source::Consent>>,
+    /// Run from a session (`/plugin`): no question is asked on the terminal.
+    in_session: bool,
 }
 
 impl PluginHome {
@@ -33,7 +36,8 @@ impl PluginHome {
             config_dir: config_dir.to_path_buf(),
             root: root.to_path_buf(),
             cwd: root.to_path_buf(),
-            consent: std::cell::RefCell::default(),
+            consent: std::sync::Arc::default(),
+            in_session: false,
         }
     }
 
@@ -75,6 +79,58 @@ impl PluginHome {
     /// The data folder of the plugin `id`.
     fn data_dir(&self, id: &str) -> PathBuf {
         self.plugins_dir().join("data").join(data_folder(id))
+    }
+
+    /// The same home, for `/plugin` in a session: the terminal belongs to the session.
+    pub fn in_session(self) -> Self {
+        Self {
+            in_session: true,
+            ..self
+        }
+    }
+
+    /// Whether a person can answer on this terminal.
+    pub(super) fn can_ask(&self) -> bool {
+        !self.in_session && super::command_source::at_terminal()
+    }
+
+    /// `/plugin args`: the command of `tmrw plugin args`, its output as the answer; the installed
+    /// plugins and the marketplaces without arguments.
+    pub fn slash(&self, args: &str) -> String {
+        use clap::Parser;
+        let words: Vec<&str> = args.split_whitespace().collect();
+        let words = if words.is_empty() {
+            vec!["list"]
+        } else {
+            words
+        };
+        let cli = match crate::cli::Cli::try_parse_from(
+            ["tmrw", "plugin"].into_iter().chain(words.iter().copied()),
+        ) {
+            Ok(cli) => cli,
+            Err(error) => return error.to_string(),
+        };
+        let Some(crate::cli::Command::Plugin(command)) = cli.command else {
+            return "Usage: /plugin [list|install|enable|disable|uninstall|update|marketplace …]"
+                .to_owned();
+        };
+        let listing = matches!(command, PluginCommand::List { .. }) && args.trim().is_empty();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = self.run(command, &mut out, &mut err);
+        if listing {
+            let _ = self.run(
+                PluginCommand::Marketplace(MarketplaceCommand::List { json: false }),
+                &mut out,
+                &mut err,
+            );
+        }
+        let mut text = String::from_utf8_lossy(&out).into_owned();
+        text.push_str(&String::from_utf8_lossy(&err));
+        match (code, text.trim().is_empty()) {
+            (0, true) => "Done.".to_owned(),
+            (_, true) => format!("The command failed (exit {code})."),
+            _ => text.trim_end().to_owned(),
+        }
     }
 
     /// Runs `command`; its exit code.
@@ -129,10 +185,14 @@ impl PluginHome {
                 yes,
                 accept_command,
             } => {
-                *self.consent.borrow_mut() = super::command_source::Consent {
-                    yes,
-                    accept: accept_command,
-                };
+                *self
+                    .consent
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    super::command_source::Consent {
+                        yes,
+                        accept: accept_command,
+                    };
                 let added = marketplace.map(|source| self.add_market(&source, scope, &[]));
                 match added {
                     Some(Ok(added)) if !added.succeeded() => Ok(added.print(json, out, err)),
@@ -149,10 +209,14 @@ impl PluginHome {
                 yes,
                 accept_command,
             } => {
-                *self.consent.borrow_mut() = super::command_source::Consent {
-                    yes,
-                    accept: accept_command,
-                };
+                *self
+                    .consent
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    super::command_source::Consent {
+                        yes,
+                        accept: accept_command,
+                    };
                 self.update(&plugin, scope.as_deref())
                     .map(|outcome| outcome.print(json, out, err))
             }

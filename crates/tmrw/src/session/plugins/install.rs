@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use super::super::command_source::{CommandSource, Refusal, at_terminal};
+use super::super::command_source::{CommandSource, Refusal};
 use super::super::range::{dependencies, engine_failure, newest_first, satisfies};
 use super::super::read_json;
 use super::{Ending, Node, PluginHome, PluginScope, Report, name_of, ordered};
@@ -474,7 +474,7 @@ impl PluginHome {
                 }
                 Some(default) => settings.default_option(scope, &id, key, default)?,
                 None if option["required"].as_bool() == Some(true) => {
-                    match ask_option(&id, key, option) {
+                    match ask_option(&id, key, option, self.can_ask()) {
                         Some(value) => settings.default_option(scope, &id, key, value)?,
                         None => missing.push(key.as_str()),
                     }
@@ -540,9 +540,13 @@ impl PluginHome {
         accepted: Option<&str>,
     ) -> Result<PluginSource, Sourcing> {
         let Some(command) = CommandSource::of(entry) else {
-            return Ok(market.plugin_source(entry)?);
+            return Ok(market.plugin_source(entry, self.can_ask())?);
         };
-        let consent = self.consent.borrow().clone();
+        let consent = self
+            .consent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         command
             .consent(
                 id,
@@ -550,7 +554,7 @@ impl PluginHome {
                 &market.revision(),
                 accepted,
                 &consent,
-                at_terminal(),
+                self.can_ask(),
                 &mut std::io::stderr(),
             )
             .map_err(Sourcing::Refused)?;
@@ -638,7 +642,7 @@ impl Market {
 
     /// The folder holding the plugin of `entry`: a path in the marketplace, or a repository
     /// cloned for the install.
-    pub(super) fn plugin_source(&self, entry: &Value) -> Result<PluginSource, String> {
+    pub(super) fn plugin_source(&self, entry: &Value, ask: bool) -> Result<PluginSource, String> {
         let root = self.catalog["metadata"]["pluginRoot"]
             .as_str()
             .map_or_else(|| self.location.clone(), |root| self.location.join(root));
@@ -663,6 +667,7 @@ impl Market {
                     package,
                     source.get("version").and_then(Value::as_str),
                     source.get("registry").and_then(Value::as_str),
+                    ask,
                 )
             }
             Value::Object(source) => {
@@ -678,7 +683,7 @@ impl Market {
                 }
                 .ok_or_else(|| format!("unsupported plugin source: {}", entry["source"]))?;
                 let mut cloned =
-                    PluginSource::cloned(&url, source.get("ref").and_then(Value::as_str))?;
+                    PluginSource::cloned(&url, source.get("ref").and_then(Value::as_str), ask)?;
                 if let Some(path) = source.get("path").and_then(Value::as_str) {
                     let inside = Path::new(path)
                         .components()
@@ -732,13 +737,14 @@ impl PluginSource {
         package: &str,
         version: Option<&str>,
         registry: Option<&str>,
+        ask: bool,
     ) -> Result<Self, String> {
         let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
         let spec = match version {
             Some(version) => format!("{package}@{version}"),
             None => package.to_owned(),
         };
-        confirm(&format!("npm pack {spec}"))?;
+        confirm(&format!("npm pack {spec}"), ask)?;
         let mut pack = Command::new("npm");
         pack.args(["pack", "--silent", "--pack-destination"])
             .arg(temp.path())
@@ -782,8 +788,8 @@ impl PluginSource {
         })
     }
 
-    fn cloned(url: &str, reference: Option<&str>) -> Result<Self, String> {
-        confirm(&format!("git clone {url}"))?;
+    fn cloned(url: &str, reference: Option<&str>, ask: bool) -> Result<Self, String> {
+        confirm(&format!("git clone {url}"), ask)?;
         let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
         let dir = temp.path().join("plugin");
         clone(url, &dir, &[])?;
@@ -811,10 +817,10 @@ impl Drop for Staged {
 /// Whether `text` is one plain path component: not empty, no separator, not `.` nor `..`.
 /// Asks on the terminal whether the command that fetches a plugin may run; without a terminal
 /// nobody can answer, and it runs.
-fn confirm(command: &str) -> Result<(), String> {
+fn confirm(command: &str, ask: bool) -> Result<(), String> {
     use std::io::{IsTerminal, Write};
     let stdin = std::io::stdin();
-    if !stdin.is_terminal() {
+    if !ask || !stdin.is_terminal() {
         return Ok(());
     }
     eprint!("This plugin is installed by running `{command}`. Run it? [y/N] ");
@@ -831,10 +837,10 @@ fn confirm(command: &str) -> Result<(), String> {
 
 /// The value of a required `userConfig` option asked on the terminal; `None` when nobody can
 /// answer (no terminal) or the answer is empty.
-fn ask_option(id: &str, key: &str, option: &Value) -> Option<Node> {
+fn ask_option(id: &str, key: &str, option: &Value, ask: bool) -> Option<Node> {
     use std::io::{IsTerminal, Write};
     let stdin = std::io::stdin();
-    if !stdin.is_terminal() {
+    if !ask || !stdin.is_terminal() {
         return None;
     }
     let title = option["title"].as_str().unwrap_or(key);

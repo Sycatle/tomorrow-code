@@ -1,6 +1,7 @@
 //! The skills and commands the terminal client invokes with `/name`, loaded as `-p` loads them,
 //! and the prompts of the MCP servers, `/mcp__<server>__<prompt>`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -117,6 +118,8 @@ const PWD: &str = "pwd";
 
 /// The name of `/permissions`.
 const PERMISSIONS: &str = "permissions";
+/// `/plugin`: the commands of `tmrw plugin`, answered in the conversation.
+const PLUGIN: &str = "plugin";
 
 /// The name of `/fewer-permission-prompts`.
 const FEWER_PROMPTS: &str = "fewer-permission-prompts";
@@ -379,6 +382,8 @@ pub struct SessionCommands {
     /// What `/permissions` lists and changes.
     rules: Option<PermissionRules>,
     fewer: Option<super::fewer_prompts::FewerPrompts>,
+    /// What `/plugin` manages: the plugins of the user and of the project.
+    plugin_home: Option<super::PluginHome>,
     /// What asks the small model for the next prompt.
     suggester: Option<Arc<dyn tmrw_hooks::Judge>>,
     /// Where `/skill-doctor` reads the uses.
@@ -418,6 +423,7 @@ impl SessionCommands {
             worktrees: None,
             rules: None,
             fewer: None,
+            plugin_home: None,
             suggester: None,
             doctor: None,
             checkup: None,
@@ -456,6 +462,21 @@ impl SessionCommands {
     pub fn with_fewer(self, fewer: super::fewer_prompts::FewerPrompts) -> Self {
         Self {
             fewer: Some(fewer),
+            ..self
+        }
+    }
+
+    /// `/plugin` over the plugins of `cwd`'s user and project, when the variables name a home.
+    pub fn with_plugin_home_of(self, cwd: &Path, vars: &HashMap<String, String>) -> Self {
+        match super::PluginHome::from_env(cwd, vars) {
+            Some(home) => self.with_plugin_home(home),
+            None => self,
+        }
+    }
+
+    pub fn with_plugin_home(self, home: super::PluginHome) -> Self {
+        Self {
+            plugin_home: Some(home.in_session()),
             ..self
         }
     }
@@ -597,6 +618,17 @@ impl SessionCommands {
             && let Some((PERMISSIONS, args)) = command(prompt)
         {
             return Expansion::Local(rules.command(args));
+        }
+        if let Some(home) = &self.plugin_home
+            && let Some((PLUGIN, args)) = command(prompt)
+        {
+            let home = home.clone();
+            let args = args.to_owned();
+            return Expansion::Local(
+                tokio::task::spawn_blocking(move || home.slash(&args))
+                    .await
+                    .unwrap_or_else(|error| format!("The command failed: {error}")),
+            );
         }
         if let Some(fewer) = &self.fewer
             && let Some((FEWER_PROMPTS, args)) = command(prompt)
@@ -773,6 +805,7 @@ impl SlashCommands for SessionCommands {
             || ((name == PERMISSIONS || name == SANDBOX) && self.rules.is_some())
             || ((name == DOCTOR || name == CHECKUP) && self.checkup.is_some())
             || (name == FEWER_PROMPTS && self.fewer.is_some())
+            || (name == PLUGIN && self.plugin_home.is_some())
             || (name == IMPORT && self.importer.is_some())
             || self
                 .skills
@@ -959,6 +992,12 @@ impl SlashCommands for SessionCommands {
                 (
                     IMPORT,
                     "Import config, instructions, MCP servers, commands, agents and skills from Codex, Gemini CLI, Cursor or opencode",
+                )
+            }))
+            .chain(self.plugin_home.as_ref().map(|_| {
+                (
+                    PLUGIN,
+                    "Manage plugins and marketplaces (/plugin install|enable|disable|uninstall|update|marketplace …)",
                 )
             }))
             .chain(self.fewer.as_ref().map(|_| {

@@ -532,7 +532,10 @@ fn a_command_source_runs_only_once_its_sha_is_accepted() {
     let result: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
     assert_eq!(result["failureCode"], "command_source_refused");
     assert_eq!(result["shownCommand"]["command"], command.as_str());
-    let sha = result["shownCommand"]["sha256"].as_str().unwrap().to_owned();
+    let sha = result["shownCommand"]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let (code, out, _) = fixture.run(&["install", "made@cm", "--accept-command", &sha]);
     if std::env::var("CLAUDECODE").is_ok_and(|value| value == "1") {
@@ -545,4 +548,19 @@ fn a_command_source_runs_only_once_its_sha_is_accepted() {
     assert!(cache.join(".claude-plugin/plugin.json").is_file());
     let record = &fixture.read("claude/plugins/installed_plugins.json")["plugins"]["made@cm"][0];
     assert_eq!(record["sourceCommand"].as_str().unwrap().len(), 64);
+}
+
+#[test]
+fn slash_plugin_lists_the_plugins_and_marketplaces_and_runs_the_subcommands() {
+    let fixture = Fixture::new();
+    let home = PluginHome::new(&fixture.path("claude"), &fixture.path("work")).in_session();
+
+    let listed = home.slash("");
+    assert!(listed.contains("demo@mk"), "{listed}");
+    assert!(listed.contains("Configured marketplaces:"), "{listed}");
+    assert_eq!(
+        home.slash("disable demo@mk"),
+        "✔ Successfully disabled plugin: demo (scope: user)"
+    );
+    assert!(home.slash("frobnicate").contains("frobnicate"));
 }

@@ -48,7 +48,7 @@ export const SLASH_COMMANDS = [
 ] as const;
 
 /** Session commands the host reads in a prompt: they go as text, not as a command of the web. */
-export const SESSION_COMMANDS = ["init", "debug", "cd", "pwd", "permissions"] as const;
+export const SESSION_COMMANDS = ["init", "debug", "cd", "pwd", "permissions", "plugin"] as const;
 
 /** What the menu says of each session command. */
 export const SESSION_NOTES: Record<(typeof SESSION_COMMANDS)[number], string> = {
@@ -57,6 +57,7 @@ export const SESSION_NOTES: Record<(typeof SESSION_COMMANDS)[number], string> = 
   cd: "<dir> move the session, keep the conversation",
   pwd: "the folder of the session",
   permissions: "[allow|ask|deny <rule> | remove <rule>] the rules, with their file and the working folders",
+  plugin: "[install|enable|disable|uninstall|update|marketplace …] the plugins and their marketplaces",
 };
 
 function autocompact(arg: string): Autocompact | null {

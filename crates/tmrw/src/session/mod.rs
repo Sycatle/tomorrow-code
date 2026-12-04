@@ -1021,6 +1021,7 @@ impl Harness {
         .with_worktrees(session_worktrees.clone())
         .with_suggester(judge.clone())
         .with_rules(permission_rules::PermissionRules::new(permissions.clone()))
+        .with_plugin_home_of(&env.cwd, &judge_vars)
         .with_fewer(fewer_prompts::FewerPrompts::new(
             permissions.clone(),
             env.journal.clone(),
