@@ -38,6 +38,9 @@ const SUPERVISOR_MODEL: &str = "opus";
 /// The title of a supervision node starts with this, then the id of the PR node it looks at.
 const SUPERVISION_OF: &str = "supervision of node ";
 const PACED_PROVIDER: &str = "anthropic";
+/// The task list is required in autonomous work: the node goes back to its executor while a task
+/// of it is open.
+const TASK_LIST: &str = "\n\nKeep a task list: before you edit, add the steps with TaskCreate, and mark each one with TaskUpdate as you go. Before you stop, every task is completed.";
 
 pub(super) struct Executor {
     journal: PathBuf,
@@ -292,6 +295,20 @@ impl Executor {
         {
             ledger.file_report(&mission, &card.id, &report)?;
             let _ = std::fs::remove_file(&file);
+        }
+        // The task list is required in autonomous work: a task left open sends the node back.
+        let open = tmrw_store::Journal::open(&self.journal)
+            .map(|journal| crate::session::open_tasks(&journal, &card.id))
+            .unwrap_or_default();
+        if !open.is_empty() {
+            return self.retry(
+                node,
+                card,
+                &format!(
+                    "Your task list still has open tasks: finish them, or mark them completed if they are done or no longer apply:\n{}",
+                    open.join("\n")
+                ),
+            );
         }
         let failed = review::run_proofs(&ledger, &mission, &worktree)?;
         if !failed.is_empty() {
@@ -1124,6 +1141,7 @@ impl Executor {
             node.title
         );
         prompt.push_str(&self.pilot.checking(node, &self.graph).unwrap_or_default());
+        prompt.push_str(TASK_LIST);
         prompt.push_str(&Self::milestone(cwd));
         prompt.push_str(&format!(
             "\n\nBefore you stop, write your report as JSON {{\"facts\": [], \"decisions\": [], \"dead_ends\": []}} to `{}`.",

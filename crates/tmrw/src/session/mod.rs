@@ -38,6 +38,7 @@ mod output_style;
 mod permission_rules;
 mod permissions;
 mod plan;
+pub(crate) use plan::open_tasks;
 mod planning;
 mod plugins;
 mod reasoning_settings;

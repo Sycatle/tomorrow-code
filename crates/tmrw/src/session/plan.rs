@@ -370,6 +370,27 @@ impl SessionPlan {
 
 /// The calls of the task tools in `rows`, with the text of the result each one got, in order.
 /// A call that failed, or that has no result, is left out.
+/// The tasks of the list of `session` that are not completed, one line each (`#id. [status]
+/// subject`), read back from its journal.
+pub(crate) fn open_tasks(journal: &Journal, session: &str) -> Vec<String> {
+    let Ok(rows) = journal.messages(session) else {
+        return Vec::new();
+    };
+    let calls = task_calls(&rows);
+    let boards = TaskBoards::default();
+    boards.replay(
+        session,
+        calls
+            .iter()
+            .map(|(tool, input, result)| (tool.as_str(), input, result.as_str())),
+    );
+    boards
+        .lines(session)
+        .into_iter()
+        .filter(|line| !line.contains("[completed]"))
+        .collect()
+}
+
 fn task_calls(rows: &[JournaledMessage]) -> Vec<(String, serde_json::Value, String)> {
     let mut asked = std::collections::HashMap::new();
     let mut calls = Vec::new();
@@ -398,4 +419,65 @@ fn task_calls(rows: &[JournaledMessage]) -> Vec<(String, serde_json::Value, Stri
         }
     }
     calls
+}
+
+#[cfg(test)]
+mod open_tasks_tests {
+    use super::*;
+    use serde_json::json;
+    use tmrw_provider::SharedMessage;
+
+    fn call(journal: &Journal, id: &str, tool: &str, input: serde_json::Value, result: &str) {
+        let message = |role, block| {
+            SharedMessage::new(&Message {
+                role,
+                content: vec![block],
+            })
+        };
+        let use_ = ContentBlock::ToolUse {
+            id: id.into(),
+            name: tool.into(),
+            input,
+        };
+        let done = ContentBlock::ToolResult {
+            tool_use_id: id.into(),
+            content: result.into(),
+            is_error: false,
+        };
+        journal
+            .append("s1", &message(Role::Assistant, use_))
+            .unwrap();
+        journal.append("s1", &message(Role::User, done)).unwrap();
+    }
+
+    #[test]
+    fn the_open_tasks_of_a_session_are_read_back_from_its_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path().join("journal.db")).unwrap();
+        journal.open_session("s1", "/p").unwrap();
+        let create = |subject: &str| json!({"subject": subject, "description": subject});
+        call(
+            &journal,
+            "t1",
+            "TaskCreate",
+            create("Écrire"),
+            "Task #1 created successfully: Écrire",
+        );
+        call(
+            &journal,
+            "t2",
+            "TaskCreate",
+            create("Livrer"),
+            "Task #2 created successfully: Livrer",
+        );
+        call(
+            &journal,
+            "t3",
+            "TaskUpdate",
+            json!({"taskId": "1", "status": "completed"}),
+            "Updated task #1 status",
+        );
+        assert_eq!(open_tasks(&journal, "s1"), ["#2. [pending] Livrer"]);
+        assert!(open_tasks(&journal, "absent").is_empty());
+    }
 }
