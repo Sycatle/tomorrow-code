@@ -58,6 +58,7 @@ use crate::pager::Pager;
 use crate::permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
+use crate::permissions_panel::{PermissionsOutcome, PermissionsPanel};
 use crate::picker::{Choice as Picked, Item, Picker};
 use crate::resume_point::ResumePoint;
 use crate::review::{Asked, Review};
@@ -344,6 +345,7 @@ pub struct App {
     agents_panel: Option<AgentsPanel>,
     /// The dialog of `/memory`.
     memory_panel: Option<MemoryPanel>,
+    permissions_panel: Option<PermissionsPanel>,
     /// The list under the input: the commands or the files that fit the word being typed.
     suggestions: Option<Suggestions>,
     /// The text the user sent the suggestions away for: they stay away until it changes.
@@ -559,6 +561,7 @@ impl App {
             skills_panel: None,
             agents_panel: None,
             memory_panel: None,
+            permissions_panel: None,
             suggestions: None,
             dismissed: None,
             switch: None,
@@ -1589,6 +1592,99 @@ impl App {
 
     pub(crate) fn memory_panel(&self) -> Option<&MemoryPanel> {
         self.memory_panel.as_ref()
+    }
+
+    pub(crate) fn permissions_panel(&self) -> Option<&PermissionsPanel> {
+        self.permissions_panel.as_ref()
+    }
+
+    /// Opens the `/permissions` dialog, when the host has one; `false` leaves the command to
+    /// the host's text.
+    fn open_permissions(&mut self) -> bool {
+        let Some(dialog) = self
+            .commands
+            .as_ref()
+            .and_then(|commands| commands.permissions_dialog())
+        else {
+            return false;
+        };
+        self.composer.take();
+        self.permissions_panel = Some(PermissionsPanel::new(dialog, self.is_running()));
+        self.suggestions = None;
+        true
+    }
+
+    /// The keys of the `/permissions` dialog. Closing it with blocked calls approved grants
+    /// them; retried while no turn runs, the model is told at once in a turn of its own.
+    fn read_permissions(&mut self, action: &Action) -> bool {
+        if matches!(action, Action::Quit | Action::EndOfInput) {
+            return false;
+        }
+        let Some(panel) = self.permissions_panel.as_mut() else {
+            return false;
+        };
+        let outcome = panel.handle(action);
+        let Some(commands) = self.commands.clone() else {
+            self.permissions_panel = None;
+            return true;
+        };
+        match outcome {
+            PermissionsOutcome::Stay => {}
+            PermissionsOutcome::Add(kind, rule, place) => {
+                let text = commands.add_permission_rule(kind, &rule, place);
+                self.refresh_permissions(text);
+            }
+            PermissionsOutcome::Remove(rule) => {
+                let text = commands.remove_permission_rule(&rule);
+                self.refresh_permissions(text);
+            }
+            PermissionsOutcome::Close { approved, retry } => {
+                self.permissions_panel = None;
+                let now = retry && !self.is_running();
+                let Some((calls, told)) = (!approved.is_empty())
+                    .then(|| commands.approve_blocked(&approved, now))
+                    .flatten()
+                else {
+                    self.notice(Level::Info, "Permissions dialog dismissed");
+                    return true;
+                };
+                let them = if calls.len() == 1 { "it" } else { "them" };
+                let heard = match now {
+                    true => "Told Claude it may retry",
+                    false => "At your next prompt, Claude will be told it may retry",
+                };
+                self.notice(
+                    Level::Info,
+                    format!(
+                        "{heard} {}. Auto mode checks {them} again; this adds no rule.",
+                        calls.join(", ")
+                    ),
+                );
+                if now {
+                    self.ask(Command::Enqueue {
+                        text: "/permissions".to_owned(),
+                        images: Vec::new(),
+                        after_turn: false,
+                        prepared: Some(told),
+                        now: false,
+                    });
+                }
+            }
+        }
+        true
+    }
+
+    /// A rule was added or removed: the person is told, and the dialog shows the rules again.
+    fn refresh_permissions(&mut self, text: String) {
+        self.notice(Level::Info, text);
+        let dialog = self
+            .commands
+            .as_ref()
+            .and_then(|commands| commands.permissions_dialog());
+        match (dialog, self.permissions_panel.as_mut()) {
+            (Some(dialog), Some(panel)) => panel.refresh(dialog),
+            _ => self.permissions_panel = None,
+        }
     }
 
     /// `/memory` with a host that has the dialog: it opens. `false` leaves `/memory` to the
@@ -3116,6 +3212,9 @@ impl App {
         if self.read_skills(&action) || self.read_memory(&action) {
             return None;
         }
+        if self.read_permissions(&action) {
+            return self.asked.take();
+        }
         if let Read::Taken(command) = self.read_agents(&action) {
             return command;
         }
@@ -4351,6 +4450,9 @@ impl App {
         if line.trim() == "/memory" && self.open_memory() {
             return None;
         }
+        if line.trim() == "/permissions" && self.open_permissions() {
+            return None;
+        }
         if self.ask_add_dir(&line) {
             return None;
         }
@@ -5345,6 +5447,60 @@ mod tests {
             None
         );
         assert!(!inner.is_running());
+    }
+
+    /// A session with one call auto mode blocked, which records what was approved.
+    #[derive(Debug, Default)]
+    struct Blocks {
+        approved: std::sync::Mutex<Vec<(Vec<usize>, bool)>>,
+    }
+
+    impl SlashCommands for Blocks {
+        fn knows(&self, name: &str) -> bool {
+            name == "permissions"
+        }
+
+        fn permissions_dialog(&self) -> Option<crate::PermissionsDialog> {
+            Some(crate::PermissionsDialog {
+                blocked: vec![crate::BlockedCall {
+                    call: "rm -rf build".into(),
+                    reason: "deletes".into(),
+                }],
+                ..Default::default()
+            })
+        }
+
+        fn approve_blocked(&self, rows: &[usize], now: bool) -> Option<(Vec<String>, String)> {
+            self.approved.lock().unwrap().push((rows.to_vec(), now));
+            Some((vec!["rm -rf build".into()], "Permission granted…".into()))
+        }
+
+        fn expand(&self, _: &str, _: &str) -> futures::future::BoxFuture<'static, Expanded> {
+            Box::pin(async { Expanded::Local(String::new()) })
+        }
+    }
+
+    #[test]
+    fn a_blocked_call_retried_from_permissions_starts_a_turn_that_tells_the_model() {
+        let blocks = Arc::new(Blocks::default());
+        let mut screen = app().with_commands(blocks.clone());
+        type_text(&mut screen, "/permissions");
+        assert_eq!(screen.apply(Action::Submit), None);
+        assert!(screen.permissions_panel().is_some());
+        screen.apply(Action::Insert('r'));
+
+        assert_eq!(
+            screen.apply(Action::Interrupt),
+            Some(Command::Enqueue {
+                text: "/permissions".into(),
+                images: Vec::new(),
+                after_turn: false,
+                prepared: Some("Permission granted…".into()),
+                now: false,
+            })
+        );
+        assert!(screen.permissions_panel().is_none());
+        assert_eq!(*blocks.approved.lock().unwrap(), [(vec![0], true)]);
     }
 
     #[test]

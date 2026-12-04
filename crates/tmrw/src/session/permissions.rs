@@ -144,6 +144,8 @@ pub struct Permissions {
     judge: Arc<OnceLock<Arc<GrayZone>>>,
     /// The IDE that shows the diff of an edit while the person is asked, once the servers start.
     ide: Arc<OnceLock<super::ide_diff::IdeDiff>>,
+    /// The calls auto mode recently blocked, and those the person approved since.
+    blocked: Arc<super::blocked::Blocked>,
     /// Jev's reading of the outputs from outside, when there is a Jev.
     injection: Arc<OnceLock<Arc<InjectionGuard>>>,
     /// What each turn read from outside the project, and the hosts each session reached (#72).
@@ -335,6 +337,7 @@ impl Permissions {
             hosts: Arc::default(),
             judge: Arc::default(),
             ide: Arc::default(),
+            blocked: Arc::default(),
             injection: Arc::default(),
             exposure: Arc::default(),
         }
@@ -511,6 +514,32 @@ impl Permissions {
         text
     }
 
+    /// The rules in force, each with its behavior and where it comes from, and the working
+    /// directories with theirs, for the `/permissions` dialog.
+    pub fn rule_rows(&self) -> (Vec<(Behavior, String, String)>, Vec<(String, String)>) {
+        let live = self.read();
+        let rules = live
+            .policy
+            .listed_rules()
+            .iter()
+            .map(|rule| (rule.behavior, rule.text.clone(), rule.origin.to_string()))
+            .collect();
+        let dirs = live
+            .policy
+            .working_directories()
+            .iter()
+            .enumerate()
+            .map(|(index, dir)| {
+                let origin = match index {
+                    0 => "Original working directory",
+                    _ => "Added directory",
+                };
+                (dir.display().to_string(), origin.to_owned())
+            })
+            .collect();
+        (rules, dirs)
+    }
+
     /// `/permissions allow|ask|deny <rule> [scope]`: the rule applies at once, and in the next
     /// sessions through the file of `scope` (the project's `.tmrw/tmrw.local.jsonc`, which git
     /// never tracks, or the user's `tmrw.jsonc`). A rule that looks like it holds a secret stays
@@ -612,6 +641,11 @@ impl Permissions {
     /// Shows the diff of an edit in the IDE while the person is asked, from now on.
     pub(super) fn show_diffs_in(&self, ide: super::ide_diff::IdeDiff) {
         let _ = self.ide.set(ide);
+    }
+
+    /// The calls auto mode recently blocked, which `/permissions` shows.
+    pub(super) fn blocked(&self) -> Arc<super::blocked::Blocked> {
+        self.blocked.clone()
     }
 
     /// Puts the calls no rule settles to `zone` before the person (#73).
@@ -1355,6 +1389,13 @@ impl Permissions {
         let mut opinion = None;
         let mut shadow = None;
         let mut security = Vec::new();
+        // A call the person approved in the tab of the blocked calls goes, that exact one.
+        if matches!(ask.kind(), AskKind::Mode | AskKind::Untrusted)
+            && self.blocked.granted(tool, &input)
+        {
+            let outcome = Ok(Admitted::asked(input));
+            return Admission::granted(outcome, tool, Grantor::Person);
+        }
         if matches!(ask.kind(), AskKind::Mode | AskKind::Untrusted)
             && let Some(zone) = self.judge.get()
         {
@@ -1383,6 +1424,7 @@ impl Permissions {
                     return Admission::of(Ok(Admitted::asked(input))).after(security);
                 }
                 Some(Ruling::Deny(reason)) => {
+                    self.blocked.record(tool, &input, &reason);
                     let text = denial_text(tool, &reason);
                     let refused = Failure::denied(text, Refusal::Judge { reason });
                     return Admission::of(Err(refused)).after(security);
@@ -1422,6 +1464,7 @@ impl Permissions {
         let call = JudgedCall::new(tool, input.clone(), ask.reason(), current, &caller);
         match zone.consult(call, false, false).await {
             Consulted::Ruled(Ruling::Deny(reason), event) => {
+                self.blocked.record(tool, input, &reason);
                 let text = denial_text(tool, &reason);
                 let refused = Failure::denied(text, Refusal::Judge { reason });
                 Err(Admission::of(Err(refused)).after(event))

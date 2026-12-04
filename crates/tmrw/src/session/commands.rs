@@ -785,6 +785,33 @@ impl SlashCommands for SessionCommands {
         self.memory.as_ref().map(MemoryFiles::dialog)
     }
 
+    fn permissions_dialog(&self) -> Option<tmrw_tui::PermissionsDialog> {
+        self.rules.as_ref().map(PermissionRules::dialog)
+    }
+
+    fn add_permission_rule(
+        &self,
+        kind: tmrw_tui::RuleKind,
+        rule: &str,
+        place: tmrw_tui::RuleWhere,
+    ) -> String {
+        match &self.rules {
+            Some(rules) => rules.add(kind, rule, place),
+            None => "the session keeps no rules".to_owned(),
+        }
+    }
+
+    fn remove_permission_rule(&self, rule: &str) -> String {
+        match &self.rules {
+            Some(rules) => rules.remove(rule),
+            None => "the session keeps no rules".to_owned(),
+        }
+    }
+
+    fn approve_blocked(&self, rows: &[usize], now: bool) -> Option<(Vec<String>, String)> {
+        self.rules.as_ref()?.approve(rows, now)
+    }
+
     fn set_auto_memory(&self, on: bool) -> Result<(), String> {
         match &self.memory {
             Some(files) => files.set_auto_memory(on),

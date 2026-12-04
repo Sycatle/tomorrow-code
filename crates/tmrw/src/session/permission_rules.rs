@@ -5,6 +5,7 @@
 
 use tmrw_policy::Behavior;
 use tmrw_tools::RuleScope;
+use tmrw_tui::{BlockedCall, PermissionsDialog, RuleKind, RuleRow, RuleWhere};
 
 use super::permissions::Permissions;
 
@@ -44,6 +45,66 @@ impl PermissionRules {
             return USAGE.to_owned();
         }
         self.permissions.add_rule(behavior, rule, scope)
+    }
+
+    /// What the `/permissions` dialog shows.
+    pub fn dialog(&self) -> PermissionsDialog {
+        let (rules, dirs) = self.permissions.rule_rows();
+        let of = |behavior: Behavior| {
+            rules
+                .iter()
+                .filter(|(b, _, _)| *b == behavior)
+                .map(|(_, text, origin)| RuleRow {
+                    text: text.clone(),
+                    origin: origin.clone(),
+                })
+                .collect()
+        };
+        PermissionsDialog {
+            blocked: self
+                .permissions
+                .blocked()
+                .rows()
+                .into_iter()
+                .map(|row| BlockedCall {
+                    call: row.call,
+                    reason: row.reason,
+                })
+                .collect(),
+            allow: of(Behavior::Allow),
+            ask: of(Behavior::Ask),
+            deny: of(Behavior::Deny),
+            workspace: dirs
+                .into_iter()
+                .map(|(text, origin)| RuleRow { text, origin })
+                .collect(),
+        }
+    }
+
+    /// Adds `rule` from the dialog: what the person is told.
+    pub fn add(&self, kind: RuleKind, rule: &str, place: RuleWhere) -> String {
+        let behavior = match kind {
+            RuleKind::Allow => Behavior::Allow,
+            RuleKind::Ask => Behavior::Ask,
+            RuleKind::Deny => Behavior::Deny,
+        };
+        let scope = match place {
+            RuleWhere::Local => RuleScope::LocalSettings,
+            RuleWhere::User => RuleScope::UserSettings,
+            RuleWhere::Session => RuleScope::Session,
+        };
+        self.permissions.add_rule(behavior, rule, scope)
+    }
+
+    /// Removes `rule` from the dialog: what the person is told.
+    pub fn remove(&self, rule: &str) -> String {
+        self.permissions.remove_rule(rule)
+    }
+
+    /// Grants the blocked calls of `rows`: the calls, and what the model reads.
+    pub fn approve(&self, rows: &[usize], now: bool) -> Option<(Vec<String>, String)> {
+        let approved = self.permissions.blocked().approve(rows, now)?;
+        Some((approved.calls, approved.told))
     }
 
     /// `/sandbox args`: what the person is told.

@@ -9,6 +9,7 @@ use tmrw_core::ForkedSkill;
 
 use crate::agents_panel::{AgentDraft, AgentRow};
 use crate::memory_panel::MemoryDialog;
+use crate::permissions_panel::{PermissionsDialog, RuleKind, RuleWhere};
 
 /// What the host made of a `/name args` prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +196,32 @@ pub trait SlashCommands: Send + Sync + fmt::Debug {
     fn set_auto_dream(&self, on: bool) -> Result<(), String> {
         let _ = on;
         Err("the host keeps no settings".to_owned())
+    }
+
+    /// What the `/permissions` dialog shows; `None` when the host has no dialog and
+    /// `/permissions` answers in text.
+    fn permissions_dialog(&self) -> Option<PermissionsDialog> {
+        None
+    }
+
+    /// Adds `rule` to the `kind` list, saved in `place`: what the person is told.
+    fn add_permission_rule(&self, kind: RuleKind, rule: &str, place: RuleWhere) -> String {
+        let _ = (kind, rule, place);
+        "the host keeps no rules".to_owned()
+    }
+
+    /// Removes `rule`: what the person is told.
+    fn remove_permission_rule(&self, rule: &str) -> String {
+        let _ = rule;
+        "the host keeps no rules".to_owned()
+    }
+
+    /// Grants the exact calls of the rows `rows` of the blocked calls of the dialog, without a
+    /// rule. Unless `now`, the model is told with the next prompt. The calls approved, and what
+    /// the model reads; `None` when none was.
+    fn approve_blocked(&self, rows: &[usize], now: bool) -> Option<(Vec<String>, String)> {
+        let _ = (rows, now);
+        None
     }
 
     /// The prompt of a background pass over the auto memory (the consolidation when it is due,

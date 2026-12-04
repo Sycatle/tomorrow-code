@@ -104,7 +104,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         false => conversation,
     };
 
-    if app.welcome_panel().is_some() || app.config_panel().is_some() {
+    if app.welcome_panel().is_some()
+        || app.config_panel().is_some()
+        || app.permissions_panel().is_some()
+    {
         draw_panel(app, frame, conversation);
     } else if let Some(review) = app.review() {
         let rows = review.rows(
@@ -687,6 +690,8 @@ fn draw_panel(app: &App, frame: &mut Frame, area: Rect) {
         draw_screen(&greeting.screen(), theme, frame, area);
     } else if let Some(config) = app.config_panel() {
         draw_screen(&config.screen(), theme, frame, area);
+    } else if let Some(permissions) = app.permissions_panel() {
+        draw_screen(&permissions.screen(), theme, frame, area);
     }
 }
 

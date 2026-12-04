@@ -36,6 +36,7 @@ mod onboarding;
 mod pager;
 mod palette;
 mod permission;
+mod permissions_panel;
 mod picker;
 mod resume_point;
 mod review;
@@ -82,6 +83,7 @@ pub use onboarding::{Detected, Onboarding};
 pub use permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
+pub use permissions_panel::{BlockedCall, PermissionsDialog, RuleKind, RuleRow, RuleWhere};
 pub use run::run;
 pub use shell::{Shell, ShellOutput};
 pub use skills::{Expanded, MenuCommand, Origin, Shown, SkillRow, SlashCommands};

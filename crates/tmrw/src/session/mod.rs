@@ -10,6 +10,7 @@
 mod add_dir;
 mod agent_files;
 mod agent_worktree;
+mod blocked;
 mod cache_ttl;
 mod cd;
 mod channel_inbox;
@@ -1186,6 +1187,9 @@ impl Harness {
             }
             chain.push(Box::new(reminders::IdeReminders::new(
                 reminded_channels.clone(),
+            )));
+            chain.push(Box::new(blocked::BlockedReminders::new(
+                reminded_permissions.blocked(),
             )));
             if remind_tasks {
                 chain.push(Box::new(reminders::TaskReminders::new(
