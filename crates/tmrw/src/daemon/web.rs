@@ -14,8 +14,8 @@ use tmrw_web::{
     Terminals, WebServer, WebSettings,
 };
 use tmrw_web_types::{
-    Autonomy, Change, Command, Decision, DecisionKind, Delta, Detail, DetailDelta, PermissionMode,
-    Project, Question, Reply, Routine, Session, SessionDetail, SessionState, Signal, Snapshot,
+    Autonomy, Change, Command, Decision, DecisionKind, Delta, Detail, DetailDelta, PeriodId,
+    PeriodSummary, PermissionMode, Project, Question, Reply, Routine, Session, SessionDetail, SessionState, Signal, Snapshot,
     TicketSource,
 };
 use tokio::sync::broadcast;
@@ -25,17 +25,24 @@ use super::jobs::{Card, JobState, Jobs, Launch};
 use super::protocol::RpcError;
 use super::routines::Routines;
 use super::terminals::TerminalHost;
+use super::work::Work;
 
 /// Deltas of the Vue kept for a client that comes back with its `seq`.
 const KEPT: usize = 512;
 /// Room of the live feeds; a client further behind starts over from a snapshot.
 const LIVE: usize = 256;
+/// The name of the web in the daemon's visits, and the length of a day in seconds.
+const WEB_CLIENT: &str = "web";
+const DAY: i64 = 86_400;
+/// Items of the feed a period shows.
+const FEED: u32 = 7;
 
 /// Binds the server and serves it, with the task that follows the cards; `None` when the port is
 /// taken or the user file is invalid, which the log says.
 pub async fn start(
     jobs: Arc<Jobs>,
     routines: Arc<Routines>,
+    work: Arc<Work>,
     journal: Option<PathBuf>,
     log: impl Fn(&str) + Send + Sync + 'static,
 ) -> Option<Vec<JoinHandle<()>>> {
@@ -48,7 +55,7 @@ pub async fn start(
             return None;
         }
     };
-    let backend = Arc::new(DaemonBackend::new(jobs, routines, dirs.data(), journal));
+    let backend = Arc::new(DaemonBackend::new(jobs, routines, work, dirs.data(), journal));
     let server = match WebServer::bind(&settings, backend.clone(), Devices::new(dirs.data())).await
     {
         Ok(server) => server,
@@ -74,6 +81,8 @@ pub async fn start(
 struct DaemonBackend {
     jobs: Arc<Jobs>,
     routines: Arc<Routines>,
+    /// The tickets journaled by the projects, for the summaries of the periods.
+    work: Arc<Work>,
     terminals: Arc<TerminalHost>,
     data: PathBuf,
     /// Where `Artifact` keeps its pages; `None` without a journal.
@@ -140,12 +149,14 @@ impl DaemonBackend {
     fn new(
         jobs: Arc<Jobs>,
         routines: Arc<Routines>,
+        work: Arc<Work>,
         data: &Path,
         journal: Option<PathBuf>,
     ) -> Self {
         Self {
             jobs,
             routines,
+            work,
             terminals: Arc::new(TerminalHost::new()),
             data: data.to_owned(),
             shelf: journal.map(|journal| {
@@ -156,6 +167,43 @@ impl DaemonBackend {
             live: broadcast::channel(LIVE).0,
             pages: Mutex::default(),
         }
+    }
+
+    /// Today, since the previous visit of the web (after an absence), the week and the month:
+    /// what the tickets delivered there, from the work's digest.
+    fn periods(&self) -> Vec<PeriodSummary> {
+        let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+        let to = now.timestamp().as_second();
+        let midnight = now
+            .start_of_day()
+            .map_or(to - to % DAY, |day| day.timestamp().as_second());
+        let visit = self.work.visit(WEB_CLIENT).map(|ms| ms / 1000);
+        [
+            Some((PeriodId::Today, midnight)),
+            visit.map(|from| (PeriodId::SinceVisit, from)),
+            Some((PeriodId::Week, to - 7 * DAY)),
+            Some((PeriodId::Month, to - 30 * DAY)),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|(id, from)| {
+            let digest = self.work.digest(from * 1000);
+            let delivered = digest["delivered"].as_u64().unwrap_or(0);
+            PeriodSummary {
+                id,
+                from,
+                to,
+                delivered: u32::try_from(delivered).unwrap_or(u32::MAX),
+                repaired: 0,
+                quota_pct: 0,
+                agent_secs: 0,
+                delivered_trend: Vec::new(),
+                agents_trend: Vec::new(),
+                quota_trend: Vec::new(),
+                feed_len: FEED,
+            }
+        })
+        .collect()
     }
 
     fn pages(&self) -> MutexGuard<'_, HashMap<String, Page>> {
@@ -349,6 +397,7 @@ impl Backend for DaemonBackend {
             decisions: vue.decisions.values().cloned().collect(),
             sessions: vue.rows.values().cloned().collect(),
             routines: vue.routines.values().cloned().collect(),
+            periods: self.periods(),
             ..Snapshot::default()
         }
     }

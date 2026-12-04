@@ -69,7 +69,7 @@ struct State {
     log: DaemonLog,
     stop: watch::Sender<bool>,
     jobs: Arc<Jobs>,
-    work: Work,
+    work: Arc<Work>,
     routines: Arc<Routines>,
     journal: Option<std::path::PathBuf>,
     connections: AtomicU64,
@@ -132,7 +132,7 @@ impl Supervisor {
             jobs.notify_ends(inbox);
         }
         let paths_journal = paths.journal.clone();
-        let work = Work::new(paths.journal.clone(), paths.visits());
+        let work = Arc::new(Work::new(paths.journal.clone(), paths.visits()));
         let routines = Routines::new(paths.journal.clone(), jobs.clone());
         Ok(Self {
             paths,
@@ -263,6 +263,7 @@ impl Supervisor {
         let web = super::web::start(
             self.state.jobs.clone(),
             self.state.routines.clone(),
+            self.state.work.clone(),
             self.paths.journal.clone(),
             move |line| log.log.line(line),
         )
