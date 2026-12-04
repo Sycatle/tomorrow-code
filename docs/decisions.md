@@ -1225,3 +1225,5 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
 - `/share` : le lien passe par `tailscale funnel`, ouvert au partage et fermé à sa révocation.
 - Sessions détachées : un gardien de pty par worker, sur une socket Unix, pour qu'un daemon redémarré réadopte ses
   workers.
+- Banc A/B du 2026-12-04 (`tmrw` contre `tmrw-b`, phrase « vérifie avant de rendre compte ») : B fait 18/21 pour $2,04,
+  A 19/21 pour $1,69. La phrase n'est pas adoptée.
