@@ -1080,6 +1080,7 @@ fn wire(
         local,
         trust: Default::default(),
         host: None,
+        sdk_mcp: None,
     };
     Ok((env, provider, preflight))
 }

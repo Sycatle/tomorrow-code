@@ -27,11 +27,14 @@ impl Roster {
         let mut commands = self
             .each()
             .flat_map(|server| {
-                server.prompts().into_iter().map(|prompt| PromptCommand {
-                    name: command_name(server.name(), &prompt.name),
-                    description: prompt.description.clone().unwrap_or_default(),
-                    arguments: names(&prompt),
-                })
+                server
+                    .prompts()
+                    .into_iter()
+                    .map(move |prompt| PromptCommand {
+                        name: command_name(server.name(), &prompt.name),
+                        description: prompt.description.clone().unwrap_or_default(),
+                        arguments: names(&prompt),
+                    })
             })
             .collect::<Vec<_>>();
         commands.sort_by(|a, b| a.name.cmp(&b.name));

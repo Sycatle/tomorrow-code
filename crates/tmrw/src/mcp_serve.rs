@@ -38,6 +38,7 @@ impl Serve {
             local: false,
             trust: Default::default(),
             host: None,
+            sdk_mcp: None,
         };
         let permissions = Permissions::new(
             None,

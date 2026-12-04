@@ -463,6 +463,11 @@ pub(crate) fn parse(raw: &Value) -> Result<Box<dyn ServerTransport>, String> {
                 name: text("ideName")?,
             }))
         }
+        // The SDK client gives the server its host when the session starts.
+        "sdk" => Ok(Box::new(crate::sdk::SdkServer::new(
+            text("name")?.unwrap_or_default(),
+            None,
+        ))),
         other => Err(format!(
             "unsupported type \"{other}\" (use stdio, http or sse)"
         )),

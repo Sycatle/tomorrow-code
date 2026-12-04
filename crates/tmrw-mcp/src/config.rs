@@ -144,6 +144,39 @@ pub(crate) struct Config {
     pub(crate) errors: Vec<ConfigError>,
 }
 
+impl Config {
+    /// The servers of type `sdk` get the SDK client that hosts them, and those it named in
+    /// `initialize` without another entry join as `--mcp-config` ones.
+    pub(crate) fn host_sdk_servers(&mut self, sdk: Option<&crate::SdkServers>) {
+        let host = sdk.map(|sdk| sdk.host.clone());
+        for declared in &mut self.servers {
+            if declared
+                .transport
+                .as_ref()
+                .is_ok_and(|transport| transport.kind() == "sdk")
+            {
+                declared.transport = Ok(Box::new(crate::sdk::SdkServer::new(
+                    declared.name.clone(),
+                    host.clone(),
+                )));
+            }
+        }
+        for name in sdk.map(|sdk| sdk.names.as_slice()).unwrap_or_default() {
+            if self.servers.iter().all(|declared| &declared.name != name) {
+                self.servers.push(Declared {
+                    name: name.clone(),
+                    scope: Scope::Dynamic,
+                    transport: Ok(Box::new(crate::sdk::SdkServer::new(
+                        name.clone(),
+                        host.clone(),
+                    ))),
+                    options: Options::default(),
+                });
+            }
+        }
+    }
+}
+
 /// An `--mcp-config` entry that failed validation, as the `mcp_server_errors` of Claude Code's
 /// `system/init` line gives it: the server is reported as failed and left out of `mcp_servers`.
 #[derive(Debug, Clone, PartialEq, Eq)]

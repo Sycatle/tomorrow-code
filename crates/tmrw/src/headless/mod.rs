@@ -71,8 +71,10 @@
 //!   core's measure by category), `apply_flag_settings` (laid over the flag level, `model` from the
 //!   next turn) and `seed_read_state` (accepted, nothing to seed). `rewind_files` (the files back as before a
 //!   message sent with its `uuid`, with `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`). `mcp_set_servers`
-//!   and `mcp_message` are refused with Claude Code's error,
-//!   as is any other subtype. The `hooks` of `initialize` (events, matchers, `hookCallbackIds`)
+//!   replaces the servers the client manages (answered at once, `mcp_status` tells how they
+//!   connect). The servers the client hosts (`sdkMcpServers` of `initialize`, or `{"type":"sdk"}`)
+//!   speak `mcp_message` both ways on the same channel. Any other subtype is refused with Claude
+//!   Code's error. The `hooks` of `initialize` (events, matchers, `hookCallbackIds`)
 //!   run as hooks of the session: each firing is a `hook_callback` request to the host, whose
 //!   answer is read as the output of a command hook. `initialize` also takes `jsonSchema`,
 //!   `systemPrompt`, `appendSystemPrompt` and `agents` (an object), over the command line.
@@ -147,7 +149,7 @@ use tmrw_tools::Expansion;
 use tmrw_tui::Switch;
 use tokio::sync::mpsc;
 
-use crate::cli::{Cli, OutputFormat};
+use crate::cli::{Cli, InputFormat, OutputFormat};
 use crate::options::RunOptions;
 use crate::session::{
     Audience, Connection, Ending, Harness, PromptTool, STDIO, SessionInfo, SessionPlan, Started,
@@ -192,15 +194,18 @@ pub async fn run(
     let started = Instant::now();
     let mut opened = options.clone();
     let options = &mut opened;
-    // `--permission-prompt-tool stdio`: the SDK client answers the questions on stdin.
-    let mut control = (options.permission_prompt_tool() == Some(STDIO)).then(Control::new);
+    // An SDK client (`stream-json` in, or `--permission-prompt-tool stdio`) answers on stdin the
+    // questions, the hook calls and the messages of the MCP servers it hosts.
+    let mut control = (options.permission_prompt_tool() == Some(STDIO)
+        || options.input_format() == InputFormat::StreamJson)
+        .then(Control::new);
     let asking = control.as_ref().map(Control::asking);
-    let mut declared = None;
+    let mut initialized = None;
     let (mut first, prompts) = match Prompts::open(
         &mut *options,
         env.stdin.take(),
         asking.clone(),
-        &mut declared,
+        &mut initialized,
         out,
     )
     .await
@@ -208,10 +213,23 @@ pub async fn run(
         Ok(opened) => opened,
         Err(message) => return fail(err, &message).unwrap_or(1),
     };
-    if let (Some(hooks), Some(asking)) = (declared, &asking) {
-        env.host = Some(HostHooks {
-            hooks,
-            caller: Arc::new(asking.clone()),
+    if let (Some(initialize), Some(asking)) = (&initialized, &asking) {
+        let hooks = &initialize["hooks"];
+        if hooks.as_object().is_some_and(|events| !events.is_empty()) {
+            env.host = Some(HostHooks {
+                hooks: hooks.clone(),
+                caller: Arc::new(asking.clone()),
+            });
+        }
+        let names: Vec<String> = initialize["sdkMcpServers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect();
+        env.sdk_mcp = Some(tmrw_mcp::SdkServers {
+            host: Arc::new(asking.clone()),
+            names,
         });
     }
     if let Err(message) = attach_images(options, &mut first.input) {
@@ -243,7 +261,21 @@ pub async fn run(
         Audience::Headless,
         Startup::Settled,
     );
-    let session = match session.await {
+    // The servers the SDK client hosts answer the start through it: its requests go out meanwhile.
+    let session = {
+        let mut session = std::pin::pin!(session);
+        loop {
+            tokio::select! {
+                started = &mut session => break started,
+                line = control::next_request(&mut control) => {
+                    if emit(out, &line).is_err() {
+                        return 1;
+                    }
+                }
+            }
+        }
+    };
+    let session = match session {
         Ok(session) => session,
         Err(failure) => {
             let warned = show_warnings(err, &failure.warnings);

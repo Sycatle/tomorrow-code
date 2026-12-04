@@ -247,6 +247,7 @@ impl Sandbox {
                 local: false,
                 trust: Default::default(),
                 host: None,
+                sdk_mcp: None,
             },
             provider.clone(),
             &mut out,
@@ -1711,8 +1712,15 @@ async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not
             .to_string()
             + "\n"
     };
-    let stdin =
-        control("r1", "initialize") + &control("r2", "mcp_set_servers") + &user_line(json!("hi"));
+    let set = json!({ "type": "control_request", "request_id": "r3", "request": {
+        "subtype": "mcp_set_servers",
+        "servers": { "bad": { "type": "ftp" } },
+    }});
+    let stdin = control("r1", "initialize")
+        + &control("r2", "no_such_request")
+        + &set.to_string()
+        + "\n"
+        + &user_line(json!("hi"));
     let provider = Scripted::new(vec![text_reply("hello")]);
 
     let outcome = sandbox
@@ -1732,8 +1740,15 @@ async fn an_sdk_client_is_answered_its_initialize_and_refused_what_tmrw_does_not
     assert_eq!(refused["response"]["subtype"], "error");
     assert_eq!(
         refused["response"]["error"],
-        "Unsupported control request subtype: mcp_set_servers"
+        "Unsupported control request subtype: no_such_request"
     );
+    let set = lines
+        .iter()
+        .find(|line| line["response"]["request_id"] == "r3")
+        .unwrap();
+    assert_eq!(set["response"]["subtype"], "success");
+    assert_eq!(set["response"]["response"]["added"], json!([]));
+    assert!(set["response"]["response"]["errors"]["bad"].is_string());
     assert_eq!(outcome.result()["result"], "hello");
 }
 

@@ -189,7 +189,9 @@ impl RunOptions {
             "Append subagent system prompt",
         )?;
         Ok(Self {
-            print: cli.print,
+            // The Agent SDK starts `--input-format stream-json` without `-p`: Claude Code runs it
+            // headless all the same.
+            print: cli.print || cli.input_format == InputFormat::StreamJson,
             mode: cli.mode(),
             model,
             model_chosen: cli.model.is_some(),

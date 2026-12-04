@@ -150,6 +150,7 @@ impl Project {
                 local: false,
                 trust: Default::default(),
                 host: None,
+                sdk_mcp: None,
             },
             provider.clone(),
             &mut out,

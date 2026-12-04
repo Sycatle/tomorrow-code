@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -56,6 +56,8 @@ pub struct Settings {
     pub unused: std::collections::BTreeSet<String>,
     /// The servers `--channels` lets push messages into the session.
     pub channels: crate::Channels,
+    /// The servers the SDK client hosts, named in its `initialize`.
+    pub sdk: Option<crate::SdkServers>,
 }
 
 impl Settings {
@@ -78,6 +80,7 @@ impl Settings {
             withheld: std::collections::BTreeSet::new(),
             unused: std::collections::BTreeSet::new(),
             channels: crate::Channels::default(),
+            sdk: None,
         }
     }
 }
@@ -140,7 +143,7 @@ pub struct ServerInfo {
 /// arrived, the state of every server, and a signal when either changes. Cheap to clone.
 #[derive(Clone)]
 pub struct Roster {
-    servers: Arc<BTreeMap<String, Arc<Server>>>,
+    servers: Arc<Servers>,
     /// The servers that were to connect at launch, sorted: what the system prompt names. It
     /// never changes with their state, so the cached prefix stays the same from one client and
     /// one resumption to the next.
@@ -156,6 +159,37 @@ pub struct Roster {
     jobs: Jobs,
     /// Where the skills the servers serve go, once the host gave the session's.
     skills: SkillSink,
+}
+
+/// What `mcp_set_servers` did: the servers added (or whose entry changed), those removed, and
+/// why the others could not be.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Managed {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub errors: BTreeMap<String, String>,
+}
+
+/// The declared servers by name; the SDK client may add and remove some while the session runs.
+#[derive(Default)]
+pub(crate) struct Servers(std::sync::RwLock<BTreeMap<String, Arc<Server>>>);
+
+impl Servers {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<String, Arc<Server>>> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<String, Arc<Server>>> {
+        self.0.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn get(&self, name: &str) -> Option<Arc<Server>> {
+        self.read().get(name).cloned()
+    }
+
+    fn values(&self) -> Vec<Arc<Server>> {
+        self.read().values().cloned().collect()
+    }
 }
 
 /// The servers of a session. Their tools are exposed as deferred [`McpTool`]s.
@@ -179,6 +213,11 @@ pub struct Control {
 struct Connections {
     roster: Roster,
     entries: Mutex<HashMap<String, Entry>>,
+    /// The SDK client's servers (`mcp_set_servers`): those it manages now, and every one it
+    /// ever did, which stays declared once cut so that its tools stay withdrawn.
+    managed: Mutex<(BTreeSet<String>, BTreeSet<String>)>,
+    /// The SDK client that hosts the servers of type `sdk`.
+    sdk: Option<Arc<dyn crate::SdkHost>>,
     tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     limits: Limits,
     delays: Arc<[Duration]>,
@@ -206,6 +245,13 @@ impl Manager {
             &settings.plugins,
             &settings.env,
         )?;
+        let mut config = config;
+        config.host_sdk_servers(settings.sdk.as_ref());
+        let sdk_names: BTreeSet<String> = settings
+            .sdk
+            .iter()
+            .flat_map(|sdk| sdk.names.iter().cloned())
+            .collect();
         let choices = Choices::load(&settings.paths);
         let changes = Changes::new();
         let listings = ListingCache::from_env(&settings.env);
@@ -286,7 +332,7 @@ impl Manager {
         let roster = Roster {
             pending: Arc::new(watch::channel(pending).0),
             announced: announced.into(),
-            servers: Arc::new(servers),
+            servers: Arc::new(Servers(std::sync::RwLock::new(servers))),
             arrived: Arc::default(),
             changes,
             rejected: config.errors.into(),
@@ -297,6 +343,8 @@ impl Manager {
             inner: Arc::new(Connections {
                 roster,
                 entries: Mutex::new(entries),
+                managed: Mutex::new((sdk_names.clone(), sdk_names)),
+                sdk: settings.sdk.as_ref().map(|sdk| sdk.host.clone()),
                 tasks: Mutex::default(),
                 limits: Limits::from_env(&settings.env),
                 delays: settings.reconnect_delays.into(),
@@ -311,7 +359,7 @@ impl Manager {
         let limits = control.inner.limits;
         for (name, listing) in &cached {
             if let Some(server) = control.inner.roster.servers.get(name) {
-                control.inner.roster.admit(server, limits, &listing.tools);
+                control.inner.roster.admit(&server, limits, &listing.tools);
                 server.set_prompts(listing.prompts.clone());
             }
             control.spawn(name, false);
@@ -390,6 +438,7 @@ impl Manager {
             .roster
             .servers
             .values()
+            .iter()
             .for_each(|server| server.stop());
         let tasks = std::mem::take(&mut *inner.tasks());
         let tasks = futures::future::join_all(tasks.into_values());
@@ -492,12 +541,104 @@ impl Control {
     /// Closes the connection of a server that is not disabled and connects it again; returns how
     /// that went. `None` for a server that is not declared.
     pub async fn reconnect(&self, name: &str) -> Option<Status> {
-        let server = self.inner.roster.servers.get(name)?.clone();
+        let server = self.inner.roster.servers.get(name)?;
         self.abort(name);
         if server.restart() {
             self.spawn(name, false);
         }
         Some(self.settle(&server).await)
+    }
+
+    /// `mcp_set_servers` of the SDK client: the servers it manages become `servers` (name to
+    /// entry, `{"type": "sdk"}` for one it hosts). Those it no longer names are cut; the new
+    /// ones and those whose entry changed start connecting, without waiting: the SDK client's
+    /// own servers answer through the channel this answer goes on. `mcp_status` tells how it went.
+    pub fn set_managed(&self, servers: &serde_json::Map<String, serde_json::Value>) -> Managed {
+        let inner = &self.inner;
+        let mut result = Managed::default();
+        let (current, ever) = inner
+            .managed
+            .lock()
+            .map(|managed| managed.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+        for name in current.iter().filter(|name| !servers.contains_key(*name)) {
+            if let Some(server) = inner.roster.servers.get(name) {
+                server.stop();
+            }
+            self.abort(name);
+            result.removed.push(name.clone());
+        }
+        for (name, raw) in servers {
+            let transport = match crate::transport::parse(raw) {
+                Ok(transport) if transport.kind() == "sdk" => {
+                    Box::new(crate::sdk::SdkServer::new(name.clone(), inner.sdk.clone()))
+                }
+                Ok(transport) => transport,
+                Err(error) => {
+                    result.errors.insert(name.clone(), error);
+                    continue;
+                }
+            };
+            let existing = inner.roster.servers.get(name);
+            if existing.is_some() && !ever.contains(name) {
+                result.errors.insert(
+                    name.clone(),
+                    "a server of this name is already declared".into(),
+                );
+                continue;
+            }
+            let prefix = normalize(name);
+            if prefix.contains("__") || prefix.ends_with('_') {
+                result.errors.insert(
+                    name.clone(),
+                    format!("its name becomes `{prefix}` in the names of its tools"),
+                );
+                continue;
+            }
+            let unchanged = current.contains(name)
+                && inner
+                    .entry(name)
+                    .and_then(Result::ok)
+                    .map(|old| old.to_json())
+                    == Some(transport.to_json());
+            if unchanged {
+                continue;
+            }
+            inner
+                .entries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.clone(), Ok(Arc::from(transport)));
+            match existing {
+                Some(server) => {
+                    self.abort(name);
+                    let _ = server.enable() || server.restart();
+                }
+                None => {
+                    let server = Server::connecting(
+                        name.clone(),
+                        Scope::Dynamic,
+                        inner.roster.changes.clone(),
+                    );
+                    inner
+                        .roster
+                        .servers
+                        .write()
+                        .insert(name.clone(), Arc::new(server));
+                }
+            }
+            self.spawn(name, false);
+            result.added.push(name.clone());
+        }
+        let now: BTreeSet<String> = servers
+            .keys()
+            .filter(|name| !result.errors.contains_key(*name))
+            .cloned()
+            .collect();
+        let mut managed = inner.managed.lock().unwrap_or_else(PoisonError::into_inner);
+        managed.1.extend(now.iter().cloned());
+        managed.0 = now;
+        result
     }
 
     /// Joins the IDE as the server `ide`, for this session: declares it, connects it, and
@@ -513,7 +654,6 @@ impl Control {
             .roster
             .servers
             .get(name)
-            .cloned()
             .ok_or_else(|| "the IDE server is not available in this session".to_owned())?;
         self.inner
             .entries
@@ -530,7 +670,7 @@ impl Control {
     /// Brings a disabled server back and connects it, for this session and the next ones of the
     /// project. `Err` when the choice cannot be saved.
     pub async fn enable(&self, name: &str) -> Result<Option<Status>, String> {
-        let Some(server) = self.inner.roster.servers.get(name).cloned() else {
+        let Some(server) = self.inner.roster.servers.get(name) else {
             return Ok(None);
         };
         config::keep_off(&self.inner.paths, name, false)?;
@@ -556,7 +696,7 @@ impl Control {
     /// used fails the server at once.
     fn spawn(&self, name: &str, first: bool) {
         let inner = &self.inner;
-        let Some(server) = inner.roster.servers.get(name).cloned() else {
+        let Some(server) = inner.roster.servers.get(name) else {
             return;
         };
         let transport = match inner.entry(name) {
@@ -653,7 +793,7 @@ impl Roster {
         tool: &str,
         input: serde_json::Value,
     ) -> Result<String, String> {
-        let Some(found) = self.server(server).cloned() else {
+        let Some(found) = self.server(server) else {
             return Err(format!("MCP server '{server}' not connected"));
         };
         let find = || {
@@ -694,8 +834,7 @@ impl Roster {
 
     /// Every declared server with its scope and state, by name.
     pub fn servers(&self) -> Vec<ServerInfo> {
-        self.servers
-            .values()
+        self.each()
             .filter(|server| {
                 server.name() != crate::ide::SERVER || server.status() != Status::Disabled
             })
@@ -713,18 +852,17 @@ impl Roster {
 
     /// The server named `name` or, as Claude Code finds one, the server whose name is the same
     /// once normalized as in the names of its tools.
-    pub(crate) fn server(&self, name: &str) -> Option<&Arc<Server>> {
+    pub(crate) fn server(&self, name: &str) -> Option<Arc<Server>> {
         self.servers.get(name).or_else(|| {
             let wanted = normalize(name);
-            self.servers
-                .values()
+            self.each()
                 .find(|server| normalize(server.name()) == wanted)
         })
     }
 
     /// Every declared server, by name.
-    pub(crate) fn each(&self) -> impl Iterator<Item = &Arc<Server>> {
-        self.servers.values()
+    pub(crate) fn each(&self) -> std::vec::IntoIter<Arc<Server>> {
+        self.servers.values().into_iter()
     }
 
     /// Where a call that moves to the background (a call the server runs as a task) runs and
@@ -768,8 +906,7 @@ impl Roster {
     /// The name prefixes (`mcp__x__`) of the tools of the servers that went away: failed, cut,
     /// or waiting for a sign-in. Their tools are no longer offered.
     pub fn withdrawn(&self) -> Vec<String> {
-        self.servers
-            .values()
+        self.each()
             .filter(|server| {
                 matches!(
                     server.status(),
@@ -782,23 +919,18 @@ impl Roster {
 
     /// Whether a connected server has resources: what makes the resource tools worth offering.
     pub fn offers_resources(&self) -> bool {
-        self.servers
-            .values()
-            .any(|server| server.offers_resources())
+        self.each().any(|server| server.offers_resources())
     }
 
     /// Whether a connected server lists directories: what makes `ReadMcpResourceDirTool` worth
     /// offering.
     pub fn offers_directory_read(&self) -> bool {
-        self.servers
-            .values()
-            .any(|server| server.offers_directory_read())
+        self.each().any(|server| server.offers_directory_read())
     }
 
     /// Whether a server is connecting, for the first time or again.
     pub fn connecting(&self) -> bool {
-        self.servers
-            .values()
+        self.each()
             .any(|server| matches!(server.status(), Status::Connecting | Status::Reconnecting))
     }
 

@@ -127,6 +127,17 @@ impl<'a> Host<'a> {
                 }))
             }
             "mcp_status" => Ok(Some(json!({ "mcpServers": self.harness.mcp_servers() }))),
+            "mcp_set_servers" => match request["servers"].as_object() {
+                Some(servers) => {
+                    let done = self.harness.mcp_control().set_managed(servers);
+                    Ok(Some(json!({
+                        "added": done.added,
+                        "removed": done.removed,
+                        "errors": done.errors,
+                    })))
+                }
+                None => Err("mcp_set_servers: servers must be an object".into()),
+            },
             "mcp_reconnect" => self.reconnect(request).await,
             "mcp_toggle" => self.toggle(request).await,
             "get_settings" => Ok(Some(self.settings())),

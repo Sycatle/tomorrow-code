@@ -3058,6 +3058,7 @@ mod tests {
             local: false,
             trust: Default::default(),
             host: None,
+            sdk_mcp: None,
         };
         let p = Permissions::new(
             None,
@@ -3101,6 +3102,7 @@ mod tests {
             local: false,
             trust: Default::default(),
             host: None,
+            sdk_mcp: None,
         };
         let allowed = ["Bash(docker -H * ps)".to_owned()];
         let p = Permissions::new(

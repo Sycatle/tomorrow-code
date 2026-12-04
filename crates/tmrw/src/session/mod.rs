@@ -151,6 +151,8 @@ pub struct Env {
     pub trust: crate::trust::FolderTrust,
     /// The hooks an SDK host declared in `initialize`, called back through it.
     pub host: Option<crate::headless::HostHooks>,
+    /// The MCP servers an SDK host serves itself, reached through it.
+    pub sdk_mcp: Option<tmrw_mcp::SdkServers>,
 }
 
 /// What the provider tells about the model once it is asked, as warnings. A client awaits it
@@ -786,6 +788,7 @@ impl Harness {
                 .unwrap_or_default(),
         );
         settings.channels = channels.clone();
+        settings.sdk = env.sdk_mcp.clone();
         settings.elicitation_hooks = Some(Arc::new(
             elicitation_hooks::SessionElicitationHooks::new(session_hooks, session_id.clone()),
         ));

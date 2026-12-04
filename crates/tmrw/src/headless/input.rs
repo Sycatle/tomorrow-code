@@ -170,11 +170,18 @@ async fn route(
     loop {
         match lines.next_line().await {
             Ok(Some(line)) => {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && value["type"] == "control_response"
-                {
-                    asking.resolve(&value);
-                    continue;
+                if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                    if value["type"] == "control_response" {
+                        asking.resolve(&value);
+                        continue;
+                    }
+                    // A server the client hosts speaks at any time, a turn running or not.
+                    if value["type"] == "control_request"
+                        && value["request"]["subtype"] == "mcp_message"
+                    {
+                        asking.server_message(&value);
+                        continue;
+                    }
                 }
                 if others.send(Ok(line)).is_err() {
                     break;
@@ -201,7 +208,7 @@ impl Prompts {
         options: &mut RunOptions,
         stdin: Option<Stdin>,
         asking: Option<Asking>,
-        hooks: &mut Option<Value>,
+        initialized: &mut Option<Value>,
         out: &mut impl Write,
     ) -> Result<(Request, Self), String> {
         if options.input_format() == InputFormat::StreamJson {
@@ -221,13 +228,7 @@ impl Prompts {
                     Incoming::Prompt(first) => break first,
                     Incoming::Control(request) if request["request"]["subtype"] == "initialize" => {
                         options.apply_initialize(&request["request"]);
-                        let declared = &request["request"]["hooks"];
-                        if declared
-                            .as_object()
-                            .is_some_and(|events| !events.is_empty())
-                        {
-                            *hooks = Some(declared.clone());
-                        }
+                        *initialized = Some(request["request"].clone());
                         initialize(&request, Told::default(), out)
                             .map_err(|error| format!("cannot write stdout: {error}"))?;
                     }

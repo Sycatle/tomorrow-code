@@ -118,6 +118,7 @@ impl Launch for Local {
                 local: self.local,
                 trust: Default::default(),
                 host: None,
+                sdk_mcp: None,
             };
             let plan = SessionPlan::resolve(&options, &env)?;
             let past = plan.past();
