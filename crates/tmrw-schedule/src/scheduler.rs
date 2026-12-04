@@ -270,9 +270,10 @@ impl Scheduler {
             || !job.origin().pid.is_some_and(crate::file::alive)
     }
 
-    /// Takes the project's lock; only the session holding it runs the durable jobs.
+    /// Takes the project's lock; only the session holding it runs the durable jobs. Without a
+    /// file of durable jobs, nothing is taken: a session that schedules nothing writes nothing.
     fn runs_durable(&self) -> bool {
-        self.lock.acquire(&self.session)
+        self.file.exists() && self.lock.acquire(&self.session)
     }
 
     fn durable(&self) -> Result<Tasks, Refusal> {

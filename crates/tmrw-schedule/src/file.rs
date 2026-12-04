@@ -39,6 +39,11 @@ impl TaskFile {
         }
     }
 
+    /// Whether the file is there: without it, there is no durable job to run.
+    pub(crate) fn exists(&self) -> bool {
+        self.path.exists()
+    }
+
     /// The tasks; a missing or empty file has none.
     pub(crate) fn read(&self) -> Result<Tasks, Unreadable> {
         let text = match fs::metadata(&self.path) {
