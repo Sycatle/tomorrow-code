@@ -14,6 +14,7 @@ import { send } from "../../data";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
 import { Lazy } from "../../lazy";
+import { NEW_SESSION } from "../../nav";
 import { href, param } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
@@ -175,6 +176,10 @@ export default function SessionPage() {
                     >
                       {detail().head.title}
                     </h1>
+                    <a class="btn" href={href(NEW_SESSION.path)} title={t("session.new_title")}>
+                      <Icon name="plus" />
+                      <span class="txt-sm">{t("session.new")}</span>
+                    </a>
                     <button class="btn" type="button" title={t("session.undo_title")} onClick={undoTurn}>
                       <Icon name="undo" />
                       <span class="txt-sm">{t("session.undo")}</span>
