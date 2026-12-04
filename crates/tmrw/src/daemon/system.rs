@@ -287,24 +287,78 @@ fn change_sandbox_in(file: &Path, change: SandboxChange) -> Result<(), String> {
     std::fs::write(file, document.text()).map_err(|error| format!("{}: {error}", file.display()))
 }
 
+/// How many copies of the journal the backups keep, the oldest going first.
+const BACKUPS_KEPT: usize = 5;
+
 /// What the daemon keeps up by itself, as the page lists it.
 fn maintenance(data: &Path) -> Vec<MaintenanceRow> {
+    let last = backups(data).pop().map_or_else(
+        || "aucune pour l'instant".to_owned(),
+        |file| {
+            let size = std::fs::metadata(&file).map_or(0, |meta| meta.len());
+            format!(
+                "dernière : {} ({})",
+                file.file_stem().unwrap_or_default().to_string_lossy(),
+                gigabytes(size / (1 << 20))
+            )
+        },
+    );
     vec![
+        MaintenanceRow {
+            id: "backup".to_owned(),
+            title: "Sauvegarde du journal".to_owned(),
+            detail: format!(
+                "Copie cohérente dans {}, les {BACKUPS_KEPT} dernières gardées · {last}",
+                data.join("backups").display()
+            ),
+        },
         MaintenanceRow {
             id: "retention".to_owned(),
             title: "Rétention".to_owned(),
             detail: format!(
-                "Journal dans {} · `tmrw db` le purge et le compacte",
+                "Journal dans {} · `tmrw db prune` efface les vieilles sessions",
                 data.join("journal.db").display()
             ),
         },
-        MaintenanceRow {
-            id: "diag".to_owned(),
-            title: "Diagnostic".to_owned(),
-            detail: "`tmrw doctor` vérifie l'installation, les réglages et le pool de worktrees"
-                .to_owned(),
-        },
     ]
+}
+
+/// The copies of the journal in `data/backups`, the oldest first.
+fn backups(data: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(data.join("backups"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("journal-"))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// `RunMaintenance`: `backup` copies the journal and drops the oldest copies.
+pub(super) fn run_maintenance(data: &Path, id: &str) -> Result<(), String> {
+    if id != "backup" {
+        return Err(format!("{id} is not a maintenance task of this daemon"));
+    }
+    let dir = data.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    let stamp = jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%Y%m%d-%H%M%S")
+        .to_string();
+    let target = dir.join(format!("journal-{stamp}.db"));
+    tmrw_store::Journal::open(data.join("journal.db"))
+        .and_then(|journal| journal.backup(&target))
+        .map_err(|error| error.to_string())?;
+    let all = backups(data);
+    for old in &all[..all.len().saturating_sub(BACKUPS_KEPT)] {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
 }
 
 /// The security decisions of the last week, the latest first.
@@ -381,6 +435,32 @@ mod tests {
             })
         );
         assert!(change_sandbox_in(&file, SandboxChange::Exclude(" ".into())).is_err());
+    }
+
+    #[test]
+    fn a_backup_copies_the_journal_and_keeps_the_latest_copies() {
+        let data = tempfile::tempdir().unwrap();
+        tmrw_store::Journal::open(data.path().join("journal.db")).unwrap();
+        let old = data.path().join("backups");
+        std::fs::create_dir_all(&old).unwrap();
+        for at in 0..BACKUPS_KEPT {
+            std::fs::write(old.join(format!("journal-2020010{at}-000000.db")), "x").unwrap();
+        }
+        run_maintenance(data.path(), "backup").unwrap();
+        let kept = backups(data.path());
+        assert_eq!(kept.len(), BACKUPS_KEPT);
+        assert!(
+            !kept
+                .iter()
+                .any(|file| file.ends_with("journal-20200100-000000.db"))
+        );
+        assert!(tmrw_store::Journal::open(kept.last().unwrap()).is_ok());
+        assert!(
+            maintenance(data.path())[0]
+                .detail
+                .contains("dernière : journal-")
+        );
+        assert!(run_maintenance(data.path(), "diag").is_err());
     }
 
     #[test]

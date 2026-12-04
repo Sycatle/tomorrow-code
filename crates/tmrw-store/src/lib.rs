@@ -330,6 +330,14 @@ impl Journal {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Writes a consistent copy of the journal to `target`, which must not exist yet: the
+    /// writers go on meanwhile (`VACUUM INTO`).
+    pub fn backup(&self, target: &Path) -> Result<(), Error> {
+        self.conn
+            .execute("VACUUM INTO ?1", [target.to_string_lossy()])?;
+        Ok(())
+    }
+
     /// Gives the freed pages back to the file.
     pub fn vacuum(&self) -> Result<(), Error> {
         self.conn.execute_batch("VACUUM")?;

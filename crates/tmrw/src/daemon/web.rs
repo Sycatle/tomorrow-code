@@ -615,6 +615,10 @@ impl Backend for DaemonBackend {
                     .map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::RunMaintenance { id } => {
+                super::system::run_maintenance(&self.data, &id).map_err(Rejected::new)?;
+                Ok(None)
+            }
             Command::CleanWorktrees { .. } => {
                 let projects: Vec<PathBuf> =
                     self.jobs.list().into_iter().map(|card| card.cwd).collect();
