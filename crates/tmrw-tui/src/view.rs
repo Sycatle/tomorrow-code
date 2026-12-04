@@ -436,15 +436,13 @@ fn mission_line(app: &App, width: usize) -> Option<Line<'static>> {
 /// it, then the rows that fit, the one under the cursor reversed.
 fn draw_picker(app: &mut App, frame: &mut Frame, area: Rect) {
     let theme = app.theme();
+    let lang = app.lang();
     let Some(picker) = app.picker_mut() else {
         return;
     };
     let width = area.width as usize;
     let title = wrap::truncate(
-        &format!(
-            "{} · ↑↓ move · Enter chooses · Esc closes",
-            clean(picker.title())
-        ),
+        &crate::words::keys::list_title(lang, &clean(picker.title())),
         width,
     );
     let mut rows = vec![
@@ -659,7 +657,11 @@ fn draw_suggestions(app: &App, frame: &mut Frame, area: Rect) -> Option<Rect> {
         .map(|(at, item)| {
             let padding = " ".repeat(label_width - item.label.width());
             let origin = item.origin.map_or(String::new(), |origin| {
-                format!("  {:<width$}", origin.label(), width = ORIGIN_WIDTH)
+                format!(
+                    "  {:<width$}",
+                    crate::words::keys::origin(app.lang(), origin),
+                    width = ORIGIN_WIDTH
+                )
             });
             let detail = if item.detail.is_empty() {
                 String::new()

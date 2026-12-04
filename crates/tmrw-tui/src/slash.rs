@@ -3,6 +3,7 @@
 //! new command is a type that implements [`SlashCommand`], listed in [`COMMANDS`]; the list
 //! under the input and `/help` read it from there.
 
+use tmrw_config::Lang;
 use tmrw_core::{Autocompact as Setting, Command, DiffScope, SnapshotError, Undo as Undone};
 use tmrw_core::{Refusal, Severity};
 use tmrw_provider::Effort as Reasoning;
@@ -104,7 +105,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
 
 /// The commands, for the list under the input: those of the screen, then those of the host
 /// (`hosted`) whose name none of the screen's takes, as Claude Code lets a built-in command win.
-pub(crate) fn catalog(hosted: Vec<CommandInfo>) -> Vec<CommandInfo> {
+pub(crate) fn catalog(hosted: Vec<CommandInfo>, lang: Lang) -> Vec<CommandInfo> {
     let own = COMMANDS.iter().map(|command| CommandInfo {
         name: command.name().to_owned(),
         summary: command.summary().to_owned(),
@@ -113,7 +114,15 @@ pub(crate) fn catalog(hosted: Vec<CommandInfo>) -> Vec<CommandInfo> {
     let hosted = hosted
         .into_iter()
         .filter(|info| COMMANDS.iter().all(|command| command.name() != info.name));
-    own.chain(hosted).collect()
+    own.chain(hosted)
+        .map(|mut info| {
+            if info.origin == Origin::BuiltIn {
+                info.summary =
+                    crate::words::commands::summary(lang, &info.name, &info.summary).to_owned();
+            }
+            info
+        })
+        .collect()
 }
 
 /// What became of a line the user sent.
@@ -149,7 +158,7 @@ pub(crate) fn dispatch(app: &mut App, line: &str) -> Dispatch {
                 .collect();
             app.notice(
                 Level::Error,
-                format!("Unknown command /{name}. Commands: {}", known.join(", ")),
+                crate::words::keys::unknown_command(app.lang(), name, &known.join(", ")),
             );
             Dispatch::Unknown
         }
@@ -1213,27 +1222,33 @@ impl SlashCommand for Help {
                 .find(|c| c.name() == wanted || c.aliases().contains(&wanted));
             match found {
                 Some(command) => {
-                    let mut text = format!("/{}: {}", command.name(), command.summary());
+                    let summary = crate::words::commands::summary(
+                        app.lang(),
+                        command.name(),
+                        command.summary(),
+                    );
+                    let mut text = format!("/{}: {summary}", command.name());
                     for alias in command.aliases() {
                         text.push_str(&format!("\nalias: /{alias}"));
                     }
                     app.notice(Level::Info, text);
                 }
-                None => app.notice(Level::Error, format!("Unknown command: /{wanted}")),
+                None => app.notice(
+                    Level::Error,
+                    crate::words::keys::unknown_help(app.lang(), wanted),
+                ),
             }
             return;
         }
-        let mut text = String::from("Commands:");
+        let lang = app.lang();
+        let (head, keys) = crate::words::keys::help(lang);
+        let mut text = String::from(head);
         for command in COMMANDS {
-            text.push_str(&format!("\n  /{:<7} {}", command.name(), command.summary()));
+            let summary = crate::words::commands::summary(lang, command.name(), command.summary());
+            text.push_str(&format!("\n  /{:<7} {summary}", command.name()));
         }
-        text.push_str(
-            "\nType @ and part of a name to mention a file: it goes with the prompt.\n\
-             Tab or Enter picks a suggestion, Esc closes the list.\n\
-             Start a line with ! to run a shell command yourself: the output shows here and the \
-             model hears of it with your next prompt.\n\
-             Ctrl+V pastes an image from the clipboard.",
-        );
+        text.push('\n');
+        text.push_str(keys);
         app.notice(Level::Info, text);
     }
 }

@@ -1218,7 +1218,7 @@ impl App {
     pub(crate) fn toggle_depth(&mut self) {
         let depth = self.depth.unwrap_or(tmrw_core::Depth::Direct).toggled();
         self.depth = Some(depth);
-        self.notice(Level::Info, depth.announcement());
+        self.notice(Level::Info, crate::words::keys::depth(self.lang, depth));
     }
 
     /// `/recap`: asks the core for the recap of the session now.
@@ -2559,7 +2559,7 @@ impl App {
         if self.depth.is_none() {
             let depth = tmrw_core::Depth::choose(&text);
             self.depth = Some(depth);
-            self.notice(Level::Info, depth.announcement());
+            self.notice(Level::Info, crate::words::keys::depth(self.lang, depth));
         }
         if first && self.depth == Some(tmrw_core::Depth::Autonomous) {
             let filed = match &self.host {
@@ -3542,6 +3542,10 @@ impl App {
             }
             Action::ToggleDepth => self.toggle_depth(),
             Action::FullHistory => return self.full_history(),
+            // As in Claude Code: Ctrl+C clears what is typed, then quits on two presses.
+            Action::Quit if !self.composer.is_empty() => {
+                self.composer.take();
+            }
             Action::Quit if hint == Some(Hint::QuitArmed) => self.quit = true,
             Action::Quit => self.hint = Some(Hint::QuitArmed),
             Action::EndOfInput if self.composer.is_empty() => self.quit = true,
@@ -3591,7 +3595,7 @@ impl App {
             self.lang,
             &self.header,
             sessions,
-            slash::catalog(hosted),
+            slash::catalog(hosted, self.lang),
             models,
             accounts,
         );
@@ -4469,7 +4473,7 @@ impl App {
             .unwrap_or_default();
         self.suggestions = Suggestions::compute_with(
             &self.composer,
-            &slash::catalog(hosted),
+            &slash::catalog(hosted, self.lang),
             self.files.as_ref(),
             &resources,
         );
@@ -4918,7 +4922,13 @@ mod tests {
         app.apply(Action::Insert('x'));
         app.apply(Action::Quit);
         assert!(!app.should_quit());
+        assert!(
+            app.composer.is_empty(),
+            "the first Ctrl+C clears what is typed"
+        );
 
+        app.apply(Action::Quit);
+        assert!(!app.should_quit());
         app.apply(Action::Quit);
         assert!(app.should_quit());
     }

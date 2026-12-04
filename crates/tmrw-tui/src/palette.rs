@@ -135,7 +135,11 @@ pub(crate) fn items(
         Item::new(
             Choice::Command(command.name.clone()),
             format!("/{}", command.name),
-            format!("{} · {}", command.origin.label(), command.summary),
+            format!(
+                "{} · {}",
+                crate::words::keys::origin(lang, command.origin),
+                command.summary
+            ),
         )
     }));
     items.extend(rest);

@@ -4,6 +4,7 @@
 //! own, with tmrw (or the model) in place of Claude; the tests of each module hold them side by
 //! side. The story of the conversation keeps its words in `narration`.
 
+pub(crate) mod commands;
 pub(crate) mod footer;
 pub(crate) mod interruption;
 pub(crate) mod keys;

@@ -34,6 +34,73 @@ const PENDING: Localized = Localized::new(
     "{} was pressed. Waiting for second key…",
 );
 const STASHED: Localized = Localized::new("brouillon mis de côté", "draft stashed");
+const LIST_KEYS: Localized = Localized::new(
+    "{} · ↑↓ déplace · Entrée choisit · Échap ferme",
+    "{} · ↑↓ move · Enter chooses · Esc closes",
+);
+const DIRECT: Localized = Localized::new(
+    "Mode direct : ce dossier, sans ticket ni worktree. /depth passe en autonome.",
+    "Direct mode: this directory, no ticket or worktree. /depth switches to autonomous.",
+);
+const AUTONOMOUS: Localized = Localized::new(
+    "Mode autonome : cadrage, puis travail en autonomie. /depth passe en direct.",
+    "Autonomous mode: framing, then work on its own. /depth switches to direct.",
+);
+const UNKNOWN: Localized = Localized::new(
+    "Commande inconnue /{}. Commandes : {}",
+    "Unknown command /{}. Commands: {}",
+);
+const UNKNOWN_HELP: Localized = Localized::new("Commande inconnue : /{}", "Unknown command: /{}");
+const COMMANDS: Localized = Localized::new("Commandes :", "Commands:");
+const HELP_KEYS: Localized = Localized::new(
+    "Tape @ et une partie d'un nom pour citer un fichier : il part avec le prompt.\n\
+     Tab ou Entrée prend une suggestion, Échap ferme la liste.\n\
+     Commence une ligne par ! pour lancer toi-même une commande shell : la sortie s'affiche ici \
+     et le modèle l'apprend avec ton prochain prompt.\n\
+     Ctrl+V colle une image du presse-papiers.",
+    "Type @ and part of a name to mention a file: it goes with the prompt.\n\
+     Tab or Enter picks a suggestion, Esc closes the list.\n\
+     Start a line with ! to run a shell command yourself: the output shows here and the \
+     model hears of it with your next prompt.\n\
+     Ctrl+V pastes an image from the clipboard.",
+);
+const BUILT_IN: Localized = Localized::new("intégrée", "built-in");
+
+/// The title of a list over the conversation, with its keys.
+pub(crate) fn list_title(lang: Lang, title: &str) -> String {
+    LIST_KEYS.fill(lang, &[&title])
+}
+
+/// The line that announces the depth an intention starts at.
+pub(crate) fn depth(lang: Lang, depth: tmrw_core::Depth) -> &'static str {
+    match depth {
+        tmrw_core::Depth::Direct => DIRECT.get(lang),
+        tmrw_core::Depth::Autonomous => AUTONOMOUS.get(lang),
+    }
+}
+
+/// A line that names no command, with the commands there are.
+pub(crate) fn unknown_command(lang: Lang, name: &str, known: &str) -> String {
+    UNKNOWN.fill(lang, &[&name, &known])
+}
+
+/// `/help <name>` for a name that is no command.
+pub(crate) fn unknown_help(lang: Lang, name: &str) -> String {
+    UNKNOWN_HELP.fill(lang, &[&name])
+}
+
+/// The head of `/help` and its foot on the keys.
+pub(crate) fn help(lang: Lang) -> (&'static str, &'static str) {
+    (COMMANDS.get(lang), HELP_KEYS.get(lang))
+}
+
+/// The origin of a command in the menus; the others are names.
+pub(crate) fn origin(lang: Lang, origin: crate::skills::Origin) -> &'static str {
+    match origin {
+        crate::skills::Origin::BuiltIn => BUILT_IN.get(lang),
+        other => other.label(),
+    }
+}
 
 /// What `action` does, in the help bar; `None` for an action it does not name.
 pub(crate) fn name(lang: Lang, action: &Action) -> Option<&'static str> {
