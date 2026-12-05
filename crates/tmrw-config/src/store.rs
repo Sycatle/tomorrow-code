@@ -153,12 +153,14 @@ struct Layers {
 }
 
 impl Layers {
+    /// The value of `key` in `scope`; a dotted key (`router.mode`) is a nested field.
     fn value(&self, scope: &Scope, key: &str) -> Option<&Value> {
-        match scope {
-            Scope::User => self.user.get(key),
-            Scope::Project => self.project.get(key),
-            Scope::Objective(id) => self.project.get("objectives")?.get(id)?.get(key),
-        }
+        let root = match scope {
+            Scope::User => &self.user,
+            Scope::Project => &self.project,
+            Scope::Objective(id) => self.project.get("objectives")?.get(id)?,
+        };
+        key.split('.').try_fold(root, |at, part| at.get(part))
     }
 }
 
@@ -320,10 +322,7 @@ impl SettingsStore {
             Err(source) => return Err(SettingsError::Unreadable { file, source }),
         };
         let mut document = Document::new(text);
-        let path: Vec<&str> = match scope {
-            Scope::Objective(id) => vec!["objectives", id, setting.key()],
-            _ => vec![setting.key()],
-        };
+        let path = setting_path(setting, scope);
         document
             .set(&path, &value)
             .map_err(|error: EditError| SettingsError::Invalid {
@@ -349,10 +348,7 @@ impl SettingsStore {
             Err(source) => return Err(SettingsError::Unreadable { file, source }),
         };
         let mut document = Document::new(text);
-        let path: Vec<&str> = match scope {
-            Scope::Objective(id) => vec!["objectives", id, setting.key()],
-            _ => vec![setting.key()],
-        };
+        let path = setting_path(setting, scope);
         let removed =
             document
                 .remove(&path)
@@ -425,6 +421,16 @@ impl SettingsStore {
 }
 
 /// The object of a file; empty for a file that does not exist.
+/// Where `setting` lives in the file of `scope`: a dotted key is a nested field.
+fn setting_path<'a>(setting: &'static Setting, scope: &'a Scope) -> Vec<&'a str> {
+    let mut path = match scope {
+        Scope::Objective(id) => vec!["objectives", id.as_str()],
+        _ => Vec::new(),
+    };
+    path.extend(setting.key().split('.'));
+    path
+}
+
 fn read_object(file: &Path) -> Result<Value, SettingsError> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
@@ -668,6 +674,28 @@ mod tests {
             Some(&json!({ "a": { "url": "u" } }))
         );
         assert!(dirs.read(&Scope::Project).contains("\"objectives\""));
+    }
+
+    #[test]
+    fn a_dotted_key_is_a_nested_field() {
+        let dirs = Dirs::new();
+        dirs.write(&Scope::User, "{\"router\": {\"other\": 1}}");
+        let store = dirs.store(Schema::builtin());
+        assert_eq!(
+            store.get("router.mode", None).unwrap().value(),
+            Some(&json!("shadow"))
+        );
+
+        store.set("router.mode", "on", &Scope::User).unwrap();
+
+        let user: Value = serde_json::from_str(&dirs.read(&Scope::User)).unwrap();
+        assert_eq!(user["router"], json!({ "other": 1, "mode": "on" }));
+        assert_eq!(
+            store.get("router.mode", None).unwrap().value(),
+            Some(&json!("on"))
+        );
+        assert!(store.set("router.mode", "always", &Scope::User).is_err());
+        assert!(store.reset("router.mode", &Scope::User).unwrap());
     }
 
     #[test]

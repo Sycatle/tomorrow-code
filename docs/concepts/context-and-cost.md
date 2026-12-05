@@ -113,6 +113,7 @@ It changes the model only at context boundaries (a new session, a subagent, afte
 | `off` | Does nothing. |
 
 ```sh
+tmrw config set router.mode on
 tmrw usage --route
 ```
 

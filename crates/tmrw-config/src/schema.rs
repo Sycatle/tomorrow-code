@@ -486,7 +486,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 45] = [
+static SETTINGS: [Setting; 46] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -543,6 +543,26 @@ static SETTINGS: [Setting; 45] = [
              appelés par `nom/modèle`. Le projet remplace l'utilisateur champ par champ.",
             "Named Chat Completions servers (`base_url`, `api_key_env`, `models`, `local`, …), \
              called as `name/model`. The project overrides the user field by field.",
+        ),
+    ),
+    Setting::new(
+        "router.mode",
+        Group::Models,
+        Kind::Choice {
+            options: &["shadow", "on", "off"],
+            default: "shadow",
+        },
+        USER_AND_PROJECT,
+        Localized::new("Routeur", "Router"),
+        Localized::new(
+            "Le routeur compare le coût attendu de chaque modèle et effort. `shadow` calcule et \
+             journalise ses décisions sans rien changer ; `on` les applique (modèle aux \
+             frontières de contexte, modèle et effort des sous-agents, demandes d'effort) ; `off` \
+             ne fait rien.",
+            "The Router compares the expected cost of each model and effort. `shadow` calculates \
+             and journals its decisions without changing anything; `on` applies them (the model \
+             at context boundaries, the model and effort of subagents, requests for more effort); \
+             `off` does nothing.",
         ),
     ),
     Setting::new(

@@ -42,6 +42,16 @@ Compatible endpoints
 
 Named Chat Completions servers (`base_url`, `api_key_env`, `models`, `local`, …), called as `name/model`. The project overrides the user field by field.
 
+### `router.mode`
+
+Router
+
+- Type: one of shadow, on, off
+- Default: `shadow`
+- Scopes: user, project
+
+The Router compares the expected cost of each model and effort. `shadow` calculates and journals its decisions without changing anything; `on` applies them (the model at context boundaries, the model and effort of subagents, requests for more effort); `off` does nothing.
+
 ### `local_model`
 
 Recommended local model
