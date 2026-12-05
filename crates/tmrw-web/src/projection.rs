@@ -424,7 +424,7 @@ impl SessionProjection {
                 ..
             } => {
                 let text = format!(
-                    "Contexte compacté : {} k → {} k",
+                    "Context compacted: {} k → {} k",
                     tokens_before / 1000,
                     tokens_after / 1000
                 );
@@ -432,7 +432,7 @@ impl SessionProjection {
                 self.notice("compact", text, out);
             }
             Event::CompactionFailed { message, .. } => {
-                self.notice("warn", format!("Compaction échouée : {message}"), out);
+                self.notice("warn", format!("Compaction failed: {message}"), out);
             }
             Event::PermissionRequest { id, question, .. } => {
                 if let tmrw_tools::Topic::Inquiry(inquiry) = &question.topic {
@@ -468,7 +468,7 @@ impl SessionProjection {
                     });
                 }
                 self.state = SessionState::Waiting;
-                self.status = format!("attend une réponse pour {}", question.tool);
+                self.status = format!("waits for an answer for {}", question.tool);
                 self.waiting = Some(Waiting {
                     what: self.status.clone(),
                     since: now as i64,
@@ -503,7 +503,7 @@ impl SessionProjection {
             } => self.rewind_cut(prompt, out),
             Event::InboundHeld { from, .. } => {
                 self.state = SessionState::Waiting;
-                self.status = format!("attend l'accord pour un message de {from}");
+                self.status = format!("waits for approval of a message from {from}");
                 self.waiting = Some(Waiting {
                     what: self.status.clone(),
                     since: now as i64,
@@ -632,7 +632,7 @@ impl SessionProjection {
             Event::AccountSwitch { switch, .. } => self.notice(
                 "info",
                 format!(
-                    "Compte {} : {} → {} ({})",
+                    "Account {}: {} → {} ({})",
                     switch.provider, switch.from, switch.to, switch.reason
                 ),
                 out,
@@ -640,7 +640,7 @@ impl SessionProjection {
             Event::ModelFallback { fallback, .. } => self.notice(
                 "warn",
                 format!(
-                    "Repli de modèle : {} → {} ({})",
+                    "Model fallback: {} → {} ({})",
                     fallback.from, fallback.to, fallback.reason
                 ),
                 out,
@@ -654,9 +654,7 @@ impl SessionProjection {
                 ..
             } => self.notice(
                 "warn",
-                format!(
-                    "Conflit de worktrees probable sur {file} : {first} et {second} l'ont modifié"
-                ),
+                format!("Likely worktree conflict on {file}: {first} and {second} both changed it"),
                 out,
             ),
             Event::TaskEstimated {
@@ -669,7 +667,7 @@ impl SessionProjection {
                 out,
             ),
             Event::WorktreesCleaned { count, .. } => {
-                self.notice("info", format!("{count} worktrees du pool purgés"), out)
+                self.notice("info", format!("{count} pool worktrees cleaned"), out)
             }
             Event::Commands { entries, error, .. } => {
                 self.commands = entries.clone();
@@ -697,8 +695,8 @@ impl SessionProjection {
             Event::Insights { path, error, .. } => {
                 let (level, text) = match (path, error) {
                     (_, Some(error)) => ("error", format!("/insights : {error}")),
-                    (Some(path), None) => ("info", format!("Rapport écrit : {path}")),
-                    (None, None) => ("info", "Aucune session à rapporter".to_owned()),
+                    (Some(path), None) => ("info", format!("Report written: {path}")),
+                    (None, None) => ("info", "No session to report".to_owned()),
                 };
                 self.notice(level, text, out)
             }
@@ -756,9 +754,9 @@ impl SessionProjection {
         self.streaming_text = None;
         self.thinking = None;
         self.state = SessionState::Working;
-        self.status = "travaille".into();
+        self.status = "working".into();
         self.waiting = Some(Waiting {
-            what: "lit votre demande".into(),
+            what: "reads your request".into(),
             since: at as i64,
         });
         let turn = Turn {
@@ -797,7 +795,7 @@ impl SessionProjection {
         let step = Step {
             id: "thinking".into(),
             kind: StepKind::Reasoning,
-            title: "Réflexion".into(),
+            title: "Thinking".into(),
             summary: None,
             added: None,
             removed: None,
@@ -997,8 +995,8 @@ impl SessionProjection {
         }
         let summary = report
             .as_ref()
-            .map(|r| format!("{} réussis, {} échoués", r.passed(), r.failed()))
-            .or_else(|| (!text.is_empty()).then(|| format!("{} lignes", text.lines().count())));
+            .map(|r| format!("{} passed, {} failed", r.passed(), r.failed()))
+            .or_else(|| (!text.is_empty()).then(|| format!("{} lines", text.lines().count())));
         self.update_step(id, out, |step| {
             step.status = if is_error {
                 StepStatus::Failed
@@ -1021,7 +1019,7 @@ impl SessionProjection {
         });
         if self.state == SessionState::Waiting {
             self.state = SessionState::Working;
-            self.status = "travaille".into();
+            self.status = "working".into();
             self.waiting = None;
             self.clear_asks(out);
             out.push(DetailChange::WaitingSet { waiting: None });
@@ -1038,9 +1036,9 @@ impl SessionProjection {
             files: self.recap.file_count() as u32,
             tests: self.recap.tests().map(|(passed, failed)| {
                 if failed == 0 {
-                    format!("{passed} tests passent")
+                    format!("{passed} tests pass")
                 } else {
-                    format!("{failed} tests échouent sur {}", passed + failed)
+                    format!("{failed} tests fail out of {}", passed + failed)
                 }
             }),
             secs: now.saturating_sub(self.turn_started) as u32,
@@ -1055,7 +1053,7 @@ impl SessionProjection {
         }
         self.fail_running(out);
         self.state = SessionState::Done;
-        self.status = "terminé".into();
+        self.status = "done".into();
         self.waiting = None;
         self.clear_asks(out);
         out.push(DetailChange::WaitingSet { waiting: None });
@@ -1095,11 +1093,11 @@ impl SessionProjection {
                 name: "Contexte".into(),
                 class: 0,
                 items: [
-                    ("Système", parts.system),
+                    ("System", parts.system),
                     ("Instructions", parts.instructions),
-                    ("Outils", parts.tools),
-                    ("Historique", parts.history),
-                    ("Résultats d'outils", parts.tool_outputs),
+                    ("Tools", parts.tools),
+                    ("History", parts.history),
+                    ("Tool results", parts.tool_outputs),
                 ]
                 .into_iter()
                 .map(|(name, tokens)| ContextItem {
@@ -1214,7 +1212,7 @@ impl SessionProjection {
                     StepState::Pending => SessionState::Queued,
                 },
                 time: step.took().map(|secs| format!("{secs} s")),
-                role: "sous-agent".into(),
+                role: "subagent".into(),
                 parent: None,
             })
         });
@@ -1238,7 +1236,7 @@ impl SessionProjection {
                 what: task.label.clone(),
                 state: task.state,
                 time: None,
-                role: "coéquipier".into(),
+                role: "teammate".into(),
                 parent: None,
             });
         delegated.chain(teammates).chain(spent).collect()
@@ -1437,14 +1435,14 @@ fn describe(activity: &Activity) -> (StepKind, String) {
             StepKind::Bash,
             intent.clone().unwrap_or_else(|| format!("`{command}`")),
         ),
-        Activity::Reading { path } => (StepKind::Read, format!("Lit `{path}`")),
-        Activity::Searching { pattern } => (StepKind::Grep, format!("Cherche `{pattern}`")),
-        Activity::Editing { path } => (StepKind::Edit, format!("Modifie `{path}`")),
-        Activity::Fetching { url } => (StepKind::Other, format!("Récupère `{url}`")),
+        Activity::Reading { path } => (StepKind::Read, format!("Reads `{path}`")),
+        Activity::Searching { pattern } => (StepKind::Grep, format!("Searches `{pattern}`")),
+        Activity::Editing { path } => (StepKind::Edit, format!("Edits `{path}`")),
+        Activity::Fetching { url } => (StepKind::Other, format!("Fetches `{url}`")),
         Activity::Delegating { agent, task } => {
-            (StepKind::Other, format!("Délègue à {agent} : {task}"))
+            (StepKind::Other, format!("Delegates to {agent}: {task}"))
         }
-        Activity::Using { tool } => (StepKind::Other, format!("Utilise `{tool}`")),
+        Activity::Using { tool } => (StepKind::Other, format!("Uses `{tool}`")),
     }
 }
 
@@ -1582,7 +1580,7 @@ mod tests {
         let team = lead.detail().team;
         let mate = team
             .iter()
-            .find(|mate| mate.role == "coéquipier")
+            .find(|mate| mate.role == "teammate")
             .expect("teammate");
         assert_eq!((mate.id.as_str(), mate.name.as_str()), ("a7", "helper"));
 

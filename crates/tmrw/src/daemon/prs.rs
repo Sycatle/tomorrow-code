@@ -118,7 +118,7 @@ fn parse_delivery(pr: &Value, diff: &str, project: &str) -> Delivery {
     if let Some(merged) = merged {
         timeline.push(TimelineEvent {
             at: merged,
-            text: "Fusionnée".to_owned(),
+            text: "Merged".to_owned(),
             key: true,
             bad: false,
         });
@@ -150,10 +150,10 @@ fn parse_delivery(pr: &Value, diff: &str, project: &str) -> Delivery {
                 DeliveryProof {
                     label: check.label,
                     summary: match check.state {
-                        CheckState::Ok => "vert",
-                        CheckState::Bad => "rouge",
-                        CheckState::Running => "en cours",
-                        CheckState::Todo => "en attente",
+                        CheckState::Ok => "green",
+                        CheckState::Bad => "red",
+                        CheckState::Running => "running",
+                        CheckState::Todo => "pending",
                     }
                     .to_owned(),
                     open: check.state == CheckState::Bad,

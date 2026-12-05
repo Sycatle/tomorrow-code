@@ -27,7 +27,7 @@ function Node(props: { m: Mate; all: Mate[] }) {
     <li>
       <div class="node">
         <span class={`st ${ST[props.m.state]}`} />
-        <Show when={props.m.role === "coéquipier"} fallback={<span class="who">{props.m.name}</span>}>
+        <Show when={props.m.role === "teammate"} fallback={<span class="who">{props.m.name}</span>}>
           <a class="who" href={href(`/session?s=${encodeURIComponent(props.m.id)}`)}>
             {props.m.name}
           </a>

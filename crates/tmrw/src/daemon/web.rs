@@ -693,7 +693,7 @@ impl DaemonBackend {
             })
             .ok_or_else(|| Rejected::new(format!("no ticket {id}")))?;
         let ticket = &watched.row.ticket;
-        let mut text = format!("Traite le ticket {} : {}", ticket.reference, ticket.title);
+        let mut text = format!("Work on ticket {}: {}", ticket.reference, ticket.title);
         if let Some(url) = &ticket.url {
             text.push_str(&format!("\n{url}"));
         }
@@ -1878,7 +1878,7 @@ fn queued_row(queued: &super::queue::Queued) -> Session {
         project: queued.project.clone(),
         branch: String::new(),
         state: SessionState::Queued,
-        status: "démarre dès qu'une place se libère".to_owned(),
+        status: "starts as soon as a slot frees up".to_owned(),
         account: String::new(),
         started_at: queued.at as i64,
         ended_at: None,
@@ -1978,9 +1978,9 @@ fn project(path: &str) -> Project {
 }
 
 /// The answer that leaves a stuck session as it is.
-const LEAVE: &str = "Laisser";
+const LEAVE: &str = "Leave";
 /// The answer that takes the third rung.
-const HAND_OFF: &str = "Reprendre";
+const HAND_OFF: &str = "Hand off";
 
 /// The largest file a notice offers for download from the page.
 const ATTACHMENT_MAX: u64 = 100 * 1024 * 1024;
@@ -2025,10 +2025,10 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
         InboxKind::Permission => return None,
     };
     let title = match entry.kind {
-        InboxKind::PlanB => "Abonnement refusé pour ce client : comment continuer ?".to_owned(),
+        InboxKind::PlanB => "Subscription refused for this client: how to continue?".to_owned(),
         InboxKind::Escalation => format!(
-            "Session bloquée : la reprendre sur {} ?",
-            question["model"].as_str().unwrap_or("le modèle fort")
+            "Session stuck: hand it to {}?",
+            question["model"].as_str().unwrap_or("the strong model")
         ),
         InboxKind::Notice => {
             let notice = text(pick("notice")).unwrap_or_default();
@@ -2042,7 +2042,7 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
             .unwrap_or_else(|| entry.kind.as_str().to_owned()),
     };
     let mut options: Vec<String> = match entry.kind {
-        InboxKind::Notice => vec!["Vu".to_owned()],
+        InboxKind::Notice => vec!["Seen".to_owned()],
         InboxKind::Escalation => vec![HAND_OFF.to_owned(), LEAVE.to_owned()],
         InboxKind::PlanB => question["options"]
             .as_array()
@@ -2180,7 +2180,7 @@ fn decisions(session: &str, projection: &SessionProjection, now: i64) -> Vec<Dec
                 &p.id,
                 DecisionKind::Permission,
                 format!("{} : {}", p.tool, p.summary),
-                "Autoriser".to_owned(),
+                "Allow".to_owned(),
                 Detail::Permission {
                     command: p.summary.clone(),
                     note: p.caution.clone().unwrap_or_else(|| p.reason.clone()),
@@ -2380,7 +2380,7 @@ mod tests {
             signal: Signal::Warn,
             estimate_secs: 0,
             created_at: 0,
-            action: "Autoriser".to_owned(),
+            action: "Allow".to_owned(),
             objective: None,
             project: None,
             outside_envelope: false,
@@ -2470,15 +2470,15 @@ mod inbox_tests {
         );
         let decision = inbox_decision(&escalation).unwrap();
         assert_eq!(decision.id, "inbox/e1");
-        assert_eq!(decision.title, "Session bloquée : la reprendre sur opus ?");
+        assert_eq!(decision.title, "Session stuck: hand it to opus?");
         assert_eq!(decision.context, "State: stuck.");
-        assert_eq!(decision.action, "Reprendre");
+        assert_eq!(decision.action, "Hand off");
         assert_eq!(decision.created_at, 5);
         assert!(decision.outside_envelope);
         let Detail::Question { question } = decision.detail else {
             panic!("an escalation is a question");
         };
-        assert_eq!(question.options, ["Reprendre", "Laisser"]);
+        assert_eq!(question.options, ["Hand off", "Leave"]);
 
         let notice = entry(
             InboxKind::Notice,
@@ -2487,7 +2487,7 @@ mod inbox_tests {
         );
         let decision = inbox_decision(&notice).unwrap();
         assert_eq!(decision.title, "Le rapport `/p/rapport.pdf`");
-        assert_eq!(decision.action, "Vu");
+        assert_eq!(decision.action, "Seen");
         assert_eq!(
             decision.detail,
             Detail::Notice {

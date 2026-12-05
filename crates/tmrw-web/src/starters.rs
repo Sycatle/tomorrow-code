@@ -41,17 +41,17 @@ pub fn starters(sessions: &[Session], project: Option<&str>, now: Timestamp) -> 
                 },
                 project: session.project.clone(),
                 tag: if paused {
-                    "Reprendre · en pause".to_owned()
+                    "Resume · paused".to_owned()
                 } else {
-                    "Échec récent".to_owned()
+                    "Recent failure".to_owned()
                 },
                 title: session.title.clone(),
                 sub: session.status.clone(),
                 text: if paused {
-                    format!("Reprends « {} » là où elle s'est arrêtée", session.title)
+                    format!("Resume \"{}\" where it stopped", session.title)
                 } else {
                     format!(
-                        "Reprends « {} », qui a échoué : {}",
+                        "Resume \"{}\", which failed: {}",
                         session.title, session.status
                     )
                 },

@@ -106,7 +106,7 @@ fn objective(id: &str, tickets: &[&Ticket], delivered: &[(String, i64)], now: i6
         forecast,
         autopilot: Autopilot::Manual,
         agents,
-        reason: blocked.then(|| format!("{waiting} ticket(s) attendent une décision")),
+        reason: blocked.then(|| format!("{waiting} ticket(s) wait for a decision")),
         source: if tickets
             .iter()
             .any(|ticket| ticket.id.starts_with("github:"))
@@ -147,7 +147,7 @@ pub(super) fn aimed(mut objective: Objective, target: Option<i64>, piloted: bool
             && objective.forecast.is_some_and(|end| end > due + SLACK)
         {
             objective.health = Health::AtRisk;
-            objective.reason = Some("la fin prévue dépasse la cible".into());
+            objective.reason = Some("the forecast end is past the target".into());
         }
     }
     objective.lever = levers(&objective, piloted)
@@ -165,25 +165,25 @@ pub(super) fn levers(objective: &Objective, piloted: bool) -> Vec<(Lever, Remedy
     };
     let date = |at: i64| {
         jiff::Timestamp::from_second(at)
-            .map(|at| at.strftime("%d/%m").to_string())
+            .map(|at| at.strftime("%Y-%m-%d").to_string())
             .unwrap_or_default()
     };
     let mut levers = Vec::new();
     if piloted && objective.autopilot != Autopilot::Auto {
         levers.push((
             Lever {
-                label: "Pilote automatique jour et nuit".into(),
-                note: "le ticket suivant part dès que le précédent est livré".into(),
-                result: format!("fin avant le {}", date(end)),
+                label: "Autopilot day and night".into(),
+                note: "the next ticket starts as soon as the previous one is delivered".into(),
+                result: format!("done by {}", date(end)),
             },
             Remedy::Autopilot,
         ));
     }
     levers.push((
         Lever {
-            label: "Repousser la cible".into(),
-            note: format!("de {} à la fin prévue", date(objective.due)),
-            result: format!("cible le {}", date(end)),
+            label: "Push back the target".into(),
+            note: format!("from {} to the forecast end", date(objective.due)),
+            result: format!("target {}", date(end)),
         },
         Remedy::Target(end),
     ));
@@ -286,9 +286,6 @@ mod tests {
         let found = levers(&late, true);
         assert_eq!(found[0].1, Remedy::Autopilot);
         assert_eq!(found[1].1, Remedy::Target(now + 10 * DAY));
-        assert_eq!(
-            late.lever.as_deref(),
-            Some("Pilote automatique jour et nuit")
-        );
+        assert_eq!(late.lever.as_deref(), Some("Autopilot day and night"));
     }
 }

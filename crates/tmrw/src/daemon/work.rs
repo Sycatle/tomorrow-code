@@ -534,8 +534,8 @@ fn record(
     for conflict in changes.conflicts {
         // The source has the last word; the person is told in the inbox what tmrw's write lost.
         let notice = format!(
-            "Le ticket {} « {} » a changé à la source après l'écriture de tmrw : tmrw avait écrit {}, \
-             la source montre {}. La source fait foi.",
+            "Ticket {} \"{}\" changed at the source after tmrw wrote it: tmrw wrote {}, the \
+             source shows {}. The source wins.",
             conflict.reference,
             conflict.title,
             conflict.written.as_str(),

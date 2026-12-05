@@ -13,16 +13,16 @@ const HANDOFF: &str = "/compact Handoff to another provider: keep the task, the 
 /// The label of one way out of the decision, as the web shows it.
 pub(super) fn label(option: &Value) -> Option<String> {
     Some(match option["choice"].as_str()? {
-        "api_key" => "Facturer la clé API".to_owned(),
-        "login_api_key" => "Enregistrer une clé API (tmrw login --api-key)".to_owned(),
+        "api_key" => "Bill the API key".to_owned(),
+        "login_api_key" => "Save an API key (tmrw login --api-key)".to_owned(),
         "provider" => {
             let provider = option["provider"].as_str()?;
             match option["used_pct"].as_u64() {
-                Some(used) => format!("Passer sur {provider} ({used} % utilisé)"),
-                None => format!("Passer sur {provider}"),
+                Some(used) => format!("Switch to {provider} ({used}% used)"),
+                None => format!("Switch to {provider}"),
             }
         }
-        "retry_later" => "Réessayer plus tard".to_owned(),
+        "retry_later" => "Retry later".to_owned(),
         other => other.to_owned(),
     })
 }
@@ -116,17 +116,17 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Passer sur openai (34 % utilisé)",
-                "Facturer la clé API",
-                "Réessayer plus tard"
+                "Switch to openai (34% used)",
+                "Bill the API key",
+                "Retry later"
             ]
         );
-        let picked = answer(&question, None, Some("Passer sur openai (34 % utilisé)"));
+        let picked = answer(&question, None, Some("Switch to openai (34% used)"));
         assert_eq!(picked["provider"], "openai");
         let to = switch(&picked, None, "go on").unwrap();
         assert_eq!((to.flag, to.value.as_str()), ("model", "gpt-5.2"));
         assert!(to.typed[0].starts_with("/compact Handoff"));
-        let key = answer(&question, None, Some("Facturer la clé API"));
+        let key = answer(&question, None, Some("Bill the API key"));
         assert_eq!(
             switch(&key, Some("work-key"), "go on").unwrap().value,
             "work-key"

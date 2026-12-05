@@ -182,7 +182,7 @@ impl Devices {
     /// Removes `name`, except the device that asks, and cuts its open streams.
     pub(crate) fn revoke(&self, name: &str, current: &Identity) -> Result<(), String> {
         if name == current.0 {
-            return Err("l'appareil courant ne se révoque pas lui-même".to_owned());
+            return Err("the current device cannot revoke itself".to_owned());
         }
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut devices: Vec<Record> = load(&self.devices);

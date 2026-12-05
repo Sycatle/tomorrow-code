@@ -91,23 +91,20 @@ fn detect(folder: &Path) -> Vec<Detection> {
             let branch = head
                 .trim()
                 .strip_prefix("ref: refs/heads/")
-                .unwrap_or("HEAD détachée")
+                .unwrap_or("detached HEAD")
                 .to_owned();
-            found.push(line(true, format!("git · branche {branch}")));
+            found.push(line(true, format!("git · branch {branch}")));
             match github_remote(folder) {
-                Some(repo) => found.push(line(true, format!("GitHub : {repo}"))),
-                None => found.push(line(false, "pas de dépôt GitHub".to_owned())),
+                Some(repo) => found.push(line(true, format!("GitHub: {repo}"))),
+                None => found.push(line(false, "no GitHub repository".to_owned())),
             }
         }
-        Err(_) => found.push(line(
-            false,
-            "pas de git : tmrw peut l'initialiser".to_owned(),
-        )),
+        Err(_) => found.push(line(false, "no git: tmrw can initialize it".to_owned())),
     }
     if folder.join(".claude").is_dir() {
         found.push(line(true, ".claude/".to_owned()));
     } else {
-        found.push(line(false, "pas de .claude/".to_owned()));
+        found.push(line(false, "no .claude/".to_owned()));
     }
     if folder.join("CLAUDE.md").is_file() {
         found.push(line(true, "CLAUDE.md".to_owned()));
@@ -267,7 +264,7 @@ mod tests {
             .iter()
             .map(|line| line.text.as_str())
             .collect();
-        assert_eq!(texts[..2], ["git · branche dev", "GitHub : me/old"]);
+        assert_eq!(texts[..2], ["git · branch dev", "GitHub: me/old"]);
 
         let made = add(
             &list,

@@ -220,7 +220,7 @@ pub async fn run(
             Ok(code) => {
                 let _ = writeln!(
                     out,
-                    "Code : {code}\nSaisis-le dans Système > Ajouter une machine, dans les 5 minutes.\nLe daemon qui le reçoit doit joindre cette machine par SSH (un `Host` de son ~/.ssh/config)."
+                    "Code: {code}\nEnter it in System > Add a machine within 5 minutes.\nThe daemon that receives it must reach this machine over SSH (a `Host` of its ~/.ssh/config)."
                 );
                 0
             }
