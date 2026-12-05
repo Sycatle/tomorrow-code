@@ -1372,3 +1372,10 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   par défaut dans `tomorrow-dev/.github`, un seul espace Discussions pour l'org, images de partage 1280×640 cohérentes
   pour chaque dépôt, dépôts épinglés. Dossiers locaux et dépôt bac à sable renommés (`tomorrow-skills`,
   `Sycatle/tomorrow-skills-sandbox`).
+- **Visuels des vitrines (complément du même jour).** GIF et captures de la **vraie interface** sur des **données de
+  démo** : projet et journal générés, fournisseur scripté qui rejoue des réponses écrites d'avance (endpoint compatible
+  local), jamais de compte ni de donnée réelle, jamais de maquette qui montrerait un écran non construit. Pipeline
+  rejouable (`media/record.sh` : VHS pour le terminal, Playwright pour le web, gifski, GIF < 3 Mo, PNG optimisés,
+  sombre et clair), relancé à chaque clôture de phase. Visuels : GIF héros du TUI, web bureau et téléphone, autonomie
+  en action (après V12), Tomorrow Skills en action. Ordre : pipeline, terminal, web et Skills en parallèle de V12 ;
+  le GIF d'autonomie quand V12 est livré.

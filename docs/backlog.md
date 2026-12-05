@@ -119,6 +119,11 @@ recréées en #1 à #16.
   - chaînes du daemon vers le web localisées (« Traite le ticket… », leviers, détections).
   Et côté sécurité/coût : jetons lisibles par le Bash sandboxé sans `denyRead` (refus par défaut des fichiers de
   secrets de tmrw), rétention 30 j contre 90 dans l'ADR 0003, doc de `tmrw-store` périmée, `router.mode` hors schéma.
+- [ ] V13. Pipeline des visuels : données de démo (projet, journal), fournisseur scripté rejoué par un endpoint
+  compatible local, `media/record.sh` (VHS, Playwright, gifski), sorties sombre et clair dans `docs/assets/media/`.
+- [ ] V14. Visuels : GIF héros du TUI et captures web bureau et téléphone dans le README et les guides de tomorrow-code ;
+  GIF d'un `/frame` puis d'une livraison TDD dans tmrw pour tomorrow-skills.
+- [ ] V15. GIF de l'autonomie en action (tickets, agents en parallèle, décision, PR), après V12.
 - [x] V10. tomorrow-skills au même standard : doc anglaise complète, catalogue et référence générés (test dans
   `check`), notes internes sous `docs/internal/`, accroche « ship like a senior team ».
 - [x] V11. Org : `tomorrow-dev/.github` (README de profil, fichiers communautaires par défaut, Discussions de l'org),
