@@ -1331,3 +1331,26 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   défaut), télécharge, vérifie la signature et bascule au repos, entre deux tours ; il garde la version précédente et
   y revient seul si la nouvelle ne démarre pas. Système > Maintenance en montre l'état. Un client peut passer sur
   `stable` ou figer une version.
+
+## Vitrine publique et organisation (2026-12-05)
+
+- **Organisation `tomorrow-dev`** (nom affiché « Tomorrow », bio « Tools for building software with AI agents, on
+  your own terms. », sans site ni e-mail public pour l'instant) ; profil commun dans `tomorrow-dev/.github`. Elle
+  accueille `tomorrow-dev/tomorrow-code` (produit « Tomorrow Code », binaire `tmrw` inchangé) et
+  `tomorrow-dev/tomorrow-skills`.
+- **Accroche :** « Your coding agent, on your own machine: Claude Code compatible, provider-agnostic, written in Rust. »
+- **Licence :** présentée franchement comme *source-available* (Fair Source, FSL-1.1-ALv2 : libre d'usage, de
+  modification et d'auto-hébergement, sans offre commerciale concurrente, chaque release passe en Apache 2.0 deux ans
+  plus tard) ; jamais « open source ».
+- **Documentation publique en anglais seul,** en Markdown dans le dépôt (`README.md` et `docs/`), complète ; un site
+  dédié (Starlight sur GitHub Pages) reste une idée pour plus tard. Les références (CLI, réglages, hooks, API) sont
+  **générées depuis le code** et un test échoue quand la version commitée dérive.
+- **Docs internes** (décisions, backlog, cadrage, parité, ADR, specs, retours) : restent en français, rangées sous
+  `docs/internal/` et signalées comme notes de travail.
+- **Identité :** logo SVG dessiné (symbole + wordmark, clair et sombre), choisi sur une planche de variantes ; avatar
+  de l'org et bannière des README.
+- **Socle communautaire complet :** CONTRIBUTING, CODE_OF_CONDUCT, SECURITY (signalement privé GitHub), modèles
+  d'issue et de PR, CHANGELOG des releases, Discussions.
+- **senior-mode devient tomorrow-skills, entièrement :** dépôt, marketplace et cœur `tomorrow-skills`, modules
+  `tomorrow-security`, `tomorrow-devops`, `tomorrow-legacy`, `tomorrow-ui`, `tomorrow-org`, CLI `tomorrow-skills`,
+  dossier projet `.tomorrow-skills/` ; version majeure avec note de migration ; README anglais seul.

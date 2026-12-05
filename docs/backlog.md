@@ -74,6 +74,19 @@ recréées en #1 à #16.
   téléchargement et signature, bascule au repos entre deux tours, version précédente gardée, retour arrière si la
   nouvelle ne démarre pas ; état dans Système > Maintenance et `tmrw doctor`. Version figée possible.
 
+### Vitrine publique et organisation (décision du 2026-12-05)
+
+- [ ] V1. Org `tomorrow-dev` (créée sur le web par Sycatle) ; transfert de `tomorrow-code`, dépôt cité partout
+  (`update.rs`, `install.sh`, `release.sh`, `nightly.sh`, docs), description et topics.
+- [ ] V2. Logo : planche de variantes, choix, SVG clair/sombre, avatar PNG de l'org, bannière des README.
+- [ ] V3. Docs internes sous `docs/internal/` (chemins de `CLAUDE.md` et des renvois corrigés).
+- [ ] V4. `tmrw docs reference` : `docs/reference/` (CLI, réglages, hooks, API) générée depuis le code, test anti-dérive.
+- [ ] V5. Doc publique anglaise complète : README vitrine, démarrage, guides, concepts, FAQ.
+- [ ] V6. Socle communautaire : CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, modèles d'issue et de PR, CHANGELOG,
+  Discussions ; profil d'org dans `tomorrow-dev/.github`.
+- [ ] V7. senior-mode → `tomorrow-dev/tomorrow-skills` : renommage complet (marketplace, plugins, CLI, dossier
+  projet), version majeure, note de migration, README anglais seul, description et topics.
+
 ### Lots, par priorité
 
 Fait avant ce découpage : #190 (`stream-json`, budget des sous-agents), #189 (préfixe partagé, clé de cache), #191
