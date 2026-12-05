@@ -98,6 +98,16 @@ recréées en #1 à #16.
   - `/share` ne déclenche plus l'alerte Funnel du port du daemon (`parse_serve` dans `access.rs`) ;
   - `tmrw doctor` n'échoue plus sans login Anthropic quand un autre fournisseur est connecté ;
   - `tmrw uninstall` retire aussi `tmrw.previous` et le service.
+- [ ] V9. Suite des écarts relevés par la doc : `model` (et `availableModels`, `modelOverrides`, `advisorModel`,
+  `oss_provider`, `cleanupPeriodDays`) lus dans `~/.config/tmrw/settings.json` au lieu des fichiers de réglages
+  utilisateur ; découverte du login Claude Code sans `CLAUDE_CONFIG_DIR` (`auth.rs`) ; aide de `--enable-auto-mode`
+  périmée ; `POST /api/v1/sessions` rend 201 mais l'OpenAPI dit 200 ; `action.yml` échoue au lieu de sortir 0 quand
+  la vérification d'accès échoue ; `router`, `endpoints`, `executors` hors schéma (ni `config set` ni référence) ;
+  SDK non publiés (0.0.0, `private`). Parité à resynchroniser : managed settings partiels, login Google natif livré.
+- [ ] V10. tomorrow-skills au même standard : doc anglaise complète, catalogue et référence générés (test dans
+  `check`), notes internes sous `docs/internal/`, accroche « ship like a senior team ».
+- [ ] V11. Org : `tomorrow-dev/.github` (README de profil, fichiers communautaires par défaut, Discussions de l'org),
+  images de partage 1280×640 des dépôts, dépôts épinglés.
 
 ### Lots, par priorité
 

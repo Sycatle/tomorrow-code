@@ -1365,3 +1365,10 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   (pas de chiffres, témoignages ni rareté inventés).
 - **Mise en route :** un guide « VPS en 10 minutes » (achat, `install.sh`, Tailscale, connexion des comptes, premier
   agent) est la pièce centrale de la doc, testé de bout en bout sur une machine vierge avant publication.
+- **Même exigence pour Tomorrow Skills et l'org (complément du même jour).** tomorrow-skills : accroche « Make your
+  coding agent ship like a senior engineering team: framed, tested, reviewed, every time. », doc anglaise complète
+  (démarrage, un guide par harnais, concepts, FAQ), catalogue des skills et référence CLI générés avec un test
+  anti-dérive dans `check`, notes internes sous `docs/internal/`. Org : README de profil et fichiers communautaires
+  par défaut dans `tomorrow-dev/.github`, un seul espace Discussions pour l'org, images de partage 1280×640 cohérentes
+  pour chaque dépôt, dépôts épinglés. Dossiers locaux et dépôt bac à sable renommés (`tomorrow-skills`,
+  `Sycatle/tomorrow-skills-sandbox`).
