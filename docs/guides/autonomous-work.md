@@ -203,11 +203,11 @@ The merge of a pull request asks you first when:
 
 | Guard profile | It asks when |
 | --- | --- |
-| `fast` (default) | A plugin's method leaves pull requests of that size to a person. |
-| `safe` | The diff changes a lock file (`Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lockb`, `uv.lock`, `go.sum`), crosses a plugin's boundary command, or is of a size a plugin leaves to a person. |
+| `fast` (default) | The diff changes a lock file (`Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lockb`, `uv.lock`, `go.sum`), or a plugin's method leaves pull requests of that size to a person. |
+| `safe` | The same, or the diff crosses a plugin's boundary command. |
 
 > [!WARNING]
-> With the default `fast` profile, a pull request whose proofs are green is merged without a review and without the lock file check. An agent that runs `cargo add` still asks you, because of the `boundary` rule, but a dependency added by editing a manifest is merged. Use `safe` on repositories where that matters:
+> With the default `fast` profile, a pull request whose proofs are green is merged without a review and without a plugin's boundary commands. A new dependency still asks you. Use `safe` on repositories where a review matters:
 >
 > ```sh
 > tmrw config set guardProfile safe

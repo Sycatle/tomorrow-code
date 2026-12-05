@@ -376,12 +376,8 @@ impl Executor {
                     ledger.record_proof(&mission, &criterion.id, true)?;
                 }
             }
-            if self.mechanics.decides(review::size(&worktree)) {
-                return self.ask_merge(
-                    node,
-                    &mission,
-                    "is of a size the plugin leaves to a person",
-                );
+            if let Some(why) = review::merge_hold(&worktree, &self.mechanics, true) {
+                return self.ask_merge(node, &mission, why);
             }
             return self.merge(node, &card.id);
         }
@@ -467,15 +463,8 @@ impl Executor {
                 ledger.record_proof(&mission, &criterion.id, true)?;
             }
         }
-        if review::adds_dependency(&worktree) {
-            return self.ask_merge(&pr, &mission, "adds a dependency");
-        }
-        let base = review::merge_base(&worktree).unwrap_or_else(|| review::BASE.to_owned());
-        if review::first_failing(&self.mechanics.boundary(&base), &worktree).is_some() {
-            return self.ask_merge(&pr, &mission, "crosses the boundary of the plugin");
-        }
-        if self.mechanics.decides(review::size(&worktree)) {
-            return self.ask_merge(&pr, &mission, "is of a size the plugin leaves to a person");
+        if let Some(why) = review::merge_hold(&worktree, &self.mechanics, false) {
+            return self.ask_merge(&pr, &mission, why);
         }
         self.merge(&pr, &card.id)
     }

@@ -153,6 +153,25 @@ pub(super) fn adds_dependency(worktree: &Path) -> bool {
     })
 }
 
+/// Why the merge of the green PR of `worktree` goes to a person, `None` when it merges by itself.
+/// A new dependency always does; the boundary commands of a plugin only with `safe`.
+pub(super) fn merge_hold(
+    worktree: &Path,
+    mechanics: &tmrw_core::Mechanics,
+    fast: bool,
+) -> Option<&'static str> {
+    if adds_dependency(worktree) {
+        return Some("adds a dependency");
+    }
+    let base = merge_base(worktree).unwrap_or_else(|| BASE.to_owned());
+    if !fast && first_failing(&mechanics.boundary(&base), worktree).is_some() {
+        return Some("crosses the boundary of the plugin");
+    }
+    mechanics
+        .decides(size(worktree))
+        .then_some("is of a size the plugin leaves to a person")
+}
+
 /// The size of the change since the base, by changed lines: `S` up to 50, `M` up to 300, else `L`.
 pub(super) fn size(worktree: &Path) -> &'static str {
     let range = format!("{BASE}...HEAD");
@@ -204,5 +223,39 @@ mod tests {
         );
         assert_eq!(Verdict::of("no line"), Verdict::Block);
         assert_eq!(reviewed(&review_title(7, "x")), Some(7));
+    }
+
+    #[test]
+    fn a_new_dependency_goes_to_a_person_in_every_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success(), "git {args:?}");
+        };
+        run(&["init", "-q"]);
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "base"]);
+        run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let mechanics = tmrw_core::Mechanics::default();
+        std::fs::write(dir.path().join("src.rs"), "fn main() {}\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "code"]);
+        assert_eq!(merge_hold(dir.path(), &mechanics, true), None);
+        std::fs::write(dir.path().join("Cargo.lock"), "version = 4\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "dependency"]);
+        for fast in [true, false] {
+            assert_eq!(
+                merge_hold(dir.path(), &mechanics, fast),
+                Some("adds a dependency")
+            );
+        }
     }
 }
