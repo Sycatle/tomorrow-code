@@ -1,1 +1,3 @@
 /target
+bench/corpus.jsonl
+__pycache__/
