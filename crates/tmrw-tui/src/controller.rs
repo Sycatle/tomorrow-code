@@ -41,10 +41,12 @@ pub fn handle(app: &mut App, event: &Event) -> Vec<Command> {
             return Vec::new();
         }
         // A key drops the selection; Esc does nothing else then.
-        Event::Key(key) if key.kind != KeyEventKind::Release && app.clear_selection() => {
-            if key.code == crossterm::event::KeyCode::Esc {
-                return Vec::new();
-            }
+        Event::Key(key)
+            if key.kind != KeyEventKind::Release
+                && app.clear_selection()
+                && key.code == crossterm::event::KeyCode::Esc =>
+        {
+            return Vec::new();
         }
         _ => {}
     }
