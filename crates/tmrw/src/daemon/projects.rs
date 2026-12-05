@@ -32,7 +32,7 @@ impl ProjectList {
             .unwrap_or_default()
     }
 
-    fn add(&self, path: &Path) -> Result<(), String> {
+    pub(super) fn add(&self, path: &Path) -> Result<(), String> {
         let mut paths = self.paths();
         let path = path.display().to_string();
         if !paths.contains(&path) {

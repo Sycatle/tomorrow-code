@@ -636,6 +636,11 @@ impl DaemonBackend {
             .ok_or_else(|| Rejected::new(format!("no open pull request #{number}")))
     }
 
+    /// The folders the backlog pilots follow: the projects of the daemon.
+    fn piloted_roots(&self) -> Vec<String> {
+        super::projects::ProjectList::new(&self.data).paths()
+    }
+
     fn modes(&self) -> super::autopilot::ModesFile {
         super::autopilot::ModesFile::new(&self.data)
     }
@@ -647,9 +652,9 @@ impl DaemonBackend {
         mut objectives: Vec<tmrw_web_types::Objective>,
     ) -> Vec<tmrw_web_types::Objective> {
         let modes = self.modes().load();
-        let root = piloted_root();
+        let roots = self.piloted_roots();
         for objective in &mut objectives {
-            objective.autopilot = if Some(objective.project.as_str()) == root.as_deref() {
+            objective.autopilot = if roots.contains(&objective.project) {
                 modes.mode(&objective.id)
             } else {
                 tmrw_web_types::Autopilot::Manual
@@ -662,7 +667,7 @@ impl DaemonBackend {
                 let target = modes
                     .target(&objective.id)
                     .or_else(|| self.work.due(&objective.id));
-                let piloted = Some(objective.project.as_str()) == root.as_deref();
+                let piloted = roots.contains(&objective.project);
                 super::objectives::aimed(objective, target, piloted)
             })
             .collect()
@@ -872,13 +877,6 @@ fn web_ticket(watched: super::work::WatchedTicket) -> Option<tmrw_web_types::Tic
         assignee: observed.assignee,
         labels: observed.labels,
     })
-}
-
-/// The folder the backlog pilot follows: the one the daemon runs in.
-fn piloted_root() -> Option<String> {
-    std::env::current_dir()
-        .ok()
-        .map(|dir| dir.display().to_string())
 }
 
 fn refused(error: RpcError) -> Rejected {
@@ -1215,14 +1213,10 @@ impl Backend for DaemonBackend {
             }
             Command::SetAutopilot { objective, mode } => {
                 let project = objective.split_once('#').map_or("", |(project, _)| project);
-                match piloted_root() {
-                    Some(root) if root == project => {}
-                    Some(root) => {
-                        return Err(Rejected::new(format!(
-                            "the pilot follows the backlog of {root} only, where the daemon runs"
-                        )));
-                    }
-                    None => return Err(Rejected::new("the daemon has no folder to pilot")),
+                if !self.piloted_roots().iter().any(|root| root == project) {
+                    return Err(Rejected::new(format!(
+                        "{project} is not a project of the daemon: add it to pilot its backlog"
+                    )));
                 }
                 self.modes().set(&objective, mode).map_err(Rejected::new)?;
                 Ok(None)
@@ -1327,7 +1321,7 @@ impl Backend for DaemonBackend {
                     .objective(&objective)
                     .flatten()
                     .ok_or_else(|| Rejected::new(format!("no objective {objective}")))?;
-                let piloted = Some(detail.objective.project.as_str()) == piloted_root().as_deref();
+                let piloted = self.piloted_roots().contains(&detail.objective.project);
                 let (_, remedy) = super::objectives::levers(&detail.objective, piloted)
                     .into_iter()
                     .nth(lever as usize)
@@ -1561,8 +1555,7 @@ impl Backend for DaemonBackend {
             super::objectives::detail(id, self.web_tickets(), journal.as_ref(), now).map(
                 |mut detail| {
                     detail.objective = self.piloted(vec![detail.objective]).remove(0);
-                    let piloted =
-                        Some(detail.objective.project.as_str()) == piloted_root().as_deref();
+                    let piloted = self.piloted_roots().contains(&detail.objective.project);
                     detail.levers = super::objectives::levers(&detail.objective, piloted)
                         .into_iter()
                         .map(|(lever, _)| lever)

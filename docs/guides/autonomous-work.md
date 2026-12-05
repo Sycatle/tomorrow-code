@@ -65,7 +65,7 @@ This walkthrough uses a backlog file, the only source the autopilot follows toda
    tmrw config set autonomy balanced
    ```
 
-5. Start the daemon from the project folder. The autopilot follows the backlog of the folder the daemon runs in. One daemon runs per user: if the background service is running, stop it first with `tmrw daemon stop`.
+5. Start the daemon from the project folder. A folder with a backlog the daemon starts in joins its projects; the autopilot follows the backlog of every project of the daemon, each in its own folder, including those you add from the web client. One daemon runs per user: if the background service is running, stop it first with `tmrw daemon stop`, or skip this step and add the project from the web client, which the service then pilots.
 
    ```sh
    cd ~/Workspace/notes-api
@@ -93,7 +93,7 @@ This walkthrough uses a backlog file, the only source the autopilot follows toda
    Once the box shows as checked there, the autopilot starts the next item.
 
 > [!WARNING]
-> As soon as the daemon runs in a folder whose `docs/backlog.md` has an unchecked item under a `##` heading, the autopilot starts working on it. Set the goal to `manual`, or turn the autopilot off on **Overview**, before you start the daemon in a folder you only want to browse.
+> As soon as a project of the daemon, or the folder it starts in, has a `docs/backlog.md` with an unchecked item under a `##` heading, the autopilot starts working on it. Set the goal to `manual`, or turn the autopilot off on **Overview**, before you add a project or start the daemon in a folder you only want to browse.
 
 ## What happens to one ticket
 
@@ -275,14 +275,9 @@ When a stuck session escalates to you and you accept the escalation, you can add
 
 ## Current limits
 
-- The autopilot follows the backlog file of the folder the daemon runs in, and only that one. The systemd service installed by `tmrw daemon install` starts in your home folder, so it pilots nothing unless your home folder holds the backlog; run `tmrw daemon run` from the project to pilot it.
 - After a merge, the autopilot sees the box checked only once the daemon's checkout is updated (`git pull`).
 - The executor is not told to open a pull request: the daemon's merge goes through `gh pr merge` on the branch's pull request, so a branch without one fails to merge and calls the supervisor.
-<<<<<<< HEAD
-- **Connect GitHub** does not show in the web client yet, and a GitHub source, once connected, is kept in memory only: after the daemon restarts, the project falls back to its backlog file.
-=======
 - The **Autonomy** choice of the web composer is not applied yet: sessions take the `autonomy` setting.
->>>>>>> 71dc8a5b (feat(work): the autopilot picks GitHub issues, tickets.source is wired and persists a connected source, Connect GitHub shows, issue writes on a public repo go to the inbox)
 
 ## Next
 

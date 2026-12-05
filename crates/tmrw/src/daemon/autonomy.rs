@@ -25,7 +25,7 @@ use tokio::sync::broadcast;
 
 use super::federation::Federation;
 use super::jobs::{Card, JobState, Jobs, Launch};
-use super::pilot::Pilot;
+use super::pilot::Pilots;
 use super::planning::Planning;
 use super::review::{self, ATTEMPTS, Verdict};
 
@@ -55,7 +55,7 @@ pub(super) struct Executor {
     waits: BTreeMap<NodeId, String>,
     /// The worktree and branch made for a node that starts, until the graph holds them.
     places: BTreeMap<NodeId, (String, String)>,
-    pilot: Pilot,
+    pilots: Pilots,
     /// The method of the plugins, or the built-in one: which skill each phase calls.
     method: Method,
     /// The proof and boundary commands a plugin brings.
@@ -129,7 +129,7 @@ impl Executor {
             jobs,
             events,
             admission,
-            pilot: Pilot::new(std::env::current_dir().unwrap_or_default()),
+            pilots: Pilots::default(),
             root: std::env::current_dir().unwrap_or_default(),
             registry,
             waits: BTreeMap::new(),
@@ -168,14 +168,17 @@ impl Executor {
             let modes =
                 super::autopilot::ModesFile::new(self.journal.parent().unwrap_or(Path::new(".")))
                     .load();
-            let (project, minute) = (
-                self.root.display().to_string(),
-                super::autopilot::minute_now(),
-            );
+            let data = self.journal.parent().unwrap_or(Path::new("."));
+            self.pilots
+                .refresh(&super::projects::ProjectList::new(data).paths());
+            let minute = super::autopilot::minute_now();
             let _ = self
-                .pilot
-                .advance(&mut self.graph, |name| {
-                    modes.runs(&super::objectives::id(&project, name), minute)
+                .pilots
+                .advance(&mut self.graph, |root, name| {
+                    modes.runs(
+                        &super::objectives::id(&root.display().to_string(), name),
+                        minute,
+                    )
                 })
                 .await;
             self.start_ready(&load).await;
@@ -318,7 +321,7 @@ impl Executor {
         let worktree = node
             .worktree
             .as_ref()
-            .map_or_else(|| self.root.clone(), PathBuf::from);
+            .map_or_else(|| self.root_of(node), PathBuf::from);
         let file = review::side_file(&self.journal, "mission-report", node.id.0);
         if let Some(report) = std::fs::read_to_string(&file)
             .ok()
@@ -685,7 +688,7 @@ impl Executor {
                 journal.record_inbox(&InboxEntry {
                     id: crate::session::uuid(),
                     session: SessionId(pr.session_id.clone().unwrap_or_default()),
-                    project: self.root.to_string_lossy().into_owned(),
+                    project: self.root_of(&pr).to_string_lossy().into_owned(),
                     kind: InboxKind::Framing,
                     question: json!({ "text": question, "mission": mission }),
                     recommendation: Some(json!(recommendation)),
@@ -752,7 +755,7 @@ impl Executor {
         Journal::open(&self.journal)?.record_inbox(&InboxEntry {
             id: id.clone(),
             session: SessionId(pr.session_id.clone().unwrap_or_default()),
-            project: self.root.to_string_lossy().into_owned(),
+            project: self.root_of(pr).to_string_lossy().into_owned(),
             kind: InboxKind::Merge,
             question: json!({
                 "text": format!("Merge the PR of \"{}\"? It {why}.", pr.title.lines().next().unwrap_or_default()),
@@ -827,7 +830,7 @@ impl Executor {
             self.journal.clone(),
             node.session_id.clone().unwrap_or_default(),
         );
-        let project = self.root.to_string_lossy().into_owned();
+        let project = self.root_of(node).to_string_lossy().into_owned();
         let made = Planning::new(&mut self.graph, &journal)
             .materialize(&plan, &mission, &session, &project)
             .is_ok();
@@ -867,7 +870,7 @@ impl Executor {
             let _ = journal.record_inbox(&InboxEntry {
                 id: crate::session::uuid(),
                 session: SessionId(session.to_owned()),
-                project: self.root.to_string_lossy().into_owned(),
+                project: self.root_of_ticket(ticket).to_string_lossy().into_owned(),
                 kind: InboxKind::Budget,
                 question: json!({
                     "text": format!(
@@ -893,7 +896,7 @@ impl Executor {
     fn budget_use(&self, node: &TaskNode) -> Option<(f64, f64)> {
         let journal = tmrw_store::Journal::open(&self.journal).ok()?;
         let remaining = self.remaining_budget(&journal, node.ticket.as_deref()?)?;
-        let backlog = super::backlog_of(&self.root)?;
+        let backlog = super::backlog_of(&self.root_of_ticket(node.ticket.as_deref()))?;
         let source = tmrw_work::TicketSource::id(&backlog).to_owned();
         let reference = ticket_reference(node.ticket.as_deref()?, &source)?;
         let limit = journal
@@ -903,7 +906,7 @@ impl Executor {
     }
 
     fn remaining_budget(&self, journal: &tmrw_store::Journal, ticket: &str) -> Option<f64> {
-        let backlog = super::backlog_of(&self.root)?;
+        let backlog = super::backlog_of(&self.root_of_ticket(Some(ticket)))?;
         let source = tmrw_work::TicketSource::id(&backlog).to_owned();
         let reference = ticket_reference(ticket, &source)?;
         let limit = journal
@@ -975,7 +978,7 @@ impl Executor {
 
     /// Makes the worktree of a PR node that has none, a warm one when the pool has one.
     async fn place(&mut self, node: &TaskNode) {
-        let Some((repository, _)) = repository(&self.root).await else {
+        let Some((repository, _)) = repository(&self.root_of(node)).await else {
             return;
         };
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -1013,7 +1016,7 @@ impl Executor {
         self.federation.forget(node.id);
         let id = crate::session::uuid();
         let place = self.places.remove(&node.id);
-        let cwd = Self::cwd_of(node, place.as_ref(), &self.root);
+        let cwd = Self::cwd_of(node, place.as_ref(), &self.root_of(node));
         let launch = self.spec(node, &id, cwd);
         if let Err(error) = self.jobs.spawn(launch) {
             self.publish(&Event::TaskParked {
@@ -1034,6 +1037,18 @@ impl Executor {
 }
 
 impl Executor {
+    /// The folder of the project `node` works for: the one whose pilot filed its ticket, else
+    /// the folder the daemon runs in.
+    fn root_of(&self, node: &TaskNode) -> PathBuf {
+        self.root_of_ticket(node.ticket.as_deref())
+    }
+
+    fn root_of_ticket(&self, ticket: Option<&str>) -> PathBuf {
+        ticket
+            .and_then(|ticket| self.pilots.root_of(ticket))
+            .map_or_else(|| self.root.clone(), Path::to_path_buf)
+    }
+
     fn cwd_of(
         node: &TaskNode,
         place: Option<&(String, String)>,
@@ -1051,7 +1066,7 @@ impl Executor {
             self.place(node).await;
         }
         let place = self.places.get(&node.id).cloned();
-        let cwd = Self::cwd_of(node, place.as_ref(), &self.root);
+        let cwd = Self::cwd_of(node, place.as_ref(), &self.root_of(node));
         let id = crate::session::uuid();
         let launch = self.spec(node, &id, cwd.clone());
         if !self.federation.place(node.id, &cwd, launch).await {
@@ -1201,7 +1216,7 @@ impl Executor {
             self.directive(MethodPhase::Verify),
             node.title
         );
-        prompt.push_str(&self.pilot.checking(node, &self.graph).unwrap_or_default());
+        prompt.push_str(&self.pilots.checking(node, &self.graph).unwrap_or_default());
         prompt.push_str(TASK_LIST);
         prompt.push_str(&Self::milestone(cwd));
         prompt.push_str(&format!(

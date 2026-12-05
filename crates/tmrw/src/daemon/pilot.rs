@@ -3,7 +3,7 @@
 //! next one only starts when every PR of the previous one is merged green. It stops on any node
 //! that is not done (failed, parked, waiting for a decision of the inbox) and never creates a
 //! ticket of its own. The last PR of a backlog item checks its box in its own diff; the last PR of
-//! an issue closes it.
+//! an issue closes it. Each project the daemon knows has its own pilot, rooted at its folder.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ const GITHUB: &str = "github:";
 /// How long a reading of the GitHub issues stands before the pilot reads them again.
 const GITHUB_EVERY: Duration = Duration::from_secs(60);
 
-pub(super) struct Pilot {
+struct Pilot {
     root: PathBuf,
     file: Option<BacklogFile>,
     github: Option<Remote>,
@@ -32,7 +32,7 @@ struct Remote {
 }
 
 impl Pilot {
-    pub(super) fn new(root: PathBuf) -> Self {
+    fn new(root: PathBuf) -> Self {
         Self {
             root,
             file: None,
@@ -42,14 +42,14 @@ impl Pilot {
 
     /// Files the planner node of the next item when the previous one is delivered, among the
     /// items of the objectives `runs` lets go on (by their name).
-    pub(super) async fn advance(
+    async fn advance(
         &mut self,
         graph: &mut TaskGraph,
         runs: impl Fn(&str) -> bool,
     ) -> Result<(), tmrw_store::Error> {
         if graph
             .nodes()
-            .any(|node| Self::piloted(node) && node.state != NodeState::Done)
+            .any(|node| self.files(node) && node.state != NodeState::Done)
         {
             return Ok(());
         }
@@ -58,7 +58,7 @@ impl Pilot {
         };
         let merged: Vec<String> = graph
             .nodes()
-            .filter(|node| Self::piloted(node))
+            .filter(|node| self.files(node))
             .filter_map(|node| node.ticket.clone())
             .collect();
         let Some(next) = snapshot
@@ -90,7 +90,7 @@ impl Pilot {
     }
 
     /// The line added to the task of the executor of `pr` when it is the last PR of its item.
-    pub(super) fn checking(&self, pr: &TaskNode, graph: &TaskGraph) -> Option<String> {
+    fn checking(&self, pr: &TaskNode, graph: &TaskGraph) -> Option<String> {
         let ticket = pr.ticket.as_deref()?;
         let last = !graph.nodes().any(|other| {
             other.id != pr.id
@@ -154,11 +154,81 @@ impl Pilot {
         Some((remote.source.id().to_owned(), snapshot.clone()))
     }
 
-    /// A node the pilot filed: its ticket comes from a backlog file or GitHub issues.
-    fn piloted(node: &TaskNode) -> bool {
+    /// A node this pilot filed: its ticket comes from the backlog file or GitHub issues of its
+    /// project.
+    fn files(&self, node: &TaskNode) -> bool {
         node.ticket
             .as_deref()
-            .is_some_and(|ticket| ticket.starts_with(SOURCE) || ticket.starts_with(GITHUB))
+            .is_some_and(|ticket| self.owns(ticket))
+    }
+
+    /// Whether `ticket` comes from a source of this pilot's project: a backlog file under its
+    /// folder, or the GitHub repository its `tickets.source` names.
+    fn owns(&self, ticket: &str) -> bool {
+        if let Some(rest) = ticket.strip_prefix(SOURCE) {
+            return rest
+                .split_once('#')
+                .is_some_and(|(file, _)| Path::new(file).starts_with(&self.root));
+        }
+        ticket.strip_prefix(GITHUB).is_some_and(|rest| {
+            super::tickets_source(&self.root)
+                .github()
+                .is_some_and(|repo| rest.split_once('#').is_some_and(|(of, _)| of == repo))
+        })
+    }
+}
+
+/// The pilots of the projects the daemon knows, each with its own root: the folders of
+/// `projects.json`, whatever folder the daemon runs in.
+#[derive(Default)]
+pub(super) struct Pilots {
+    pilots: Vec<Pilot>,
+}
+
+impl Pilots {
+    /// Follows the projects of `roots`: a new one gets its pilot, a removed one loses it.
+    pub(super) fn refresh(&mut self, roots: &[String]) {
+        self.pilots
+            .retain(|pilot| roots.iter().any(|root| Path::new(root) == pilot.root));
+        for root in roots {
+            if !self
+                .pilots
+                .iter()
+                .any(|pilot| Path::new(root) == pilot.root)
+            {
+                self.pilots.push(Pilot::new(PathBuf::from(root)));
+            }
+        }
+    }
+
+    /// Advances the pilot of each project; `runs` says whether the objective (project, name)
+    /// goes on.
+    pub(super) async fn advance(
+        &mut self,
+        graph: &mut TaskGraph,
+        runs: impl Fn(&Path, &str) -> bool,
+    ) -> Result<(), tmrw_store::Error> {
+        for pilot in &mut self.pilots {
+            let root = pilot.root.clone();
+            pilot.advance(graph, |name| runs(&root, name)).await?;
+        }
+        Ok(())
+    }
+
+    /// The folder of the project `ticket` belongs to, when a pilot filed it.
+    pub(super) fn root_of(&self, ticket: &str) -> Option<&Path> {
+        self.pilots
+            .iter()
+            .find(|pilot| pilot.owns(ticket))
+            .map(|pilot| pilot.root.as_path())
+    }
+
+    pub(super) fn checking(&self, pr: &TaskNode, graph: &TaskGraph) -> Option<String> {
+        let ticket = pr.ticket.as_deref()?;
+        self.pilots
+            .iter()
+            .find(|pilot| pilot.owns(ticket))?
+            .checking(pr, graph)
     }
 }
 
@@ -185,5 +255,22 @@ mod tests {
             .checking(&pr, &graph)
             .unwrap();
         assert!(line.contains("`Closes #12`"), "{line}");
+    }
+
+    #[test]
+    fn each_project_has_its_pilot_and_owns_its_tickets() {
+        let mut pilots = Pilots::default();
+        pilots.refresh(&["/a".to_owned(), "/b".to_owned()]);
+        assert_eq!(
+            pilots.root_of("backlog:/b/docs/backlog.md#fp:0123456789abcdef"),
+            Some(Path::new("/b"))
+        );
+        assert_eq!(pilots.root_of("backlog:/ab/docs/backlog.md##1"), None);
+        pilots.refresh(&["/a".to_owned()]);
+        assert_eq!(pilots.root_of("backlog:/b/docs/backlog.md##1"), None);
+        assert_eq!(
+            pilots.root_of("backlog:/a/docs/backlog.md##1"),
+            Some(Path::new("/a"))
+        );
     }
 }

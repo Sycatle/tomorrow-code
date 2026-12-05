@@ -240,6 +240,15 @@ impl Supervisor {
             config.executor_model().ok().flatten(),
             config.strong_model().ok().flatten(),
         );
+        // `tmrw daemon run` from a project with a source of tickets pilots it: it joins the known projects.
+        if super::backlog_of(&cwd).is_some() || super::tickets_source(&cwd).github().is_some() {
+            let data = journal.parent().unwrap_or(std::path::Path::new("."));
+            if let Err(error) = super::projects::ProjectList::new(data).add(&cwd) {
+                self.state
+                    .log
+                    .line(&format!("[daemon] {} not piloted: {error}", cwd.display()));
+            }
+        }
         let executor = super::autonomy::Executor::new(
             journal.clone(),
             graph,
