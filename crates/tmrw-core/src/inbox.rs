@@ -41,6 +41,8 @@ pub enum InboxKind {
     Escalation,
     /// A notice of the model (`PushNotification`, `SendUserFile`): nothing to decide.
     Notice,
+    /// A merge the rules leave to a person: a delivery, never applied by itself.
+    Merge,
 }
 
 impl InboxKind {
@@ -53,6 +55,7 @@ impl InboxKind {
             InboxKind::PlanB => "plan_b",
             InboxKind::Escalation => "escalation",
             InboxKind::Notice => "notice",
+            InboxKind::Merge => "merge",
         }
     }
 }

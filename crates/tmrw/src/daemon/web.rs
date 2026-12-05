@@ -2018,6 +2018,7 @@ fn inbox_decision(entry: &tmrw_core::InboxEntry) -> Option<Decision> {
         InboxKind::Notice => (DecisionKind::Question, Signal::Good),
         InboxKind::Escalation | InboxKind::PlanB => (DecisionKind::Question, Signal::Bad),
         InboxKind::Framing => (DecisionKind::Scoping, Signal::Warn),
+        InboxKind::Merge => (DecisionKind::Delivery, Signal::Warn),
         // A question parked by a session nobody attends.
         InboxKind::Question => (DecisionKind::Question, Signal::Good),
         // A call to approve is never parked: it waits for a person in its session.
@@ -2448,6 +2449,16 @@ mod inbox_tests {
             created_at: 5_000,
             updated_at: 5_000,
         }
+    }
+
+    #[test]
+    fn a_merge_left_to_a_person_waits_under_deliveries() {
+        let merge = entry(
+            InboxKind::Merge,
+            json!({ "text": "Merge the PR of \"x\"? It adds a dependency." }),
+            Some(json!("merge")),
+        );
+        assert_eq!(inbox_decision(&merge).unwrap().kind, DecisionKind::Delivery);
     }
 
     #[test]

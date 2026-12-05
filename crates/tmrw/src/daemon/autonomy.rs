@@ -68,6 +68,11 @@ pub(super) struct Executor {
     models: tmrw_core::RoleModels,
 }
 
+/// When a reversible recommendation filed at `now` applies by itself, as one a session parks.
+fn due(now: i64) -> i64 {
+    now.saturating_add(i64::try_from(tmrw_core::DEFAULT_DELAY.as_millis()).unwrap_or(i64::MAX))
+}
+
 impl Executor {
     /// Sets the guard profile (`fast` or `safe`).
     pub(super) fn with_profile(mut self, profile: &str) -> Self {
@@ -677,7 +682,7 @@ impl Executor {
                     question: json!({ "text": question, "mission": mission }),
                     recommendation: Some(json!(recommendation)),
                     reversible: true,
-                    due_at: None,
+                    due_at: Some(due(now)),
                     state: InboxState::Pending,
                     answer: None,
                     settled_by: None,
@@ -740,7 +745,7 @@ impl Executor {
             id: id.clone(),
             session: SessionId(pr.session_id.clone().unwrap_or_default()),
             project: self.root.to_string_lossy().into_owned(),
-            kind: InboxKind::Framing,
+            kind: InboxKind::Merge,
             question: json!({
                 "text": format!("Merge the PR of \"{}\"? It {why}.", pr.title.lines().next().unwrap_or_default()),
                 "mission": mission,
@@ -865,7 +870,7 @@ impl Executor {
                 }),
                 recommendation: Some(json!("hold")),
                 reversible: true,
-                due_at: None,
+                due_at: Some(due(now)),
                 state: InboxState::Pending,
                 answer: None,
                 settled_by: None,
@@ -1266,6 +1271,11 @@ fn ticket_reference(ticket: &str, source: &str) -> Option<tmrw_work::TicketRef> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reversible_recommendation_of_the_engine_is_due_after_the_inbox_delay() {
+        assert_eq!(due(1_000), 1_000 + 3_600_000);
+    }
 
     #[test]
     fn the_questions_an_executor_parked_are_read_for_the_supervisor() {

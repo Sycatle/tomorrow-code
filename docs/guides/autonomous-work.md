@@ -196,8 +196,8 @@ These stop and wait for a person, whatever the autonomy level:
 | An irreversible command | A permission request of the session | `rm` outside the working directories and `/tmp`, a forced push, deleting a protected branch, SQL that drops or empties, `terraform destroy`, `kubectl delete`. |
 | Running a command outside the sandbox (`dangerouslyDisableSandbox`) | A permission request of the session | Always asked, even in `bypassPermissions`. |
 | A scoping question of the planner | **Waits for you**, Scoping | The pull requests that depend on it wait. It never applies by itself. |
-| A question the supervisor parks | **Waits for you**, Scoping | The pull request waits. |
-| A merge the rules leave to you | **Waits for you**, Scoping | See the table below. Not reversible, so it never applies by itself. |
+| A question the supervisor parks | **Waits for you**, Scoping | The pull request waits; its recommendation applies by itself after `inbox.delay` (1 h by default). |
+| A merge the rules leave to you | **Waits for you**, Deliveries | See the table below. Not reversible, so it never applies by itself. |
 
 The merge of a pull request asks you first when:
 
