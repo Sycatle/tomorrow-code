@@ -38,6 +38,13 @@ from the terminal, the browser or your phone.
 curl -fsSL https://raw.githubusercontent.com/tomorrow-dev/tomorrow-code/main/release/install.sh | sh
 ```
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/media/tui-session-dark.gif">
+    <img alt="A tmrw session in the terminal: asked to fix the failing tests, the agent reads the code, edits it, runs the tests green and sums up" src="docs/assets/media/tui-session-light.gif" width="900">
+  </picture>
+</p>
+
 ## Why Tomorrow Code
 
 **Every model you already pay for.** Sign in with your Claude, ChatGPT (Codex) or Google (Gemini) subscription, add
@@ -59,6 +66,18 @@ handed to an agent in one click.
 **Everywhere you are.** A terminal UI, a web client you can install on your phone, headless mode for scripts
 (`tmrw -p`, stream JSON like Claude Code), a GitHub Action that answers `@tmrw`, an HTTP API with Python and
 TypeScript SDKs, and the Agent Client Protocol for Zed and other editors.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/media/web-overview-desktop-dark.png">
+    <img alt="The web client on a laptop: today's overview, with a decision waiting for you" src="docs/assets/media/web-overview-desktop-light.png" width="640">
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/media/web-sessions-phone-dark.png">
+    <img alt="The web client on a phone: the sessions, working, waiting for you and finished" src="docs/assets/media/web-sessions-phone-light.png" width="186">
+  </picture>
+</p>
 
 **Safe by default.** Commands run in a sandbox (bubblewrap and seccomp), a policy decides what needs your approval,
 secrets are masked, every security decision is audited (`tmrw audit`), and every release is signed with minisign.

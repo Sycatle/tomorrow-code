@@ -42,6 +42,11 @@ tmrw desktop
 
 Sessions you start from the web client, with **New session**, run under the daemon in the background: close the tab, put your phone away, and they keep working. The client follows them live and lists what waits for your answer.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/media/web-session-desktop-dark.png">
+  <img alt="A finished session in the web client: the prompt, the files read, the edit and the test run, then the summary" src="../assets/media/web-session-desktop-light.png" width="800">
+</picture>
+
 The same background sessions are reachable from the terminal:
 
 | Command | What it does |
@@ -76,6 +81,11 @@ tmrw web revoke <name>
 ## Reach it from another device
 
 The web client never listens on a public interface. To reach it from your phone or another computer, use Tailscale Serve or an SSH tunnel. **System**, under **Phone access**, shows which one is in place and the command to run.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/media/web-system-desktop-dark.png">
+  <img alt="The System page: the host and its load, the paired devices, phone access and the sandbox" src="../assets/media/web-system-desktop-light.png" width="800">
+</picture>
 
 | Method | Good for | HTTPS | Install as an app |
 | --- | --- | --- | --- |
@@ -127,6 +137,18 @@ The client also refuses requests whose `Host` is not `localhost`, `127.0.0.1`, t
 ## Install it as an app
 
 The web client is a progressive web app: installed on a phone, it opens full screen, from its own icon. Installing needs HTTPS, which Tailscale Serve provides.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/media/web-overview-phone-dark.png">
+    <img alt="The overview on a phone, with a decision waiting for you" src="../assets/media/web-overview-phone-light.png" width="240">
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/media/web-sessions-phone-dark.png">
+    <img alt="The sessions on a phone" src="../assets/media/web-sessions-phone-light.png" width="240">
+  </picture>
+</p>
 
 1. Open your Tailscale address on the phone and pair it.
 2. Add it to the home screen:

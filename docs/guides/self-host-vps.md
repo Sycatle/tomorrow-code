@@ -229,6 +229,20 @@ Every browser must be paired once with a one-time code.
 
 Paired devices are listed by `tmrw web devices` and in **System**; `tmrw web revoke <name>` removes one.
 
+On the phone, the overview shows what waits for your answer, and **Sessions** what the agents are doing:
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/media/web-overview-phone-dark.png">
+    <img alt="The overview on a phone, with a decision waiting for you" src="../assets/media/web-overview-phone-light.png" width="240">
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/media/web-sessions-phone-dark.png">
+    <img alt="The sessions on a phone" src="../assets/media/web-sessions-phone-light.png" width="240">
+  </picture>
+</p>
+
 ## 9. Harden the server
 
 The goal: nothing reachable from the internet except SSH.
