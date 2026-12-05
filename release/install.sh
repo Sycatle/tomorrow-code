@@ -59,7 +59,7 @@ case "$channel" in
     if "$tmrw" config set autoUpdates false >/dev/null 2>&1; then
       echo "Version frozen: automatic updates are off."
     else
-      echo "This version cannot freeze itself: the service will update it unless DISABLE_AUTOUPDATER=1."
+      echo "This version cannot freeze itself: the service will update it unless its unit sets DISABLE_AUTOUPDATER=1 (systemctl --user edit tmrw)."
     fi
     ;;
 esac
@@ -67,7 +67,11 @@ esac
 if [ "${TMRW_NO_DAEMON:-}" = 1 ]; then
   echo "No background service: run 'tmrw update' to update."
 elif [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tmrw.service" ]; then
-  echo "The background service is already installed: it takes this version on its own."
+  if "$tmrw" daemon restart >/dev/null 2>&1; then
+    echo "The background service now runs this version; running sessions carry on."
+  else
+    echo "The background service is installed: run 'tmrw daemon restart' to run this version."
+  fi
 elif command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
   "$tmrw" daemon install
   echo "The background service updates tmrw by itself (autoUpdates, autoUpdatesChannel)."
