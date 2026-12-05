@@ -193,6 +193,7 @@ pub(super) fn size(worktree: &Path) -> &'static str {
 /// # Errors
 /// What `gh` said.
 pub(super) fn merge(worktree: &Path) -> Result<(), String> {
+    publish(worktree, "gh")?;
     let output = Command::new("gh")
         .args(["pr", "merge", "--squash", "--delete-branch"])
         .current_dir(worktree)
@@ -240,6 +241,31 @@ impl Failures {
         let count = if met > best { count } else { count + 1 };
         let _ = std::fs::write(&self.file, format!("{count} {}", met.max(best)));
         count
+    }
+}
+
+/// Pushes the branch of `worktree` and opens its pull request with `gh` when it has none, so
+/// that the merge finds one: the executor only commits.
+pub(super) fn publish(worktree: &Path, gh: &str) -> Result<(), String> {
+    git(worktree, &["push", "--quiet", "-u", "origin", "HEAD"])
+        .ok_or("the branch did not push to origin")?;
+    let has_one = Command::new(gh)
+        .args(["pr", "view"])
+        .current_dir(worktree)
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if has_one {
+        return Ok(());
+    }
+    let output = Command::new(gh)
+        .args(["pr", "create", "--fill"])
+        .current_dir(worktree)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
     }
 }
 
@@ -299,6 +325,23 @@ mod tests {
             "{args:?}: {}",
             String::from_utf8_lossy(&status.stderr)
         );
+    }
+
+    #[test]
+    fn publishing_pushes_the_branch_and_needs_a_pull_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        run(dir.path(), &["init", "--bare", "-b", "main", "origin"]);
+        run(dir.path(), &["clone", "-q", "origin", "work"]);
+        run(&work, &["checkout", "-q", "-b", "pr/7"]);
+        run(&work, &["commit", "-q", "--allow-empty", "-m", "change"]);
+
+        // `true` stands for a `gh` that finds the pull request of the branch.
+        publish(&work, "true").unwrap();
+        let origin = dir.path().join("origin");
+        assert!(git(&origin, &["rev-parse", "--verify", "pr/7"]).is_some());
+        // `false` stands for a `gh` that finds none and cannot open one.
+        assert!(publish(&work, "false").is_err());
     }
 
     #[test]

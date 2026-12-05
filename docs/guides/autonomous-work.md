@@ -119,7 +119,7 @@ flowchart TD
 2. **Execute.** Each ready pull request gets a fresh executor session (`sonnet` by default) in a git worktree of its own, on a branch `pr/<node>`. The executor meets one criterion per session, commits and stops; the next criterion belongs to a fresh session, which starts from the journal and the git state rather than from the previous conversation. It must keep a task list: a task left open sends the pull request back to it.
 3. **Prove.** When the executor ends, the daemon runs the proof commands of the criteria in the worktree. A red proof sends its report to a new executor. A pull request gets three failed attempts; an attempt that meets a new criterion does not count as failed.
 4. **Review.** With the `safe` guard profile, a cold reviewer, a fresh session that did not write the change, judges the diff against the scope and the criteria and ends with `VERDICT: ok` or `VERDICT: block`. With `fast`, the default, green proofs are enough.
-5. **Merge.** The daemon merges the pull request of the branch with `gh pr merge --squash --delete-branch`, unless a rule asks you first (see below).
+5. **Merge.** The daemon pushes the branch, opens its pull request with `gh pr create --fill` when it has none, and merges it with `gh pr merge --squash --delete-branch`, unless a rule asks you first (see below).
 6. **Escalate.** When an executor gets stuck, asks a question nobody answered, runs out of attempts or hits a merge conflict, a supervisor session reads a bounded brief and answers with one action: retry with an instruction, raise the model, split the work into a new plan, or park a question for you.
 7. **Next.** The autopilot starts the next item only when every node of the previous one is done. It stops on anything that is not done (failed, parked, waiting for a decision) and never creates a ticket of its own.
 
@@ -228,7 +228,7 @@ Sessions you start by hand or hand over from **Tickets** have their own queue: t
 
 | Path | Where it works | How it ends |
 | --- | --- | --- |
-| Autopilot item | A worktree and branch `pr/<node>` per planned pull request | The daemon merges the branch's pull request with `gh pr merge --squash --delete-branch`. The last pull request of the item checks its box in `docs/backlog.md`. |
+| Autopilot item | A worktree and branch `pr/<node>` per planned pull request | The daemon pushes the branch, opens its pull request and merges it with `gh pr merge --squash --delete-branch`. The last pull request of the item checks its box in `docs/backlog.md`. |
 | **Hand to an agent** on **Tickets** | The project folder itself | A session works on the ticket; you review and merge what it produced. |
 | `tmrw batch` | One worktree per unit | Each unit is told to run the checks, commit, push its branch and open a pull request with `gh pr create`. |
 | **Pull requests** page | Any open pull request of the project | **Merge** runs `gh pr merge --merge --delete-branch`; **Retry** reruns the failed jobs of the last workflow run of the branch. |
@@ -273,7 +273,6 @@ When a stuck session escalates to you and you accept the escalation, you can add
 
 ## Current limits
 
-- The executor is not told to open a pull request: the daemon's merge goes through `gh pr merge` on the branch's pull request, so a branch without one fails to merge and calls the supervisor.
 - The **Autonomy** choice of the web composer is not applied yet: sessions take the `autonomy` setting.
 
 ## Next
