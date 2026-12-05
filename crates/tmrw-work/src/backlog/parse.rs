@@ -149,7 +149,11 @@ impl Pending {
         } else {
             TicketState::Todo
         };
+        let labels = budget_tags(&self.text);
         let mut ticket = Ticket::new(reference, self.text, state);
+        if !labels.is_empty() {
+            ticket = ticket.labelled(labels);
+        }
         if let Some(objective) = self.objective {
             ticket = ticket.in_objective(objective);
         }
@@ -165,6 +169,14 @@ impl Pending {
             },
         )
     }
+}
+
+/// The `budget:<usd>` tags of a ticket line, as labels: the budget of the ticket in dollars.
+fn budget_tags(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .filter(|word| word.starts_with("budget:"))
+        .map(|word| word.trim_end_matches([',', '.', ';', ')']).to_owned())
+        .collect()
 }
 
 /// What a ticket's fingerprint is scoped to: its objective and its section.
@@ -255,6 +267,13 @@ mod tests {
         assert_eq!(tickets[4].title(), "Skills (#35, #36).");
         assert_eq!(tickets[4].section(), Some("Lots"));
         assert_eq!(tickets[4].objective(), Some("Phase 3"));
+    }
+
+    #[test]
+    fn a_budget_tag_on_the_line_is_a_label_of_the_ticket() {
+        let (_, lines) = parse("- [ ] Export CSV budget:4.50.\n- [ ] Import\n");
+        assert_eq!(lines[0].ticket.labels(), ["budget:4.50"]);
+        assert!(lines[1].ticket.labels().is_empty());
     }
 
     #[test]

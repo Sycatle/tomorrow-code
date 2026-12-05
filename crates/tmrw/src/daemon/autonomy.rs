@@ -482,7 +482,12 @@ impl Executor {
 
     /// Sends the report to a new executor, within the attempts a PR gets.
     fn retry(&mut self, pr: &TaskNode, card: &Card, report: &str) -> Result<(), tmrw_store::Error> {
-        let failures = review::Failures::of(&self.journal, pr.id.0).add();
+        let met = MissionLedger::open(&self.journal)?
+            .criteria(&Self::mission_of(pr))?
+            .iter()
+            .filter(|criterion| criterion.passes)
+            .count();
+        let failures = review::Failures::of(&self.journal, pr.id.0).settle(met);
         if failures >= ATTEMPTS && !self.supervised(pr.id) {
             let event = SupervisorEvent::AttemptsExhausted { attempts: failures };
             return self.call_supervisor(pr, &card.id, event, report);

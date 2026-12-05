@@ -218,18 +218,27 @@ impl Failures {
         }
     }
 
-    /// How many attempts of the PR failed.
-    pub(super) fn count(&self) -> u32 {
-        std::fs::read_to_string(&self.file)
-            .ok()
-            .and_then(|text| text.trim().parse().ok())
-            .unwrap_or(0)
+    /// The failed attempts, and the most criteria met at the end of an attempt.
+    fn read(&self) -> (u32, usize) {
+        let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+        let mut numbers = text.split_whitespace();
+        let count = numbers.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let met = numbers.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        (count, met)
     }
 
-    /// Counts one more failed attempt; returns the new count.
-    pub(super) fn add(&self) -> u32 {
-        let count = self.count() + 1;
-        let _ = std::fs::write(&self.file, count.to_string());
+    /// How many attempts of the PR failed.
+    pub(super) fn count(&self) -> u32 {
+        self.read().0
+    }
+
+    /// Settles an attempt that ended unfinished with `met` criteria met: it failed only when it
+    /// met no new criterion, since an executor meets one criterion per session. Returns the
+    /// failed attempts.
+    pub(super) fn settle(&self, met: usize) -> u32 {
+        let (count, best) = self.read();
+        let count = if met > best { count } else { count + 1 };
+        let _ = std::fs::write(&self.file, format!("{count} {}", met.max(best)));
         count
     }
 }
@@ -255,13 +264,16 @@ mod tests {
     }
 
     #[test]
-    fn failed_attempts_are_counted_per_node() {
+    fn an_attempt_fails_only_when_it_meets_no_new_criterion() {
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("journal.db");
         let failures = Failures::of(&journal, 4);
         assert_eq!(failures.count(), 0);
-        assert_eq!(failures.add(), 1);
-        assert_eq!(failures.add(), 2);
+        for met in 1..=5 {
+            assert_eq!(failures.settle(met), 0, "a new criterion met is progress");
+        }
+        assert_eq!(failures.settle(5), 1);
+        assert_eq!(failures.settle(4), 2);
         assert_eq!(Failures::of(&journal, 4).count(), 2);
         assert_eq!(Failures::of(&journal, 5).count(), 0);
     }

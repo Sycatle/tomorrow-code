@@ -140,6 +140,7 @@ With several accounts for one provider, a request moves to the next account in t
 | Control | Effect |
 | --- | --- |
 | `budget` setting | Dollars at list prices a session spends with its subagents. At 100 % it concludes without tools; at 120 % it stops. The footer shows the cost from 50 %. Goal overrides project, project overrides user. |
+| `budget:<usd>` on a ticket | Dollars the autonomous sessions of the ticket spend: a tag on its `- [ ]` line in the backlog file (`- [ ] Export CSV budget:5`), or a label of a GitHub issue. At 80 % the supervisor looks at the pull request; a plan estimated past what is left asks you first. |
 | `--max-budget-usd` | The same limit for one `tmrw -p` run. |
 | **Stop beyond** | The same limit for one session started from the web client. |
 
