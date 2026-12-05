@@ -279,7 +279,6 @@ The settings `executorModel` and `strongModel` exist, but the daemon's engine do
 - After a merge, the autopilot sees the box checked only once the daemon's checkout is updated (`git pull`).
 - The executor is not told to open a pull request: the daemon's merge goes through `gh pr merge` on the branch's pull request, so a branch without one fails to merge and calls the supervisor.
 - **Connect GitHub** does not show in the web client yet, and a GitHub source, once connected, is kept in memory only: after the daemon restarts, the project falls back to its backlog file.
-- The **Autonomy** choice of the web composer is not applied yet: sessions take the `autonomy` setting.
 
 ## Next
 

@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 
 use tmrw_store::Journal;
 use tmrw_web_types::{
-    Autonomy, Autopilot, Envelope, Health, Lever, Objective, ObjectiveDetail, SessionState, Source,
-    Ticket,
+    Autopilot, Envelope, Health, Lever, Objective, ObjectiveDetail, SessionState, Source, Ticket,
 };
 
 const DAY: i64 = 24 * 3600;
@@ -122,7 +121,7 @@ fn objective(id: &str, tickets: &[&Ticket], delivered: &[(String, i64)], now: i6
         envelope: Envelope {
             max_agents: 1,
             accounts: String::new(),
-            autonomy: Autonomy::Balanced,
+            autonomy: super::web::autonomy(std::path::Path::new(project)),
             always_mine: Vec::new(),
             modified: Vec::new(),
             learned: None,

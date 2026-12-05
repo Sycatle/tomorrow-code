@@ -997,19 +997,7 @@ impl Backend for DaemonBackend {
         let exe = || std::env::current_exe().unwrap_or_default();
         match command {
             Command::StartSession { session } => {
-                let mut args = Vec::new();
-                if let Some(model) = session.model {
-                    args.push(format!("--model={model}"));
-                }
-                if let Some(effort) = session.effort {
-                    args.push(format!("--effort={effort}"));
-                }
-                if let Some(agent) = session.agent {
-                    args.push(format!("--agent={agent}"));
-                }
-                if let Some(cents) = session.budget_cents.filter(|cents| *cents > 0) {
-                    args.push(format!("--max-budget-usd={:.2}", cents as f64 / 100.0));
-                }
+                let args = start_args(&session);
                 let text = self.with_attachments(session.text, &session.attachments);
                 self.spawn(&session.project, text, args).map(Some)
             }
@@ -1913,6 +1901,46 @@ fn session_cap() -> usize {
         .unwrap_or(super::queue::DEFAULT_CAP)
 }
 
+/// The `autonomy` setting a session started in `root` takes, as the web shows it.
+pub(super) fn autonomy(root: &Path) -> Autonomy {
+    let Ok(dirs) = tmrw_config::Dirs::from_env() else {
+        return Autonomy::Cautious;
+    };
+    autonomy_of(&tmrw_config::Config::load(root, dirs.config()))
+}
+
+fn autonomy_of(config: &tmrw_config::Config) -> Autonomy {
+    match config.autonomy() {
+        Ok("balanced") => Autonomy::Balanced,
+        Ok("autonomous") => Autonomy::Autonomous,
+        _ => Autonomy::Cautious,
+    }
+}
+
+/// The arguments of a session started from the composer: its model, effort, agent, budget, and
+/// the permission mode of the autonomy level it chose, which wins over the `autonomy` setting.
+fn start_args(session: &tmrw_web_types::NewSession) -> Vec<String> {
+    let mode = match session.autonomy {
+        Autonomy::Cautious => "default",
+        Autonomy::Balanced => "acceptEdits",
+        Autonomy::Autonomous => "bypassPermissions",
+    };
+    let mut args = vec![format!("--permission-mode={mode}")];
+    if let Some(model) = &session.model {
+        args.push(format!("--model={model}"));
+    }
+    if let Some(effort) = &session.effort {
+        args.push(format!("--effort={effort}"));
+    }
+    if let Some(agent) = &session.agent {
+        args.push(format!("--agent={agent}"));
+    }
+    if let Some(cents) = session.budget_cents.filter(|cents| *cents > 0) {
+        args.push(format!("--max-budget-usd={:.2}", cents as f64 / 100.0));
+    }
+    args
+}
+
 /// A folder the sessions work in, seen from the daemon: its branch, its backlog file.
 fn project(path: &str) -> Project {
     let root = Path::new(path);
@@ -1933,7 +1961,7 @@ fn project(path: &str) -> Project {
         color: 1 + (path.bytes().map(u32::from).sum::<u32>() % 3) as u8,
         branch,
         mode: None,
-        autonomy: Autonomy::Balanced,
+        autonomy: autonomy(root),
         ticket_source: TicketSource::None,
         repo: None,
         synced_at: None,
@@ -2296,6 +2324,49 @@ fn quiet_hours() -> Option<QuietHours> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_autonomy_chosen_in_the_composer_sets_the_permission_mode_of_the_session() {
+        let mut session = tmrw_web_types::NewSession {
+            text: "x".to_owned(),
+            project: "/p".to_owned(),
+            objective: None,
+            autonomy: Autonomy::Cautious,
+            account: None,
+            model: Some("m".to_owned()),
+            effort: None,
+            agent: None,
+            budget_cents: None,
+            new_worktree: false,
+            when: tmrw_web_types::StartWhen::Now,
+            attachments: Vec::new(),
+        };
+        assert_eq!(
+            start_args(&session),
+            ["--permission-mode=default", "--model=m"]
+        );
+        session.autonomy = Autonomy::Balanced;
+        assert_eq!(start_args(&session)[0], "--permission-mode=acceptEdits");
+        session.autonomy = Autonomy::Autonomous;
+        assert_eq!(
+            start_args(&session)[0],
+            "--permission-mode=bypassPermissions"
+        );
+    }
+
+    #[test]
+    fn a_project_shows_the_autonomy_its_settings_set() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let load = || tmrw_config::Config::load(project.path(), user.path());
+        assert_eq!(autonomy_of(&load()), Autonomy::Cautious);
+        std::fs::write(
+            user.path().join("tmrw.jsonc"),
+            r#"{"autonomy": "autonomous"}"#,
+        )
+        .unwrap();
+        assert_eq!(autonomy_of(&load()), Autonomy::Autonomous);
+    }
 
     fn waiting(session: &str) -> Decision {
         Decision {

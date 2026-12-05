@@ -600,6 +600,7 @@ struct Settings {
     strong_model: Result<Option<String>, ConfigError>,
     guard_profile: Result<Option<String>, ConfigError>,
     ssh_command: Result<Option<String>, ConfigError>,
+    autonomy: Result<Option<String>, ConfigError>,
 }
 
 impl Settings {
@@ -661,6 +662,19 @@ impl Settings {
                     file: file.into(),
                     field: "remote.ssh_command".into(),
                     expected: "a non-empty command line",
+                }),
+            },
+            autonomy: match &value["autonomy"] {
+                Value::Null => Ok(None),
+                Value::String(level)
+                    if matches!(level.as_str(), "cautious" | "balanced" | "autonomous") =>
+                {
+                    Ok(Some(level.clone()))
+                }
+                _ => Err(ConfigError::Context {
+                    file: file.into(),
+                    field: "autonomy".into(),
+                    expected: "cautious, balanced or autonomous",
                 }),
             },
             router_mode: match &value["router"]["mode"] {
@@ -958,6 +972,17 @@ impl Config {
             }
         }
         Ok(None)
+    }
+
+    /// `autonomy` of the nearest file that sets it: `cautious` (the default), `balanced` or
+    /// `autonomous`.
+    pub fn autonomy(&self) -> Result<&str, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(level) = layer.settings()?.autonomy.as_ref()? {
+                return Ok(level);
+            }
+        }
+        Ok("cautious")
     }
 
     /// `guardProfile` of the nearest file that sets it: `fast` (the default) merges a node once

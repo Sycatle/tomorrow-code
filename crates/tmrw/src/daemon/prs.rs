@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tmrw_web_types::{
-    Autonomy, Check, CheckState, Delivery, DeliveryProof, DiffKind, DiffLine, FileChange, PrState,
+    Check, CheckState, Delivery, DeliveryProof, DiffKind, DiffLine, FileChange, PrState,
     PullRequest, TimelineEvent,
 };
 use tokio::process::Command;
@@ -133,7 +133,7 @@ fn parse_delivery(pr: &Value, diff: &str, project: &str) -> Delivery {
         branch: pr["headRefName"].as_str().unwrap_or_default().to_owned(),
         ticket: None,
         objective: None,
-        autonomy: Autonomy::Balanced,
+        autonomy: super::web::autonomy(Path::new(project)),
         secs: 0,
         waiting_since: merged.is_none().then_some(created),
         merged: merged.is_some(),
