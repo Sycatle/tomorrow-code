@@ -60,14 +60,14 @@ le lot 15 du cadrage passe après la phase 3.
 
 ### Distribution et mises à jour (prioritaire, décision du 2026-12-05)
 
-Dépôt public `Sycatle/tomorrow-code` à l'historique réécrit ; l'ancien est `Sycatle/tomorrow-code-archive` (privé).
+Dépôt public `tomorrow-dev/tomorrow-code` (transféré depuis `Sycatle/tomorrow-code`) à l'historique réécrit ; l'ancien est `Sycatle/tomorrow-code-archive` (privé).
 Les numéros d'issues cités dans ce backlog et dans `parity.md` sont ceux de l'archive ; les 16 issues ouvertes sont
 recréées en #1 à #16.
 
 - [x] D1. Clé minisign générée sur la machine de release (`crates/tmrw/minisign.pub` rempli) ; `release/release.sh`
   construit et signe `x86_64` et `aarch64` (musl, compilation croisée) et publie les deux. Première release : `v0.1.0-nightly.202612051353`.
-- [ ] D2. Nightly : la garde complète des 3 h, verte, publie une release `latest` si main a changé ; `stable` à la
-  clôture de phase. `release/nightly.sh` et son timer sont en place ; reste à voir une première passe verte.
+- [x] D2. Nightly : la garde complète des 3 h, verte, publie une release `latest` si main a changé ; `stable` à la
+  clôture de phase. `release/nightly.sh` et son timer sont en place ; première passe verte : `v0.1.0-nightly.202612051516`.
 - [x] D3. `install.sh` (`curl -fsSL … | sh`) : architecture détectée, binaire vérifié par minisign, `tmrw daemon
   install`, linger systemd, mises à jour automatiques activées. `tmrw update` sans token `gh` (dépôt public).
 - [x] D4. Mise à jour par le daemon : vérification périodique du canal (`autoUpdatesChannel`, `latest` par défaut),
@@ -76,7 +76,7 @@ recréées en #1 à #16.
 
 ### Vitrine publique et organisation (décision du 2026-12-05)
 
-- [ ] V1. Org `tomorrow-dev` (créée sur le web par Sycatle) ; transfert de `tomorrow-code`, dépôt cité partout
+- [x] V1. Org `tomorrow-dev` (créée sur le web par Sycatle) ; transfert de `tomorrow-code`, dépôt cité partout
   (`update.rs`, `install.sh`, `release.sh`, `nightly.sh`, docs), description et topics.
 - [x] V2. Logo : planche de variantes, choix, SVG clair/sombre, avatar PNG de l'org, bannière des README.
 - [x] V3. Docs internes sous `docs/internal/` (chemins de `CLAUDE.md` et des renvois corrigés).

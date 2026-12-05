@@ -2002,7 +2002,7 @@ impl SlashCommand for ReleaseNotes {
                 "release",
                 "view",
                 "--repo",
-                "Sycatle/tomorrow-code",
+                "tomorrow-dev/tomorrow-code",
                 "--json",
                 "body",
                 "-q",

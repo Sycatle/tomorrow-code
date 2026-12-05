@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "FSL-1.1-ALv2"
-repository = "https://github.com/Sycatle/tomorrow-code"
+repository = "https://github.com/tomorrow-dev/tomorrow-code"
 publish = false
 
 [workspace.dependencies]

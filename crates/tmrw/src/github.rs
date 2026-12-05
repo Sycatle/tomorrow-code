@@ -9,7 +9,7 @@ use std::process::{Command as Process, Stdio};
 use clap::{Args, Subcommand};
 
 const WORKFLOW: &str = ".github/workflows/tmrw.yml";
-const ACTION: &str = "Sycatle/tomorrow-code@main";
+const ACTION: &str = "tomorrow-dev/tomorrow-code@main";
 
 #[derive(Debug, Args)]
 pub struct GithubArgs {

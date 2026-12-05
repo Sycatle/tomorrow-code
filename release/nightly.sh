@@ -43,7 +43,7 @@ fi
 
 git -C "$root" fetch -q origin
 commit="$(git -C "$root" rev-parse origin/main)"
-released="$(gh api 'repos/Sycatle/tomorrow-code/releases?per_page=1' -q '.[0].target_commitish' 2>/dev/null || true)"
+released="$(gh api 'repos/tomorrow-dev/tomorrow-code/releases?per_page=1' -q '.[0].target_commitish' 2>/dev/null || true)"
 if [ "$commit" = "$released" ]; then
   echo "nightly: ${commit:0:8} is already released"
   exit 0

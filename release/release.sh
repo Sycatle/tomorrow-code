@@ -47,5 +47,5 @@ for arch in x86_64 aarch64; do
 done
 git checkout -q -- Cargo.toml Cargo.lock
 
-gh release create "v$version" "${assets[@]}" --repo Sycatle/tomorrow-code --target "$commit" \
+gh release create "v$version" "${assets[@]}" --repo tomorrow-dev/tomorrow-code --target "$commit" \
   --title "tmrw $version" --notes "tmrw $version ($commit)" "${mark[@]}"

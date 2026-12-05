@@ -11,7 +11,7 @@ use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 use tmrw_config::{Dirs, Schema, SettingsStore};
 
-const REPOSITORY: &str = "Sycatle/tomorrow-code";
+const REPOSITORY: &str = "tomorrow-dev/tomorrow-code";
 /// The key the releases are signed with (`release/release.sh`); empty until it is generated.
 const PUBLIC_KEY: &str = include_str!("../minisign.pub");
 

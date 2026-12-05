@@ -1,11 +1,11 @@
 #!/bin/sh
 # Installs tmrw on a Linux host (x86_64 or aarch64) and keeps it up to date:
-#   curl -fsSL https://raw.githubusercontent.com/Sycatle/tomorrow-code/main/release/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/tomorrow-dev/tomorrow-code/main/release/install.sh | sh
 # TMRW_CHANNEL: `latest` (default, the nightlies), `stable`, or a version, which freezes it.
 # TMRW_NO_DAEMON=1: no background service, so no automatic updates.
 set -eu
 
-repo=Sycatle/tomorrow-code
+repo=tomorrow-dev/tomorrow-code
 key=RWQvmsEeD/H4yeZNL6KkQ9FjdbfBDNIfE97HanMNGnWqUvtfgdaLh4aM
 channel=${TMRW_CHANNEL:-latest}
 bin_dir=$HOME/.local/bin
