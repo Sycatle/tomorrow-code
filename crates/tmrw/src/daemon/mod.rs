@@ -416,3 +416,35 @@ fn service_call(
         }
     }
 }
+
+/// What `tmrw uninstall` takes away before the binary: the background service, which would go on
+/// starting it, and the copy the updater keeps beside it (`~/.local/bin/tmrw.previous`). Returns
+/// the exit code.
+pub fn uninstall_leftovers(
+    dirs: &tmrw_config::Dirs,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
+    let service = Service::new(dirs);
+    if service.installed()
+        && let Err(error) = service.uninstall(out)
+    {
+        let _ = writeln!(err, "{error}: run 'tmrw daemon uninstall' first");
+        return 1;
+    }
+    let Some(home) = std::env::var_os("HOME") else {
+        return 0;
+    };
+    let previous = PathBuf::from(home).join(".local/bin/tmrw.previous");
+    match std::fs::remove_file(&previous) {
+        Ok(()) => {
+            let _ = writeln!(out, "removed {}", previous.display());
+            0
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+        Err(error) => {
+            let _ = writeln!(err, "Error: {}: {error}", previous.display());
+            1
+        }
+    }
+}

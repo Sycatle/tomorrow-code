@@ -252,6 +252,11 @@ async fn run() -> ExitCode {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;
             };
+            let code =
+                tmrw::daemon::uninstall_leftovers(&dirs, &mut io::stdout(), &mut io::stderr());
+            if code != 0 {
+                return ExitCode::from(code as u8);
+            }
             ExitCode::from(tmrw::update::uninstall(
                 purge,
                 &dirs,
