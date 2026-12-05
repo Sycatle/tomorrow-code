@@ -87,6 +87,17 @@ recréées en #1 à #16.
   Discussions ; profil d'org dans `tomorrow-dev/.github`.
 - [ ] V7. senior-mode → `tomorrow-dev/tomorrow-skills` : renommage complet (marketplace, plugins, CLI, dossier
   projet), version majeure, note de migration, README anglais seul, description et topics.
+- [ ] V8. Finitions révélées par la rédaction de la doc (vitrine anglaise, VPS) :
+  - `tmrw web pair` donne l'adresse Tailscale quand le port est servi (aujourd'hui `127.0.0.1`, inutile au téléphone) ;
+  - le nom Tailscale est relu sans redémarrer le daemon (`Gate::new` le lit une fois : 403 si Tailscale démarre après) ;
+  - `install.sh` : redémarre le service quand il existe déjà, et ne promet plus `DISABLE_AUTOUPDATER` depuis le shell ;
+  - l'échec de `loginctl enable-linger` est signalé (aujourd'hui ignoré) ;
+  - textes français dans une interface anglaise : lignes de Maintenance et `Status::detail`/erreurs de l'updater,
+    messages d'appareil non appairé et de lien expiré (`main.tsx`, `data.ts`), manifest (`description`, raccourci
+    « Nouvelle session ») ;
+  - `/share` ne déclenche plus l'alerte Funnel du port du daemon (`parse_serve` dans `access.rs`) ;
+  - `tmrw doctor` n'échoue plus sans login Anthropic quand un autre fournisseur est connecté ;
+  - `tmrw uninstall` retire aussi `tmrw.previous` et le service.
 
 ### Lots, par priorité
 
