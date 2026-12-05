@@ -109,7 +109,8 @@ impl Service {
         }
     }
 
-    /// Turns the linger on when it is off, so the daemon runs with no session open.
+    /// Turns the linger on when it is off, so the daemon runs with no session open. A refusal is
+    /// told, not fatal: the service still runs while a session is open.
     fn enable_linger(&self, out: &mut dyn Write) {
         let Some(user) = std::env::var_os("USER") else {
             return;
@@ -137,6 +138,12 @@ impl Service {
             let _ = writeln!(
                 out,
                 "enabled linger: the daemon keeps running with no session open"
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "cannot enable linger: the daemon stops when you log out. Run 'sudo loginctl \
+                 enable-linger $USER' to keep it running."
             );
         }
     }
