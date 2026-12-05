@@ -9,7 +9,7 @@ import type { PermissionMode } from "../../gen/PermissionMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { loadStrings, t } from "../../i18n";
-import { MODELS } from "../../models";
+import { modelsFor } from "../../models";
 import { NEW_SESSION } from "../../nav";
 import { href, navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
@@ -319,7 +319,7 @@ export function SessionComposer(props: { d: SessionDetail }) {
     return true;
   };
 
-  const models = (): Option[] => MODELS.map((m) => ({ label: m, value: m }));
+  const models = (): Option[] => modelsFor(props.d.head.model).map((m) => ({ label: m, value: m }));
   const accounts = (): Option[] =>
     state.accounts.map((a) => ({
       label: a.name,
