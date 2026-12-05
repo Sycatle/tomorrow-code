@@ -202,44 +202,30 @@ The daemon's web client listens on `127.0.0.1:7420` only. Tailscale Serve publis
 
    If Tailscale asks you to enable HTTPS certificates for your tailnet, follow the link it prints, then run the command again. It prints the address, `https://<machine>.<tailnet>.ts.net`.
 
-4. Restart the daemon so that it admits the Tailscale name:
-
-   ```sh
-   tmrw daemon restart
-   ```
-
-   The web server learns the machine's Tailscale name when it starts. Until you restart it, requests to the `ts.net` address get `403 Forbidden`.
+   The daemon notices the Tailscale name on its own: no restart needed.
 
 > [!WARNING]
 > Use `tailscale serve`, never `tailscale funnel`, for the web client. Funnel publishes to the whole internet. The web client refuses every request that arrives through Funnel, except the read-only `/share/...` links you publish on purpose.
 
 No Tailscale? Reach the web client through an SSH tunnel instead. See [Web and phone](web-and-phone.md#ssh-tunnel).
 
-## 8. Pair your laptop, then your phone
+## 8. Pair your phone and your laptop
 
 Every browser must be paired once with a one-time code.
 
-1. On your laptop, which is on the same tailnet, open an SSH session to the server and ask for a code:
+1. In your SSH session on the server, ask for a code:
 
    ```sh
    tmrw web pair
    ```
 
-   It prints a QR code, a `Code:` line and a `Link:` line. The link points at `127.0.0.1`, which only works on the server itself. The code is valid for five minutes, once.
+   It prints a QR code, a `Code:` line and a `Link:` line, all on the Tailscale address. The code is valid for five minutes, once.
 
-2. In your laptop's browser, open the Tailscale address with the code after `/pair#`:
+2. On your phone, with Tailscale connected, scan the QR code with the camera and open the link. The phone is paired.
 
-   ```text
-   https://<machine>.<tailnet>.ts.net/pair#<code>
-   ```
+3. On your laptop, which is on the same tailnet, open the `Link:` line in your browser, or pair it from the phone: **System**, then **Pair a device** shows a new QR code and link.
 
-   The web client opens, paired.
-
-3. Go to **System**, then **Pair a device**. The page shows a QR code that points at the Tailscale address.
-
-4. On your phone, with Tailscale connected, scan the QR code with the camera and open the link. The phone is paired and appears among the devices listed under **System**.
-
-5. Install the web client as an app on the phone: in Safari, **Share**, then **Add to Home Screen**; in Chrome, the menu, then **Add to Home screen** or **Install app**.
+4. Install the web client as an app on the phone: in Safari, **Share**, then **Add to Home Screen**; in Chrome, the menu, then **Add to Home screen** or **Install app**.
 
 Paired devices are listed by `tmrw web devices` and in **System**; `tmrw web revoke <name>` removes one.
 

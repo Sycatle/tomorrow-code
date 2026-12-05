@@ -62,7 +62,7 @@ Every browser that talks to the daemon is a paired device. Pairing spends a one-
 | In a paired browser | **System**, then **Pair a device**: a QR code for the address you are browsing. |
 | In a terminal, without a screen | `tmrw web pair` prints a QR code and the code itself. |
 
-The QR code of `tmrw web pair` points at `127.0.0.1`, so it only works on the machine itself. From another device, open your access address followed by `/pair#<code>`, for example `https://<machine>.<tailnet>.ts.net/pair#<code>`.
+When Tailscale Serve covers the daemon's port, the QR code and link of `tmrw web pair` use the `https://<machine>.<tailnet>.ts.net` address, so a phone can scan them. Otherwise they point at `127.0.0.1`, which only works on the machine itself: from another device, open your access address followed by `/pair#<code>`.
 
 Manage devices:
 

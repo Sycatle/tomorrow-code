@@ -99,7 +99,7 @@ Commands fail with `the sandbox cannot start a command (...)`, often with `user 
 
 | Message | Fix |
 | --- | --- |
-| `No Anthropic login found` (in `tmrw doctor`) | Run `tmrw login`, or import Claude Code's login with `tmrw auth import`. |
+| `No Anthropic login found` (in `tmrw doctor`) | No provider at all is usable: run `tmrw login` (or `--provider openai`, `--provider gemini`), import a login with `tmrw auth import`, or configure an endpoint. With another provider set up, doctor only notes it. |
 | `no Claude subscription login found (...)` | Run `tmrw login`. |
 | `Anthropic refused the Claude subscription for this client (...)` | Run `tmrw login` to sign in again, or use an API key with `tmrw login --api-key`. |
 | `Account '<name>' has no token in <path>: log in again` | Run `tmrw login --account <name>`, with the `--provider` of that account. |
@@ -141,13 +141,7 @@ The page says the device is not paired, or that the pairing link is invalid or e
 
 ### `403 Forbidden` on the Tailscale address
 
-The web client only answers to host names it knows. It learns the machine's Tailscale name when the daemon starts, so a daemon started before Tailscale was up refuses it. Restart it:
-
-```sh
-tmrw daemon restart
-```
-
-If you reach the machine under another name, add it to `web.allowedHosts`. Requests through Tailscale Funnel are always refused, except shared `/share/...` links.
+The web client only answers to host names it knows. It reads the machine's Tailscale name again when an unknown name arrives, at most every ten seconds, so wait a moment and reload. If you reach the machine under another name, add it to `web.allowedHosts`. Requests through Tailscale Funnel are always refused, except shared `/share/...` links.
 
 ### The daemon runs an old version
 
