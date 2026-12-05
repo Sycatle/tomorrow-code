@@ -78,26 +78,32 @@ fn parse_dns_name(status: &Value) -> Option<String> {
     (!name.is_empty()).then(|| name.to_ascii_lowercase())
 }
 
-/// Whether a handler of `serve status` proxies to this port, and whether the Funnel is on for
-/// the name.
+/// Whether `serve status` gives this port to the web client on the machine's name, and whether
+/// the Funnel opens it there to the Internet. A `/share/<token>` mount is not the client: `/share`
+/// publishes its links through a Funnel of its own port, to this same port.
 fn parse_serve(serve: &Value, name: &str, port: u16) -> (bool, bool) {
     let target = format!("127.0.0.1:{port}");
-    let served = serve["Web"].as_object().is_some_and(|hosts| {
-        hosts.iter().any(|(host, web)| {
-            host.to_ascii_lowercase().starts_with(name)
-                && web["Handlers"].as_object().is_some_and(|handlers| {
-                    handlers.values().any(|handler| {
-                        handler["Proxy"]
-                            .as_str()
-                            .is_some_and(|p| p.contains(&target))
+    let ours = |host: &str| host.to_ascii_lowercase().starts_with(name);
+    let exposes = |host: &str| {
+        ours(host)
+            && serve["Web"][host]["Handlers"]
+                .as_object()
+                .is_some_and(|handlers| {
+                    handlers.iter().any(|(mount, handler)| {
+                        !mount.starts_with("/share/")
+                            && handler["Proxy"]
+                                .as_str()
+                                .is_some_and(|proxy| proxy.contains(&target))
                     })
                 })
-        })
-    });
+    };
+    let served = serve["Web"]
+        .as_object()
+        .is_some_and(|hosts| hosts.keys().any(|host| exposes(host)));
     let funnel = serve["AllowFunnel"].as_object().is_some_and(|hosts| {
-        hosts.iter().any(|(host, on)| {
-            on.as_bool() == Some(true) && host.to_ascii_lowercase().starts_with(name)
-        })
+        hosts
+            .iter()
+            .any(|(host, on)| on.as_bool() == Some(true) && exposes(host))
     });
     (served, funnel)
 }
@@ -115,9 +121,36 @@ mod tests {
             "AllowFunnel": {"box.tail1.ts.net:443": true}
         });
         assert_eq!(parse_serve(&serve, "box.tail1.ts.net", 7777), (true, true));
-        assert_eq!(parse_serve(&serve, "box.tail1.ts.net", 8000), (false, true));
+        assert_eq!(
+            parse_serve(&serve, "box.tail1.ts.net", 8000),
+            (false, false)
+        );
         assert_eq!(
             parse_serve(&json!({}), "box.tail1.ts.net", 7777),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn a_share_funnel_on_its_own_port_is_not_the_client_funnel() {
+        let serve = json!({
+            "Web": {
+                "box.tail1.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7777"}}},
+                "box.tail1.ts.net:8443": {"Handlers": {
+                    "/share/abc": {"Proxy": "http://127.0.0.1:7777/share/abc"}
+                }}
+            },
+            "AllowFunnel": {"box.tail1.ts.net:8443": true}
+        });
+        assert_eq!(parse_serve(&serve, "box.tail1.ts.net", 7777), (true, false));
+        let only_share = json!({
+            "Web": {"box.tail1.ts.net:8443": {"Handlers": {
+                "/share/abc": {"Proxy": "http://127.0.0.1:7777/share/abc"}
+            }}},
+            "AllowFunnel": {"box.tail1.ts.net:8443": true}
+        });
+        assert_eq!(
+            parse_serve(&only_share, "box.tail1.ts.net", 7777),
             (false, false)
         );
     }
