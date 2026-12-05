@@ -39,5 +39,5 @@ Generated from the code by `tmrw docs reference`, so it always matches the relea
 
 - [Troubleshooting](troubleshooting.md): `tmrw doctor` and common failures.
 - [FAQ](faq.md)
-- Questions: [GitHub Discussions](https://github.com/tomorrow-dev/tomorrow-code/discussions). Security issues:
+- Questions: [GitHub Discussions](https://github.com/orgs/tomorrow-dev/discussions). Security issues:
   [SECURITY.md](../SECURITY.md).

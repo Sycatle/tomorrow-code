@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea. For an open question, or to shape an idea before you file it, start a [discussion](https://github.com/tomorrow-dev/tomorrow-code/discussions) instead.
+        Thanks for the idea. For an open question, or to shape an idea before you file it, start a [discussion](https://github.com/orgs/tomorrow-dev/discussions) instead.
   - type: textarea
     id: problem
     attributes:

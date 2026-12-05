@@ -20,7 +20,7 @@
   <a href="docs/getting-started.md">Get started</a> ·
   <a href="docs/guides/self-host-vps.md">Run it on a VPS</a> ·
   <a href="docs/README.md">Documentation</a> ·
-  <a href="https://github.com/tomorrow-dev/tomorrow-code/discussions">Discussions</a>
+  <a href="https://github.com/orgs/tomorrow-dev/discussions">Discussions</a>
 </p>
 
 ---
@@ -112,7 +112,7 @@ is green; `stable` releases mark the end of each phase. It runs on Linux (x86_64
 Windows works through WSL2. Feature parity with Claude Code is tracked line by line in a public matrix.
 
 Bug reports, ideas and questions are welcome in [Issues](https://github.com/tomorrow-dev/tomorrow-code/issues) and
-[Discussions](https://github.com/tomorrow-dev/tomorrow-code/discussions). See [CONTRIBUTING.md](CONTRIBUTING.md) to
+[Discussions](https://github.com/orgs/tomorrow-dev/discussions). See [CONTRIBUTING.md](CONTRIBUTING.md) to
 build it from source.
 
 ## Tomorrow Skills

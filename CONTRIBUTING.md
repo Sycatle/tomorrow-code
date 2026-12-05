@@ -7,7 +7,7 @@ Before you start, read the [Code of Conduct](CODE_OF_CONDUCT.md). To report a vu
 
 ## Where to talk
 
-- **Questions and ideas:** [GitHub Discussions](https://github.com/tomorrow-dev/tomorrow-code/discussions). Talk about
+- **Questions and ideas:** [GitHub Discussions](https://github.com/orgs/tomorrow-dev/discussions). Talk about
   a large change there before you write it, so you do not build something that will not be merged.
 - **Bugs and feature requests:** [issues](https://github.com/tomorrow-dev/tomorrow-code/issues/new/choose), through
   the issue forms.

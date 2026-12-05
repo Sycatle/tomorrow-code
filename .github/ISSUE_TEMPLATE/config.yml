@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Question or idea
-    url: https://github.com/tomorrow-dev/tomorrow-code/discussions
+    url: https://github.com/orgs/tomorrow-dev/discussions
     about: Ask how to use tmrw, or talk about an idea before you file it.
   - name: Security vulnerability
     url: https://github.com/tomorrow-dev/tomorrow-code/blob/main/SECURITY.md
