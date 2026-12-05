@@ -502,6 +502,25 @@ async fn run() -> ExitCode {
             println!("{}", tmrw_web::openapi());
             ExitCode::SUCCESS
         }
+        Some(Command::Docs {
+            command: tmrw::cli::DocsCommand::Reference { out },
+        }) => {
+            let written = std::fs::create_dir_all(&out).and_then(|()| {
+                tmrw::reference::pages()
+                    .into_iter()
+                    .try_for_each(|(name, page)| std::fs::write(out.join(name), page))
+            });
+            match written {
+                Ok(()) => {
+                    println!("Wrote the reference to {}", out.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("tmrw docs reference: {}: {error}", out.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Web(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

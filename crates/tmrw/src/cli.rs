@@ -563,6 +563,11 @@ pub enum Command {
         #[command(subcommand)]
         command: ApiCommand,
     },
+    /// Generate the documentation of tmrw from its code
+    Docs {
+        #[command(subcommand)]
+        command: DocsCommand,
+    },
     /// Open the web client in a window of its own (Chromium in app mode)
     Desktop(crate::desktop::DesktopArgs),
     /// Set up GitHub Actions: `install` writes the workflow that answers `@tmrw`, `run` answers one event
@@ -1943,4 +1948,15 @@ pub enum SkillCommand {
 pub enum ApiCommand {
     /// Print the OpenAPI schema of `/api/v1`, as `opencode generate` does
     Openapi,
+}
+
+/// `tmrw docs`
+#[derive(Debug, Subcommand)]
+pub enum DocsCommand {
+    /// Write the reference of the commands, the settings and the hook events, as Markdown
+    Reference {
+        /// The folder to write `cli.md`, `settings.md` and `hooks.md` into
+        #[arg(long, value_name = "DIR", default_value = "docs/reference")]
+        out: PathBuf,
+    },
 }

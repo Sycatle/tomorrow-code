@@ -34,6 +34,7 @@ pub mod policy_check;
 pub mod presence;
 pub mod prompt_audit;
 pub mod queue;
+pub mod reference;
 pub mod remote;
 pub mod sandbox_run;
 pub mod schedule_cli;
