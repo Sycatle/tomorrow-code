@@ -111,7 +111,7 @@ function Row(props: { s: Session; index: number }) {
     void send({ cmd: kind, id: s().id } as Command);
     toast(message, { undo: inverse ? () => void send(inverse) : undefined });
   };
-  const open = () => navigate(s().state === "done" ? "/pull-requests" : `/session?s=${s().id}`);
+  const open = () => navigate(`/session?s=${s().id}`);
 
   return (
     <div

@@ -1241,6 +1241,17 @@ fn ticket_observations_keep_every_change_and_read_the_last_state() {
     assert_eq!(journal.sessions_cost(&["s1".into()]).unwrap().turns, 0);
 }
 
+#[test]
+fn the_last_model_of_a_session_is_its_last_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = Journal::open(dir.path().join("journal.db")).unwrap();
+    assert_eq!(journal.last_model("s1").unwrap(), None);
+    let usage = tmrw_provider::Usage::default();
+    journal.record_turn_usage("s1", "demo/first", &usage).unwrap();
+    journal.record_turn_usage("s1", "demo/model", &usage).unwrap();
+    assert_eq!(journal.last_model("s1").unwrap().as_deref(), Some("demo/model"));
+}
+
 #[tokio::test]
 async fn the_inbox_keeps_every_version_and_reads_where_each_decision_stands() {
     use std::sync::Arc;

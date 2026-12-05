@@ -761,6 +761,12 @@ impl DaemonBackend {
 
     /// The page of teammate `id` of a session of the daemon, read only, from the journal: a
     /// teammate is a subagent session of its lead, not a session of the daemon.
+    /// A session the journal knows and no worker holds any more, stopped or ended: its page,
+    /// read from the journal, in read mode.
+    fn archived(&self, id: &str) -> Option<SessionProjection> {
+        archived_page(&self.data.join("journal.db"), id)
+    }
+
     fn teammate(&self, id: &str) -> Option<SessionProjection> {
         let (lead, task) = self.pages().iter().find_map(|(lead, page)| {
             let detail = page.projection.detail();
@@ -950,7 +956,10 @@ impl Backend for DaemonBackend {
 
     fn session(&self, id: &str) -> Option<SessionDetail> {
         let Some(card) = self.card(id) else {
-            return self.teammate(id).map(|page| page.detail());
+            return self
+                .teammate(id)
+                .or_else(|| self.archived(id))
+                .map(|page| page.detail());
         };
         Some(
             self.pages()
@@ -963,8 +972,9 @@ impl Backend for DaemonBackend {
 
     fn follow_session(&self, id: &str, since: Option<u64>) -> Option<Follow<DetailDelta>> {
         let Some(card) = self.card(id) else {
-            // A teammate's page is read once: nothing live follows it.
-            let page = Page::new_from(self.teammate(id)?);
+            // A teammate's page, or a session no worker holds any more, is read once: nothing
+            // live follows it.
+            let page = Page::new_from(self.teammate(id).or_else(|| self.archived(id))?);
             return Some(page.follow(since));
         };
         Some(
@@ -2251,7 +2261,9 @@ fn page(card: &Card, journal: &Path) -> SessionProjection {
     if messages.is_empty() {
         return blank_page(card);
     }
-    SessionProjection::replay(identity(card), &messages, false)
+    let mut identity = identity(card);
+    identity.model = last_model(journal, &card.id);
+    SessionProjection::replay(identity, &messages, false)
 }
 
 /// The messages of the session `id` as its page tells them: a row holds the blocks of a message
@@ -2278,6 +2290,42 @@ fn journaled(journal: &tmrw_store::Journal, id: &str) -> Vec<tmrw_provider::Mess
             })
         })
         .collect()
+}
+
+/// The page of the session `id` from the journal alone, ended; none when the journal lacks it.
+fn archived_page(path: &Path, id: &str) -> Option<SessionProjection> {
+    let journal = tmrw_store::Journal::open(path).ok()?;
+    if !journal.has_session(id).ok()? {
+        return None;
+    }
+    let messages = journaled(&journal, id);
+    let title = journal
+        .title(id, tmrw_store::TitleKind::Custom)
+        .ok()
+        .flatten()
+        .or_else(|| journal.title(id, tmrw_store::TitleKind::Ai).ok().flatten())
+        .unwrap_or_else(|| id.to_owned());
+    let identity = SessionIdentity {
+        id: SessionId(id.to_owned()),
+        title,
+        project: String::new(),
+        account: String::new(),
+        model: journal.last_model(id).ok().flatten().unwrap_or_default(),
+        host: String::new(),
+        worktree: String::new(),
+        journal: String::new(),
+        permission: PermissionMode::Ask,
+        started_at: 0,
+    };
+    Some(SessionProjection::replay(identity, &messages, true))
+}
+
+/// The model the session last called, from its journal; empty before its first call.
+fn last_model(journal: &Path, id: &str) -> String {
+    tmrw_store::Journal::open(journal)
+        .ok()
+        .and_then(|journal| journal.last_model(id).ok().flatten())
+        .unwrap_or_default()
 }
 
 fn blank_page(card: &Card) -> SessionProjection {
@@ -2515,5 +2563,31 @@ mod inbox_tests {
             Some("vite".to_owned()),
         );
         assert_eq!(channel, json!({"choice": "retry", "text": "vite"}));
+    }
+    #[test]
+    fn a_session_only_the_journal_knows_opens_ended_in_read_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        assert!(archived_page(&path, "gone").is_none());
+        let journal = tmrw_store::Journal::open(&path).unwrap();
+        journal.open_session("gone", "/work").unwrap();
+        journal
+            .append(
+                "gone",
+                &tmrw_provider::SharedMessage::new(&tmrw_provider::Message {
+                    role: tmrw_provider::Role::User,
+                    content: vec![tmrw_provider::ContentBlock::text("fix it")],
+                }),
+            )
+            .unwrap();
+        journal
+            .record_turn_usage("gone", "demo/model", &tmrw_provider::Usage::default())
+            .unwrap();
+        let detail = archived_page(&path, "gone").unwrap().detail();
+        assert_eq!(detail.head.model, "demo/model");
+        assert!(matches!(
+            detail.head.state,
+            SessionState::Done | SessionState::Failed
+        ));
     }
 }

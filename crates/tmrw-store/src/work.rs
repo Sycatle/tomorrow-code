@@ -287,6 +287,18 @@ impl Journal {
             .optional()?)
     }
 
+    /// The model of the last call `session_id` made, if it made one.
+    pub fn last_model(&self, session_id: &str) -> Result<Option<String>, Error> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT model FROM turn_usage WHERE session_id = ?1 ORDER BY seq DESC LIMIT 1",
+            )?
+            .query_row([session_id], |row| row.get(0))
+            .optional()?)
+    }
+
     /// The sessions linked to the ticket `reference` of `source`, oldest link first.
     pub fn ticket_sessions(
         &self,
