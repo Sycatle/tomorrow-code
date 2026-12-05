@@ -58,6 +58,22 @@ le lot 15 du cadrage passe après la phase 3.
   « unchanged » de `Read` ouverte (#187).
 - [ ] Valider les 9 tâches Rust du corpus (`bench/validate.sh --all`) : sur `build-host`, injoignable le 2026-12-02.
 
+### Distribution et mises à jour (prioritaire, décision du 2026-12-05)
+
+Dépôt public `Sycatle/tomorrow-code` à l'historique réécrit ; l'ancien est `Sycatle/tomorrow-code-archive` (privé).
+Les numéros d'issues cités dans ce backlog et dans `parity.md` sont ceux de l'archive ; les 16 issues ouvertes sont
+recréées en #1 à #16.
+
+- [ ] D1. Clé minisign générée sur la machine de release (`crates/tmrw/minisign.pub` rempli) ; `release/release.sh`
+  construit et signe `x86_64` et `aarch64` (musl, compilation croisée) et publie les deux.
+- [ ] D2. Nightly : la garde complète des 3 h, verte, publie une release `latest` si main a changé ; `stable` à la
+  clôture de phase.
+- [ ] D3. `install.sh` (`curl -fsSL … | sh`) : architecture détectée, binaire vérifié par minisign, `tmrw daemon
+  install`, linger systemd, mises à jour automatiques activées. `tmrw update` sans token `gh` (dépôt public).
+- [ ] D4. Mise à jour par le daemon : vérification périodique du canal (`autoUpdatesChannel`, `latest` par défaut),
+  téléchargement et signature, bascule au repos entre deux tours, version précédente gardée, retour arrière si la
+  nouvelle ne démarre pas ; état dans Système > Maintenance et `tmrw doctor`. Version figée possible.
+
 ### Lots, par priorité
 
 Fait avant ce découpage : #190 (`stream-json`, budget des sous-agents), #189 (préfixe partagé, clé de cache), #191
