@@ -13,6 +13,9 @@ const MIN = 60;
 const HOUR = 3600;
 const DAY = 86400;
 
+/** "j" in French, "d" in English: the unit of days. */
+export const dayUnit = (): string => (locale() === "fr" ? "j" : "d");
+
 export const nowSecs = (): number => Math.floor(Date.now() / 1000);
 
 /** "14 min", "10 s": the estimated time of a decision. */
@@ -25,7 +28,7 @@ export function age(ts: number, now = nowSecs()): string {
   if (d < MIN) return "";
   if (d < HOUR) return `${Math.round(d / MIN)} min`;
   if (d < DAY) return `${Math.round(d / HOUR)} h`;
-  return `${Math.round(d / DAY)} j`;
+  return `${Math.round(d / DAY)} ${dayUnit()}`;
 }
 
 /** "3 min 12 s", "41 s": a duration down to the second. */
@@ -70,7 +73,7 @@ export function remaining(ts: number, now = nowSecs()): string {
   const days = Math.floor(d / DAY);
   const hours = Math.floor((d % DAY) / HOUR);
   const mins = Math.floor((d % HOUR) / MIN);
-  return days ? `${days} j ${hours} h` : `${hours} h ${mins}`;
+  return days ? `${days} ${dayUnit()} ${hours} h` : `${hours} h ${mins}`;
 }
 
 export const weekdayLong = (ts: number): string => fmt({ weekday: "long" })(ts);

@@ -1,6 +1,6 @@
 import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { ask, isEmpty, send, state } from "../../data";
-import { ago, clock, nowSecs, projectName } from "../../format";
+import { ago, clock, dayUnit, nowSecs, projectName } from "../../format";
 import type { Access } from "../../gen/Access";
 import type { AuditKind } from "../../gen/AuditKind";
 import type { HostReport } from "../../gen/HostReport";
@@ -55,7 +55,8 @@ function Gauge(props: { label: string; pct: number; right: string }) {
 function days(secs: number): string {
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
-  return d ? (h && d < 10 ? `${d} j ${h} h` : `${d} j`) : `${h} h`;
+  const j = dayUnit();
+  return d ? (h && d < 10 ? `${d} ${j} ${h} h` : `${d} ${j}`) : `${h} h`;
 }
 
 function Host(props: { h: HostReport; mutate: () => void }) {
