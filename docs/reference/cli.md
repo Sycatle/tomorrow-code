@@ -1745,7 +1745,7 @@ tmrw db prune [OPTIONS]
 
 | Argument | Value | Default | Possible values | Description |
 | --- | --- | --- | --- | --- |
-| `--older-than-days` | `<OLDER_THAN_DAYS>` | `30` |  | Keep the sessions touched in the last this many days |
+| `--older-than-days` | `<OLDER_THAN_DAYS>` | `90` |  | Keep the sessions touched in the last this many days |
 | `--dry-run` |  |  |  | Count what would be erased, erase nothing |
 
 ## tmrw agent

@@ -808,7 +808,7 @@ pub enum DbCommand {
     /// Erase the sessions whose last message is older than the retention period
     Prune {
         /// Keep the sessions touched in the last this many days
-        #[arg(long, default_value_t = 30)]
+        #[arg(long, default_value_t = 90)]
         older_than_days: u32,
         /// Count what would be erased, erase nothing
         #[arg(long)]

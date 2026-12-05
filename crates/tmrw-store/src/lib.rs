@@ -1,8 +1,8 @@
 //! Append-only SQLite journal, projections, work items and metrics (ADR 0003, 0009).
 //!
 //! The sessions and their messages, enough to resume one. Reads go through [`Journal`]; the
-//! sessions write through one [`Writer`] thread that commits by group. Secret masking and
-//! retention come later.
+//! sessions write through one [`Writer`] thread that commits by group. Secrets are masked by
+//! the core before they reach the journal; `tmrw db prune` erases what is past retention.
 
 mod artifact;
 mod graph;

@@ -52,7 +52,7 @@ On your machine, in the standard XDG folders:
 | The account registry (no secrets) and your settings | `~/.config/tmrw/accounts.json`, `~/.config/tmrw/tmrw.jsonc` |
 | Logs | `~/.local/state/tmrw/` |
 
-`XDG_DATA_HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move them. The journal is kept until you prune it: `tmrw db prune --older-than-days 30` erases older sessions, and `--no-session-persistence` keeps a run out of it. `tmrw uninstall --purge` removes the binary and all these folders.
+`XDG_DATA_HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move them. The journal is kept until you prune it: `tmrw db prune` erases the sessions untouched for 90 days (`--older-than-days` changes it), and `--no-session-persistence` keeps a run out of it. `tmrw uninstall --purge` removes the binary and all these folders.
 
 ### Can I read the journal myself?
 

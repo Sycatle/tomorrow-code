@@ -150,7 +150,7 @@ The journal also holds what autonomous work and measurement need: ticket observa
 tmrw db query "SELECT id, cwd FROM sessions ORDER BY created_at DESC LIMIT 5"
 ```
 
-`tmrw db prune` erases the sessions whose last message is older than a number of days (30 by default); add `--dry-run` to count first.
+`tmrw db prune` erases the sessions whose last message is older than a number of days (90 by default); add `--dry-run` to count first.
 
 The design is recorded in ADR 0003 (`docs/internal/adr/0003-append-only-journal.md`).
 
