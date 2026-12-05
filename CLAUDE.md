@@ -14,13 +14,15 @@ nice cargo test --workspace --no-fail-fast -- --test-threads=4
 bench/perf.sh                                                                    # en clôture de phase seulement
 pnpm -C web/app check && git diff --exit-code web/app/src/gen  # si web/ ou tmrw-web-types change
 tmrw api openapi | diff - sdk/openapi.json                                       # si l'API /api/v1 change
+release/release.sh <version> [--stable]                                          # release signée, x86_64 et aarch64
 ```
 
 Build : `mold` et `clang` sont requis (`.cargo/config.toml`) ; le profil dev ne garde que les numéros de ligne.
 
 Pas de CI GitHub. Livraison rapide (décision du 2026-12-03, toutes les phases) : push direct sur `main`, un commit
 par élément, garde réduite à `cargo check` des crates touchées ; ni PR, ni fmt, ni clippy, ni tests, ni relecture en
-chemin. La garde complète passe toutes les 3 h (script sans LLM, agent seulement si rouge) et à la clôture de chaque phase. Les
+chemin. La garde complète passe toutes les 3 h (`release/nightly.sh`, timer `tmrw-nightly` : verte, elle publie la nightly ;
+agent seulement si rouge) et à la clôture de chaque phase. Les
 commandes lourdes passent sous `nice`.
 
 ## Méthode de travail (systématique)
