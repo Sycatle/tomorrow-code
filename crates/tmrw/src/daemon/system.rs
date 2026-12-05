@@ -27,7 +27,10 @@ pub(super) async fn report(
     let (bytes, places) = pools(projects).await;
     SystemReport {
         sandbox: Some(sandbox()),
-        hosts: std::iter::once(host(data, bytes, places))
+        hosts: std::iter::once(staged(
+            host(data, bytes, places),
+            std::env::var_os("TMRW_DEMO_HOST").map(PathBuf::from).as_deref(),
+        ))
             .chain(remotes.into_iter().map(remote))
             .collect(),
         devices: Vec::new(),
@@ -116,6 +119,23 @@ fn host(data: &Path, pool_bytes: u64, places: usize) -> HostReport {
         last_seen: None,
         clean_note,
     }
+}
+
+/// The host as `TMRW_DEMO_HOST` stages it: the fields of that JSON file over the measured ones,
+/// so the recordings of `media/` show no real machine. Without the variable, or with a file that
+/// does not read, the host as measured.
+fn staged(measured: HostReport, file: Option<&Path>) -> HostReport {
+    let Some(text) = file.and_then(|file| std::fs::read_to_string(file).ok()) else {
+        return measured;
+    };
+    let (Ok(serde_json::Value::Object(mut report)), Ok(serde_json::Value::Object(fake))) = (
+        serde_json::to_value(&measured),
+        serde_json::from_str::<serde_json::Value>(&text),
+    ) else {
+        return measured;
+    };
+    report.extend(fake);
+    serde_json::from_value(serde_json::Value::Object(report)).unwrap_or(measured)
 }
 
 pub(super) fn hostname() -> String {
@@ -443,6 +463,20 @@ fn kind(event: &SecurityEvent) -> (AuditKind, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_staged_host_replaces_only_the_fields_its_file_gives() {
+        let measured = remote("real".to_owned());
+        assert_eq!(staged(measured.clone(), None), measured);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("host.json");
+        std::fs::write(&file, r#"{"cpu_pct": 12, "uptime_secs": 3600}"#).unwrap();
+        let host = staged(measured.clone(), Some(&file));
+        assert_eq!((host.cpu_pct, host.uptime_secs), (Some(12), Some(3600)));
+        assert_eq!(host.host, "real");
+        std::fs::write(&file, "not json").unwrap();
+        assert_eq!(staged(measured.clone(), Some(&file)), measured);
+    }
 
     #[test]
     fn the_sandbox_commands_write_the_user_file_and_keep_its_comments() {

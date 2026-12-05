@@ -127,6 +127,7 @@ world() {
   cp "$here/demo/bashrc" "$home/.bashrc"
   cp -r "$here/demo/invoice-api" "$home/invoice-api"
   cp "$here/demo/claude.json" "$home/.claude.json"
+  cp "$here/demo/host.json" "$home/.config/tmrw/demo-host.json"
   printf 'demo:x:%s:%s:Demo:/home/demo:/bin/bash\n' "$(id -u)" "$(id -g)" >"$root/etc/passwd"
   printf 'demo:x:%s:\n' "$(id -g)" >"$root/etc/group"
   (
@@ -150,6 +151,7 @@ exec bwrap --die-with-parent --dev-bind / / --unshare-uts --hostname demo-box \\
   --setenv SHELL /bin/bash --setenv TERM "\${TERM:-xterm-256color}" --setenv LANG C.UTF-8 \\
   --setenv COLORTERM truecolor --setenv XDG_RUNTIME_DIR /home/demo/.run \\
   --setenv DISABLE_AUTOUPDATER 1 --setenv TMRW_MODEL demo/model \\
+  --setenv TMRW_DEMO_HOST /home/demo/.config/tmrw/demo-host.json \\
   --chdir "\${DEMO_CWD:-/home/demo/invoice-api}" -- "\$@"
 EOF
   chmod +x "$root/enter"

@@ -24,7 +24,8 @@ Run one recording at a time: the scripted model listens on port 8765 and the dem
   streamed) that replays the turns of `demo/scripts/*.json`, chosen by a phrase of the first prompt. tmrw reaches it
   as the `demo` endpoint, so the model shows as `demo/model`.
 - **Made up:** the data. `demo/invoice-api` is a small TypeScript project with a discount bug and a backlog;
-  names, customers and amounts are invented.
+  names, customers and amounts are invented. The System page reads its CPU, memory, disk and uptime from
+  `demo/host.json` (`TMRW_DEMO_HOST`, read by the daemon only), never from your machine.
 
 ## How it stays clean
 

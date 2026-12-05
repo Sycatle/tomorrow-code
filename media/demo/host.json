@@ -1,0 +1,10 @@
+{
+  "cpu_pct": 18,
+  "ram_pct": 41,
+  "ram_label": "6.5 GB / 16.0 GB",
+  "disk_pct": 37,
+  "disk_label": "174.2 GB / 476.9 GB",
+  "uptime_secs": 273600,
+  "slots": 8,
+  "journal_label": "12 MB"
+}
