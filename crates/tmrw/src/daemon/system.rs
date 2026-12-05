@@ -50,7 +50,7 @@ fn remote(name: String) -> HostReport {
         uptime_secs: None,
         slots: 0,
         journal_label: None,
-        note: Some("hôte distant (tmrw remote)".to_owned()),
+        note: Some("remote host (tmrw remote)".to_owned()),
         last_seen: None,
         clean_note: None,
     }
@@ -93,7 +93,7 @@ fn host(data: &Path, pool_bytes: u64, places: usize) -> HostReport {
         .sum();
     let clean_note = (places > 0).then(|| {
         format!(
-            "Les worktrees chauds des projets pèsent {} ({places} places).",
+            "The warm worktrees of the projects take {} ({places} places).",
             gigabytes(pool_bytes / (1 << 20))
         )
     });
@@ -130,11 +130,11 @@ fn percent(part: u64, whole: u64) -> u32 {
     ((part as f64 / whole as f64) * 100.0).round() as u32
 }
 
-/// `mb` in the words of the page: `19,5 Go`, `640 Mo`.
+/// `mb` in the words of the page: `19.5 GB`, `640 MB`.
 fn gigabytes(mb: u64) -> String {
     match mb {
-        0..1024 => format!("{mb} Mo"),
-        _ => format!("{:.1} Go", mb as f64 / 1024.0).replace('.', ","),
+        0..1024 => format!("{mb} MB"),
+        _ => format!("{:.1} GB", mb as f64 / 1024.0),
     }
 }
 
@@ -422,21 +422,21 @@ fn audit(data: &Path, titles: &(dyn Fn(&str) -> String + Sync)) -> Vec<AuditEven
 
 fn kind(event: &SecurityEvent) -> (AuditKind, &'static str) {
     match event {
-        SecurityEvent::Judge(_) => (AuditKind::Judge, "Juge"),
-        SecurityEvent::Deferred(_) => (AuditKind::Human, "Différé par un hook"),
+        SecurityEvent::Judge(_) => (AuditKind::Judge, "Judge"),
+        SecurityEvent::Deferred(_) => (AuditKind::Human, "Deferred by a hook"),
         SecurityEvent::Refused(refused) => match refused.refusal() {
-            Refusal::Judge { .. } => (AuditKind::Judge, "Refus du juge"),
+            Refusal::Judge { .. } => (AuditKind::Judge, "Refused by the judge"),
             Refusal::Sandbox => (AuditKind::Sandbox, "Sandbox"),
-            Refusal::Person => (AuditKind::Human, "Refus humain"),
-            _ => (AuditKind::Deny, "Refus par règle"),
+            Refusal::Person => (AuditKind::Human, "Refused by a person"),
+            _ => (AuditKind::Deny, "Refused by a rule"),
         },
         SecurityEvent::Granted(granted) => match granted.by() {
-            Grantor::Person => (AuditKind::Human, "Accord humain"),
-            _ => (AuditKind::Rule, "Accord"),
+            Grantor::Person => (AuditKind::Human, "Allowed by a person"),
+            _ => (AuditKind::Rule, "Allowed"),
         },
-        SecurityEvent::Unsandboxed(_) => (AuditKind::Sandbox, "Hors sandbox"),
-        SecurityEvent::Masked(_) => (AuditKind::Secret, "Secret masqué"),
-        SecurityEvent::Untrusted(_) => (AuditKind::Untrusted, "Contenu non fiable"),
+        SecurityEvent::Unsandboxed(_) => (AuditKind::Sandbox, "Outside the sandbox"),
+        SecurityEvent::Masked(_) => (AuditKind::Secret, "Secret masked"),
+        SecurityEvent::Untrusted(_) => (AuditKind::Untrusted, "Untrusted content"),
     }
 }
 
@@ -497,8 +497,8 @@ mod tests {
 
     #[test]
     fn sizes_read_as_the_page_writes_them() {
-        assert_eq!(gigabytes(640), "640 Mo");
-        assert_eq!(gigabytes(19_968), "19,5 Go");
+        assert_eq!(gigabytes(640), "640 MB");
+        assert_eq!(gigabytes(19_968), "19.5 GB");
         assert_eq!(percent(1, 4), 25);
     }
 

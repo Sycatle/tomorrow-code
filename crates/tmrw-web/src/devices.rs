@@ -171,7 +171,7 @@ impl Devices {
             .into_iter()
             .map(|device| Device {
                 current: device.name == current.0,
-                detail: format!("Ajouté le {}", day(device.added)),
+                detail: format!("Added {}", day(device.added)),
                 name: device.name,
                 kind: device.kind,
                 seen: device.seen,
@@ -228,7 +228,7 @@ fn day(at: Timestamp) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{d:02}/{m:02}/{y}")
+    format!("{y}-{m:02}-{d:02}")
 }
 
 fn random_hex(bytes: usize) -> String {

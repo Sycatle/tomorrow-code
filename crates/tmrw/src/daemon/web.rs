@@ -1847,15 +1847,15 @@ impl Vue {
 
 fn row(card: &Card) -> Session {
     let (state, status) = match card.state {
-        JobState::Starting => (SessionState::Working, "démarre".to_owned()),
+        JobState::Starting => (SessionState::Working, "starting".to_owned()),
         JobState::Working => (SessionState::Working, String::new()),
         JobState::Waiting => (
             SessionState::Waiting,
             card.waiting_for.clone().unwrap_or_default(),
         ),
-        JobState::Idle => (SessionState::Waiting, "attend un message".to_owned()),
-        JobState::Unresponsive => (SessionState::Failed, "ne répond plus".to_owned()),
-        JobState::Exited if card.crashes > 0 => (SessionState::Failed, "arrêtée".to_owned()),
+        JobState::Idle => (SessionState::Waiting, "waiting for a message".to_owned()),
+        JobState::Unresponsive => (SessionState::Failed, "not responding".to_owned()),
+        JobState::Exited if card.crashes > 0 => (SessionState::Failed, "stopped".to_owned()),
         JobState::Exited => (SessionState::Done, String::new()),
     };
     Session {
