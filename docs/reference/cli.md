@@ -170,10 +170,10 @@ tmrw [OPTIONS] [PROMPT] [COMMAND]
 | `--replay-user-messages` |  |  |  | Print each `user` message read from stdin back on stdout, as an acknowledgment (needs `--input-format stream-json` and `--output-format stream-json`) |
 | `--include-partial-messages` |  |  |  | Print the chunks of each message as they arrive, as `stream_event` lines (needs `--output-format stream-json`) |
 | `--include-hook-events` |  |  |  | Include all hook lifecycle events in the output stream, as `hook_started` and `hook_response` lines (only works with `--output-format stream-json`) |
-| `-i`, `--image` | `<FILE>` |  |  | A JSON Schema, inline or in a file, that the final answer must match: the model gives it through the `StructuredOutput` tool and the result carries it in `structured_output` Image files sent with the prompt, as `codex -i` (5 MB each, refused by a model that does not read images). Global: also accepted after a subcommand |
+| `-i`, `--image` | `<FILE>` |  |  | Image files sent with the prompt, as `codex -i` (5 MB each, refused by a model that does not read images). Global: also accepted after a subcommand |
 | `-o`, `--output-last-message` | `<FILE>` |  |  | `exec`: write the last message of the agent to this file, as `codex exec -o`. Global: also accepted after a subcommand |
 | `--color` | `<COLOR>` | `auto` | `always`, `never`, `auto` | `exec`: whether the output has colors, as `codex exec --color`; tmrw prints none. Global: also accepted after a subcommand |
-| `--json-schema` | `<SCHEMA>` |  |  |  |
+| `--json-schema` | `<SCHEMA>` |  |  | A JSON Schema, inline or in a file, that the final answer must match: the model gives it through the `StructuredOutput` tool and the result carries it in `structured_output` |
 | `-r`, `--resume` | `[<SESSION_ID>]` |  |  | Resume a conversation by session ID, or pick it from a list (optionally with a search term); `-p` needs the ID |
 | `--teleport` | `<SESSION_ID>` |  |  | Bring a session back from the host it was teleported to (with `--remote <host>`) |
 | `--remote` | `<HOST>` |  |  | The host `--teleport` brings the session back from (default: where it went) |
@@ -195,7 +195,7 @@ tmrw [OPTIONS] [PROMPT] [COMMAND]
 | `--allow-dangerously-skip-permissions` |  |  |  | Offer bypassPermissions in the Shift+Tab cycle without starting in it |
 | `-a`, `--ask-for-approval` | `<POLICY>` |  | `untrusted`, `on-failure`, `on-request`, `never` | Codex's approval policy, as a permission mode: `never` is dontAsk, the others default |
 | `-s`, `--sandbox` | `<MODE>` |  | `read-only`, `workspace-write`, `danger-full-access` | Codex's sandbox mode, as a permission mode: `read-only` is plan, `workspace-write` acceptEdits, `danger-full-access` bypassPermissions unless `-a` gives the approvals; tmrw's sandbox stays |
-| `--model` | `<MODEL>` |  |  | The model; `gpt-…`, `codex-…` and `o3`-style names go to OpenAI, `gemini-…` to Google, `endpoint/model` (`ollama/qwen3:8b`, `openrouter/openai/gpt-5`) to the named endpoint of `tmrw.jsonc`, the others to Anthropic Claude Code's aliases name the latest model of a line: `sonnet`, `opus`, `haiku`, `fable`, `best`, `default` |
+| `--model` | `<MODEL>` |  |  | The model; `gpt-…`, `codex-…` and `o3`-style names go to OpenAI, `gemini-…` to Google, `endpoint/model` (`ollama/qwen3:8b`, `openrouter/openai/gpt-5`) to the named endpoint of `tmrw.jsonc`, the others to Anthropic. Claude Code's aliases name the latest model of a line: `sonnet`, `opus`, `haiku`, `fable`, `best`, `default` |
 | `--advisor` | `<MODEL>` |  |  | The model of the advisor tool, a second model the main one may ask for advice (Anthropic API only). Overrides `advisorModel`; `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` turns it off |
 | `--fallback-model` | `<MODELS>` |  |  | Models to fall back to when the main model is busy or unavailable (comma-separated, in order), on the same provider. The main model is tried again on each request |
 | `--provider` | `<PROVIDER>` |  | `anthropic`, `openai`, `gemini` | The provider serving the model, instead of the one its name implies |

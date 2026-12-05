@@ -78,12 +78,12 @@ recréées en #1 à #16.
 
 - [ ] V1. Org `tomorrow-dev` (créée sur le web par Sycatle) ; transfert de `tomorrow-code`, dépôt cité partout
   (`update.rs`, `install.sh`, `release.sh`, `nightly.sh`, docs), description et topics.
-- [ ] V2. Logo : planche de variantes, choix, SVG clair/sombre, avatar PNG de l'org, bannière des README.
+- [x] V2. Logo : planche de variantes, choix, SVG clair/sombre, avatar PNG de l'org, bannière des README.
 - [x] V3. Docs internes sous `docs/internal/` (chemins de `CLAUDE.md` et des renvois corrigés).
-- [ ] V4. `tmrw docs reference` : `docs/reference/` (CLI, réglages, hooks, API) générée depuis le code, test anti-dérive.
+- [x] V4. `tmrw docs reference` : `docs/reference/` (CLI, réglages, hooks, API) générée depuis le code, test anti-dérive.
 - [ ] V5. Doc publique anglaise complète : README vitrine (tous modèles et abonnements, VPS recommandé + Tailscale,
   « tomorrow's tool, today »), guide « VPS en 10 minutes » testé sur machine vierge, guides, concepts, FAQ.
-- [ ] V6. Socle communautaire : CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, modèles d'issue et de PR, CHANGELOG,
+- [x] V6. Socle communautaire : CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, modèles d'issue et de PR, CHANGELOG,
   Discussions ; profil d'org dans `tomorrow-dev/.github`.
 - [ ] V7. senior-mode → `tomorrow-dev/tomorrow-skills` : renommage complet (marketplace, plugins, CLI, dossier
   projet), version majeure, note de migration, README anglais seul, description et topics.

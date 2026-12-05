@@ -58,8 +58,6 @@ pub struct Cli {
     #[arg(long)]
     pub include_hook_events: bool,
 
-    /// A JSON Schema, inline or in a file, that the final answer must match: the model gives it
-    /// through the `StructuredOutput` tool and the result carries it in `structured_output`
     /// Image files sent with the prompt, as `codex -i` (5 MB each, refused by a model that does
     /// not read images)
     #[arg(
@@ -79,6 +77,8 @@ pub struct Cli {
     #[arg(long, value_enum, default_value_t, global = true)]
     pub color: ColorMode,
 
+    /// A JSON Schema, inline or in a file, that the final answer must match: the model gives it
+    /// through the `StructuredOutput` tool and the result carries it in `structured_output`
     #[arg(long, alias = "output-schema", value_name = "SCHEMA")]
     pub json_schema: Option<String>,
 
@@ -206,8 +206,7 @@ pub struct Cli {
 
     /// The model; `gpt-…`, `codex-…` and `o3`-style names go to OpenAI, `gemini-…` to Google,
     /// `endpoint/model` (`ollama/qwen3:8b`, `openrouter/openai/gpt-5`) to the named endpoint of
-    /// `tmrw.jsonc`, the others to Anthropic
-    /// Claude Code's aliases name the latest model of a line: `sonnet`, `opus`, `haiku`, `fable`,
+    /// `tmrw.jsonc`, the others to Anthropic. Claude Code's aliases name the latest model of a line: `sonnet`, `opus`, `haiku`, `fable`,
     /// `best`, `default`
     #[arg(long)]
     pub model: Option<String>,
