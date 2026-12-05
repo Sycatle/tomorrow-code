@@ -214,18 +214,8 @@ impl Drop for Worktree {
 /// bench's clone, made or fetched on demand.
 fn source_repo(config: &Config, task: &Task) -> Result<PathBuf, String> {
     let name = repo_name(&task.repo);
-    // The local clone of `private-repo` is named `sycode-v1`.
-    let local = [
-        name,
-        if name == "private-repo" {
-            "sycode-v1"
-        } else {
-            name
-        },
-    ]
-    .iter()
-    .map(|dir| config.workspace.join(dir))
-    .find(|dir| dir.join(".git").exists() && has_commit(dir, task) && origin(dir) == task.repo);
+    let local = Some(config.workspace.join(name))
+        .filter(|dir| dir.join(".git").exists() && has_commit(dir, task) && origin(dir) == task.repo);
     if let Some(local) = local {
         return Ok(local);
     }

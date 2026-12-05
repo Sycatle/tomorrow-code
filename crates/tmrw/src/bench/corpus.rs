@@ -117,7 +117,7 @@ mod tests {
     fn task(id: &str, kind: &str, language: &str, size: &str, validated: bool) -> Task {
         Task {
             id: id.into(),
-            repo: "git@github.com:example/app.git".into(),
+            repo: "git@github.com:example/shop.git".into(),
             parent: "p".into(),
             reference: "r".into(),
             statement: "s".into(),
@@ -172,7 +172,7 @@ mod tests {
         };
         assert_eq!(run(&["bug"]), ["a", "c"]);
         assert_eq!(run(&["bug", "TS"]), ["a"]);
-        assert_eq!(run(&["private-repo", "m"]), ["b"]);
+        assert_eq!(run(&["shop", "m"]), ["b"]);
         assert!(run(&["nope"]).is_empty());
     }
 
@@ -183,8 +183,8 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_corpus_parses() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/corpus.jsonl");
+    fn the_example_corpus_parses() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/corpus.example.jsonl");
         assert!(!load(&path).unwrap().is_empty());
     }
 

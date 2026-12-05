@@ -5,7 +5,8 @@ Le dépôt est public : le corpus ne contient ni code, ni diff, ni contenu de fi
 
 ## Manifeste
 
-`bench/corpus.jsonl`, un objet JSON par ligne :
+`bench/corpus.jsonl`, un objet JSON par ligne. Le corpus nomme des dépôts privés : il n'est pas versionné
+(`.gitignore`) et chacun écrit le sien ; `bench/corpus.example.jsonl` montre le format.
 
 | Champ | Contenu |
 |---|---|
@@ -42,7 +43,7 @@ Les commandes `cargo` sont lourdes : `--all` ne se lance pas sur une machine cha
 
 ## Sélection
 
-Un commit qui ajoute ou modifie des tests et le code qu'ils couvrent, S ou M, avec un oracle rapide et sans service externe. Ont été écartés les commits dont les tests exigent une base de données réelle, un serveur ou le réseau (marqués `#[ignore]` ou `--ignored` en Rust). Seuls des commits de l'utilisateur (e-mail d'auteur `sycatle@users.noreply.github.com` ou `sycatle@users.noreply.github.com`) sont retenus, pas de fork ni de commit tiers. Les tests Rust écrits dans le module testé (`#[cfg(test)]` dans `src/`) ne se séparent pas du code : seuls les commits dont les tests vivent dans des fichiers à part sont retenus, d'où le nombre limité de tâches Rust.
+Un commit qui ajoute ou modifie des tests et le code qu'ils couvrent, S ou M, avec un oracle rapide et sans service externe. Ont été écartés les commits dont les tests exigent une base de données réelle, un serveur ou le réseau (marqués `#[ignore]` ou `--ignored` en Rust). Seuls des commits de l'utilisateur sont retenus, pas de fork ni de commit tiers. Les tests Rust écrits dans le module testé (`#[cfg(test)]` dans `src/`) ne se séparent pas du code : seuls les commits dont les tests vivent dans des fichiers à part sont retenus, d'où le nombre limité de tâches Rust.
 
 ## Répartition
 
@@ -52,25 +53,16 @@ Un commit qui ajoute ou modifie des tests et le code qu'ils couvrent, S ou M, av
 | rust | 0 | 7 | 2 | 5 | 4 | 9 | 0 |
 | **Total** | 11 | 16 | 3 | 24 | 6 | 30 | 21 |
 
-| Dépôt | ts | rust |
-|---|---|---|
-| `example/app` (clone local `sycode-v1`) | 9 | 0 |
-| `example/app` | 6 | 4 |
-| `example/app` | 5 | 0 |
-| `example/app` | 1 | 0 |
-| `example/app` | 0 | 5 |
-
 ## État de validation
 
 - ts : 21 tâches validées en local (échec sur le parent, réussite sur la référence).
 - rust : 9 tâches en attente (`validated: false`), à valider sur build-host avec `bench/validate.sh <id> --update`. Contrôle statique déjà fait : les fichiers de test du diff sont sélectionnés et chaque nom de `tests` existe dans ces fichiers à la référence.
-- `awb-add63ff` et `sycode-b53a2f5` : le lockfile est désynchronisé à ces commits, `setup` utilise `npm install` et n'est donc pas strictement reproductible.
 
 ## Lancer le banc
 
 ```sh
 tmrw bench                                  # tâches validées, tmrw puis claude -p
-tmrw bench --tasks sycode-428822b,awb-add63ff
+tmrw bench --tasks shop-1a2b3c4,shop-5d6e7f8
 tmrw bench --tag ts --tag bug               # toutes les étiquettes doivent correspondre
 tmrw bench --harness tmrw --no-perf --json rapport.json
 ```

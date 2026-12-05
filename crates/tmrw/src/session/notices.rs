@@ -61,7 +61,7 @@ impl Notices {
         }
     }
 
-    /// `MCP asap offline · network (mcp.example.com) · /mcp`: the cause in a word, not its trace.
+    /// `MCP search offline · network (mcp.example.com) · /mcp`: the cause in a word, not its trace.
     pub fn server_failed(&self, name: &str, why: &str) -> String {
         let lower = why.to_lowercase();
         let host = host(why);
@@ -166,8 +166,8 @@ mod tests {
                    X<reqwest::Client>>] error: Client error: error sending request for url \
                    (https://mcp.example.com/mcp), when send initialize request";
         assert_eq!(
-            notices.server_failed("asap", why),
-            "MCP asap hors ligne · réseau (mcp.example.com) · /mcp"
+            notices.server_failed("search", why),
+            "MCP search hors ligne · réseau (mcp.example.com) · /mcp"
         );
         assert_eq!(
             Notices::new(Lang::En).server_failed("docs", "exited with status 2"),

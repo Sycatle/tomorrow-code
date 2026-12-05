@@ -30,11 +30,9 @@ fi
 ts_tests='(^|/)(__tests__|tests?)/|\.(test|spec)\.[cm]?[jt]sx?$'
 rust_tests='(^|/)tests?/|(^|/)tests?\.rs$|_tests?\.rs$'
 
-# Le dépôt `sycode-v1` local a pour remote `private-repo`.
 local_clone() {
   local name
   name=$(basename "$1" .git)
-  [ "$name" = "private-repo" ] && name=sycode-v1
   local dir=$workspace/$name
   [ -d "$dir/.git" ] && [ "$(git -C "$dir" remote get-url origin 2>/dev/null)" = "$1" ] && echo "$dir"
 }
