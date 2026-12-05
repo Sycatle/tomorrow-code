@@ -84,13 +84,11 @@ This walkthrough uses a backlog file, the only source the autopilot follows toda
 
 7. Watch the first item move. In the web client, **Sessions** shows the planner, then one executor per planned pull request; **Goals** and **Tickets** show the items of `First release`; **Pull requests** shows what is open; **Waits for you** on **Overview** lists any decision the agents need.
 
-8. Update the checkout after each merge. The executor of the last pull request of an item checks its box in the backlog in that same pull request, and the autopilot reads the backlog file from the checkout the daemon runs in.
+8. Keep the checkout clean and on its default branch. The executor of the last pull request of an item checks its box in the backlog in that same pull request; after each merge, the daemon fast-forwards the project folder, and the autopilot then reads the box checked and starts the next item. When the folder has uncommitted changes, sits on another branch or does not fast-forward, the daemon leaves it alone and says so in **Waits for you**; update it yourself:
 
    ```sh
    git -C ~/Workspace/notes-api pull --ff-only
    ```
-
-   Once the box shows as checked there, the autopilot starts the next item.
 
 > [!WARNING]
 > As soon as a project of the daemon, or the folder it starts in, has a `docs/backlog.md` with an unchecked item under a `##` heading, the autopilot starts working on it. Set the goal to `manual`, or turn the autopilot off on **Overview**, before you add a project or start the daemon in a folder you only want to browse.
@@ -275,7 +273,6 @@ When a stuck session escalates to you and you accept the escalation, you can add
 
 ## Current limits
 
-- After a merge, the autopilot sees the box checked only once the daemon's checkout is updated (`git pull`).
 - The executor is not told to open a pull request: the daemon's merge goes through `gh pr merge` on the branch's pull request, so a branch without one fails to merge and calls the supervisor.
 - The **Autonomy** choice of the web composer is not applied yet: sessions take the `autonomy` setting.
 

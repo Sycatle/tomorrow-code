@@ -243,6 +243,34 @@ impl Failures {
     }
 }
 
+/// Brings the project checkout up to its remote after a merge, so the pilot reads the box the
+/// merged PR checked: only a clean checkout on the default branch, and only by fast-forward.
+pub(super) fn fast_forward(checkout: &Path) -> Result<(), String> {
+    let branch = git(checkout, &["symbolic-ref", "--short", "HEAD"])
+        .map(|out| out.trim().to_owned())
+        .ok_or("the checkout is not on a branch")?;
+    let default = git(
+        checkout,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .and_then(|out| out.trim().strip_prefix("origin/").map(str::to_owned))
+    .unwrap_or_else(|| "main".to_owned());
+    if branch != default {
+        return Err(format!("the checkout is on {branch}, not {default}"));
+    }
+    if git(checkout, &["status", "--porcelain", "--untracked-files=no"])
+        .is_none_or(|out| !out.trim().is_empty())
+    {
+        return Err("the checkout has uncommitted changes".to_owned());
+    }
+    git(
+        checkout,
+        &["pull", "--ff-only", "--quiet", "origin", &default],
+    )
+    .map(|_| ())
+    .ok_or_else(|| format!("{default} does not fast-forward to origin/{default}"))
+}
+
 /// The file next to the journal where a node keeps `what`, as text.
 pub(super) fn side_file(journal: &Path, what: &str, node: i64) -> PathBuf {
     journal.with_file_name(format!("{what}-{node}.txt"))
@@ -251,6 +279,51 @@ pub(super) fn side_file(journal: &Path, what: &str, node: i64) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            status.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+    }
+
+    #[test]
+    fn a_clean_checkout_on_the_default_branch_fast_forwards_and_a_dirty_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checkout, other) = (dir.path().join("checkout"), dir.path().join("other"));
+        run(dir.path(), &["init", "--bare", "-b", "main", "origin"]);
+        run(dir.path(), &["clone", "-q", "origin", "other"]);
+        run(&other, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        run(&other, &["push", "-q", "origin", "HEAD:main"]);
+        run(dir.path(), &["clone", "-q", "origin", "checkout"]);
+        run(&other, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        run(&other, &["push", "-q", "origin", "HEAD:main"]);
+        let head = |repo: &Path| git(repo, &["rev-parse", "HEAD"]).unwrap();
+
+        fast_forward(&checkout).unwrap();
+        assert_eq!(head(&checkout), head(&other));
+
+        run(&other, &["commit", "-q", "--allow-empty", "-m", "three"]);
+        run(&other, &["push", "-q", "origin", "HEAD:main"]);
+        std::fs::write(checkout.join("f"), "x").unwrap();
+        run(&checkout, &["add", "f"]);
+        assert!(fast_forward(&checkout).is_err());
+        assert_ne!(head(&checkout), head(&other));
+    }
 
     #[test]
     fn the_last_verdict_line_decides_and_none_blocks() {

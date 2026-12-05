@@ -719,6 +719,9 @@ impl Executor {
                 )?;
                 self.graph
                     .finish(pr.id, true, Self::run_of(pr, session, "merged"))?;
+                if let Err(why) = review::fast_forward(&self.root_of(pr)) {
+                    self.notice(pr, &format!("Merged, but the checkout was not updated: {why}. Update it so the autopilot sees the box checked."))?;
+                }
                 self.publish(&Event::TaskFinished {
                     node: pr.id.0,
                     success: true,
@@ -739,6 +742,30 @@ impl Executor {
             }
         }
         Ok(())
+    }
+
+    /// Tells the person something about `pr` through the inbox, with nothing to decide.
+    fn notice(&self, pr: &TaskNode, text: &str) -> Result<(), tmrw_store::Error> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as i64);
+        Journal::open(&self.journal)?
+            .record_inbox(&InboxEntry {
+                id: crate::session::uuid(),
+                session: SessionId(pr.session_id.clone().unwrap_or_default()),
+                project: self.root_of(pr).to_string_lossy().into_owned(),
+                kind: InboxKind::Notice,
+                question: json!({ "notice": text }),
+                recommendation: None,
+                reversible: true,
+                due_at: None,
+                state: InboxState::Pending,
+                answer: None,
+                settled_by: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .map(|_| ())
     }
 
     /// Files the merge of `pr` as a decision of the inbox; the node waits for the answer.
