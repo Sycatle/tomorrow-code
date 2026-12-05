@@ -64,8 +64,8 @@ Dépôt public `Sycatle/tomorrow-code` à l'historique réécrit ; l'ancien est 
 Les numéros d'issues cités dans ce backlog et dans `parity.md` sont ceux de l'archive ; les 16 issues ouvertes sont
 recréées en #1 à #16.
 
-- [ ] D1. Clé minisign générée sur la machine de release (`crates/tmrw/minisign.pub` rempli) ; `release/release.sh`
-  construit et signe `x86_64` et `aarch64` (musl, compilation croisée) et publie les deux.
+- [x] D1. Clé minisign générée sur la machine de release (`crates/tmrw/minisign.pub` rempli) ; `release/release.sh`
+  construit et signe `x86_64` et `aarch64` (musl, compilation croisée) et publie les deux. Première release : `v0.1.0-nightly.202612051353`.
 - [ ] D2. Nightly : la garde complète des 3 h, verte, publie une release `latest` si main a changé ; `stable` à la
   clôture de phase.
 - [ ] D3. `install.sh` (`curl -fsSL … | sh`) : architecture détectée, binaire vérifié par minisign, `tmrw daemon
