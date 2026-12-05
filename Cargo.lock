@@ -4080,7 +4080,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tmrw"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4132,7 +4132,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-config"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -4140,7 +4140,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-context"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "globset",
  "ignore",
@@ -4154,7 +4154,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures",
  "getrandom 0.4.3",
@@ -4174,7 +4174,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-hooks"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures",
  "nix 0.31.4",
@@ -4190,7 +4190,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-mcp"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4210,7 +4210,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-perf"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "clap",
@@ -4236,7 +4236,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-policy"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "globset",
  "regex",
@@ -4250,7 +4250,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-provider"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -4272,7 +4272,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-repl"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures",
  "rquickjs",
@@ -4282,7 +4282,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-sandbox"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -4303,7 +4303,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-schedule"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "jiff",
@@ -4315,7 +4315,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-store"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures",
  "getrandom 0.4.3",
@@ -4331,7 +4331,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-tools"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "fs4",
  "futures",
@@ -4360,7 +4360,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-tui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "crossterm",
@@ -4380,7 +4380,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-web"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4407,7 +4407,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-web-types"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4417,7 +4417,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-work"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -4430,7 +4430,7 @@ dependencies = [
 
 [[package]]
 name = "tmrw-worktree"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde_json",
  "tempfile",
