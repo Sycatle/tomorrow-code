@@ -742,6 +742,14 @@ impl Jobs {
             .collect()
     }
 
+    /// Whether a session is in a turn: an update waits until none is.
+    pub fn busy(&self) -> bool {
+        self.lock().jobs.values().any(|job| {
+            job.worker.is_some()
+                && matches!(job.view().state, JobState::Starting | JobState::Working)
+        })
+    }
+
     /// Stops the worker of `id` if it runs and starts it again on `exe`, in the same session.
     ///
     /// # Errors

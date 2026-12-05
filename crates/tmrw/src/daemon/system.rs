@@ -105,7 +105,7 @@ fn host(data: &Path, pool_bytes: u64, places: usize) -> HostReport {
         disk_pct,
         disk_label,
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        update_to: None,
+        update_to: super::updater::Status::read(data).available,
         uptime_secs: std::fs::read_to_string("/proc/uptime")
             .ok()
             .and_then(|text| text.split_whitespace().next()?.parse::<f64>().ok())
@@ -336,6 +336,11 @@ fn maintenance(data: &Path) -> Vec<MaintenanceRow> {
             ),
         },
         MaintenanceRow {
+            id: "update".to_owned(),
+            title: "Mise à jour".to_owned(),
+            detail: super::updater::Status::read(data).detail(),
+        },
+        MaintenanceRow {
             id: "retention".to_owned(),
             title: "Rétention".to_owned(),
             detail: format!(
@@ -362,8 +367,12 @@ fn backups(data: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// `RunMaintenance`: `backup` copies the journal and drops the oldest copies.
+/// `RunMaintenance`: `backup` copies the journal and drops the oldest copies; `update` asks the
+/// daemon to check the channel now, and to take the release once the sessions rest.
 pub(super) fn run_maintenance(data: &Path, id: &str) -> Result<(), String> {
+    if id == "update" {
+        return super::updater::Request::make(data);
+    }
     if id != "backup" {
         return Err(format!("{id} is not a maintenance task of this daemon"));
     }

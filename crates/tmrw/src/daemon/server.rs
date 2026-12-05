@@ -75,6 +75,8 @@ struct State {
     connections: AtomicU64,
     /// Whether the workers outlive the daemon, as the `stop` call said.
     keep_workers: std::sync::atomic::AtomicBool,
+    /// Whether the daemon stops to start again on a new binary.
+    restart: std::sync::atomic::AtomicBool,
 }
 
 impl Supervisor {
@@ -150,6 +152,7 @@ impl Supervisor {
                 journal: paths_journal,
                 connections: AtomicU64::new(0),
                 keep_workers: std::sync::atomic::AtomicBool::new(false),
+                restart: std::sync::atomic::AtomicBool::new(false),
             }),
         })
     }
@@ -249,16 +252,47 @@ impl Supervisor {
         Some(tokio::spawn(executor.run()))
     }
 
+    /// Starts the updates of the installed service: the check loop, and the confirmation of a
+    /// new version once it has served a while.
+    fn updater(&self) -> Option<tokio::task::JoinHandle<()>> {
+        if self.state.origin != Origin::Service {
+            return None;
+        }
+        let dirs = tmrw_config::Dirs::from_env().ok()?;
+        let exe = std::env::current_exe().ok()?;
+        let switch = super::updater::Switch::new(dirs.data());
+        tokio::spawn(async move {
+            tokio::time::sleep(super::updater::CONFIRM_AFTER).await;
+            switch.confirm();
+        });
+        let log = self.state.clone();
+        let state = self.state.clone();
+        let updater = super::updater::Updater::new(
+            self.state.jobs.clone(),
+            dirs,
+            exe,
+            Arc::new(move |line: &str| log.log.line(line)),
+            Box::new(move || {
+                state.keep_workers.store(true, Ordering::Relaxed);
+                state.restart.store(true, Ordering::Relaxed);
+                state.stop.send_replace(true);
+            }),
+        );
+        Some(tokio::spawn(updater.run()))
+    }
+
     pub fn paths(&self) -> &DaemonPaths {
         &self.paths
     }
 
-    /// Serves connections until a `stop` call, SIGINT or SIGTERM; then removes the socket.
-    pub async fn serve(self) {
+    /// Serves connections until a `stop` call, SIGINT or SIGTERM; then removes the socket. `true`
+    /// when it stopped to restart on a new binary.
+    pub async fn serve(self) -> bool {
         self.state.jobs.recover();
         self.state.routines.resume();
         let executor = self.executor();
         let channels = self.channels();
+        let updater = self.updater();
         let log = self.state.clone();
         let web = super::web::start(
             self.state.jobs.clone(),
@@ -298,11 +332,15 @@ impl Supervisor {
         if let Some(channels) = channels {
             channels.abort();
         }
+        if let Some(updater) = updater {
+            updater.abort();
+        }
         for task in web.into_iter().flatten() {
             task.abort();
         }
         self.state.jobs.shutdown(keep).await;
         self.state.log.line(&format!("[daemon] exit: {reason}"));
+        self.state.restart.load(Ordering::Relaxed)
     }
 }
 

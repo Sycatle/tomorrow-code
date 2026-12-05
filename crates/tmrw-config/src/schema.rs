@@ -486,7 +486,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 44] = [
+static SETTINGS: [Setting; 45] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -844,11 +844,25 @@ static SETTINGS: [Setting; 44] = [
         USER,
         Localized::new("Canal de mise à jour", "Update channel"),
         Localized::new(
-            "Le canal que `tmrw update` suit : `latest` (dernière release) ou `stable` (dernière \
-             release marquée stable). Rien n'est téléchargé sans `tmrw install` ni `tmrw update`.",
-            "The channel `tmrw update` follows: `latest` (newest release) or `stable` (newest \
-             release marked stable). Nothing is downloaded without `tmrw install` or `tmrw \
-             update`.",
+            "Le canal que suivent `tmrw update` et le daemon installé : `latest` (dernière \
+             release) ou `stable` (dernière release marquée stable).",
+            "The channel `tmrw update` and the installed daemon follow: `latest` (newest release) \
+             or `stable` (newest release marked stable).",
+        ),
+    ),
+    Setting::new(
+        "autoUpdates",
+        Group::Advanced,
+        Kind::Bool { default: true },
+        USER,
+        Localized::new("Mises à jour automatiques", "Automatic updates"),
+        Localized::new(
+            "Le daemon installé vérifie le canal toutes les heures et pose la nouvelle release \
+             quand aucune session n'est en plein tour, sans couper les sessions. `false` fige la \
+             version installée (`tmrw install <version>`), comme `DISABLE_AUTOUPDATER`.",
+            "The installed daemon checks the channel every hour and puts the new release in place \
+             when no session is in a turn, without cutting the sessions. `false` freezes the \
+             installed version (`tmrw install <version>`), as `DISABLE_AUTOUPDATER` does.",
         ),
     ),
     Setting::new(

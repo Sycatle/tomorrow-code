@@ -1,6 +1,6 @@
-//! `tmrw install`, `tmrw update` and `tmrw uninstall`: signed releases of the repository, fetched
-//! only when one of these commands runs. Nothing here is reached at startup, and
-//! `DISABLE_AUTOUPDATER` and `autoUpdates` change nothing.
+//! `tmrw install`, `tmrw update` and `tmrw uninstall`: signed releases of the repository. The
+//! installed daemon also takes them by itself (`daemon::updater`), unless `autoUpdates` is `false`
+//! or `DISABLE_AUTOUPDATER` is set; nothing is fetched at the start of a session.
 
 use std::fs;
 use std::io::Write;
@@ -114,6 +114,17 @@ impl Releases {
             .ok_or_else(|| "no release found".to_owned())
     }
 
+    /// The binary of `release` for this machine, once its signature is checked.
+    async fn verified(&self, release: &Release) -> Result<Vec<u8>, String> {
+        let name = asset_name();
+        let bytes = self.bytes(release.asset(&name)?).await?;
+        let signature = self
+            .bytes(release.asset(&format!("{name}.minisig"))?)
+            .await?;
+        verify(&bytes, &String::from_utf8_lossy(&signature))?;
+        Ok(bytes)
+    }
+
     async fn bytes(&self, asset: &Asset) -> Result<Vec<u8>, String> {
         let response = self.get(&asset.url, "application/octet-stream").await?;
         response
@@ -153,7 +164,7 @@ fn verify(bytes: &[u8], signature: &str) -> Result<(), String> {
 }
 
 /// The binary written beside `target` and renamed over it, so that it is whole or absent.
-fn replace(target: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn replace(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let folder = target.parent().ok_or("the target has no folder")?;
     fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     let mut file = tempfile::NamedTempFile::new_in(folder).map_err(|error| error.to_string())?;
@@ -175,6 +186,39 @@ fn channel(dirs: &Dirs) -> Wanted {
     Wanted::parse(text.unwrap_or("latest"))
 }
 
+/// Whether the installed daemon takes the releases by itself: `autoUpdates` (on by default), and
+/// `DISABLE_AUTOUPDATER` as in Claude Code.
+pub(crate) fn automatic(dirs: &Dirs) -> bool {
+    if std::env::var("DISABLE_AUTOUPDATER").is_ok_and(|value| !value.is_empty() && value != "0") {
+        return false;
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let store = SettingsStore::open(Schema::builtin(), &cwd, dirs.config());
+    let effective = store.get("autoUpdates", None).ok();
+    effective
+        .as_ref()
+        .and_then(|effective| effective.value()?.as_bool())
+        .unwrap_or(true)
+}
+
+/// A release newer than this binary, downloaded and verified, not yet in place.
+pub(crate) struct Downloaded {
+    pub version: String,
+    pub bytes: Vec<u8>,
+}
+
+/// The release of the channel when it is neither this binary's version nor one of `rejected`.
+pub(crate) async fn newer(dirs: &Dirs, rejected: &[String]) -> Result<Option<Downloaded>, String> {
+    let releases = Releases::new()?;
+    let release = releases.release(&channel(dirs)).await?;
+    let version = release.version().to_owned();
+    if version == env!("CARGO_PKG_VERSION") || rejected.contains(&version) {
+        return Ok(None);
+    }
+    let bytes = releases.verified(&release).await?;
+    Ok(Some(Downloaded { version, bytes }))
+}
+
 fn install_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/bin/tmrw"))
 }
@@ -191,12 +235,7 @@ async fn fetch(
         let _ = writeln!(out, "tmrw {} is up to date", release.version());
         return Ok(());
     }
-    let name = asset_name();
-    let bytes = releases.bytes(release.asset(&name)?).await?;
-    let signature = releases
-        .bytes(release.asset(&format!("{name}.minisig"))?)
-        .await?;
-    verify(&bytes, &String::from_utf8_lossy(&signature))?;
+    let bytes = releases.verified(&release).await?;
     replace(target, &bytes)?;
     let _ = writeln!(
         out,

@@ -38,6 +38,7 @@ mod system;
 pub mod teleport;
 pub mod terminals;
 mod triggers;
+mod updater;
 mod web;
 mod work;
 mod worktree;
@@ -292,6 +293,14 @@ async fn connect_bridge(paths: &DaemonPaths, err: &mut impl Write) -> i32 {
 }
 
 async fn run_supervisor(paths: DaemonPaths, origin: Origin, err: &mut impl Write) -> i32 {
+    if origin == Origin::Service
+        && let Ok(dirs) = tmrw_config::Dirs::from_env()
+        && updater::Switch::new(dirs.data()).on_start(&mut |line| {
+            let _ = writeln!(err, "{line}");
+        })
+    {
+        return updater::RESTART;
+    }
     let supervisor = match Supervisor::start(paths, origin) {
         Ok(supervisor) => supervisor,
         Err(error) => {
@@ -306,11 +315,11 @@ async fn run_supervisor(paths: DaemonPaths, origin: Origin, err: &mut impl Write
         supervisor.paths().socket().display(),
         supervisor.paths().log().display()
     );
-    supervisor.serve().await;
+    let restart = supervisor.serve().await;
     if origin == Origin::Transient {
         let _ = writeln!(err, "{}", service::TRANSIENT_STOP);
     }
-    0
+    if restart { updater::RESTART } else { 0 }
 }
 
 async fn status(paths: &DaemonPaths, out: &mut impl Write, err: &mut impl Write) -> i32 {
