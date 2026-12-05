@@ -90,8 +90,14 @@ impl Checkup {
             push(&mut text, section.title(), section.lines());
         }
         let mut problems = report.problems();
-        let (auth, auth_problems) =
-            accounts::checkup(&accounts::Paths::from_env(&self.dirs), self.api_key);
+        let endpoints = Config::load(&self.cwd, self.dirs.config())
+            .endpoints()
+            .is_ok_and(|endpoints| !endpoints.is_empty());
+        let (auth, auth_problems) = accounts::checkup(
+            &accounts::Paths::from_env(&self.dirs),
+            self.api_key,
+            endpoints,
+        );
         push(&mut text, lang.pick("Authentification", "Auth"), &auth);
         problems.extend(auth_problems);
         let (files, file_problems) = self.files();

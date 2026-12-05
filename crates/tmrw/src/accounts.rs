@@ -184,9 +184,10 @@ fn list(
 }
 
 /// What `tmrw doctor` says of the logins: the lines of `tmrw auth list` for every provider that
-/// has something, and the problems: a registry that cannot be read, no way to reach Anthropic, an
-/// account whose store lost its token.
-pub fn checkup(paths: &Paths, api_key: bool) -> (Vec<String>, Vec<String>) {
+/// has something, and the problems: a registry that cannot be read, no provider at all (no login,
+/// no `ANTHROPIC_API_KEY`, no configured `endpoints`), an account whose store lost its token. A
+/// missing Anthropic login is only a note when another provider is usable.
+pub fn checkup(paths: &Paths, api_key: bool, endpoints: bool) -> (Vec<String>, Vec<String>) {
     let registry = AccountRegistry::new(&paths.registry);
     let state = match registry.load() {
         Ok(state) => state,
@@ -203,14 +204,12 @@ pub fn checkup(paths: &Paths, api_key: bool) -> (Vec<String>, Vec<String>) {
     };
     let mut lines = Vec::new();
     let mut problems = Vec::new();
+    let mut anthropic = api_key;
+    let mut usable = api_key || endpoints;
     for provider in PROVIDERS {
         let (provider_lines, found) = list_provider(&state, paths, provider);
-        if provider == ANTHROPIC && !found && !api_key {
-            problems.push(
-                "No Anthropic login found: run `tmrw login`, or import Claude Code's with `tmrw auth import`"
-                    .to_owned(),
-            );
-        }
+        anthropic |= provider == ANTHROPIC && found;
+        usable |= found;
         if provider == ANTHROPIC || found {
             lines.push(format!("[{provider}]"));
             lines.extend(provider_lines);
@@ -231,6 +230,18 @@ pub fn checkup(paths: &Paths, api_key: bool) -> (Vec<String>, Vec<String>) {
     }
     if api_key {
         lines.push("ANTHROPIC_API_KEY is set (used only when an account allows it)".to_owned());
+    }
+    if !anthropic {
+        if usable {
+            lines.push("No Anthropic login: another provider is set up".to_owned());
+        } else {
+            problems.insert(
+                0,
+                "No provider login found: run `tmrw login` (Claude, ChatGPT or Gemini), import \
+                 Claude Code's with `tmrw auth import`, or configure an endpoint"
+                    .to_owned(),
+            );
+        }
     }
     (lines, problems)
 }
