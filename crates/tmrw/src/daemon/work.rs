@@ -115,6 +115,7 @@ impl Work {
             project.now.notify_one();
             return Ok(());
         }
+        let github = github.or_else(|| super::tickets_source(&root).github().map(str::to_owned));
         let now = Arc::new(Notify::new());
         let (writes, wanted) = tokio::sync::mpsc::unbounded_channel();
         let source = github.as_ref().map(|repo| format!("github:{repo}"));
@@ -166,12 +167,25 @@ impl Work {
         })
     }
 
-    /// Watches `root` again with `github` as its only remote source, or stops watching it.
+    /// Watches `root` again with `github` as its only remote source, or stops watching it. The
+    /// choice is written to `tickets.source` of the project, so it outlives the daemon.
     pub(super) fn connect(
         &self,
         root: PathBuf,
         github: Option<Option<String>>,
     ) -> Result<(), String> {
+        let setting = super::tickets_source(&root);
+        let wanted = match &github {
+            Some(Some(repo)) => Some(tmrw_work::SourceSetting::Github(repo.clone()).value()),
+            _ if setting.github().is_some() => Some(None),
+            _ => None,
+        };
+        if let Some(value) = wanted {
+            let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+            tmrw_config::SettingsStore::open(tmrw_config::Schema::builtin(), &root, dirs.config())
+                .set_tickets_source(value.as_deref())
+                .map_err(|error| error.to_string())?;
+        }
         if let Some(project) = self.lock().remove(&root) {
             project.task.abort();
         }
@@ -195,7 +209,7 @@ impl Work {
             .and_then(|id| id.strip_prefix("github:"))
         {
             Some(repo) => (Shown::GithubIssues, Some(repo.to_owned())),
-            None if BacklogFile::locate(root, None).is_some() => (Shown::BacklogFile, None),
+            None if super::backlog_of(root).is_some() => (Shown::BacklogFile, None),
             None => (Shown::None, None),
         }
     }
@@ -216,8 +230,7 @@ impl Work {
         let projects = self.lock();
         let mut tickets = Vec::new();
         for root in roots {
-            let backlog =
-                BacklogFile::locate(root, None).map(|file| TicketSource::id(&file).to_owned());
+            let backlog = super::backlog_of(root).map(|file| TicketSource::id(&file).to_owned());
             let github = projects
                 .get(root)
                 .and_then(|project| project.github.clone());
@@ -352,7 +365,7 @@ struct Synchroniser {
 
 impl Synchroniser {
     async fn run(self, mut wanted: tokio::sync::mpsc::UnboundedReceiver<Write>) {
-        let mut backlog = BacklogFile::locate(&self.root, None);
+        let mut backlog = super::backlog_of(&self.root);
         if let (Some(file), Ok(journal)) = (backlog.as_mut(), Journal::open(&self.journal)) {
             let id = TicketSource::id(file).to_owned();
             file.remember(
@@ -364,7 +377,16 @@ impl Synchroniser {
         }
         let mut github = self.github.clone().map(GithubSource::new);
         let mut memories: HashMap<String, Memory> = HashMap::new();
+        // The writes the policy asked a person about, by the id of their decision in the inbox.
+        let mut asked: HashMap<String, Write> = HashMap::new();
         loop {
+            for (write, approved) in self.answered(&mut asked) {
+                if let (true, Some(remote)) = (approved, github.as_mut()) {
+                    remote.approve_next();
+                    self.apply(&mut backlog, &mut github, write, &mut memories, &mut asked)
+                        .await;
+                }
+            }
             if let Some(source) = backlog.as_mut() {
                 self.read(source, &mut memories).await;
             }
@@ -380,34 +402,82 @@ impl Synchroniser {
                 () = tokio::time::sleep(every) => {}
                 () = self.now.notified() => {}
                 Some(write) = wanted.recv() => {
-                    let done = match (&mut backlog, &mut github) {
-                        (Some(file), _) if TicketSource::id(file) == write.source => {
-                            file.set_state(&write.reference, write.state).await
-                        }
-                        (_, Some(remote)) if TicketSource::id(remote) == write.source => {
-                            remote.set_state(&write.reference, write.state).await
-                        }
-                        _ => continue,
-                    };
-                    let event = match done {
-                        Ok(()) => {
-                            memories
-                                .entry(write.source.clone())
-                                .or_default()
-                                .sync
-                                .wrote(write.reference, write.state);
-                            continue;
-                        }
-                        Err(error) => WorkEvent::SyncFailed {
-                            source: write.source,
-                            message: error.to_string(),
-                        },
-                    };
-                    let line = json!({ "jsonrpc": "2.0", "method": "work", "params": event });
-                    let _ = self.events.send(line.to_string());
+                    self.apply(&mut backlog, &mut github, write, &mut memories, &mut asked)
+                        .await;
                 }
             }
         }
+    }
+
+    /// Moves a ticket at its source. A write the policy asks about goes to the inbox, and is
+    /// done again once a person approves it.
+    async fn apply(
+        &self,
+        backlog: &mut Option<BacklogFile>,
+        github: &mut Option<GithubSource>,
+        write: Write,
+        memories: &mut HashMap<String, Memory>,
+        asked: &mut HashMap<String, Write>,
+    ) {
+        let done = match (backlog, github) {
+            (Some(file), _) if TicketSource::id(file) == write.source => {
+                file.set_state(&write.reference, write.state).await
+            }
+            (_, Some(remote)) if TicketSource::id(remote) == write.source => {
+                remote.set_state(&write.reference, write.state).await
+            }
+            _ => return,
+        };
+        let event = match done {
+            Ok(()) => {
+                memories
+                    .entry(write.source.clone())
+                    .or_default()
+                    .sync
+                    .wrote(write.reference, write.state);
+                return;
+            }
+            Err(tmrw_work::Error::Approval(reason)) => {
+                let entry = approval_question(&self.root, &write, &reason);
+                match Journal::open(&self.journal).and_then(|j| j.record_inbox(&entry)) {
+                    Ok(()) => {
+                        asked.insert(entry.id, write);
+                        return;
+                    }
+                    Err(error) => WorkEvent::SyncFailed {
+                        source: write.source,
+                        message: error.to_string(),
+                    },
+                }
+            }
+            Err(error) => WorkEvent::SyncFailed {
+                source: write.source,
+                message: error.to_string(),
+            },
+        };
+        let line = json!({ "jsonrpc": "2.0", "method": "work", "params": event });
+        let _ = self.events.send(line.to_string());
+    }
+
+    /// The asked writes a person answered, each with whether it was approved.
+    fn answered(&self, asked: &mut HashMap<String, Write>) -> Vec<(Write, bool)> {
+        if asked.is_empty() {
+            return Vec::new();
+        }
+        let Ok(journal) = Journal::open(&self.journal) else {
+            return Vec::new();
+        };
+        let decided: Vec<(String, bool)> = asked
+            .keys()
+            .filter_map(|id| {
+                let entry = journal.inbox_entry(id).ok()??;
+                Some((id.clone(), approved(&entry)?))
+            })
+            .collect();
+        decided
+            .into_iter()
+            .filter_map(|(id, yes)| Some((asked.remove(&id)?, yes)))
+            .collect()
     }
 
     async fn read(&self, source: &mut impl TicketSource, memories: &mut HashMap<String, Memory>) {
@@ -519,6 +589,54 @@ fn record(
     Ok(events)
 }
 
+/// The choice of the inbox that lets an asked write of an issue go.
+const APPROVE: &str = "Approuver";
+const REFUSE: &str = "Refuser";
+
+/// The decision of the inbox that asks a person about `write`, which the policy did not let go
+/// by itself (an issue of a public repository closed or reopened).
+fn approval_question(root: &Path, write: &Write, reason: &str) -> tmrw_core::InboxEntry {
+    let now = now_ms();
+    let action = match write.state {
+        TicketState::Delivered => "Fermer",
+        _ => "Rouvrir ou modifier",
+    };
+    tmrw_core::InboxEntry {
+        id: crate::session::uuid(),
+        session: tmrw_core::SessionId(String::new()),
+        project: root.display().to_string(),
+        kind: tmrw_core::InboxKind::Framing,
+        question: json!({
+            "title": format!("{action} l'issue {} de {} ?", write.reference, write.source),
+            "text": reason,
+            "options": [APPROVE, REFUSE],
+        }),
+        recommendation: Some(json!(APPROVE)),
+        reversible: true,
+        due_at: None,
+        state: tmrw_core::InboxState::Pending,
+        answer: None,
+        settled_by: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Whether a person approved the write `entry` asks about; `None` while it waits.
+fn approved(entry: &tmrw_core::InboxEntry) -> Option<bool> {
+    matches!(
+        entry.state,
+        tmrw_core::InboxState::Settled | tmrw_core::InboxState::Applied
+    )
+    .then(|| {
+        entry
+            .answer
+            .as_ref()
+            .and_then(|answer| answer["choice"].as_str())
+            == Some(APPROVE)
+    })
+}
+
 /// The notice of the inbox that tells a conflict of `source`.
 fn conflict_notice(source: &str, notice: &str) -> tmrw_core::InboxEntry {
     let now = now_ms();
@@ -587,6 +705,30 @@ fn ticket(row: &ObservedTicket) -> Option<Ticket> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_issue_write_the_policy_asks_about_waits_for_a_person_in_the_inbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path().join("journal.db")).unwrap();
+        let write = Write {
+            source: "github:me/project".to_owned(),
+            reference: TicketRef::issue(12),
+            state: TicketState::Delivered,
+        };
+        let entry = approval_question(dir.path(), &write, "public repository");
+        journal.record_inbox(&entry).unwrap();
+        let stored = journal.inbox_entry(&entry.id).unwrap().unwrap();
+        assert_eq!(stored.kind, tmrw_core::InboxKind::Framing);
+        assert_eq!(stored.question["options"], json!([APPROVE, REFUSE]));
+        assert_eq!(approved(&stored), None, "it waits for a person");
+        let settled = |choice: &str| tmrw_core::InboxEntry {
+            state: tmrw_core::InboxState::Settled,
+            answer: Some(json!({ "choice": choice })),
+            ..stored.clone()
+        };
+        assert_eq!(approved(&settled(APPROVE)), Some(true));
+        assert_eq!(approved(&settled(REFUSE)), Some(false));
+    }
 
     #[test]
     fn a_ticket_the_source_moved_after_tmrw_wrote_it_is_told_in_the_inbox() {
@@ -666,8 +808,23 @@ mod tests {
                 Some("me/project".to_owned())
             )
         );
+        let restarted = Work::new(
+            Some(dir.path().join("journal.db")),
+            dir.path().join("visits"),
+        );
+        restarted.watch(root.clone(), None).unwrap();
+        assert_eq!(
+            restarted.source(&root).0,
+            tmrw_web_types::TicketSource::GithubIssues,
+            "the connected source outlives the daemon"
+        );
+        restarted.shutdown();
         work.connect(root.clone(), None).unwrap();
         assert_eq!(shown(&work), tmrw_web_types::TicketSource::None);
+        assert_eq!(
+            super::super::tickets_source(&root),
+            tmrw_work::SourceSetting::Backlog(None)
+        );
         work.shutdown();
     }
 }

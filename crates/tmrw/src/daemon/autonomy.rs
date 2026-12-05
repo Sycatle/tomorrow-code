@@ -172,9 +172,12 @@ impl Executor {
                 self.root.display().to_string(),
                 super::autopilot::minute_now(),
             );
-            let _ = self.pilot.advance(&mut self.graph, |name| {
-                modes.runs(&super::objectives::id(&project, name), minute)
-            });
+            let _ = self
+                .pilot
+                .advance(&mut self.graph, |name| {
+                    modes.runs(&super::objectives::id(&project, name), minute)
+                })
+                .await;
             self.start_ready(&load).await;
             tokio::time::sleep(BEAT).await;
         }
@@ -890,7 +893,7 @@ impl Executor {
     fn budget_use(&self, node: &TaskNode) -> Option<(f64, f64)> {
         let journal = tmrw_store::Journal::open(&self.journal).ok()?;
         let remaining = self.remaining_budget(&journal, node.ticket.as_deref()?)?;
-        let backlog = tmrw_work::BacklogFile::locate(&self.root, None)?;
+        let backlog = super::backlog_of(&self.root)?;
         let source = tmrw_work::TicketSource::id(&backlog).to_owned();
         let reference = ticket_reference(node.ticket.as_deref()?, &source)?;
         let limit = journal
@@ -900,7 +903,7 @@ impl Executor {
     }
 
     fn remaining_budget(&self, journal: &tmrw_store::Journal, ticket: &str) -> Option<f64> {
-        let backlog = tmrw_work::BacklogFile::locate(&self.root, None)?;
+        let backlog = super::backlog_of(&self.root)?;
         let source = tmrw_work::TicketSource::id(&backlog).to_owned();
         let reference = ticket_reference(ticket, &source)?;
         let limit = journal

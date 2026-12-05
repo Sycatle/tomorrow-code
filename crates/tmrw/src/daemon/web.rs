@@ -1290,7 +1290,7 @@ impl Backend for DaemonBackend {
                     TicketSource::None => None,
                     TicketSource::BacklogFile => {
                         let file = root.join(tmrw_work::BacklogFile::DEFAULT);
-                        if tmrw_work::BacklogFile::locate(&root, None).is_none() {
+                        if super::backlog_of(&root).is_none() {
                             if let Some(dir) = file.parent() {
                                 std::fs::create_dir_all(dir)
                                     .map_err(|e| Rejected::new(e.to_string()))?;
@@ -1956,7 +1956,7 @@ fn project(path: &str) -> Project {
         id: path.to_owned(),
         host: "local".to_owned(),
         path: path.to_owned(),
-        github: false,
+        github: super::projects::github_remote(root).is_some(),
         // From the path, so a project keeps its color from one start to the next.
         color: 1 + (path.bytes().map(u32::from).sum::<u32>() % 3) as u8,
         branch,

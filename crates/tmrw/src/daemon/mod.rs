@@ -293,6 +293,23 @@ async fn connect_bridge(paths: &DaemonPaths, err: &mut impl Write) -> i32 {
     0
 }
 
+/// The source of tickets the `tickets.source` setting of the project at `root` names.
+pub(crate) fn tickets_source(root: &Path) -> tmrw_work::SourceSetting {
+    let setting = tmrw_config::Dirs::from_env().ok().and_then(|dirs| {
+        tmrw_config::Config::load(root, dirs.config())
+            .tickets_source()
+            .ok()
+            .flatten()
+            .map(str::to_owned)
+    });
+    tmrw_work::SourceSetting::parse(setting.as_deref())
+}
+
+/// The backlog file of the project at `root`, where `tickets.source` puts it.
+pub(crate) fn backlog_of(root: &Path) -> Option<tmrw_work::BacklogFile> {
+    tmrw_work::BacklogFile::locate(root, tickets_source(root).backlog())
+}
+
 async fn run_supervisor(paths: DaemonPaths, origin: Origin, err: &mut impl Write) -> i32 {
     if origin == Origin::Service
         && let Ok(dirs) = tmrw_config::Dirs::from_env()

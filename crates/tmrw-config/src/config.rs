@@ -601,6 +601,7 @@ struct Settings {
     guard_profile: Result<Option<String>, ConfigError>,
     ssh_command: Result<Option<String>, ConfigError>,
     autonomy: Result<Option<String>, ConfigError>,
+    tickets_source: Result<Option<String>, ConfigError>,
 }
 
 impl Settings {
@@ -675,6 +676,15 @@ impl Settings {
                     file: file.into(),
                     field: "autonomy".into(),
                     expected: "cautious, balanced or autonomous",
+                }),
+            },
+            tickets_source: match &value["tickets"]["source"] {
+                Value::Null => Ok(None),
+                Value::String(source) if !source.trim().is_empty() => Ok(Some(source.clone())),
+                _ => Err(ConfigError::Context {
+                    file: file.into(),
+                    field: "tickets.source".into(),
+                    expected: "a backlog path or github:<owner>/<repo>",
                 }),
             },
             router_mode: match &value["router"]["mode"] {
@@ -936,6 +946,17 @@ impl Config {
         for layer in &self.layers {
             if let Some(mode) = layer.settings()?.router_mode.as_ref()? {
                 return Ok(Some(mode.as_str()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `tickets.source` of the nearest file that sets it: the path of the backlog file (relative
+    /// to the project root) or `github:<owner>/<repo>`; `None` is `docs/backlog.md`.
+    pub fn tickets_source(&self) -> Result<Option<&str>, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(source) = layer.settings()?.tickets_source.as_ref()? {
+                return Ok(Some(source.as_str()));
             }
         }
         Ok(None)

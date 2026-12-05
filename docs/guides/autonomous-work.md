@@ -152,12 +152,12 @@ If the project has no backlog yet, **Tickets** and **Goals** offer **Create a ba
 
 A project with a GitHub remote can read its issues instead: milestones become goals (with their due date), issues become tickets, sub-issues become the children of an epic, and a merged pull request that closed an issue is the proof of its delivery. The token comes from `gh auth token`, then `GH_TOKEN`, and is never stored. Reads are conditional, so a poll that finds nothing new costs no API quota.
 
-GitHub issues feed the **Tickets** and **Goals** pages and **Hand to an agent**; the autopilot does not follow them yet (see [Current limits](#current-limits)). When you hand an issue to an agent, tmrw adds the `tmrw:working` label. Before each write, it checks that the issue has not changed since it last read it; if it has, nothing is written and the conflict is reported.
+GitHub issues feed the **Tickets** and **Goals** pages, **Hand to an agent** and the autopilot: once GitHub is connected, the autopilot takes the first open issue of a running goal (milestone), and the last pull request of an issue says `Closes #n`, so its merge closes it. Connecting writes `tickets.source` (`github:<owner>/<repo>`) to the project's `.tmrw/tmrw.jsonc`, so the choice survives a restart; the same setting can also name another backlog file, by its path from the project root. On a public repository, closing or reopening an issue asks you first: the question lands in **Waits for you**, and the write is done once you approve it. When you hand an issue to an agent, tmrw adds the `tmrw:working` label. Before each write, it checks that the issue has not changed since it last read it; if it has, nothing is written and the conflict is reported.
 
 GitHub Projects and Linear appear in the interface but are not supported by the daemon: connecting them is refused.
 
 > [!NOTE]
-> The web client offers **Connect GitHub** only for a project whose GitHub remote the daemon reports, and the daemon does not report it yet. Until it does, GitHub issues cannot be connected from the interface.
+> The web client offers **Connect GitHub** only for a project with a GitHub remote.
 
 ### How often sources are read
 
@@ -276,10 +276,13 @@ When a stuck session escalates to you and you accept the escalation, you can add
 ## Current limits
 
 - The autopilot follows the backlog file of the folder the daemon runs in, and only that one. The systemd service installed by `tmrw daemon install` starts in your home folder, so it pilots nothing unless your home folder holds the backlog; run `tmrw daemon run` from the project to pilot it.
-- The autopilot reads `docs/backlog.md` only. GitHub issues are read and shown, and you can hand them to agents, but the autopilot does not pick them.
 - After a merge, the autopilot sees the box checked only once the daemon's checkout is updated (`git pull`).
 - The executor is not told to open a pull request: the daemon's merge goes through `gh pr merge` on the branch's pull request, so a branch without one fails to merge and calls the supervisor.
+<<<<<<< HEAD
 - **Connect GitHub** does not show in the web client yet, and a GitHub source, once connected, is kept in memory only: after the daemon restarts, the project falls back to its backlog file.
+=======
+- The **Autonomy** choice of the web composer is not applied yet: sessions take the `autonomy` setting.
+>>>>>>> 71dc8a5b (feat(work): the autopilot picks GitHub issues, tickets.source is wired and persists a connected source, Connect GitHub shows, issue writes on a public repo go to the inbox)
 
 ## Next
 

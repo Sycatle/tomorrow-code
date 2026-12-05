@@ -1964,7 +1964,7 @@ fn listing_limits(
 /// that is not a reference, or a project without a backlog, links nothing.
 fn link_ticket(env: &Env, session_id: &str, ticket: &str) -> Option<tmrw_core::TicketBudget> {
     let reference = tmrw_work::TicketRef::parse(ticket.trim())?;
-    let backlog = tmrw_work::BacklogFile::locate(&env.cwd, None)?;
+    let backlog = crate::daemon::backlog_of(&env.cwd)?;
     let journal = tmrw_store::Journal::open(&env.journal).ok()?;
     let source = tmrw_work::TicketSource::id(&backlog).to_owned();
     let budget = journal

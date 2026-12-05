@@ -332,6 +332,31 @@ impl SettingsStore {
         write(&file, document.text())
     }
 
+    /// Writes `tickets.source` in the project file (`source`), or takes it out (`None`): the
+    /// source of tickets the daemon connected stays after a restart.
+    ///
+    /// # Errors
+    /// The file cannot be read, understood or written.
+    pub fn set_tickets_source(&self, source: Option<&str>) -> Result<(), SettingsError> {
+        let file = self.file_of(&Scope::Project);
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(source) => return Err(SettingsError::Unreadable { file, source }),
+        };
+        let mut document = Document::new(text);
+        let path = ["tickets", "source"];
+        let edited = match source {
+            Some(source) => document.set(&path, &Value::String(source.to_owned())),
+            None => document.remove(&path).map(|_| ()),
+        };
+        edited.map_err(|error: EditError| SettingsError::Invalid {
+            file: file.clone(),
+            message: error.to_string(),
+        })?;
+        write(&file, document.text())
+    }
+
     /// Takes `key` out of `scope`: the value is inherited again. Whether `scope` set it.
     ///
     /// # Errors
