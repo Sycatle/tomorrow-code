@@ -1,6 +1,7 @@
 //! `tmrw web` and `tmrw web pair`: a one-time pairing link (five minutes) for the browser of this
-//! machine, or its QR code and code in the terminal for the phone. The code goes into the store
-//! of devices; the server of the daemon spends it when the browser comes back with it.
+//! machine, or its QR code and code in the terminal for the phone, on the Tailscale Serve address
+//! when there is one. The code goes into the store of devices; the server of the daemon spends it
+//! when the browser comes back with it.
 
 use std::io::Write;
 use std::path::Path;
@@ -46,7 +47,7 @@ impl WebArgs {
     }
 
     /// Returns the exit code.
-    pub fn run(&self, data: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    pub async fn run(&self, data: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         if let Some(WebCommand::Pair { token: Some(name) }) = &self.command {
             return match Devices::new(data).issue(name) {
                 Some(token) => {
@@ -77,7 +78,14 @@ impl WebArgs {
             }
             _ => {}
         }
-        let base = format!("http://127.0.0.1:{}/pair", port(Path::new(".")));
+        let port = port(Path::new("."));
+        let loopback = format!("http://127.0.0.1:{port}");
+        // The phone cannot reach the loopback: its QR code takes the HTTPS address of Serve.
+        let origin = match self.command {
+            Some(_) => tmrw_web::served_url(port).await.unwrap_or(loopback),
+            None => loopback,
+        };
+        let base = format!("{origin}/pair");
         let pairing = match Devices::new(data).mint(&base) {
             Ok(pairing) => pairing,
             Err(error) => {

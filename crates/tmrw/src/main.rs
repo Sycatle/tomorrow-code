@@ -532,7 +532,9 @@ async fn run() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
-            let code = args.run(dirs.data(), &mut io::stdout(), &mut io::stderr());
+            let code = args
+                .run(dirs.data(), &mut io::stdout(), &mut io::stderr())
+                .await;
             ExitCode::from(code as u8)
         }
         Some(Command::Github(args)) => {

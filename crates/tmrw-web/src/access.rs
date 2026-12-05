@@ -20,6 +20,15 @@ pub(crate) async fn dns_name() -> Option<String> {
     parse_dns_name(&status)
 }
 
+/// The HTTPS address Tailscale Serve gives this port, when it serves it: the one a phone reaches.
+pub async fn served_url(port: u16) -> Option<String> {
+    let name = dns_name().await?;
+    let serve = tailscale(&["serve", "status", "--json"]).await?;
+    parse_serve(&serve, &name, port)
+        .0
+        .then(|| format!("https://{name}"))
+}
+
 /// What the phone can use right now, for the port the server listens on.
 pub(crate) async fn detect(port: u16) -> Access {
     let ssh_command = format!("ssh -L {port}:127.0.0.1:{port} <host>");
