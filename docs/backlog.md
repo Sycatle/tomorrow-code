@@ -119,7 +119,7 @@ recréées en #1 à #16.
   - chaînes du daemon vers le web localisées (« Traite le ticket… », leviers, détections).
   Et côté sécurité/coût : jetons lisibles par le Bash sandboxé sans `denyRead` (refus par défaut des fichiers de
   secrets de tmrw), rétention 30 j contre 90 dans l'ADR 0003, doc de `tmrw-store` périmée, `router.mode` hors schéma.
-- [ ] V10. tomorrow-skills au même standard : doc anglaise complète, catalogue et référence générés (test dans
+- [x] V10. tomorrow-skills au même standard : doc anglaise complète, catalogue et référence générés (test dans
   `check`), notes internes sous `docs/internal/`, accroche « ship like a senior team ».
 - [x] V11. Org : `tomorrow-dev/.github` (README de profil, fichiers communautaires par défaut, Discussions de l'org),
   images de partage 1280×640 des dépôts, dépôts épinglés.
