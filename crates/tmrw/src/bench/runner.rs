@@ -214,8 +214,9 @@ impl Drop for Worktree {
 /// bench's clone, made or fetched on demand.
 fn source_repo(config: &Config, task: &Task) -> Result<PathBuf, String> {
     let name = repo_name(&task.repo);
-    let local = Some(config.workspace.join(name))
-        .filter(|dir| dir.join(".git").exists() && has_commit(dir, task) && origin(dir) == task.repo);
+    let local = Some(config.workspace.join(name)).filter(|dir| {
+        dir.join(".git").exists() && has_commit(dir, task) && origin(dir) == task.repo
+    });
     if let Some(local) = local {
         return Ok(local);
     }

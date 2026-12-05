@@ -14,8 +14,8 @@ use tmrw_web::{
     Terminals, WebServer, WebSettings,
 };
 use tmrw_web_types::{
-    Autonomy, Change, Command, Decision, DecisionKind, Delta, Detail, DetailDelta, PeriodId,
-    Host, PeriodSummary, PermissionMode, Project, Question, QuietHours, Reply, Routine, Session,
+    Autonomy, Change, Command, Decision, DecisionKind, Delta, Detail, DetailDelta, Host, PeriodId,
+    PeriodSummary, PermissionMode, Project, Question, QuietHours, Reply, Routine, Session,
     SessionDetail, SessionState, Settings, Signal, Snapshot, TicketSource,
 };
 use tokio::sync::broadcast;
