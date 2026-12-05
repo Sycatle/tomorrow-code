@@ -147,8 +147,8 @@ impl Sandbox {
         audience: Audience,
         provider: &Arc<Scripted>,
     ) -> Result<Live, String> {
-        self.launch(args, audience, Startup::Settled, &[], provider)
-            .await
+        // Boxed: the session future is large, and a test that starts two would overflow the stack.
+        Box::pin(self.launch(args, audience, Startup::Settled, &[], provider)).await
     }
 
     async fn launch(
