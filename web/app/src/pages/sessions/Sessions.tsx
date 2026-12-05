@@ -11,6 +11,7 @@ import { href, navigate, param, project } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { RoutineList } from "../shared/Routines";
+import { slotState } from "./slots";
 import "./sessions.css";
 
 const ST: Record<SessionState, string> = {
@@ -42,25 +43,31 @@ function Places() {
         {(p) => {
           const used = () => state.sessions.filter((s) => s.project === p.id && s.state === "working").length;
           const u = () => Math.min(used(), p.slots);
+          const st = () => slotState(used(), p.slots);
           return (
             <div class="pl">
               <b>
                 <span class={`pdot p${p.color}`} />
                 {p.id}
               </b>
-              <span class="num" classList={{ full: u() >= p.slots }}>
-                {t("sessions.places", { u: u(), cap: p.slots })}
-                <Show when={used() > p.slots}> · +{used() - p.slots}</Show>
-              </span>
-              <span class="slots">
-                <For each={Array.from({ length: p.slots })}>
-                  {(_, i) => <i classList={{ on: i() < u() }} />}
-                </For>
-              </span>
+              <Show
+                when={st() !== "uncapped"}
+                fallback={<span class="num">{t("sessions.uncapped", { n: used() })}</span>}
+              >
+                <span class="num" classList={{ full: st() === "full" || st() === "over" }}>
+                  {t("sessions.places", { u: u(), cap: p.slots })}
+                  <Show when={st() === "over"}> · +{used() - p.slots}</Show>
+                </span>
+                <span class="slots">
+                  <For each={Array.from({ length: p.slots })}>
+                    {(_, i) => <i classList={{ on: i() < u() }} />}
+                  </For>
+                </span>
+              </Show>
               <a href={href("/reglages")}>
-                {used() > p.slots
+                {st() === "over"
                   ? t("sessions.over", { n: used() - p.slots })
-                  : u() >= p.slots
+                  : st() === "full"
                     ? t("sessions.full")
                     : t("sessions.tune")}
               </a>
