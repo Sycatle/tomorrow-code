@@ -2262,7 +2262,10 @@ fn page(card: &Card, journal: &Path) -> SessionProjection {
         return blank_page(card);
     }
     let mut identity = identity(card);
-    identity.model = last_model(journal, &card.id);
+    let called = last_model(journal, &card.id);
+    if !called.is_empty() {
+        identity.model = called;
+    }
     SessionProjection::replay(identity, &messages, false)
 }
 
@@ -2320,6 +2323,14 @@ fn archived_page(path: &Path, id: &str) -> Option<SessionProjection> {
     Some(SessionProjection::replay(identity, &messages, true))
 }
 
+/// The model a worker was started on: its `--model`, else the default of the daemon.
+fn started_model(args: &[String]) -> String {
+    args.iter()
+        .position(|arg| arg == "--model")
+        .and_then(|at| args.get(at + 1).cloned())
+        .unwrap_or_else(tmrw_config::default_model)
+}
+
 /// The model the session last called, from its journal; empty before its first call.
 fn last_model(journal: &Path, id: &str) -> String {
     tmrw_store::Journal::open(journal)
@@ -2338,7 +2349,7 @@ fn identity(card: &Card) -> SessionIdentity {
         title: card.name.clone(),
         project: card.cwd.display().to_string(),
         account: String::new(),
-        model: String::new(),
+        model: started_model(&card.args),
         host: String::new(),
         worktree: String::new(),
         journal: String::new(),
@@ -2564,6 +2575,13 @@ mod inbox_tests {
         );
         assert_eq!(channel, json!({"choice": "retry", "text": "vite"}));
     }
+    #[test]
+    fn a_worker_runs_on_its_model_option_else_the_default() {
+        let args = ["--model".to_owned(), "demo/model".to_owned()];
+        assert_eq!(started_model(&args), "demo/model");
+        assert_eq!(started_model(&[]), tmrw_config::default_model());
+    }
+
     #[test]
     fn a_session_only_the_journal_knows_opens_ended_in_read_mode() {
         let dir = tempfile::tempdir().unwrap();
