@@ -267,10 +267,11 @@ When a stuck session escalates to you and you accept the escalation, you can add
 | --- | --- |
 | Planner | `opus` |
 | Executor | `sonnet` |
+| Executor after two failed attempts of its pull request | `opus` |
 | Supervisor | `opus` |
 | Executor after the supervisor raises the model | `opus` |
 
-The settings `executorModel` and `strongModel` exist, but the daemon's engine does not read them yet.
+`executorModel` sets the executor's model and `strongModel` the planner's, the reviewer's and that of an executor after two failed attempts.
 
 ## Current limits
 

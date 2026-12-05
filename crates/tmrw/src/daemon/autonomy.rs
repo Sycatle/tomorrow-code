@@ -75,6 +75,12 @@ impl Executor {
         self
     }
 
+    /// Sets the models of the roles (`executorModel`, `strongModel`).
+    pub(super) fn with_models(mut self, models: tmrw_core::RoleModels) -> Self {
+        self.models = models;
+        self
+    }
+
     /// Removes the build cache of the worktrees no running node uses, when the disk is short.
     fn free_build_caches(&self) {
         let busy: Vec<_> = self
@@ -471,13 +477,12 @@ impl Executor {
 
     /// Sends the report to a new executor, within the attempts a PR gets.
     fn retry(&mut self, pr: &TaskNode, card: &Card, report: &str) -> Result<(), tmrw_store::Error> {
-        if pr.attempt >= ATTEMPTS && !self.supervised(pr.id) {
-            let event = SupervisorEvent::AttemptsExhausted {
-                attempts: pr.attempt,
-            };
+        let failures = review::Failures::of(&self.journal, pr.id.0).add();
+        if failures >= ATTEMPTS && !self.supervised(pr.id) {
+            let event = SupervisorEvent::AttemptsExhausted { attempts: failures };
             return self.call_supervisor(pr, &card.id, event, report);
         }
-        if pr.attempt >= ATTEMPTS {
+        if failures >= ATTEMPTS {
             self.graph.finish(
                 pr.id,
                 false,
@@ -1109,7 +1114,10 @@ impl Executor {
                         ))
                         .ok()
                     })
-                    .unwrap_or_else(|| self.models.tier(tmrw_core::Role::Executor, 0).model);
+                    .unwrap_or_else(|| {
+                        let failures = review::Failures::of(&self.journal, node.id.0).count();
+                        self.models.tier(tmrw_core::Role::Executor, failures).model
+                    });
                 args.extend(["--model".to_owned(), model]);
                 prompt = self.executor_prompt(node, &cwd);
                 if let Some(consigne) = consigne {

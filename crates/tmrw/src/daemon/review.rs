@@ -205,6 +205,35 @@ pub(super) fn merge(worktree: &Path) -> Result<(), String> {
     }
 }
 
+/// The failed attempts of a PR node, kept next to the journal: the executor moves to the strong
+/// model after two, and the PR runs out of attempts after [`ATTEMPTS`].
+pub(super) struct Failures {
+    file: PathBuf,
+}
+
+impl Failures {
+    pub(super) fn of(journal: &Path, node: i64) -> Self {
+        Self {
+            file: side_file(journal, "failures", node),
+        }
+    }
+
+    /// How many attempts of the PR failed.
+    pub(super) fn count(&self) -> u32 {
+        std::fs::read_to_string(&self.file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Counts one more failed attempt; returns the new count.
+    pub(super) fn add(&self) -> u32 {
+        let count = self.count() + 1;
+        let _ = std::fs::write(&self.file, count.to_string());
+        count
+    }
+}
+
 /// The file next to the journal where a node keeps `what`, as text.
 pub(super) fn side_file(journal: &Path, what: &str, node: i64) -> PathBuf {
     journal.with_file_name(format!("{what}-{node}.txt"))
@@ -223,6 +252,18 @@ mod tests {
         );
         assert_eq!(Verdict::of("no line"), Verdict::Block);
         assert_eq!(reviewed(&review_title(7, "x")), Some(7));
+    }
+
+    #[test]
+    fn failed_attempts_are_counted_per_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("journal.db");
+        let failures = Failures::of(&journal, 4);
+        assert_eq!(failures.count(), 0);
+        assert_eq!(failures.add(), 1);
+        assert_eq!(failures.add(), 2);
+        assert_eq!(Failures::of(&journal, 4).count(), 2);
+        assert_eq!(Failures::of(&journal, 5).count(), 0);
     }
 
     #[test]

@@ -234,10 +234,12 @@ impl Supervisor {
             dirs.config().join("remotes.json"),
             journal.with_file_name("remote-nodes.json"),
         );
-        let profile = tmrw_config::Config::load(&cwd, dirs.config())
-            .guard_profile()
-            .unwrap_or("fast")
-            .to_owned();
+        let config = tmrw_config::Config::load(&cwd, dirs.config());
+        let profile = config.guard_profile().unwrap_or("fast").to_owned();
+        let models = tmrw_core::RoleModels::new(
+            config.executor_model().ok().flatten(),
+            config.strong_model().ok().flatten(),
+        );
         let executor = super::autonomy::Executor::new(
             journal.clone(),
             graph,
@@ -249,7 +251,8 @@ impl Supervisor {
             mechanics,
             federation,
         )
-        .with_profile(&profile);
+        .with_profile(&profile)
+        .with_models(models);
         Some(tokio::spawn(executor.run()))
     }
 

@@ -59,3 +59,21 @@ impl RoleModels {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_name_the_models_and_two_failures_move_the_executor_up() {
+        let models = RoleModels::new(Some("haiku"), Some("sonnet"));
+        assert_eq!(models.tier(Role::Executor, 0).model, "haiku");
+        assert_eq!(models.tier(Role::Executor, 1).model, "haiku");
+        assert_eq!(models.tier(Role::Executor, 2).model, "sonnet");
+        assert_eq!(models.tier(Role::Planner, 0).model, "sonnet");
+        assert_eq!(
+            RoleModels::default().tier(Role::Executor, 0).model,
+            "sonnet"
+        );
+    }
+}
