@@ -121,7 +121,7 @@ recréées en #1 à #16.
   secrets de tmrw), rétention 30 j contre 90 dans l'ADR 0003, doc de `tmrw-store` périmée, `router.mode` hors schéma.
 - [ ] V10. tomorrow-skills au même standard : doc anglaise complète, catalogue et référence générés (test dans
   `check`), notes internes sous `docs/internal/`, accroche « ship like a senior team ».
-- [ ] V11. Org : `tomorrow-dev/.github` (README de profil, fichiers communautaires par défaut, Discussions de l'org),
+- [x] V11. Org : `tomorrow-dev/.github` (README de profil, fichiers communautaires par défaut, Discussions de l'org),
   images de partage 1280×640 des dépôts, dépôts épinglés.
 
 ### Lots, par priorité
