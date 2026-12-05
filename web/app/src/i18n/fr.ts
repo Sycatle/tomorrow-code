@@ -74,6 +74,8 @@ export const fr = {
   "palette.empty": "Aucun résultat",
   "palette.pair": "Appairer un appareil",
   "palette.pair_hint": "QR code",
+  "pair.invalid": "Lien d'appairage invalide ou expiré. Lance `tmrw web` pour en obtenir un nouveau.",
+  "pair.unpaired": "Appareil non appairé. Lance `tmrw web` pour ouvrir un lien d'appairage.",
   "palette.peers": "Pairs",
   "palette.message_to": "Message à {name}",
   "palette.message_placeholder": "Message pour {name}…",

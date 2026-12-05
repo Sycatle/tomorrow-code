@@ -54,11 +54,11 @@ impl Status {
     pub fn detail(&self) -> String {
         let state = match (&self.available, &self.error, &self.checked) {
             (Some(version), _, _) => {
-                format!("{version} prête, posée dès qu'aucune session n'est en plein tour")
+                format!("{version} ready, put in place once no session is mid-turn")
             }
-            (None, Some(error), _) => format!("dernier essai en échec : {error}"),
-            (None, None, Some(checked)) => format!("à jour, vérifiée le {checked}"),
-            (None, None, None) => "vérifiée toutes les heures par le daemon installé".to_owned(),
+            (None, Some(error), _) => format!("last attempt failed: {error}"),
+            (None, None, Some(checked)) => format!("up to date, checked {checked}"),
+            (None, None, None) => "checked every hour by the installed daemon".to_owned(),
         };
         format!("Version {VERSION} · {state}")
     }
@@ -134,7 +134,7 @@ impl Switch {
         match std::fs::rename(&pending.previous, &pending.exe) {
             Ok(()) => {
                 status.error = Some(format!(
-                    "{} ne démarre pas, version précédente remise",
+                    "{} does not start, previous version restored",
                     pending.version
                 ));
                 status.write(&self.data);
@@ -145,7 +145,7 @@ impl Switch {
                 true
             }
             Err(error) => {
-                status.error = Some(format!("retour arrière impossible : {error}"));
+                status.error = Some(format!("cannot roll back: {error}"));
                 status.write(&self.data);
                 log(&format!(
                     "[update] cannot roll {} back: {error}",
@@ -270,7 +270,7 @@ impl Updater {
             let mut status = Status::read(data);
             status.rejected.push(version.clone());
             status.write(data);
-            self.fail(&format!("{version} ne répond pas à --version"));
+            self.fail(&format!("{version} does not answer --version"));
             return None;
         }
         let mut status = Status::read(data);

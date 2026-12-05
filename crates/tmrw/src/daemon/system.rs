@@ -316,11 +316,11 @@ const BACKUPS_KEPT: usize = 5;
 /// What the daemon keeps up by itself, as the page lists it.
 fn maintenance(data: &Path) -> Vec<MaintenanceRow> {
     let last = backups(data).pop().map_or_else(
-        || "aucune pour l'instant".to_owned(),
+        || "none yet".to_owned(),
         |file| {
             let size = std::fs::metadata(&file).map_or(0, |meta| meta.len());
             format!(
-                "dernière : {} ({})",
+                "latest: {} ({})",
                 file.file_stem().unwrap_or_default().to_string_lossy(),
                 gigabytes(size / (1 << 20))
             )
@@ -329,22 +329,22 @@ fn maintenance(data: &Path) -> Vec<MaintenanceRow> {
     vec![
         MaintenanceRow {
             id: "backup".to_owned(),
-            title: "Sauvegarde du journal".to_owned(),
+            title: "Journal backup".to_owned(),
             detail: format!(
-                "Copie cohérente dans {}, les {BACKUPS_KEPT} dernières gardées · {last}",
+                "Consistent copy in {}, the {BACKUPS_KEPT} latest kept · {last}",
                 data.join("backups").display()
             ),
         },
         MaintenanceRow {
             id: "update".to_owned(),
-            title: "Mise à jour".to_owned(),
+            title: "Update".to_owned(),
             detail: super::updater::Status::read(data).detail(),
         },
         MaintenanceRow {
             id: "retention".to_owned(),
-            title: "Rétention".to_owned(),
+            title: "Retention".to_owned(),
             detail: format!(
-                "Journal dans {} · `tmrw db prune` efface les vieilles sessions",
+                "Journal in {} · `tmrw db prune` erases the old sessions",
                 data.join("journal.db").display()
             ),
         },
@@ -490,7 +490,7 @@ mod tests {
         assert!(
             maintenance(data.path())[0]
                 .detail
-                .contains("dernière : journal-")
+                .contains("latest: journal-")
         );
         assert!(run_maintenance(data.path(), "diag").is_err());
     }

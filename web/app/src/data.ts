@@ -4,6 +4,7 @@ import type { Command } from "./gen/Command";
 import type { Delta } from "./gen/Delta";
 import type { Reply } from "./gen/Reply";
 import type { Snapshot } from "./gen/Snapshot";
+import { t } from "./i18n";
 import { param } from "./router";
 import { applyDelta } from "./state";
 
@@ -61,7 +62,7 @@ async function resync(): Promise<void> {
   try {
     const res = await fetch("/api/snapshot");
     if (res.status === 401) {
-      document.body.textContent = "Appareil non appairé. Lancez `tmrw web` pour ouvrir un lien d'appairage.";
+      document.body.textContent = t("pair.unpaired");
       throw new Error("unpaired");
     }
     if (!res.ok) throw new Error(String(res.status));

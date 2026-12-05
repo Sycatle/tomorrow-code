@@ -499,7 +499,7 @@ export default function Systeme() {
                     {(m) => (
                       <div class="row">
                         <span>
-                          <b>{m.title}</b>
+                          <b>{t(`sys.m.${m.id}_title` as Key)}</b>
                           <small>{m.detail}</small>
                         </span>
                         <Show

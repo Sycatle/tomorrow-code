@@ -75,6 +75,8 @@ export const en: Record<CoreKey, string> = {
   "palette.empty": "No result",
   "palette.pair": "Pair a device",
   "palette.pair_hint": "QR code",
+  "pair.invalid": "Invalid or expired pairing link. Run `tmrw web` to get a new one.",
+  "pair.unpaired": "This device is not paired. Run `tmrw web` to open a pairing link.",
   "palette.peers": "Peers",
   "palette.message_to": "Message {name}",
   "palette.message_placeholder": "Message for {name}…",

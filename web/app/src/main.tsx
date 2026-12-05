@@ -1,6 +1,6 @@
 import { render } from "solid-js/web";
 import { start, watchVisibility } from "./data";
-import { initLocale } from "./i18n";
+import { initLocale, t } from "./i18n";
 import { interceptLinks } from "./router";
 import { Shell } from "./shell/Shell";
 import { applyTheme, theme } from "./theme";
@@ -31,8 +31,8 @@ async function pairHere(): Promise<boolean> {
     location.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/");
     return true;
   }
-  document.body.textContent =
-    "Lien d'appairage invalide ou expiré. Lancez `tmrw web` pour en obtenir un nouveau.";
+  await initLocale();
+  document.body.textContent = t("pair.invalid");
   return false;
 }
 
