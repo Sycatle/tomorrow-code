@@ -53,6 +53,7 @@ pub use client::{CallError, Client};
 pub use protocol::{DaemonStatus, Origin, RpcError, VERSION, format_uptime};
 pub use server::{StartError, Supervisor};
 pub use service::{Service, ensure, health};
+pub use updater::Status as UpdateStatus;
 
 /// How long `daemon stop` waits for the daemon to go.
 const STOP_WAIT: Duration = Duration::from_secs(10);

@@ -110,6 +110,26 @@ impl Checkup {
         );
         push(&mut text, "Daemon", &daemon);
         problems.extend(daemon_problems);
+        let automatic = crate::update::automatic(&self.dirs);
+        push(
+            &mut text,
+            lang.pick("Mises à jour", "Updates"),
+            &[
+                if automatic {
+                    lang.pick(
+                        "automatiques, par le daemon installé",
+                        "automatic, by the installed daemon",
+                    )
+                } else {
+                    lang.pick(
+                        "figées (autoUpdates ou DISABLE_AUTOUPDATER)",
+                        "frozen (autoUpdates or DISABLE_AUTOUPDATER)",
+                    )
+                }
+                .to_owned(),
+                crate::daemon::UpdateStatus::read(self.dirs.data()).detail(),
+            ],
+        );
         push(&mut text, "Worktrees", &self.worktrees());
         if !problems.is_empty() {
             push(&mut text, lang.pick("Problèmes", "Problems"), &problems);
