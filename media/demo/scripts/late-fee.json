@@ -1,0 +1,157 @@
+{
+  "match": "late fee",
+  "title": "Late fee on unpaid invoices",
+  "turns": [
+    {
+      "text": "Sizing it first: **M**. A new rule on unpaid totals, in one module, with no data to migrate: a light spec, no ADR. One decision is yours.",
+      "tools": [
+        {
+          "name": "AskUserQuestion",
+          "input": {
+            "questions": [
+              {
+                "question": "How is the late fee charged?",
+                "header": "Late fee",
+                "multiSelect": false,
+                "options": [
+                  {
+                    "label": "A flat 40.00 once 30 days late (Recommended)",
+                    "description": "The fixed recovery fee most B2B terms already name; nothing to schedule."
+                  },
+                  {
+                    "label": "1 % of the total per month late",
+                    "description": "Grows with the delay, but needs a monthly job and a cap."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "A flat fee, then. Writing the spec with its acceptance criteria.",
+      "tools": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "{cwd}/docs/specs/late-fee.md",
+            "content": "# Late fee on unpaid invoices\n\nSize M. Decided: a flat late fee, not a monthly rate.\n\n## Acceptance criteria\n\n1. An invoice unpaid 30 days after its due date carries a 40.00 late fee in its total.\n2. A paid invoice, or one less than 30 days late, carries none.\n3. The PDF shows the fee as a line of its own.\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Slicing it into tickets that each ship on their own.",
+      "tools": [
+        {
+          "name": "Read",
+          "input": {
+            "file_path": "{cwd}/docs/backlog.md"
+          }
+        }
+      ]
+    },
+    {
+      "text": "",
+      "tools": [
+        {
+          "name": "Edit",
+          "input": {
+            "file_path": "{cwd}/docs/backlog.md",
+            "old_string": "- [ ] #14 Render an invoice as PDF\n",
+            "new_string": "- [ ] #14 Render an invoice as PDF\n- [ ] #16 Add a 40.00 late fee to invoices 30 days past due\n- [ ] #17 Show the late fee as its own line on the PDF\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Framed: **M**, a flat 40.00 fee once an invoice is 30 days past due.\n\n- Spec: `docs/specs/late-fee.md`, 3 acceptance criteria\n- Tickets: #16 the fee in totals, then #17 the fee on the PDF\n\nShall I start #16, test-first?"
+    }
+  ],
+  "then": [
+    {
+      "match": "#16",
+      "turns": [
+        {
+          "text": "Red first: one test for the first criterion, through `total()`.",
+          "tools": [
+            {
+              "name": "Read",
+              "input": {
+                "file_path": "{cwd}/src/invoice.ts"
+              }
+            },
+            {
+              "name": "Write",
+              "input": {
+                "file_path": "{cwd}/src/late-fee.test.ts",
+                "content": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { total } from \"./invoice.ts\";\n\nconst unpaid = {\n  number: \"INV-0057\",\n  customer: \"Larkspur Bakery\",\n  lines: [{ description: \"Design sprint\", quantity: 1, unitPrice: 10000 }],\n  discountRate: 0,\n  vatRate: 0.2,\n  dueDate: \"2026-10-01\",\n};\n\ntest(\"adds the late fee once 30 days past due\", () => {\n  assert.equal(total(unpaid, new Date(\"2026-11-15\")), 16000);\n});\n\ntest(\"adds no fee before 30 days\", () => {\n  assert.equal(total(unpaid, new Date(\"2026-10-20\")), 12000);\n});\n"
+              }
+            }
+          ]
+        },
+        {
+          "text": "",
+          "tools": [
+            {
+              "name": "Bash",
+              "input": {
+                "command": "npm test --silent",
+                "description": "Run the tests, expecting red"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Red for the right reason: no fee is added yet. Now the simplest code that passes.",
+          "tools": [
+            {
+              "name": "Edit",
+              "input": {
+                "file_path": "{cwd}/src/invoice.ts",
+                "old_string": "export function total(invoice: Invoice): number {\n  const discounted = subtotal(invoice) * (1 - invoice.discountRate);\n  return Math.round(discounted * (1 + invoice.vatRate));\n}",
+                "new_string": "const LATE_FEE = 4000;\nconst DAY = 24 * 60 * 60 * 1000;\n\nexport function total(invoice: Invoice, today = new Date()): number {\n  const discounted = subtotal(invoice) * (1 - invoice.discountRate);\n  const late = invoice.dueDate && today.getTime() - Date.parse(invoice.dueDate) >= 30 * DAY;\n  return Math.round(discounted * (1 + invoice.vatRate)) + (late ? LATE_FEE : 0);\n}"
+              }
+            },
+            {
+              "name": "Edit",
+              "input": {
+                "file_path": "{cwd}/src/invoice.ts",
+                "old_string": "  vatRate: number;\n}",
+                "new_string": "  vatRate: number;\n  dueDate?: string;\n}"
+              }
+            }
+          ]
+        },
+        {
+          "text": "",
+          "tools": [
+            {
+              "name": "Bash",
+              "input": {
+                "command": "npm test --silent",
+                "description": "Run the tests"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Green. Committing the test with the code it covers.",
+          "tools": [
+            {
+              "name": "Bash",
+              "input": {
+                "command": "git add -A && git commit -qm \"feat: add a 40.00 late fee to invoices 30 days past due (#16)\" && git log --oneline -1",
+                "description": "Commit the ticket"
+              }
+            }
+          ]
+        },
+        {
+          "text": "#16 delivered test-first: the new tests failed with no fee, then passed. One commit, `feat: add a 40.00 late fee… (#16)`. Next: #17, the fee on the PDF."
+        }
+      ]
+    }
+  ]
+}

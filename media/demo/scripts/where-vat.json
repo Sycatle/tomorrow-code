@@ -1,0 +1,13 @@
+{
+  "match": "where is vat computed",
+  "title": "Where VAT is computed",
+  "turns": [
+    {
+      "text": "Let me find it.",
+      "tools": [{ "name": "Grep", "input": { "pattern": "vatRate", "path": "{cwd}/src" } }]
+    },
+    {
+      "text": "In `total()`, in `src/invoice.ts`: the subtotal is multiplied by `1 + vatRate`, then rounded to the cent. The rate lives on each invoice (`vatRate: 0.2` for 20 %), so one invoice can carry a reduced rate."
+    }
+  ]
+}

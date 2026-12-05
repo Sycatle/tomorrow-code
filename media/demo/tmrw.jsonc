@@ -1,0 +1,10 @@
+{
+  // Throwaway settings of the recordings: one scripted endpoint, nothing else.
+  "theme": "@THEME@",
+  "autonomy": "balanced",
+  "spinnerTipsEnabled": false,
+  "endpoints": {
+    "demo": { "base_url": "http://127.0.0.1:@PORT@/v1", "models": ["model"] }
+  },
+  "web": { "port": @WEB_PORT@ }
+}

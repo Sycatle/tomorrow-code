@@ -1,0 +1,4 @@
+# The shell of the recordings: a short prompt, nothing personal.
+PS1='\[\e[2m\]\W\[\e[0m\] \[\e[1m\]$\[\e[0m\] '
+unset PROMPT_COMMAND
+HISTFILE=/dev/null

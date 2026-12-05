@@ -1,0 +1,15 @@
+{
+  "match": "reminder e-mail",
+  "title": "Reminder e-mails for unpaid invoices",
+  "turns": [
+    {
+      "text": "I'll see how invoices are stored and dated first.",
+      "tools": [{ "name": "Glob", "input": { "pattern": "src/**/*.ts", "path": "{cwd}" } }]
+    },
+    {
+      "text": "Invoices carry no issue date yet, so a reminder has nothing to count from. I'll add `issuedAt` and a `dueAt` 30 days later.",
+      "tools": [{ "name": "Read", "input": { "file_path": "{cwd}/src/invoice.ts" } }]
+    },
+    { "think": 3600, "text": "" }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "match": "fix the failing tests",
+  "title": "Fix the discount in invoice totals",
+  "next": "commit the fix",
+  "turns": [
+    {
+      "text": "I'll read the totals code and its tests.",
+      "tools": [
+        {
+          "name": "Read",
+          "input": {
+            "file_path": "{cwd}/src/invoice.ts"
+          }
+        },
+        {
+          "name": "Read",
+          "input": {
+            "file_path": "{cwd}/src/invoice.test.ts"
+          }
+        }
+      ]
+    },
+    {
+      "text": "`total()` takes the discount off after VAT, so the discount itself is never taxed. I'll apply it to the subtotal first.",
+      "tools": [
+        {
+          "name": "Edit",
+          "input": {
+            "file_path": "{cwd}/src/invoice.ts",
+            "old_string": "  const taxed = subtotal(invoice) * (1 + invoice.vatRate);\n  return Math.round(taxed - subtotal(invoice) * invoice.discountRate);",
+            "new_string": "  const discounted = subtotal(invoice) * (1 - invoice.discountRate);\n  return Math.round(discounted * (1 + invoice.vatRate));"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Running the tests.",
+      "tools": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "npm test --silent",
+            "description": "Run the test suite"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Fixed. `total()` now applies the discount to the subtotal, then adds VAT: invoice INV-0042 comes to 129.60 instead of 132.00.\n\nAll 4 tests pass. Ticket #12 can be checked off."
+    }
+  ]
+}

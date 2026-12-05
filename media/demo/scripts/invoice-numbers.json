@@ -1,0 +1,51 @@
+{
+  "match": "number invoices per year",
+  "title": "Number invoices per year",
+  "turns": [
+    {
+      "text": "I'll look at how invoices are built today.",
+      "tools": [
+        {
+          "name": "Read",
+          "input": {
+            "file_path": "{cwd}/src/invoice.ts"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Numbers will be `INV-<year>-<sequence>`, four digits, restarting each year. I'll add a small module with its tests.",
+      "tools": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "{cwd}/src/numbering.ts",
+            "content": "// INV-2026-0001: the year of issue, then a sequence that restarts every year.\n\nexport function invoiceNumber(year: number, sequence: number): string {\n  return `INV-${year}-${String(sequence).padStart(4, \"0\")}`;\n}\n\nexport function nextSequence(issued: string[], year: number): number {\n  const prefix = `INV-${year}-`;\n  const used = issued.filter((n) => n.startsWith(prefix)).map((n) => Number(n.slice(prefix.length)));\n  return used.length === 0 ? 1 : Math.max(...used) + 1;\n}\n"
+          }
+        },
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "{cwd}/src/numbering.test.ts",
+            "content": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { invoiceNumber, nextSequence } from \"./numbering.ts\";\n\ntest(\"pads the sequence to four digits\", () => {\n  assert.equal(invoiceNumber(2026, 7), \"INV-2026-0007\");\n});\n\ntest(\"the sequence restarts every year\", () => {\n  assert.equal(nextSequence([\"INV-2025-0041\", \"INV-2026-0002\"], 2026), 3);\n  assert.equal(nextSequence([\"INV-2025-0041\"], 2026), 1);\n});\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Running the tests.",
+      "tools": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "npm test --silent",
+            "description": "Run the test suite"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Added `src/numbering.ts`: `invoiceNumber(2026, 7)` gives `INV-2026-0007`, and `nextSequence` restarts at 1 each year. All 6 tests pass."
+    }
+  ]
+}

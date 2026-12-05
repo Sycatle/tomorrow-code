@@ -1,0 +1,14 @@
+{
+  "match": "render an invoice as pdf",
+  "title": "Render invoices as PDF",
+  "turns": [
+    {
+      "text": "I'll check what the project already depends on.",
+      "tools": [{ "name": "Read", "input": { "file_path": "{cwd}/package.json" } }]
+    },
+    {
+      "text": "No PDF library yet. `pdfkit` is small, has no native parts and streams pages, so I'd add it.",
+      "tools": [{ "name": "Bash", "input": { "command": "npm install pdfkit@0.15.0", "description": "Add pdfkit to the dependencies" } }]
+    }
+  ]
+}
