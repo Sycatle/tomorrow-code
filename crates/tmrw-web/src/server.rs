@@ -24,7 +24,7 @@ use crate::api;
 use crate::assets::Front;
 use crate::backend::Backend;
 use crate::devices::{COOKIE, Devices, Identity};
-use crate::gate::Gate;
+use crate::gate::{Gate, Tailnet};
 use crate::sse;
 use crate::terminal::{self, Binding, PROGRAMS, ProjectQuery, TerminalQuery};
 
@@ -72,7 +72,10 @@ impl WebServer {
         let app = Arc::new(App {
             backend,
             front: Front::embedded(),
-            gate: Gate::new(&settings.allowed_hosts, access::dns_name().await.as_deref()),
+            gate: Gate::new(
+                &settings.allowed_hosts,
+                Tailnet::read(|| Box::pin(access::dns_name())).await,
+            ),
             port: listener.local_addr()?.port(),
             devices,
             shell_notes: crate::api::ShellNotes::default(),
@@ -169,6 +172,7 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
     if !app
         .gate
         .admits(method, request.uri().path(), request.headers())
+        .await
     {
         return StatusCode::FORBIDDEN.into_response();
     }
