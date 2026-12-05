@@ -1354,3 +1354,12 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
 - **senior-mode devient tomorrow-skills, entièrement :** dépôt, marketplace et cœur `tomorrow-skills`, modules
   `tomorrow-security`, `tomorrow-devops`, `tomorrow-legacy`, `tomorrow-ui`, `tomorrow-org`, CLI `tomorrow-skills`,
   dossier projet `.tomorrow-skills/` ; version majeure avec note de migration ; README anglais seul.
+- **Positionnement (complément du même jour) :** on vend l'outil de demain, disponible aujourd'hui (« the tool you'll
+  use tomorrow, today »). La vitrine met en avant : **tous les modèles et abonnements** (Claude, ChatGPT/Codex, Gemini
+  par leurs connexions natives, Ollama et endpoints compatibles en local) ; l'**auto-hébergement sur un VPS,
+  recommandé**, joint par Tailscale (ou tunnel SSH), daemon et mises à jour automatiques, pour un flux de dev qui
+  tourne seul. Leviers de persuasion assumés : peur de rater le virage, aversion à la perte (abonnements déjà payés
+  qui dorment), ancrage du coût, adoption précoce, garder son setup Claude Code. Limite : uniquement des faits vrais
+  (pas de chiffres, témoignages ni rareté inventés).
+- **Mise en route :** un guide « VPS en 10 minutes » (achat, `install.sh`, Tailscale, connexion des comptes, premier
+  agent) est la pièce centrale de la doc, testé de bout en bout sur une machine vierge avant publication.
