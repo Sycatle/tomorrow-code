@@ -1,0 +1,71 @@
+name: Bug report
+description: Something in tmrw does not work the way the docs say it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Search the [existing issues](https://github.com/tomorrow-dev/tomorrow-code/issues) first, in case it is already known.
+
+        Do not paste tokens, API keys or credentials. For a vulnerability, follow the [security policy](https://github.com/tomorrow-dev/tomorrow-code/blob/main/SECURITY.md) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `tmrw --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Architecture
+      options:
+        - x86_64
+        - aarch64
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: The distribution and version, and whether it runs in WSL2, a container or a VPS.
+      placeholder: Ubuntu 24.04 on a VPS
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran and what you did in the interface, as short as you can make them.
+      placeholder: |
+        1. tmrw ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead, with the error message if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `tmrw doctor`
+      description: Check it for anything private before you post it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: The model and provider in use, the interface (terminal, web client, headless), logs, or a related issue.

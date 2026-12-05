@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest something tmrw should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. For an open question, or to shape an idea before you file it, start a [discussion](https://github.com/tomorrow-dev/tomorrow-code/discussions) instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What you would like tmrw to do. Commands, settings or screens help.
+    validations:
+      required: true
+  - type: textarea
+    id: claude-code
+    attributes:
+      label: Claude Code behavior
+      description: If Claude Code already does this, how it behaves there. tmrw aims to load a Claude Code setup as it is.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds you use today, or other ways to solve the problem.
