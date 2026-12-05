@@ -104,7 +104,7 @@ recréées en #1 à #16.
   périmée ; `POST /api/v1/sessions` rend 201 mais l'OpenAPI dit 200 ; `action.yml` échoue au lieu de sortir 0 quand
   la vérification d'accès échoue ; `router`, `endpoints`, `executors` hors schéma (ni `config set` ni référence) ;
   SDK non publiés (0.0.0, `private`). Parité à resynchroniser : managed settings partiels, login Google natif livré.
-- [ ] V12. **L'autonomie tient la promesse de la vitrine** (prioritaire avant toute annonce) :
+- [x] V12. **L'autonomie tient la promesse de la vitrine** (prioritaire avant toute annonce) :
   - le service installé pilote les projets enregistrés, pas le dossier courant (unité sans `WorkingDirectory` : il pilote `~`) ;
   - l'autopilote prend aussi les issues GitHub ; `tickets.source` est câblé (`BacklogFile::locate` reçoit toujours `None`) ;
   - le daemon met à jour sa copie après un merge (sinon l'autopilote attend la case cochée) ;
@@ -119,6 +119,10 @@ recréées en #1 à #16.
   - chaînes du daemon vers le web localisées (« Traite le ticket… », leviers, détections).
   Et côté sécurité/coût : jetons lisibles par le Bash sandboxé sans `denyRead` (refus par défaut des fichiers de
   secrets de tmrw), rétention 30 j contre 90 dans l'ADR 0003, doc de `tmrw-store` périmée, `router.mode` hors schéma.
+- [ ] V16. Suites de V12 : boutons « Approuver »/« Refuser » de l'inbox GitHub en français ; issue sans milestone jamais
+  prise ; `tickets.source` hors schéma ; budgets de ticket GitHub non lus par `autonomy.rs` ; écriture approuvée rejouée
+  au cycle suivant seulement ; textes du daemon en anglais aussi dans l'interface française (ids traduits par le web) ;
+  `review::BASE` figé à `origin/main` ; `docs/internal/specs/2-web.md` à resynchroniser.
 - [ ] V13. Pipeline des visuels : données de démo (projet, journal), fournisseur scripté rejoué par un endpoint
   compatible local, `media/record.sh` (VHS, Playwright, gifski), sorties sombre et clair dans `docs/assets/media/`.
 - [ ] V14. Visuels : GIF héros du TUI et captures web bureau et téléphone dans le README et les guides de tomorrow-code ;
