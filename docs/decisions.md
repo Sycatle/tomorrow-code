@@ -255,7 +255,8 @@ et l'ACP en profitent aussi.
   - les secrets sont masqués avant le journal et avant le modèle ;
   - journal détaillé conservé 90 jours (réglable), métriques agrégées conservées indéfiniment ;
   - aucune télémétrie sortante.
-- **Mises à jour :** `tmrw update` manuel, signé (minisign). Le daemon redémarre entre deux tours.
+- **Mises à jour :** `tmrw update` manuel, signé (minisign). Le daemon redémarre entre deux tours. Amendé le
+  2026-12-05 : le daemon applique lui-même les mises à jour (voir « Distribution et mises à jour »).
 - **Contexte :**
   - géré côté client par une projection déterministe du journal ;
   - d'abord masquage restaurable des vieilles sorties d'outils ;
@@ -1310,3 +1311,23 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   remise, et sans jauges quand le panneau latéral les montre ; ⏺ devant chaque réponse et prompt sur fond teinté ;
   la ligne « mode direct » une fois par session puis au changement de profondeur ; la langue de l'interface suit
   le réglage `language`, la locale en secours ; le panneau latéral masque ses sections vides.
+
+## Distribution et mises à jour (2026-12-05)
+
+- **Dépôt public.** Le code est publié sous FSL (ADR 0012) dans un **nouveau dépôt** à l'historique réécrit : les
+  refs des PR de l'ancien gardent les commits d'origine, et GitHub ne les réécrit pas. L'ancien dépôt est renommé et
+  reste privé en archive, avec ses PR et ses issues ; seules les issues ouvertes sont recréées, après relecture.
+- **Réécriture :** sans trailer `Co-Authored-By` de Claude, e-mail d'auteur ramené au noreply GitHub, sans corpus du
+  banc ni fichiers compilés ; les noms d'hôtes internes deviennent `build-host` et les chemins personnels `~`. Les
+  docs, ADR et maquettes restent publics (auditabilité). Audit avant publication : gitleaks sur tout l'historique,
+  plus une recherche des données personnelles, dans les commits, les issues et les PR.
+- **Corpus du banc :** privé, hors dépôt (`bench/corpus.jsonl` ignoré) ; `bench/corpus.example.jsonl` montre le format.
+- **Releases :** nightly sur le canal `latest`, publiée seulement quand la garde complète des 3 h est verte ; `stable`
+  à la clôture de chaque phase. Construites et signées (minisign) sur la machine qui construit la release, pour
+  `x86_64` et `aarch64` (musl).
+- **Installation :** `curl -fsSL …/install.sh | sh` pose le binaire après vérification de la signature, installe le
+  daemon (systemd utilisateur, linger) et active les mises à jour automatiques.
+- **Mises à jour automatiques :** le daemon vérifie périodiquement le canal (`autoUpdatesChannel`, `latest` par
+  défaut), télécharge, vérifie la signature et bascule au repos, entre deux tours ; il garde la version précédente et
+  y revient seul si la nouvelle ne démarre pas. Système > Maintenance en montre l'état. Un client peut passer sur
+  `stable` ou figer une version.
