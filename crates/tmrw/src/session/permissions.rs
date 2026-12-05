@@ -985,6 +985,7 @@ impl Permissions {
             .deny_write(&ignored.keep("denyWrite", &deny_write))?
             .deny_read(&ignored.keep("denyRead", &deny_read))?
             .allow_read(&ignored.keep("allowRead", &allow_read))?
+            .hide_secrets(&tmrw_secrets())?
             .protect_user_files(
                 home.filter(|path| path.is_absolute()),
                 config_dir.filter(|path| path.is_absolute()),
@@ -1797,6 +1798,14 @@ impl Admission {
 }
 
 /// The call of the current task, as the security events name it.
+/// tmrw's own token files, hidden from the sandboxed commands: the login file and the folder of
+/// the named accounts' tokens.
+fn tmrw_secrets() -> Vec<PathBuf> {
+    tmrw_config::Dirs::from_env()
+        .map(|dirs| vec![dirs.data().join("auth.json"), dirs.accounts_dir()])
+        .unwrap_or_default()
+}
+
 fn seen(tool: &str) -> CallSeen {
     let id = CALLER.try_with(|caller| caller.call.clone());
     CallSeen::new(tool, id.as_deref().unwrap_or_default())

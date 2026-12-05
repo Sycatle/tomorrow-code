@@ -98,7 +98,7 @@ It is on by default. Only your user settings (`~/.claude/settings.json` or `~/.c
 | Environment | With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, or in GitHub Actions unless it is off, commands start without the credentials Claude Code names, the variables whose name says they hold a secret, and those whose value is a URL with a password. Off, they get tmrw's whole environment, as in Claude Code. |
 
 > [!NOTE]
-> The host filesystem is readable by default. To hide files such as your token files or `~/.ssh` from commands, list them in `sandbox.filesystem.denyRead`, or in `sandbox.credentials` to hide a file or unset a variable, or to show commands a placeholder that the proxy swaps for the real value only in requests to the hosts you allow.
+> The host filesystem is readable by default, except tmrw's own token files: `auth.json` and the `accounts/` folder of tmrw's data folder (`~/.local/share/tmrw/`) are hidden from commands unless your user settings list them by exact path in `sandbox.filesystem.allowRead`. To hide other files such as Claude Code's token file or `~/.ssh` from commands, list them in `sandbox.filesystem.denyRead`, or in `sandbox.credentials` to hide a file or unset a variable, or to show commands a placeholder that the proxy swaps for the real value only in requests to the hosts you allow.
 
 ### The network proxy
 

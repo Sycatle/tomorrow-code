@@ -107,6 +107,17 @@ impl Config {
         Ok(self)
     }
 
+    /// Hides tmrw's own token files (`secrets`: the login file, the accounts' tokens) from the
+    /// commands, on top of `denyRead`. A path the person lists in `allowRead` stays readable:
+    /// call this after [`Self::allow_read`].
+    pub fn hide_secrets(mut self, secrets: &[PathBuf]) -> Result<Self, NotAbsolute> {
+        let hidden = absolute_all(secrets)?
+            .into_iter()
+            .filter(|path| !self.fs.allow_read.contains(path) && !self.fs.deny_read.contains(path));
+        self.fs.deny_read.extend(hidden.collect::<Vec<_>>());
+        Ok(self)
+    }
+
     /// Adds to the protected paths of the project the Claude Code config directory and
     /// `~/.claude.json`: none of them is writable, even inside a writable root.
     pub fn protect_user_files(
@@ -182,6 +193,31 @@ mod tests {
                 .protected
                 .iter()
                 .any(|path| path == Path::new("/work/app/.claude"))
+        );
+    }
+
+    #[test]
+    fn the_secrets_are_hidden_unless_allowed_by_name() {
+        let secrets = [
+            PathBuf::from("/data/auth.json"),
+            PathBuf::from("/data/accounts"),
+        ];
+        let allowed = config("/work")
+            .unwrap()
+            .deny_read(&[PathBuf::from("/data/auth.json")])
+            .unwrap()
+            .allow_read(&[PathBuf::from("/data/accounts")])
+            .unwrap()
+            .hide_secrets(&secrets)
+            .unwrap();
+        assert_eq!(allowed.fs.deny_read, [PathBuf::from("/data/auth.json")]);
+        let hidden = config("/work").unwrap().hide_secrets(&secrets).unwrap();
+        assert_eq!(hidden.fs.deny_read, secrets);
+        assert!(
+            config("/work")
+                .unwrap()
+                .hide_secrets(&[PathBuf::from("rel")])
+                .is_err()
         );
     }
 
