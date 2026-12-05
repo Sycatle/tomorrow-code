@@ -104,6 +104,21 @@ recréées en #1 à #16.
   périmée ; `POST /api/v1/sessions` rend 201 mais l'OpenAPI dit 200 ; `action.yml` échoue au lieu de sortir 0 quand
   la vérification d'accès échoue ; `router`, `endpoints`, `executors` hors schéma (ni `config set` ni référence) ;
   SDK non publiés (0.0.0, `private`). Parité à resynchroniser : managed settings partiels, login Google natif livré.
+- [ ] V12. **L'autonomie tient la promesse de la vitrine** (prioritaire avant toute annonce) :
+  - le service installé pilote les projets enregistrés, pas le dossier courant (unité sans `WorkingDirectory` : il pilote `~`) ;
+  - l'autopilote prend aussi les issues GitHub ; `tickets.source` est câblé (`BacklogFile::locate` reçoit toujours `None`) ;
+  - le daemon met à jour sa copie après un merge (sinon l'autopilote attend la case cochée) ;
+  - l'exécutant ouvre la PR qu'attend `gh pr merge --squash` (seul `/batch` le demande) ;
+  - profil de garde `fast` : une nouvelle dépendance va quand même à une personne (`adds_dependency` n'est vérifié qu'en `safe`) ;
+  - `executorModel`/`strongModel` lus par le moteur, montée au modèle fort après deux échecs ;
+  - budgets de ticket appliqués aussi au backlog ; critères et tentatives découplés (plus de 3 critères à preuve) ;
+  - bouton « Connecter GitHub » (`github: false` en dur), source GitHub persistée, écritures d'issues approuvables
+    sur dépôt public (`approve_next`) ;
+  - choix d'autonomie du compositeur web lu (`NewSession.autonomy`, `Balanced` en dur) ; question de merge sous
+    Livraisons ; entrées d'inbox du moteur avec échéance ;
+  - chaînes du daemon vers le web localisées (« Traite le ticket… », leviers, détections).
+  Et côté sécurité/coût : jetons lisibles par le Bash sandboxé sans `denyRead` (refus par défaut des fichiers de
+  secrets de tmrw), rétention 30 j contre 90 dans l'ADR 0003, doc de `tmrw-store` périmée, `router.mode` hors schéma.
 - [ ] V10. tomorrow-skills au même standard : doc anglaise complète, catalogue et référence générés (test dans
   `check`), notes internes sous `docs/internal/`, accroche « ship like a senior team ».
 - [ ] V11. Org : `tomorrow-dev/.github` (README de profil, fichiers communautaires par défaut, Discussions de l'org),
