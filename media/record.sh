@@ -196,14 +196,15 @@ gif() { # video gif
   ffmpeg -loglevel error -y -i "$1" -vf "fps=$fps,scale=240:140,format=gray" -f rawvideo "$scratch/gray.raw"
   python3 "$here/trim.py" "$frames" "$scratch/gray.raw" 240 140 --fps "$fps" >"$scratch/keep.txt"
   mapfile -t keep <"$scratch/keep.txt"
-  for setting in "1200 90" "1200 80" "1100 75" "1000 70"; do
+  for setting in "1200 90" "1200 80" "1100 75" "1000 70" "900 70" "800 65"; do
     read -r width quality <<<"$setting"
     # Full motion quality: a lighter one leaves ghosts of old text on the light theme.
     gifski --quiet --fps "$fps" --width "$width" --quality "$quality" --motion-quality 100 \
       -o "$2" "${keep[@]}"
     (($(stat -c %s "$2") < 3000000)) && break
   done
-  log "$(basename "$2"): $((${#keep[@]} * 10 / fps))/10 s, $(($(stat -c %s "$2") / 1024)) KiB"
+  (($(stat -c %s "$2") < 3000000)) || die "$(basename "$2") stays over 3 MB: shorten the tape"
+  log "$(basename "$2"): $((${#keep[@]} / fps)) s at ${width} px, $(($(stat -c %s "$2") / 1024)) KiB"
 }
 
 record_tui() {
