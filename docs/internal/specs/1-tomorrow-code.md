@@ -3,7 +3,7 @@ id: 1
 title: Tomorrow Code, un harness d'agent de code en Rust qui travaille seul, coûte moins et bat Claude Code au banc
 status: accepted
 size: L
-paths: ["crates/**", "bench/**", "web/**", "docs/parity.md", "NOTICE", "Cargo.toml"]
+paths: ["crates/**", "bench/**", "web/**", "docs/internal/parity.md", "NOTICE", "Cargo.toml"]
 adrs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 issue: "#1"
 ---
@@ -45,7 +45,7 @@ matrice. La bascule n'a lieu qu'à 100 %.
 
 ### Tranche 1 : `tmrw -p` natif et banc
 
-- Étant donné la matrice de parité (`docs/parity.md`), quand je l'ouvre, alors chaque fonctionnalité
+- Étant donné la matrice de parité (`docs/internal/parity.md`), quand je l'ouvre, alors chaque fonctionnalité
   de Claude Code, de Codex et du fork y figure avec sa source, son équivalent `tmrw` (ou le
   remplacement retenu et sa justification) et sa tranche. Aucune ligne n'est sans tranche.
 - Étant donné un login fait par `tmrw login` (OAuth de l'abonnement Claude) ou une clé présente dans

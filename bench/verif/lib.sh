@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Bibliothèque commune des scripts de vérification (docs/verification.md).
+# Bibliothèque commune des scripts de vérification (docs/internal/verification.md).
 # Code de sortie : 0 vert, 1 rouge, 77 ignoré (prérequis absent).
 set -u
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Critère T1.1 : chaque ligne de docs/parity.md a une source, un équivalent et une tranche 1 à 7. Hors ligne, sans modèle.
+# Critère T1.1 : chaque ligne de docs/internal/parity.md a une source, un équivalent et une tranche 1 à 7. Hors ligne, sans modèle.
 . "$(dirname "$0")/lib.sh"
 out=$(awk -F'|' '
 /^## Hors périmètre/ { skip = 1 } /^## / && !/^## Hors périmètre/ { skip = 0 }
@@ -10,7 +10,7 @@ out=$(awk -F'|' '
   n++
   if (tr !~ /^[1-7]$/ || src == "" || eq == "") { bad++; print "ligne " NR " : " $2 }
 }
-END { print "TOTAL " n+0 " " bad+0 }' "$ROOT/docs/parity.md")
+END { print "TOTAL " n+0 " " bad+0 }' "$ROOT/docs/internal/parity.md")
 read -r _ n bad <<<"$(echo "$out" | tail -1)"
 [ "$n" -gt 0 ] || ko "aucune ligne lue"
 [ "$bad" = 0 ] || { echo "$out" | head -20; ko "$bad lignes sans source, équivalent ou tranche sur $n"; }

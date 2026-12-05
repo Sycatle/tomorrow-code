@@ -42,7 +42,7 @@ Règles :
 
 ## Phase 2 : fin de T1, T2 et T3 (en cours)
 
-Reste à faire : `docs/parity-totals.sh`. Un lot = une section de `docs/parity.md`, lignes T1 à T3, en commençant par
+Reste à faire : `docs/internal/parity-totals.sh`. Un lot = une section de `docs/internal/parity.md`, lignes T1 à T3, en commençant par
 ce qui sert au quotidien (décision du 2026-12-02 : tout garder, prioriser). 4 lots à la fois, pris dans l'ordre.
 Dans chaque section, les lignes propres à Codex ou au fork, et le cosmétique, attendent le balayage final (P2).
 Livraison rapide (décision du 2026-12-03) : push direct, garde `cargo check`, matrice synchronisée en fin de phase ;
@@ -79,7 +79,7 @@ recréées en #1 à #16.
 - [ ] V1. Org `tomorrow-dev` (créée sur le web par Sycatle) ; transfert de `tomorrow-code`, dépôt cité partout
   (`update.rs`, `install.sh`, `release.sh`, `nightly.sh`, docs), description et topics.
 - [ ] V2. Logo : planche de variantes, choix, SVG clair/sombre, avatar PNG de l'org, bannière des README.
-- [ ] V3. Docs internes sous `docs/internal/` (chemins de `CLAUDE.md` et des renvois corrigés).
+- [x] V3. Docs internes sous `docs/internal/` (chemins de `CLAUDE.md` et des renvois corrigés).
 - [ ] V4. `tmrw docs reference` : `docs/reference/` (CLI, réglages, hooks, API) générée depuis le code, test anti-dérive.
 - [ ] V5. Doc publique anglaise complète : README vitrine (tous modèles et abonnements, VPS recommandé + Tailscale,
   « tomorrow's tool, today »), guide « VPS en 10 minutes » testé sur machine vierge, guides, concepts, FAQ.
@@ -109,7 +109,7 @@ Fait avant ce découpage : #190 (`stream-json`, budget des sous-agents), #189 (p
 - [ ] 9. Outils (`ToolSearch`, LSP, Bash, Glob indexé, code mode #85, #187, #192).
 - [ ] 10. Sessions et historique, T2 et T3.
 - [ ] 11. TUI, T3 (ligne d'intention, palette, i18n, statusline, 100 000 fichiers) et mise en page du 2026-12-02
-  (`docs/decisions.md`, « Mise en page du TUI »).
+  (`docs/internal/decisions.md`, « Mise en page du TUI »).
 - [ ] 11b. Parité TUI → web : chaque fonction du TUI dans le web, test de liaison des commandes du core. Le serveur
   `tmrw-web` branché sur le core (phase 3) en est la base.
 - [ ] 12. Pilotage et modèles, T2 et T3 (#81, #82).

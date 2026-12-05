@@ -269,7 +269,7 @@
   }
   const flat = (nodes, base = "") => nodes.flatMap(n => { const p = base ? `${base}/${n[0]}` : n[0]; return Array.isArray(n[1]) ? flat(n[1], p) : [p]; });
   const ALL = flat(TREE);
-  const CHANGES = [["M", "NOTICE"], ["M", "docs/decisions.md"], ["M", "docs/parity.md"], ["U", "web/mockups/", "17 fichiers"]];
+  const CHANGES = [["M", "NOTICE"], ["M", "docs/internal/decisions.md"], ["M", "docs/internal/parity.md"], ["U", "web/mockups/", "17 fichiers"]];
   let tpTab = "files";
   function renderTP() {
     const el = document.getElementById("tp");
@@ -279,8 +279,8 @@
       el.innerHTML = `<input class="sr-in" id="sr" placeholder="Chercher dans le projet" value="Family" spellcheck="false">
         <div class="sr-f">${icon("file")}<b>tmrw-context/src/lib.rs</b><span>6</span></div>
         ${["pub enum <mark>Family</mark> {", "impl <mark>Family</mark> {", "/// The family a model name belongs to.", "pub fn of(model: &str) -> Self {", "/// The family of the models a provider serves."].map(l => `<span class="sr-h" data-file="crates/tmrw-context/src/lib.rs">${l}</span>`).join("")}
-        <div class="sr-f">${icon("file")}<b>docs/adr/0017-object-design.md</b><span>2</span></div>
-        <span class="sr-h" data-file="docs/adr/0017-object-design.md">le profil de <mark>Family</mark> reste un objet valeur</span>
+        <div class="sr-f">${icon("file")}<b>docs/internal/adr/0017-object-design.md</b><span>2</span></div>
+        <span class="sr-h" data-file="docs/internal/adr/0017-object-design.md">le profil de <mark>Family</mark> reste un objet valeur</span>
         <div class="sr-f">${icon("file")}<b>tmrw-provider/src/gemini/mod.rs</b><span>1</span></div>
         <span class="sr-h" data-file="crates/tmrw-provider/src/gemini/mod.rs">use tmrw_context::<mark>Family</mark>;</span>`;
     } else {
@@ -468,7 +468,7 @@
       const add = l => { t.out.push(l); o.insertAdjacentHTML("beforeend", line(l)); o.scrollTop = o.scrollHeight; };
       if (t.tool !== "shell") { add(["acc", "> " + v]); setTimeout(() => add(["dim", "  (pris en compte au prochain point d'arrêt)"]), 300); return; }
       add(["", "$ " + v]);
-      const OUT = { "git status": [["", `Sur la branche ${PR.branch}`], ["warn", "\tmodifié :   NOTICE\n\tmodifié :   docs/decisions.md\n\tmodifié :   docs/parity.md"], ["ok", "\tweb/"]], ls: [["", "bench  Cargo.lock  Cargo.toml  CLAUDE.md  crates  docs  NOTICE  web"]], "cargo test -p tmrw-context": [["dim", "   Compiling tmrw-context v0.7.0"], ["ok", "test result: ok. 47 passed; 0 failed; finished in 1.84s"]] };
+      const OUT = { "git status": [["", `Sur la branche ${PR.branch}`], ["warn", "\tmodifié :   NOTICE\n\tmodifié :   docs/internal/decisions.md\n\tmodifié :   docs/internal/parity.md"], ["ok", "\tweb/"]], ls: [["", "bench  Cargo.lock  Cargo.toml  CLAUDE.md  crates  docs  NOTICE  web"]], "cargo test -p tmrw-context": [["dim", "   Compiling tmrw-context v0.7.0"], ["ok", "test result: ok. 47 passed; 0 failed; finished in 1.84s"]] };
       (OUT[v.trim()] || [["dim", `${v.split(" ")[0]} : exécuté`]]).forEach((l, i) => setTimeout(() => add(l), 120 * (i + 1)));
     });
     el.querySelector("[data-detach]")?.addEventListener("click", () => toast("Détaché : la session continue sans terminal visible"));

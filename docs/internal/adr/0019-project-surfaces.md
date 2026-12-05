@@ -51,4 +51,4 @@ qu'AGENTS.md est le format ouvert lu par Codex, opencode et Claude Code.
 - Une règle ajoutée depuis tmrw ne s'applique pas dans Claude Code. C'est voulu : chaque outil
   possède ses écritures, et tmrw lit celles de Claude Code.
 - #113 est corrigé : la règle « ne plus demander » migre vers `.tmrw/tmrw.local.jsonc`.
-- La lecture d'AGENTS.md passe de la tranche 3 (`docs/parity.md`) au lot qui applique cet ADR.
+- La lecture d'AGENTS.md passe de la tranche 3 (`docs/internal/parity.md`) au lot qui applique cet ADR.

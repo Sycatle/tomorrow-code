@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Enregistre l'entrée des hooks que seule une session interactive de Claude Code déclenche (l.400 de
-# docs/parity.md), pour les fixtures de crates/tmrw-hooks/tests/fixtures/claude-real.
+# docs/internal/parity.md), pour les fixtures de crates/tmrw-hooks/tests/fixtures/claude-real.
 #
 #   bench/verif/record-hooks.sh prepare <dossier>   prépare un projet jetable et dit quoi faire dans `claude`
 #   bench/verif/record-hooks.sh collect <dossier>   anonymise et copie ce qui a été enregistré

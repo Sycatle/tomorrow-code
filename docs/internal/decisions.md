@@ -1,6 +1,6 @@
 # Journal de cadrage
 
-Cadrage du 2026-11-27. La spec `docs/specs/1-tomorrow-code.md` et les ADR 0001-0013 en dérivent. En
+Cadrage du 2026-11-27. La spec `docs/internal/specs/1-tomorrow-code.md` et les ADR 0001-0013 en dérivent. En
 cas de conflit, ce journal fait foi, et une décision plus bas remplace une décision plus haut.
 
 ## Principes produit
@@ -461,7 +461,7 @@ et l'ACP en profitent aussi.
 
 - **Services hébergés sans équivalent local** (Claude Design, Slides, Artifacts hébergés, Claude dans
   Excel, Figma et Teams, apps ChatGPT, comptes et facturation des éditeurs) : section « hors
-  périmètre » de `docs/parity.md`, exclue du comptage des 100 %. La règle de parité vaut pour le
+  périmètre » de `docs/internal/parity.md`, exclue du comptage des 100 %. La règle de parité vaut pour le
   harness, pas pour les services cloud d'un éditeur.
 - **Cosmétique :** spinner et astuces sont gardés (tranche 3, ils font découvrir les fonctions). Pets,
   radio et stickers sont hors périmètre.
@@ -663,7 +663,7 @@ l'ADR 0010.
 
 ## Client web : direction et maquettes (2026-11-29)
 
-État en vigueur, consolidé et tenu à jour : `docs/specs/2-web.md`. Les sections ci-dessous restent l'historique.
+État en vigueur, consolidé et tenu à jour : `docs/internal/specs/2-web.md`. Les sections ci-dessous restent l'historique.
 
 - **Maquettes :** `web/mockups/`, HTML avec données factices et flux SSE simulé, sans build ni
   dépendance. Écrans : cockpit, inbox, session, nouvelle session, historique, livraison, comptes,
@@ -817,7 +817,7 @@ CodeMirror et de xterm.js, donc d'un bundler. Le binaire reste unique, le front 
 - SSE pour les événements, POST pour les commandes, WebSocket pour les terminaux.
 - Le daemon local fédère les autres hôtes : le navigateur et le téléphone ne parlent qu'à lui.
 - Types TS générés depuis le core (`ts-rs`). Sans front compilé, le binaire se construit sans le web.
-- Calendrier : après la TUI quotidienne, avec le daemon (tranche 4). Détail : `docs/specs/2-web.md` § 1.
+- Calendrier : après la TUI quotidienne, avec le daemon (tranche 4). Détail : `docs/internal/specs/2-web.md` § 1.
 
 ### Construction du client web (2026-11-30)
 
@@ -910,7 +910,7 @@ Cadrage croisé avec senior-mode (son ADR 0035). Amende les ADR 0008 et 0009.
 - Preuve : le plugin déclare `senior-mode check` dans `tomorrow.proofs`.
 - Champs `tomorrow.*` figés en version 1 (2026-12-02) : `version`, `method` (phase → skill), `proofs`, `boundary`
   (`sizes`, `commands`, `{base}`) dans plugin.json, `tomorrow.role` (`reviewer`, `security`) dans le frontmatter
-  des agents, verdict `VERDICT: ok` ou `block`. Spec : `docs/specs/3-tomorrow-fields.md`. Code à la tranche 5.
+  des agents, verdict `VERDICT: ok` ou `block`. Spec : `docs/internal/specs/3-tomorrow-fields.md`. Code à la tranche 5.
 - Tracker : le plugin ne dépend d'aucun outil (`docs/backlog.md` par défaut, GitHub Projects en option). Le
   journal tmrw synchronise ce que le plugin écrit, il n'est pas imposé au plugin.
 
@@ -993,7 +993,7 @@ Planche : `web/mockups/tui-questions.html` (réponse `1A 2B 3C 4B 5B 6B 7B 8B 9B
   85 %, en rouge à 95 % ; le coût seulement si un budget est réglé, dès 50 % du budget.
 - **Tour interrompu :** replié comme un tour fini, « interrupted » en ambre dans son bilan.
 - **Parité TUI → web d'ici le branchement de `tmrw-web` :** chaque PR du TUI expose ses données dans les événements
-  du core et ajoute sa ligne dans la matrice TUI → web (`docs/parity.md`) ; la règle de la même PR s'applique dès
+  du core et ajoute sa ligne dans la matrice TUI → web (`docs/internal/parity.md`) ; la règle de la même PR s'applique dès
   que `tmrw-web` est branché sur le core.
 
 ### Autres cas du TUI (2026-12-02)
@@ -1146,24 +1146,24 @@ bloquent quand elles arrivent au fil de l'eau.
 
 Les 63 décisions ouvertes des lots 1 à 15 sont arrêtées (toutes les recommandations de la planche
 `web/mockups/cadrage-phase-2.html`) et consignées, avec le travail restant de chaque lot en PR, dans
-`docs/cadrage/phase-2.md`, qui fait foi au même titre que ce fichier.
+`docs/internal/cadrage/phase-2.md`, qui fait foi au même titre que ce fichier.
 
 ### Cadrage des phases 3 à 6 (2026-12-03)
 
 Les 90 décisions ouvertes des chantiers des phases 3 à 6 (daemon, web, tickets, inbox, budgets et router, messagerie,
 moteur d'autonomie, tâches planifiées, preuves et worktrees, workflows, ACP, canaux et remote, client web, API et SDK,
 intégrations) sont arrêtées (toutes les recommandations de `web/mockups/cadrage-phases-3-6.html`) et consignées, avec
-le travail en PR de chaque chantier, dans `docs/cadrage/phases-3-6.md`, qui fait foi au même titre que ce fichier.
+le travail en PR de chaque chantier, dans `docs/internal/cadrage/phases-3-6.md`, qui fait foi au même titre que ce fichier.
 
 ### Travaux : objectifs, epics et tickets (2026-12-03)
 
-Amende l'ADR 0009 (décisions D1, D2 et D7 du chantier P3-3, `docs/cadrage/phases-3-6.md`) :
+Amende l'ADR 0009 (décisions D1, D2 et D7 du chantier P3-3, `docs/internal/cadrage/phases-3-6.md`) :
 - l'epic est un ticket parent, sans entité propre (issue à sous-issues, item de backlog à sous-liste) ;
 - la source de tickets fait foi ; tmrw garde des observations en ajout seul au journal et une surcouche, jamais
   une copie des tickets ;
 - le fichier de backlog et GitHub Issues sont livrés en tranche 4 ; GitHub Projects v2, Linear et GitLab passent
   en tranche 7 (« Intégrations retenues ») et s'affichent « bientôt » dans le web. La ligne des adaptateurs de
-  synchronisation de `docs/parity.md` est réécrite dans ce sens à la synchronisation de la matrice.
+  synchronisation de `docs/internal/parity.md` est réécrite dans ce sens à la synchronisation de la matrice.
 
 Le domaine des travaux vit dans la crate `tmrw-work`, dont dépend `tmrw`.
 
@@ -1172,7 +1172,7 @@ Le domaine des travaux vit dans la crate `tmrw-work`, dont dépend `tmrw`.
 Pour finir la phase 2 vite, la cérémonie est suspendue jusqu'à sa clôture :
 - push direct sur `main`, sans PR, un commit par élément ;
 - garde par commit réduite à `cargo check -p <crates> --all-targets`, sans fmt, sans clippy, sans tests ni relecture ;
-- `docs/parity.md` et les issues ne sont plus touchés par commit : le message cite les lignes livrées (`parity: …`), une
+- `docs/internal/parity.md` et les issues ne sont plus touchés par commit : le message cite les lignes livrées (`parity: …`), une
   synchronisation unique les met à jour d'après `git log` en fin de phase ;
 - 8 pistes en parallèle, un agent par lot entier ou par sous-partie de 6 éléments au plus ;
 - le lot 15 (lignes propres à Codex et au fork, cosmétique de la TUI) passe après la phase 3.
@@ -1204,14 +1204,14 @@ agent lisait decisions.md, parity.md et le cadrage) et des relances qui tuaient 
 
 Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans le mode de « Coût des agents » :
 
-- la file vient de `docs/parity.md` après la passe précise (d4b9b649) : 157 lignes de tranche et 57 lignes « TUI → web »,
+- la file vient de `docs/internal/parity.md` après la passe précise (d4b9b649) : 157 lignes de tranche et 57 lignes « TUI → web »,
   en paquets de 3 lignes d'une même section, une ligne seule quand rien n'en est livré ; plus les relances L15e, P5-1b et
   les PR 12 à 15 de P4-1. Aucun élagage : tout est livré ;
 - les doutes de la passe ne sont pas retranchés : l'exécutant saute ce qui est déjà livré, la campagne de vérification
   attrape les faux `fait` ;
 - 4 pistes Rust et 2 pistes web (garde `pnpm -C web/app check`) ; une piste dont la file est vide emprunte l'autre ;
 - clôtures P2 à P6 sur Opus : garde, `bench/perf.sh`, matrice, issues livrées fermées avec le commit en preuve, retours
-  de `docs/retours.md` changés en rattrapages ;
+  de `docs/internal/retours.md` changés en rattrapages ;
 - puis campagne `bench/verif` (hors ligne, lourde, live) et banc contre `claude -p`, en local ; ses échecs font une vague
   de rattrapages ;
 - bascule déclarée par le workflow si tout est vert : 0 ligne à faire, garde et perf vertes, critères automatiques verts,
@@ -1345,10 +1345,12 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
 - **Documentation publique en anglais seul,** en Markdown dans le dépôt (`README.md` et `docs/`), complète ; un site
   dédié (Starlight sur GitHub Pages) reste une idée pour plus tard. Les références (CLI, réglages, hooks, API) sont
   **générées depuis le code** et un test échoue quand la version commitée dérive.
-- **Docs internes** (décisions, backlog, cadrage, parité, ADR, specs, retours) : restent en français, rangées sous
-  `docs/internal/` et signalées comme notes de travail.
-- **Identité :** logo SVG dessiné (symbole + wordmark, clair et sombre), choisi sur une planche de variantes ; avatar
-  de l'org et bannière des README.
+- **Docs internes** (décisions, cadrage, parité, ADR, specs, retours) : restent en français, rangées sous
+  `docs/internal/` et signalées comme notes de travail. Le backlog reste en `docs/backlog.md` : c'est le chemin que
+  tmrw lit dans un projet (`BacklogFile::DEFAULT`), et le nôtre sert de banc.
+- **Identité** (planche `web/mockups/vitrine.html`) : le symbole « Horizon » du web pour toute la famille ; avatar de
+  l'org blanc sur noir ; bannière des README « [symbole] Tomorrow *Code* », le nom du produit en retrait, en clair et
+  en sombre ; Tomorrow Skills garde le même symbole, seul le mot change.
 - **Socle communautaire complet :** CONTRIBUTING, CODE_OF_CONDUCT, SECURITY (signalement privé GitHub), modèles
   d'issue et de PR, CHANGELOG des releases, Discussions.
 - **senior-mode devient tomorrow-skills, entièrement :** dépôt, marketplace et cœur `tomorrow-skills`, modules

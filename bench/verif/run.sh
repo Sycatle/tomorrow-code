@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lance tous les scripts automatiques et imprime un tableau critère / vert / rouge (docs/verification.md).
+# Lance tous les scripts automatiques et imprime un tableau critère / vert / rouge (docs/internal/verification.md).
 # Variables : TMRW (binaire), TMRW_VERIF_LIVE=1 (appels au modèle), TMRW_VERIF_HEAVY=1 (compilation, suites, banc).
 # Arguments : un motif de nom (ex. `run.sh t2-`) pour restreindre.
 cd "$(dirname "$0")" || exit 2

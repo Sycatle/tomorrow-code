@@ -1,7 +1,7 @@
 # tmrw (Tomorrow Code)
 
-Harnais d'agent de code en Rust, compatible Claude Code. Décisions : `docs/decisions.md` et `docs/adr/`.
-Spec : `docs/specs/1-tomorrow-code.md` ; client web : `docs/specs/2-web.md` (à corriger avec chaque décision web). Champs `tomorrow.*` : `docs/specs/3-tomorrow-fields.md` (interface publique). Parité : `docs/parity.md`.
+Harnais d'agent de code en Rust, compatible Claude Code. Décisions : `docs/internal/decisions.md` et `docs/internal/adr/`.
+Spec : `docs/internal/specs/1-tomorrow-code.md` ; client web : `docs/internal/specs/2-web.md` (à corriger avec chaque décision web). Champs `tomorrow.*` : `docs/internal/specs/3-tomorrow-fields.md` (interface publique). Parité : `docs/internal/parity.md`.
 Conception : tout le code suit l'ADR 0017 (objet, SOLID, encapsulation) ; un agent de revue confronte chaque diff à l'ADR avant la PR.
 
 ## Commandes
@@ -34,9 +34,9 @@ commandes lourdes passent sous `nice`.
 - **Ordonnancement :** un workflow, avec un agent neuf (Sonnet, effort `low` ; Opus après deux échecs) par tâche de
   3 éléments au plus, pris dans une file unique ordonnée par dépendances. L'agent ne lit que la fiche de sa tâche, extraite
   du cadrage par script (décision « Coût des agents »). Les phases se chevauchent.
-- **Matrice :** un commit ne touche ni `docs/parity.md` ni les issues ; sa dernière ligne cite les lignes livrées
+- **Matrice :** un commit ne touche ni `docs/internal/parity.md` ni les issues ; sa dernière ligne cite les lignes livrées
   (`parity: …`, `Reste: …`). Une synchro d'après `git log` les met à jour à la clôture de phase ; les totaux
-  sortent de `docs/parity-totals.sh`.
+  sortent de `docs/internal/parity-totals.sh`.
 - **Commits et PR :** jamais de ligne `Co-Authored-By` ni d'attribution Claude.
 - **TUI → web :** une PR du TUI livre le web dans la même PR (en livraison directe : le même lot). Le test de
   liaison `crates/tmrw/tests/web_bindings.rs` échoue si une variante de `tmrw_core::Command` manque à

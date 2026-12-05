@@ -546,7 +546,7 @@
     events = [
       { type: "p", html: `<p class="intent">Je prépare le terrain avant de toucher au code.</p>`, wait: "crée le worktree" },
       { html: `<details class="z"><summary><span class="what">Worktree neuf depuis <code>main</code></span><span class="side num">0,4 s</span></summary><div class="body"><p><code>~/.tmrw/wt/${esc(slug)}</code>, journal ouvert.</p></div></details>`, wait: "lit le contexte" },
-      { html: `<details class="z"><summary><span class="what">Read <code>CLAUDE.md</code>, <code>docs/decisions.md</code></span><span class="side num">2 fichiers</span></summary><div class="body"><p>Commandes de vérification, pièges, ADR 0017.</p></div></details>`, wait: "rédige le plan" },
+      { html: `<details class="z"><summary><span class="what">Read <code>CLAUDE.md</code>, <code>docs/internal/decisions.md</code></span><span class="side num">2 fichiers</span></summary><div class="body"><p>Commandes de vérification, pièges, ADR 0017.</p></div></details>`, wait: "rédige le plan" },
       n.mode
         ? { type: "p", html: `<p>J'ai 3 questions avant de partir seul. Elles sont groupées dans l'inbox ; dès que tu as répondu, j'avance et je te soumets la livraison avec ses preuves.</p>`,
             ask: `<span><b class="strong">3 questions de cadrage</b> t'attendent dans l'inbox.</span><a class="btn primary" href="index.html">Répondre</a>` }

@@ -11,7 +11,7 @@ updated: 2026-12-03
 # Client web tmrw
 
 Ce document décrit l'état actuel de la direction produit du client web. On le corrige à chaque décision,
-dans la même modification que les maquettes. `docs/decisions.md` garde l'historique daté (le pourquoi au
+dans la même modification que les maquettes. `docs/internal/decisions.md` garde l'historique daté (le pourquoi au
 moment du choix). Ici, on ne trouve que ce qui est en vigueur, avec la raison quand elle compte.
 
 Les maquettes `web/mockups/` illustrent ce document. Si une maquette et ce texte divergent, le texte fait
@@ -40,7 +40,7 @@ foi, et l'écart va dans « Écarts connus » (§ 10) jusqu'à correction.
     exhaustif des variantes de `Command` et échoue si l'une n'a pas d'entrée dans `bindings.ts`. Les actions d'hôte du
     TUI (`Switch` : resume, clear, modèle ; login, config) suivent la même règle dès qu'elles sont des commandes du
     protocole du daemon.
-  - **Inventaire :** la matrice « TUI → web » de `docs/parity.md` liste chaque fonction du TUI, les données du core
+  - **Inventaire :** la matrice « TUI → web » de `docs/internal/parity.md` liste chaque fonction du TUI, les données du core
     qui la portent, sa forme web et son état.
   - **Touches** (décidé le 2026-12-03) : touches uniques hors du champ de saisie, mêmes lettres que le TUI à
     l'intérieur des vues (détail § 5.6). Rien n'entre en conflit avec le navigateur.
@@ -874,11 +874,11 @@ Le parcours type : une notification, ouvrir la Vue, trancher, éventuellement re
 ## 11. Questions ouvertes
 
 Aucune. Les choix du 2026-11-30 (feuille « Plus », règles de permission, « Renvoyer… », planches archivées) sont dans
-les sections concernées et dans `docs/decisions.md`.
+les sections concernées et dans `docs/internal/decisions.md`.
 
 ## 12. Renversements
 
-Choix faits puis remplacés, pour ne pas les rouvrir sans raison. Le détail est dans `docs/decisions.md`.
+Choix faits puis remplacés, pour ne pas les rouvrir sans raison. Le détail est dans `docs/internal/decisions.md`.
 
 | Sujet | D'abord | Puis | Aujourd'hui | Pourquoi |
 |---|---|---|---|---|

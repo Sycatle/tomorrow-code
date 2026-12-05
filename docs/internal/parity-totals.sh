@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Totaux de docs/parity.md, calculés sur les lignes des tables (hors section « Hors périmètre »).
+# Totaux de docs/internal/parity.md, calculés sur les lignes des tables (hors section « Hors périmètre »).
 # Une ligne à plusieurs sources compte pour chacune dans les totaux par source.
 awk -F'|' '
 /^## Hors périmètre/ { out = 1 } /^## / && !/^## Hors périmètre/ { out = 0 }

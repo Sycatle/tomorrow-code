@@ -1071,7 +1071,7 @@ fn wire(
                 &accounts::Paths::from_env(&dirs),
             )?;
             // `apiKeyHelper` serves Anthropic only without named accounts; the provider still
-            // prefers a login it finds (docs/decisions.md).
+            // prefers a login it finds (docs/internal/decisions.md).
             let helper = (name == ANTHROPIC && plan.is_none())
                 .then(|| LoginSettings::load(&vars).helper())
                 .flatten();

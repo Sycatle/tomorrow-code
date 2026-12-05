@@ -96,7 +96,7 @@ de Gemini 4, qui porte sur l'ajout d'un tour (voir plus bas).
    changé (400 ou blocs périmés). Le code n'a ni `prefix_mismatch_behavior` ni règle par modèle.
 4. Aucune fonction serveur n'est utilisée.
 5. OpenAI : seul `prompt_cache_key` est prévu. Masquer ou raccourcir y coûte la réflexion.
-6. Gemini : `docs/parity.md` prévoit un cache explicite qui n'existe pas sur Gemini 4.
+6. Gemini : `docs/internal/parity.md` prévoit un cache explicite qui n'existe pas sur Gemini 4.
 
 ## Decision
 
@@ -646,7 +646,7 @@ Chaque lot est une PR, vert sur `cargo fmt`, `clippy -D warnings`, `cargo test` 
    - Compaction OpenAI (seuil, `compaction_trigger`, `/responses/compact`), `prompt_cache_options`
       explicite et `prewarm`, TTL 12 h, `configuration_update` ; Gemini implicite avec surcoût des tours de
      moins de 2 050 tokens et miss `below_minimum` sous le plancher d'entrée (4 096 ou 2 048 tokens) ;
-     retrait du cache explicite Gemini de `docs/parity.md`.
+     retrait du cache explicite Gemini de `docs/internal/parity.md`.
    - Critères : le simulateur OpenAI retire le raisonnement quand le préfixe change, et aucune
      intervention client n'en provoque ; la compaction OpenAI conserve le raisonnement ; au banc, taux de
      cache OpenAI supérieur à la base du lot 3 ; Gemini 4 : le coût des tours courts apparaît dans la

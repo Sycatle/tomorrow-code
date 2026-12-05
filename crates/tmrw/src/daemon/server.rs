@@ -123,7 +123,7 @@ impl Supervisor {
             && let Ok(writer) = tmrw_store::Writer::start(journal)
         {
             let inbox = tmrw_core::Inbox::new(Arc::new(writer));
-            let matrix = tmrw_core::ParityMatrix::parse(include_str!("../../../../docs/parity.md"));
+            let matrix = tmrw_core::ParityMatrix::parse(include_str!("../../../../docs/internal/parity.md"));
             let project = std::env::current_dir()
                 .map(|dir| dir.to_string_lossy().into_owned())
                 .unwrap_or_default();

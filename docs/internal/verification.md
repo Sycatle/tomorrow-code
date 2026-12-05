@@ -1,8 +1,8 @@
 # Campagne de vérification de fin de chantier
 
 Les phases 2 à 6 ont été livrées en mode rapide (push direct, `cargo check`). Cette campagne rejoue dans le vrai
-binaire chaque critère d'acceptation des 7 tranches de `docs/specs/1-tomorrow-code.md` et le client web de
-`docs/specs/2-web.md`. Les scripts sont dans `bench/verif/` ; `bench/verif/run.sh` lance tous les automatiques.
+binaire chaque critère d'acceptation des 7 tranches de `docs/internal/specs/1-tomorrow-code.md` et le client web de
+`docs/internal/specs/2-web.md`. Les scripts sont dans `bench/verif/` ; `bench/verif/run.sh` lance tous les automatiques.
 
 Légende : **auto** = un script de `bench/verif/` (sortie 0 vert, 1 rouge, 77 ignoré) ; **main** = parcours à jouer à la
 main, dans l'ordre. Un script marqué *live* appelle le modèle (`TMRW_VERIF_LIVE=1`) ; *lourd* compile, lance une suite ou
@@ -45,7 +45,7 @@ confirmer par `tmrw <commande> --help` et l'aide du TUI avant le premier passage
 ## Tranche 1 : `tmrw -p` natif et banc
 
 **T1.1 Matrice de parité.** Chaque fonctionnalité a sa source, son équivalent et sa tranche ; aucune ligne sans tranche.
-- Vérif : *auto* `t1-1-parity.sh`. Complément : `docs/parity-totals.sh` n'affiche aucune tranche manquante.
+- Vérif : *auto* `t1-1-parity.sh`. Complément : `docs/internal/parity-totals.sh` n'affiche aucune tranche manquante.
 - Prérequis : aucun.
 
 **T1.2 `tmrw -p` en streaming.** Après login, `tmrw -p "explique src/main.rs"` stream sur stdout et sort 0.
@@ -338,7 +338,7 @@ session suivante), ou vers le bas si remboursé ; jamais vers le haut en cours d
 - Prérequis : daemon, login.
 
 **T5.4 Méthode de plugin.** Un plugin déclarant `tomorrow.*` désactive la méthode intégrée, la mécanique reste.
-- Vérif : *main*. Installer un plugin de test avec `tomorrow.method` (voir `docs/specs/3-tomorrow-fields.md`) ;
+- Vérif : *main*. Installer un plugin de test avec `tomorrow.method` (voir `docs/internal/specs/3-tomorrow-fields.md`) ;
   `tmrw plugin list` l'affiche ; une grosse intention suit la méthode du plugin (pas le cadrage intégré) tandis que
   worktrees, budget et inbox fonctionnent ; `tmrw plugin disable` rétablit la méthode intégrée.
 - Prérequis : plugin de test, login.
@@ -358,7 +358,7 @@ session suivante), ou vers le bas si remboursé ; jamais vers le haut en cours d
 
 **T6.3 Canal externe.** Adaptateur JSON lignes stdin/stdout : une décision d'inbox y est envoyée, la réponse la tranche.
 - Vérif : *main*. Écrire `chan.sh` : `while read -r l; do echo "$l" >> /tmp/chan.log; … done` qui répond avec la ligne de réponse
-  attendue (voir le schéma de canal dans `docs/specs/3-tomorrow-fields.md` ou `docs/adr/`) ; le déclarer, provoquer une décision
+  attendue (voir le schéma de canal dans `docs/internal/specs/3-tomorrow-fields.md` ou `docs/internal/adr/`) ; le déclarer, provoquer une décision
   (cf. T4.2) : `/tmp/chan.log` reçoit la décision, la réponse écrite par le script la résout dans l'inbox.
 - Prérequis : daemon, login.
 
@@ -400,7 +400,7 @@ joignables depuis un téléphone par tunnel SSH ou Tailscale.
 - Prérequis : daemon, login, Node et pnpm.
 
 **T7.3 Intégrations de la matrice.** Extensions VS Code et JetBrains, GitHub Action, GitLab CI, Slack, `tmrw github`/`pr`, OTel, dictée, agent teams tmux, navigateur et computer use par MCP avec `--chrome` : chaque ligne « fait » avec preuve d'usage.
-- Vérif : *main*, une preuve par ligne (`grep -n 'fait' docs/parity.md` pour la liste). Minimum : `tmrw github install` écrit le workflow
+- Vérif : *main*, une preuve par ligne (`grep -n 'fait' docs/internal/parity.md` pour la liste). Minimum : `tmrw github install` écrit le workflow
   et `tmrw github run` répond à un événement de test ; `tmrw pr <n>` récupère une PR via `gh` ; OTel : `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`
   avec un collecteur local, une session émet des spans ; agent teams : `tmrw --teammate-mode tmux` crée un panneau par coéquipier ;
   `tmrw --chrome` pilote Chromium (naviguer vers une page et lire son titre) ; VS Code/JetBrains : installer l'extension,
@@ -408,11 +408,11 @@ joignables depuis un téléphone par tunnel SSH ou Tailscale.
 - Prérequis : GitHub, Chromium, tmux, collecteur OTel, VS Code, JetBrains, Slack, GitLab, micro : n'essayer que ceux déclarés « fait ».
 
 **T7.4 Bascule dans l'inbox.** Proposée quand toutes les lignes de la matrice sont « fait » ou « remplacé », jamais avant.
-- Vérif : *main*. `docs/parity-totals.sh` : « à faire » > 0 ⇒ aucune proposition de bascule dans l'inbox (cockpit vide de ce type) ;
-  sur une copie de `docs/parity.md` où toutes les lignes sont « fait » ou « remplacé » (config de test), la proposition apparaît.
+- Vérif : *main*. `docs/internal/parity-totals.sh` : « à faire » > 0 ⇒ aucune proposition de bascule dans l'inbox (cockpit vide de ce type) ;
+  sur une copie de `docs/internal/parity.md` où toutes les lignes sont « fait » ou « remplacé » (config de test), la proposition apparaît.
 - Prérequis : daemon.
 
-## W : client web (`docs/specs/2-web.md`)
+## W : client web (`docs/internal/specs/2-web.md`)
 
 Parcours dans Chromium, `tmrw web`, puis voir `bench/README.md` pour les données de test. À chaque page : thème clair et sombre,
 390 px de large (§ 8), console du navigateur sans erreur.

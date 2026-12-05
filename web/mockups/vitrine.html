@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Identité Tomorrow</title>
+<style>
+@font-face { font-family: Inter; font-weight: 400; src: url(../app/public/fonts/inter-400.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 500; src: url(../app/public/fonts/inter-500.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; src: url(../app/public/fonts/inter-600.woff2) format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 500; src: url(../app/public/fonts/jetbrains-mono-500.woff2) format("woff2"); }
+:root { --bg:#09090b; --surface:#111113; --s2:#18181b; --border:#27272a; --text:#d4d4d8; --strong:#fafafa; --muted:#8b8b94; --run:#2dd4bf; --amber:#f59e0b; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:400 14px/1.5 Inter, system-ui, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 40px 16px 140px; }
+h1 { color:var(--strong); font-weight:600; font-size:24px; letter-spacing:-.02em; margin:0 0 6px; text-align:center; }
+.lead { color:var(--muted); text-align:center; margin:0 0 40px; }
+section { margin: 0 0 48px; }
+h2 { color:var(--strong); font-size:16px; font-weight:600; margin:0 0 4px; }
+.q { color:var(--muted); margin:0 0 16px; }
+.opts { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+.opt { border:1px solid var(--border); border-radius:14px; background:var(--surface); padding:12px; cursor:pointer; text-align:left; color:inherit; font:inherit; }
+.opt:hover { border-color:#3f3f46; }
+.opt.on { border-color:var(--strong); background:var(--s2); }
+.opt .tiles { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
+.opt.wide .tiles { grid-template-columns:1fr; }
+.tile { height:120px; border-radius:10px; display:flex; align-items:center; justify-content:center; }
+.opt.wide .tile { height:96px; }
+.dark { background:#09090b; color:#fafafa; border:1px solid #1f1f23; }
+.light { background:#fafafa; color:#09090b; }
+.name { color:var(--strong); font-weight:500; }
+.name b { display:inline-block; width:20px; }
+.rec { font-size:11px; color:var(--run); border:1px solid #134e4a; border-radius:99px; padding:1px 7px; margin-left:6px; }
+.desc { color:var(--muted); font-size:13px; margin-top:2px; }
+.sun { fill: currentColor; }
+.teal .sun { fill: var(--run); }
+.light.teal .sun { fill:#0d9488; }
+.amber .sun { fill: var(--amber); }
+.word { font:600 30px/1 Inter; letter-spacing:-.045em; display:inline-flex; align-items:center; gap:10px; }
+.word small { font-weight:400; color:inherit; opacity:.55; letter-spacing:-.03em; }
+.mono { font-family:"JetBrains Mono"; font-weight:500; letter-spacing:-.02em; }
+.av { width:84px; height:84px; border-radius:18px; display:flex; align-items:center; justify-content:center; }
+.banner { width:100%; height:100%; border-radius:10px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; }
+.banner p { margin:0; font-size:11px; opacity:.6; }
+.bar { position:fixed; left:0; right:0; bottom:0; background:rgba(9,9,11,.92); backdrop-filter: blur(8px); border-top:1px solid var(--border); padding:14px 16px; display:flex; gap:12px; align-items:center; justify-content:center; }
+.bar code { font:500 15px "JetBrains Mono"; color:var(--strong); background:var(--s2); border:1px solid var(--border); border-radius:8px; padding:6px 12px; min-width:160px; text-align:center; }
+.bar button { font:inherit; border:1px solid var(--border); background:var(--strong); color:var(--bg); border-radius:8px; padding:6px 14px; cursor:pointer; font-weight:500; }
+</style>
+</head>
+<body>
+<main>
+<h1>Identité Tomorrow</h1>
+<p class="lead">L'org <b>tomorrow-dev</b>, Tomorrow Code et Tomorrow Skills. Cliquez une option par question, puis copiez la réponse.</p>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="horizon" viewBox="0 0 32 32">
+      <path d="M13 5v17a4 4 0 0 0 4 4h4" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M5 13h22" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+      <path class="sun" d="M20 13a4.5 4.5 0 0 1 9 0z"/>
+    </symbol>
+    <symbol id="sunrise" viewBox="0 0 32 32">
+      <path d="M4 21h24" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
+      <path class="sun" d="M9 21a7 7 0 0 1 14 0z"/>
+      <path d="M16 6.5v3M7.2 10.2l2 2M24.8 10.2l-2 2" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="tee" viewBox="0 0 32 32">
+      <path d="M5 15h22" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M16 15v12" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+      <path class="sun" d="M10.5 15a5.5 5.5 0 0 1 11 0z"/>
+    </symbol>
+    <symbol id="dawn" viewBox="0 0 32 32">
+      <path class="sun" d="M6 18a10 10 0 0 1 20 0z"/>
+      <path d="M3 18h26" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      <path d="M9 23h14M13 27.5h6" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".45"/>
+    </symbol>
+    <symbol id="spark" viewBox="0 0 32 32">
+      <path d="M13 5v17a4 4 0 0 0 4 4h4" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M5 13h22" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+      <path class="sun" d="M24.5 3.5l1.4 3.6 3.6 1.4-3.6 1.4-1.4 3.6-1.4-3.6-3.6-1.4 3.6-1.4z"/>
+    </symbol>
+    <symbol id="hz" viewBox="0 0 40 14">
+      <path d="M1 11h38" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <path class="sun" d="M13 11a7 7 0 0 1 14 0z"/>
+    </symbol>
+  </defs>
+</svg>
+
+<section data-q="1">
+  <h2>1. Le symbole</h2>
+  <p class="q">La marque commune de l'org et des deux produits. Le web utilise déjà A.</p>
+  <div class="opts">
+    <button class="opt" data-v="A"><div class="tiles"><div class="tile dark"><svg width="64" height="64"><use href="#horizon"/></svg></div><div class="tile light"><svg width="64" height="64"><use href="#horizon"/></svg></div></div><div class="name"><b>A</b>Horizon (actuel)<span class="rec">recommandé</span></div><div class="desc">Un t dont la barre est l'horizon, un soleil qui se lève. Déjà dans le web, l'icône PWA et le favicon : la continuité ne coûte rien.</div></button>
+    <button class="opt" data-v="B"><div class="tiles"><div class="tile dark"><svg width="64" height="64"><use href="#sunrise"/></svg></div><div class="tile light"><svg width="64" height="64"><use href="#sunrise"/></svg></div></div><div class="name"><b>B</b>Lever de soleil</div><div class="desc">Pictogramme pur, sans lettre. Lisible partout, mais générique (icône météo).</div></button>
+    <button class="opt" data-v="C"><div class="tiles"><div class="tile dark"><svg width="64" height="64"><use href="#tee"/></svg></div><div class="tile light"><svg width="64" height="64"><use href="#tee"/></svg></div></div><div class="name"><b>C</b>T capital</div><div class="desc">Un T symétrique, le soleil posé au centre de la barre. Plus « marque », moins « tmrw ».</div></button>
+    <button class="opt" data-v="D"><div class="tiles"><div class="tile dark"><svg width="64" height="64"><use href="#dawn"/></svg></div><div class="tile light"><svg width="64" height="64"><use href="#dawn"/></svg></div></div><div class="name"><b>D</b>Aube</div><div class="desc">Un grand soleil sur l'horizon et son reflet. Abstrait, fort en petit format.</div></button>
+  </div>
+</section>
+
+<section data-q="2">
+  <h2>2. L'avatar de l'org</h2>
+  <p class="q">L'image carrée de tomorrow-dev sur GitHub (vue en 40 px dans les listes).</p>
+  <div class="opts">
+    <button class="opt" data-v="A"><div class="tiles"><div class="tile light"><div class="av" style="background:#09090b;color:#fafafa"><svg width="52" height="52"><use href="#horizon"/></svg></div></div><div class="tile dark"><div class="av" style="background:#09090b;color:#fafafa;border:1px solid #27272a"><svg width="52" height="52"><use href="#horizon"/></svg></div></div></div><div class="name"><b>A</b>Blanc sur noir<span class="rec">recommandé</span></div><div class="desc">Comme l'icône PWA. Contraste maximal, se détache sur le GitHub clair.</div></button>
+    <button class="opt" data-v="B"><div class="tiles"><div class="tile light"><div class="av" style="background:#fafafa;color:#09090b;border:1px solid #e4e4e7"><svg width="52" height="52"><use href="#horizon"/></svg></div></div><div class="tile dark"><div class="av" style="background:#fafafa;color:#09090b"><svg width="52" height="52"><use href="#horizon"/></svg></div></div></div><div class="name"><b>B</b>Noir sur blanc</div><div class="desc">Plus léger, se perd un peu sur fond clair.</div></button>
+    <button class="opt" data-v="C"><div class="tiles"><div class="tile light"><div class="av teal" style="background:#09090b;color:#fafafa"><svg width="52" height="52"><use href="#horizon"/></svg></div></div><div class="tile dark"><div class="av teal" style="background:#09090b;color:#fafafa;border:1px solid #27272a"><svg width="52" height="52"><use href="#horizon"/></svg></div></div></div><div class="name"><b>C</b>Soleil sarcelle</div><div class="desc">Le soleil prend la couleur des agents au travail : une seule touche de couleur, reconnaissable.</div></button>
+  </div>
+</section>
+
+<section data-q="3">
+  <h2>3. Le wordmark des README</h2>
+  <p class="q">La bannière en tête de README, en version claire et sombre (balise picture de GitHub).</p>
+  <div class="opts">
+    <button class="opt wide" data-v="A"><div class="tiles"><div class="tile dark"><span class="word"><svg width="36" height="36"><use href="#horizon"/></svg>Tomorrow <small>Code</small></span></div><div class="tile light"><span class="word"><svg width="36" height="36"><use href="#horizon"/></svg>Tomorrow <small>Code</small></span></div></div><div class="name"><b>A</b>Symbole + nom du produit<span class="rec">recommandé</span></div><div class="desc">« Tomorrow » plein, le produit en retrait : la même grille sert à Skills.</div></button>
+    <button class="opt wide" data-v="B"><div class="tiles"><div class="tile dark"><span class="word">tmrw<svg width="48" height="17"><use href="#hz"/></svg></span></div><div class="tile light"><span class="word">tmrw<svg width="48" height="17"><use href="#hz"/></svg></span></div></div><div class="name"><b>B</b>tmrw + horizon (comme le web)</div><div class="desc">Identique à l'en-tête du web. Court, mais le nom « Tomorrow Code » disparaît.</div></button>
+    <button class="opt wide" data-v="C"><div class="tiles"><div class="tile dark"><span class="word mono"><svg width="36" height="36"><use href="#horizon"/></svg>tomorrow-code</span></div><div class="tile light"><span class="word mono"><svg width="36" height="36"><use href="#horizon"/></svg>tomorrow-code</span></div></div><div class="name"><b>C</b>Monospace</div><div class="desc">Ton terminal, colle au nom du dépôt. Plus technique, moins grand public.</div></button>
+  </div>
+</section>
+
+<section data-q="4">
+  <h2>4. La famille : Tomorrow Skills</h2>
+  <p class="q">Comment Skills se distingue de Code sans casser la marque.</p>
+  <div class="opts">
+    <button class="opt wide" data-v="A"><div class="tiles"><div class="tile dark"><span class="word"><svg width="36" height="36"><use href="#horizon"/></svg>Tomorrow <small>Skills</small></span></div><div class="tile light"><span class="word"><svg width="36" height="36"><use href="#horizon"/></svg>Tomorrow <small>Skills</small></span></div></div><div class="name"><b>A</b>Même symbole, autre mot<span class="rec">recommandé</span></div><div class="desc">Une seule marque, le nom suffit. Le plus sobre.</div></button>
+    <button class="opt wide" data-v="B"><div class="tiles"><div class="tile dark"><span class="word"><svg width="36" height="36"><use href="#spark"/></svg>Tomorrow <small>Skills</small></span></div><div class="tile light"><span class="word"><svg width="36" height="36"><use href="#spark"/></svg>Tomorrow <small>Skills</small></span></div></div><div class="name"><b>B</b>Le soleil devient une étincelle</div><div class="desc">Même t, la forme du point haut change selon le produit.</div></button>
+    <button class="opt wide" data-v="C"><div class="tiles"><div class="tile dark"><span class="word teal"><svg width="30" height="30"><use href="#horizon"/></svg>Code</span>&nbsp;&nbsp;&nbsp;<span class="word amber"><svg width="30" height="30"><use href="#horizon"/></svg>Skills</span></div><div class="tile light"><span class="word teal"><svg width="30" height="30"><use href="#horizon"/></svg>Code</span>&nbsp;&nbsp;&nbsp;<span class="word amber"><svg width="30" height="30"><use href="#horizon"/></svg>Skills</span></div></div><div class="name"><b>C</b>Une couleur de soleil par produit</div><div class="desc">Sarcelle pour Code, ambre pour Skills ; l'org reste noir et blanc.</div></button>
+  </div>
+</section>
+</main>
+<div class="bar"><code id="answer">1? 2? 3? 4?</code><button id="copy">Copier</button></div>
+<script>
+const pick = {};
+document.querySelectorAll("section[data-q]").forEach((s) => {
+  s.querySelectorAll(".opt").forEach((b) => b.addEventListener("click", () => {
+    s.querySelectorAll(".opt").forEach((o) => o.classList.remove("on"));
+    b.classList.add("on");
+    pick[s.dataset.q] = b.dataset.v;
+    document.getElementById("answer").textContent = ["1", "2", "3", "4"].map((q) => q + (pick[q] || "?")).join(" ");
+  }));
+});
+document.getElementById("copy").addEventListener("click", () => {
+  try { navigator.clipboard.writeText(document.getElementById("answer").textContent); } catch (e) {}
+});
+</script>
+</body>
+</html>

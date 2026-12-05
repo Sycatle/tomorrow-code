@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{Inbox, InboxKind, Parked, SessionId};
 
-/// The statuses of the rows of the parity matrix (`docs/parity.md`).
+/// The statuses of the rows of the parity matrix (`docs/internal/parity.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParityMatrix {
     rows: usize,
@@ -13,7 +13,7 @@ pub struct ParityMatrix {
 }
 
 impl ParityMatrix {
-    /// Reads the table rows outside the « Hors périmètre » section, as `docs/parity-totals.sh`
+    /// Reads the table rows outside the « Hors périmètre » section, as `docs/internal/parity-totals.sh`
     /// does: the status is the last cell of a row.
     pub fn parse(text: &str) -> Self {
         let (mut rows, mut open, mut out) = (0, 0, false);

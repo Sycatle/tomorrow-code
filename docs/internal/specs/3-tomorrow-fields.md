@@ -11,7 +11,7 @@ updated: 2026-12-03
 # Champs `tomorrow.*`, version 1
 
 Interface publique (ADR 0006) par laquelle un plugin Claude Code déclare à `tmrw` sa méthode, ses preuves, sa
-frontière de décision et ses agents de revue. Figée avec senior-mode le 2026-12-02 (`docs/decisions.md`). `tmrw`
+frontière de décision et ses agents de revue. Figée avec senior-mode le 2026-12-02 (`docs/internal/decisions.md`). `tmrw`
 les lit à la tranche 5 ; avant, il les ignore sans erreur. Claude Code ne les lit pas.
 
 ## plugin.json

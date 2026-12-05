@@ -77,7 +77,7 @@
     { v: "crates/tmrw-core/src/agent.rs", k: "fichier" },
     { v: "crates/tmrw-store/src/writer.rs", k: "fichier" },
     { v: "crates/tmrw-context/", k: "dossier" },
-    { v: "docs/decisions.md", k: "fichier" },
+    { v: "docs/internal/decisions.md", k: "fichier" },
     { v: "bench/perf.sh", k: "fichier" },
     { v: "SseDecoder::decode", k: "symbole" },
     { v: "JournalService", k: "symbole" },

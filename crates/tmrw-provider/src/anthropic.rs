@@ -347,7 +347,7 @@ impl Inner {
     }
 
     /// The login found first, else the key of `apiKeyHelper` (a login comes first,
-    /// docs/decisions.md).
+    /// docs/internal/decisions.md).
     async fn credential(&self) -> Result<Credential, ProviderError> {
         if let Some(token) = &self.config.auth_token {
             return Ok(Credential::Gateway(token.clone()));
