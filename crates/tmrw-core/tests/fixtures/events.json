@@ -233,6 +233,13 @@
     }
   },
   {
+    "type": "subagent_activity",
+    "session_id": "s1",
+    "id": "a1",
+    "title": "Reading a file",
+    "tool": "Read"
+  },
+  {
     "type": "worktree_conflict",
     "session_id": "s1",
     "file": "f",

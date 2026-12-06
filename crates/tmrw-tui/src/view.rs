@@ -3293,7 +3293,8 @@ mod tests {
 
         assert!(screen.contains("› list the files"), "{screen}");
         assert!(screen.contains("I will look."), "{screen}");
-        assert!(screen.contains("⏺ Bash(ls -la)"), "{screen}");
+        assert!(screen.contains("⏺ Running a command"), "{screen}");
+        assert!(screen.contains("\n    ls -la\n"), "{screen}");
         assert!(screen.contains("  ✓ <$0.01"), "{screen}");
         assert!(!screen.contains("esc to interrupt"), "{screen}");
     }
@@ -3346,7 +3347,7 @@ mod tests {
         let mut app = app();
         editing_turn(&mut app, "add the --agents flag", 1_000);
         let open = screen(&mut app, 100, 20);
-        assert!(open.contains("⏺ Update(src/date.rs)  +3 −1"), "{open}");
+        assert!(open.contains("⏺ Editing date.rs  +3 −1"), "{open}");
         assert!(open.contains("  ✓ 1 file · 112 tests ok"), "{open}");
 
         app.send("fix the date parser".into());
@@ -3362,7 +3363,7 @@ mod tests {
         assert!(screen.contains("  ✓ 1 file · 112 tests ok"), "{screen}");
         assert!(screen.contains("Done."), "the answer stays: {screen}");
         assert!(
-            screen.contains("Update(src/date.rs)  +3 −1"),
+            screen.contains("Editing date.rs  +3 −1"),
             "the call keeps its line: {screen}"
         );
         let last = screen
@@ -3404,11 +3405,11 @@ mod tests {
         app.apply(Action::Transcript);
         let keys = screen(&mut app, 100, 30);
         assert!(keys.contains("n/N failures · enter folds"), "{keys}");
-        let (_, last) = row_of(&mut app, "⏺ Bash(cargo build)").unwrap();
+        let (_, last) = row_of(&mut app, "⏺ Build").unwrap();
         assert_ne!(last, tint, "the cursor starts on the last element");
 
         app.apply(Action::Insert('N'));
-        let (_, failure) = row_of(&mut app, "Bash(cargo build)").unwrap();
+        let (_, failure) = row_of(&mut app, "⏺ Build").unwrap();
         assert_eq!(failure, tint, "N goes back to the failure");
 
         app.apply(Action::Insert('['));
@@ -3416,7 +3417,7 @@ mod tests {
         let (row, prompt) = row_of(&mut app, "add the --agents flag").unwrap();
         assert!(!row.starts_with("▸"), "Ctrl+O opens every turn: {row}");
         assert_eq!(prompt, tint);
-        assert!(screen(&mut app, 100, 30).contains("Update(src/date.rs)"));
+        assert!(screen(&mut app, 100, 30).contains("Editing date.rs"));
 
         app.apply(Action::Submit);
         let (row, _) = row_of(&mut app, "add the --agents flag").unwrap();
@@ -3425,12 +3426,12 @@ mod tests {
             "Enter folds: {row}"
         );
         let folded = screen(&mut app, 100, 30);
-        assert!(folded.contains("Update(src/date.rs)"), "{folded}");
+        assert!(folded.contains("Editing date.rs"), "{folded}");
 
         app.apply(Action::Submit);
         let opened = screen(&mut app, 100, 30);
         assert!(
-            opened.contains("Update(src/date.rs)"),
+            opened.contains("Editing date.rs"),
             "Enter reopens: {opened}"
         );
 
@@ -3549,7 +3550,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         assert_eq!(paths.len(), 2, "{paths:?}\n{screen}");
         let (x, y, path) = paths[0];
         assert_eq!(path, "src/date.rs");
-        assert!(rows[y as usize][..].contains("Update(src/date.rs)"));
+        assert!(rows[y as usize - 1].contains("Editing date.rs"), "{screen}");
         assert_eq!(
             rows[y as usize]
                 .chars()
@@ -3689,7 +3690,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let screen = screen(&mut app, 80, 16);
 
-        assert!(screen.contains("⏺ Write(new.rs)  +12"), "{screen}");
+        assert!(screen.contains("⏺ Writing new.rs  +12"), "{screen}");
         assert!(screen.contains("⎿  12 changed lines"), "{screen}");
         assert!(screen.contains("⎿  46 passed · 2 failed"), "{screen}");
         assert!(
@@ -3773,7 +3774,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         assert!(rows[plan + 1].ends_with("working"), "{screen}");
         assert!(rows[plan + 2].starts_with("● tests"), "{screen}");
         assert!(
-            rows[plan + 3].contains("Delegating: adding zone cases"),
+            rows[plan + 3].contains("adding zone cases · 0s"),
             "{screen}"
         );
     }
@@ -3864,7 +3865,8 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let screen = screen(&mut app, 80, 14);
 
-        assert!(screen.contains("Write(/work/a.txt) — denied"), "{screen}");
+        assert!(screen.contains("⏺ Writing a.txt — denied"), "{screen}");
+        assert!(screen.contains("\n    /work/a.txt\n"), "{screen}");
         assert!(
             screen.contains("⎿ tmrw cannot ask for approval yet"),
             "{screen}"
@@ -3902,7 +3904,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         let accord = "⎿  Allowed by judge · runs the project's tests";
 
         let story = screen(&mut app, 100, 14);
-        assert!(story.contains("Bash(cargo test)"), "{story}");
+        assert!(story.contains("Running a command"), "{story}");
         assert!(!story.contains("Allowed by judge"), "{story}");
         app.apply(Action::Transcript);
         let transcript = screen(&mut app, 100, 14);
@@ -3992,7 +3994,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         app.on_event(&tool_result("t1", "done", false));
         app.on_event(&text("gamma"));
         let wide = screen(&mut app, 80, 12);
-        assert!(wide.contains("Bash(ls) — done"), "{wide}");
+        assert!(wide.contains("Running a command — done"), "{wide}");
         assert!(wide.contains("⏺ gamma"), "{wide}");
 
         let narrow = screen(&mut app, 8, 12);
@@ -4008,7 +4010,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         }
 
         let end = screen(&mut app, 40, 10);
-        assert!(end.contains("Bash()"), "{end}");
+        assert!(end.contains("Running a command"), "{end}");
         assert!(!end.contains("line 0\n"), "{end}");
 
         app.apply(Action::ScrollUp(10_000));
