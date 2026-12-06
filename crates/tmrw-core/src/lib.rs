@@ -70,10 +70,10 @@ use tmrw_provider::{
     SharedMessage, StopReason, ToolContent, Usage,
 };
 pub use tmrw_tools::{
-    Answer, ApprovedMode, BashEditDiff, Caution, DeferredCall, FileDiff, Finding, FindingSeverity,
-    Findings, FixOutcome, ForkedSkill, Hunk, Inquiry, InquiryOption, InquiryQuestion, Question,
-    Refusal, Reply, ReviewLevel, ReviewedFile, ReviewedHunk, RuleScope, SecurityEvent, StoppedBy,
-    SubagentEnd, Topic, TurnReview, Verdict, security,
+    Answer, ApprovedMode, AutoUnavailable, BashEditDiff, Caution, DeferredCall, FileDiff, Finding,
+    FindingSeverity, Findings, FixOutcome, ForkedSkill, Hunk, Inquiry, InquiryOption,
+    InquiryQuestion, Question, Refusal, Reply, ReviewLevel, ReviewedFile, ReviewedHunk, RuleScope,
+    SecurityEvent, StoppedBy, SubagentEnd, Topic, TurnReview, Verdict, security,
 };
 
 pub use agent::{AgentConfig, Core, MAX_TURNS, ToolFactory, agent_lines};

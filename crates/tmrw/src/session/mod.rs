@@ -98,7 +98,7 @@ use crate::options::{Discovery, RunOptions};
 use commands::SessionCommands;
 use hooks::{HookLog, HookSources, ToolHooks};
 pub use interface::Interface;
-pub use permissions::{Audience, Permissions};
+pub use permissions::{Audience, Cycled, Permissions};
 use permissions::{Guard, Guarded};
 pub use plan::SessionPlan;
 pub use prompt_tool::{PromptTool, STDIO};

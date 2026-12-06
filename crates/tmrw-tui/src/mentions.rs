@@ -408,8 +408,8 @@ mod tests {
             fn remember(&self, _: &str, _: tmrw_core::RuleScope) -> Result<(), String> {
                 Ok(())
             }
-            fn cycle_mode(&self) -> String {
-                String::new()
+            fn cycle_mode(&self) -> crate::Cycle {
+                crate::Cycle::To(String::new())
             }
             fn mode(&self) -> String {
                 String::new()

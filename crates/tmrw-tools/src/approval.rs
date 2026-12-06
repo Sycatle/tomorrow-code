@@ -227,6 +227,19 @@ pub enum ApprovedMode {
     Default,
 }
 
+/// Why the auto mode cannot be reached now: Shift+Tab and the web pass it by, saying so.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoUnavailable {
+    /// The fast tier is on: the auto mode is off while it is.
+    FastMode,
+    /// No classifier judges the calls: the judge's backend is unknown.
+    NoClassifier,
+    /// The user switched the judge off (`judge.mode: off`, `TMRW_JUDGE=off`).
+    ClassifierOff,
+}
+
 /// Where an allow rule that the person gives from a question is kept: Claude Code's destinations
 /// `session`, `localSettings` and `userSettings`, in tmrw's own files (ADR 0019).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

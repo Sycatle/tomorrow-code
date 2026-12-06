@@ -40,6 +40,8 @@ pub(crate) enum Choice {
     Theme(String),
     /// Leave things as they are.
     NeverMind,
+    /// Accept the auto mode, on its screen of accord.
+    AcceptAuto,
     /// Switch to this model, which a `PreModelSwitch` hook asked to confirm.
     ConfirmSwitch(String),
     /// A prompt typed earlier, back into the input (Ctrl+R).

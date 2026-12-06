@@ -155,6 +155,25 @@ pub struct Permissions {
     exposure: Arc<Exposure>,
     /// `~/.claude`, or `$CLAUDE_CONFIG_DIR`: where the user's settings are.
     config_dir: Option<PathBuf>,
+    /// The fast tier is on, which keeps the auto mode out of Shift+Tab.
+    fast: Arc<AtomicBool>,
+    /// The person accepted the auto mode once (`autoMode.accepted` of the user's `tmrw.jsonc`),
+    /// or the session started in it: Shift+Tab goes to it without asking.
+    auto_accepted: Arc<AtomicBool>,
+}
+
+/// Where Shift+Tab went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cycled {
+    To(PermissionMode),
+    /// The auto mode was passed by, for `why`: the mode is the one after it.
+    Skipped {
+        mode: PermissionMode,
+        why: tmrw_core::AutoUnavailable,
+    },
+    /// The auto mode comes next, and the person has not accepted it yet: the mode stays until
+    /// [`Permissions::accept_auto`].
+    Consent,
 }
 
 /// What the `sandbox` settings came to on this machine.
@@ -296,6 +315,9 @@ impl Permissions {
         let mut permissions = Self::with_flags(policy, mode, allowed, disallowed, audience, cwd);
         refused.extend(permissions.read().policy.rule_warnings());
         permissions.user = user_dir.as_deref().map(RuleFile::user);
+        if user_dir.as_deref().is_some_and(auto_accepted_in) {
+            permissions.auto_accepted.store(true, Ordering::Relaxed);
+        }
         permissions.warnings = refused;
         permissions.config_dir.clone_from(&config_dir);
         permissions.start_sandbox(cwd, home.as_deref(), config_dir.as_deref());
@@ -343,6 +365,8 @@ impl Permissions {
             blocked: Arc::default(),
             injection: Arc::default(),
             exposure: Arc::default(),
+            fast: Arc::default(),
+            auto_accepted: Arc::new(AtomicBool::new(mode == PermissionMode::Auto)),
         }
     }
 
@@ -688,22 +712,70 @@ impl Permissions {
             .is_some_and(|guard| guard.is_marked(&session))
     }
 
-    /// Moves to the next mode of Shift+Tab: `default`, `acceptEdits`, `plan`, `bypassPermissions`
-    /// when it is offered, and back. Any other mode goes back to `default`.
-    pub fn cycle_mode(&self) -> PermissionMode {
+    /// Moves to the next mode of Shift+Tab: `default`, `acceptEdits`, `plan`, `auto`,
+    /// `bypassPermissions` when it is offered, and back. Any other mode goes back to `default`.
+    /// `auto` is passed by while its classifier is missing, and waits for the person's accord
+    /// the first time.
+    pub fn cycle_mode(&self) -> Cycled {
+        let unavailable = self.auto_unavailable();
         let mut live = self.write();
-        let next = match live.mode {
-            PermissionMode::Default | PermissionMode::Manual | PermissionMode::Auto => {
-                PermissionMode::AcceptEdits
-            }
-            PermissionMode::AcceptEdits => PermissionMode::Plan,
-            PermissionMode::Plan if live.bypass_offered => PermissionMode::BypassPermissions,
-            PermissionMode::Plan | PermissionMode::DontAsk | PermissionMode::BypassPermissions => {
-                PermissionMode::Default
-            }
+        let after_auto = if live.bypass_offered {
+            PermissionMode::BypassPermissions
+        } else {
+            PermissionMode::Default
         };
+        let next = match live.mode {
+            PermissionMode::Default | PermissionMode::Manual => PermissionMode::AcceptEdits,
+            PermissionMode::AcceptEdits => PermissionMode::Plan,
+            PermissionMode::Plan => PermissionMode::Auto,
+            PermissionMode::Auto => after_auto,
+            PermissionMode::DontAsk | PermissionMode::BypassPermissions => PermissionMode::Default,
+        };
+        if next == PermissionMode::Auto {
+            if let Some(why) = unavailable {
+                live.switch(after_auto);
+                return Cycled::Skipped {
+                    mode: after_auto,
+                    why,
+                };
+            }
+            if !self.auto_accepted.load(Ordering::Relaxed) {
+                return Cycled::Consent;
+            }
+        }
         live.switch(next);
-        next
+        Cycled::To(next)
+    }
+
+    /// Why the auto mode cannot be reached now: the fast tier is on, or no classifier judges.
+    pub fn auto_unavailable(&self) -> Option<tmrw_core::AutoUnavailable> {
+        if self.fast.load(Ordering::Relaxed) {
+            return Some(tmrw_core::AutoUnavailable::FastMode);
+        }
+        match self.judge.get() {
+            Some(zone) => zone.unavailable(),
+            None => Some(tmrw_core::AutoUnavailable::NoClassifier),
+        }
+    }
+
+    /// The fast tier is on or off from now on (`/fast`).
+    pub fn set_fast(&self, on: bool) {
+        self.fast.store(on, Ordering::Relaxed);
+    }
+
+    /// The person accepted the auto mode: it is kept in `autoMode.accepted` of the user's
+    /// `tmrw.jsonc`, and the session goes to it.
+    ///
+    /// # Errors
+    /// A sentence for the person: the accord could not be saved; the session is in auto mode all
+    /// the same.
+    pub fn accept_auto(&self) -> Result<(), String> {
+        self.auto_accepted.store(true, Ordering::Relaxed);
+        self.write().switch(PermissionMode::Auto);
+        match &self.user {
+            Some(user) => user.set(["autoMode", "accepted"], serde_json::Value::Bool(true)),
+            None => Ok(()),
+        }
     }
 
     /// Takes back `left`, the mode a resumed session was left in, unless it is
@@ -1897,6 +1969,17 @@ impl Permissions {
             Decision::Ask(ask) => Err(self.unanswered_text(&ask)),
         }
     }
+}
+
+/// Whether the user's `tmrw.jsonc` in `dir` keeps the accord to the auto mode.
+fn auto_accepted_in(dir: &Path) -> bool {
+    tmrw_policy::SettingsFiles::read_user_tmrw(dir)
+        .files()
+        .first()
+        .and_then(|file| serde_json::from_str::<serde_json::Value>(file.json()).ok())
+        .is_some_and(|json| {
+            json.pointer("/autoMode/accepted") == Some(&serde_json::Value::Bool(true))
+        })
 }
 
 /// `manual` is Claude Code's name for `default`; `auto` has no classifier yet, so it asks.
@@ -3350,33 +3433,105 @@ mod tests {
         );
     }
 
+    /// Permissions at the terminal with a classifier, and the auto mode accepted when `accepted`.
+    fn with_classifier(dir: &Path, mode: PermissionMode, accepted: bool) -> Permissions {
+        use super::super::gray_zone::{JudgeMode, Opinion};
+        let p = at_terminal(dir, mode);
+        p.judge_with(GrayZone::with(
+            JudgeMode::Shadow,
+            Arc::new(Judging(Opinion::Allow(String::new()))),
+            std::time::Duration::from_secs(5),
+        ));
+        p.auto_accepted.store(accepted, Ordering::Relaxed);
+        p
+    }
+
     #[test]
-    fn shift_tab_goes_round_default_accept_edits_plan_and_acts_on_the_policy() {
+    fn shift_tab_goes_round_default_accept_edits_plan_auto_and_acts_on_the_policy() {
         let dir = tempfile::tempdir().unwrap();
-        let p = at_terminal(dir.path(), PermissionMode::Default);
+        let p = with_classifier(dir.path(), PermissionMode::Default, true);
         let edit = json!({ "file_path": "a" });
         assert!(p.check("Edit", &edit).is_err());
 
-        assert_eq!(p.cycle_mode(), PermissionMode::AcceptEdits);
+        assert_eq!(p.cycle_mode(), Cycled::To(PermissionMode::AcceptEdits));
         assert!(p.check("Edit", &edit).is_ok());
-        assert_eq!(p.cycle_mode(), PermissionMode::Plan);
+        assert_eq!(p.cycle_mode(), Cycled::To(PermissionMode::Plan));
         assert!(p.check("Edit", &edit).is_err());
-        assert_eq!(p.cycle_mode(), PermissionMode::Default);
+        assert_eq!(p.cycle_mode(), Cycled::To(PermissionMode::Auto));
+        assert_eq!(p.cycle_mode(), Cycled::To(PermissionMode::Default));
 
         let bypass = at_terminal(dir.path(), PermissionMode::BypassPermissions);
-        assert_eq!(bypass.cycle_mode(), PermissionMode::Default);
+        assert_eq!(bypass.cycle_mode(), Cycled::To(PermissionMode::Default));
         assert!(bypass.check("Bash", &bash("npm test")).is_err());
     }
 
     #[test]
-    fn an_offered_bypass_comes_after_plan_in_the_cycle() {
+    fn an_offered_bypass_comes_after_auto_in_the_cycle() {
         let dir = tempfile::tempdir().unwrap();
-        let p = at_terminal(dir.path(), PermissionMode::Plan);
+        let p = with_classifier(dir.path(), PermissionMode::Plan, true);
         p.clone().offer_bypass();
 
-        assert_eq!(p.cycle_mode(), PermissionMode::BypassPermissions);
+        assert_eq!(p.cycle_mode(), Cycled::To(PermissionMode::Auto));
+        assert_eq!(
+            p.cycle_mode(),
+            Cycled::To(PermissionMode::BypassPermissions)
+        );
         assert!(p.check("Edit", &json!({ "file_path": "a" })).is_ok());
-        assert_eq!(p.cycle_mode(), PermissionMode::Default);
+        assert_eq!(p.cycle_mode(), Cycled::To(PermissionMode::Default));
+    }
+
+    #[test]
+    fn the_auto_mode_waits_for_the_accord_once_and_keeps_it_in_the_user_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = with_classifier(dir.path(), PermissionMode::Plan, false);
+        p.user = Some(RuleFile::user(dir.path()));
+
+        assert_eq!(p.cycle_mode(), Cycled::Consent);
+        assert_eq!(p.mode(), PermissionMode::Plan, "a refusal stays in plan");
+        assert_eq!(p.cycle_mode(), Cycled::Consent, "asked again");
+        p.accept_auto().unwrap();
+        assert_eq!(p.mode(), PermissionMode::Auto);
+        assert!(auto_accepted_in(dir.path()));
+
+        p.restore(PermissionMode::Plan);
+        assert_eq!(
+            p.cycle_mode(),
+            Cycled::To(PermissionMode::Auto),
+            "no question"
+        );
+
+        let started = at_terminal(dir.path(), PermissionMode::Auto);
+        assert!(
+            started.auto_accepted.load(Ordering::Relaxed),
+            "--permission-mode auto"
+        );
+    }
+
+    #[test]
+    fn shift_tab_passes_the_auto_mode_by_while_its_classifier_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let none = at_terminal(dir.path(), PermissionMode::Plan);
+        assert_eq!(
+            none.cycle_mode(),
+            Cycled::Skipped {
+                mode: PermissionMode::Default,
+                why: tmrw_core::AutoUnavailable::NoClassifier,
+            }
+        );
+
+        let fast = with_classifier(dir.path(), PermissionMode::Plan, true);
+        fast.offer_bypass();
+        fast.set_fast(true);
+        assert_eq!(
+            fast.cycle_mode(),
+            Cycled::Skipped {
+                mode: PermissionMode::BypassPermissions,
+                why: tmrw_core::AutoUnavailable::FastMode,
+            }
+        );
+        fast.set_fast(false);
+        fast.restore(PermissionMode::Plan);
+        assert_eq!(fast.cycle_mode(), Cycled::To(PermissionMode::Auto));
     }
 
     #[test]

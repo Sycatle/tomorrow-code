@@ -75,8 +75,9 @@ pub use agent_runs::{StopCause, StoppedBy, SubagentEnd};
 pub use announcer::DeferredAnnouncer;
 pub use apply_patch::ApplyPatch;
 pub use approval::{
-    APPROVER, Answer, ApprovedMode, Approver, Caution, Inquiry, InquiryOption, InquiryQuestion,
-    OnBehalfOf, Question, Reply, RuleScope, Topic, ask_user, current_approver, park_user,
+    APPROVER, Answer, ApprovedMode, Approver, AutoUnavailable, Caution, Inquiry, InquiryOption,
+    InquiryQuestion, OnBehalfOf, Question, Reply, RuleScope, Topic, ask_user, current_approver,
+    park_user,
 };
 pub use artifact::{Artifact, ArtifactShelf, Page};
 pub use ask::{AskUserQuestion, RequestUserInput, decision_text};

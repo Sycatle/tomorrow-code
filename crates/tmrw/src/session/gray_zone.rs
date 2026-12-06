@@ -445,6 +445,17 @@ impl GrayZone {
             .unwrap_or_default()
     }
 
+    /// Why the auto mode has no classifier: no judge, or one the user switched off.
+    pub(super) fn unavailable(&self) -> Option<tmrw_core::AutoUnavailable> {
+        if self.judge.is_none() {
+            Some(tmrw_core::AutoUnavailable::NoClassifier)
+        } else if self.mode == JudgeMode::Off {
+            Some(tmrw_core::AutoUnavailable::ClassifierOff)
+        } else {
+            None
+        }
+    }
+
     /// Keeps the opinions in `journal`, each under the session of its call.
     #[must_use]
     pub(super) fn journaled(self, journal: Arc<dyn Journal>) -> Self {

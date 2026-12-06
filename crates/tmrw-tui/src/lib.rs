@@ -83,7 +83,7 @@ pub use mcp::McpServers;
 pub use memory_panel::{AutoDreamRow, AutoMemoryToggle, MemoryDialog, MemoryRow};
 pub use onboarding::{Detected, Onboarding};
 pub use permission::{
-    CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
+    CallChoice, Choice, Cycle, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
 pub use permissions_panel::{BlockedCall, PermissionsDialog, RuleKind, RuleRow, RuleWhere};
 pub use run::run;

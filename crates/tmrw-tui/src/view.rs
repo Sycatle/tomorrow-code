@@ -2538,7 +2538,10 @@ fn task_line(
     let room = width.saturating_sub(tail.width() + 2).max(1);
     let text = wrap::truncate(&clean(&format!("{} {}", task.name, task.doing())), room);
     let text = match selected {
-        true => Span::styled(format!(" {text}"), Style::new().add_modifier(Modifier::REVERSED)),
+        true => Span::styled(
+            format!(" {text}"),
+            Style::new().add_modifier(Modifier::REVERSED),
+        ),
         false => Span::raw(format!(" {text}")),
     };
     Line::from(vec![
@@ -2865,6 +2868,10 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
         Some(Hint::Copied) => Some(words::footer::copied(lang)),
         None => None,
     };
+    let skipped = app
+        .auto_skipped()
+        .map(|why| crate::mode::unavailable(why, lang));
+    let hint = hint.or(skipped.as_deref());
     // Claude Code parts the mode from what follows with a grey middle dot.
     let dot = if left.is_empty() { "" } else { " · " };
     let used: usize = left.iter().map(|span| span.content.width()).sum();
@@ -4496,8 +4503,8 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             Ok(())
         }
 
-        fn cycle_mode(&self) -> String {
-            "plan".into()
+        fn cycle_mode(&self) -> crate::Cycle {
+            crate::Cycle::To("plan".into())
         }
 
         fn mode(&self) -> String {

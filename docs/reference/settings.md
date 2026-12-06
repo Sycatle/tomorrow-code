@@ -226,6 +226,16 @@ Memory reserve (MB)
 
 Memory left to the system: subagents do not use beyond it, and `tmrw doctor` warns when the available memory falls below it. `auto`: 10% of the RAM.
 
+### `autoMode.accepted`
+
+Auto mode accepted
+
+- Type: true or false
+- Default: `false`
+- Scopes: user
+
+The accord given once to the auto mode: Shift+Tab and the web go to it without asking again. The classifier decides the calls no rule settles; a sandbox escape stays the person's.
+
 ### `autoDreamEnabled`
 
 Auto-dream

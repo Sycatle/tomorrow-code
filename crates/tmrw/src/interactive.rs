@@ -19,7 +19,7 @@ use std::time::Duration;
 use tmrw_config::{FirstRun, Probe, Report, Schema, SettingsStore};
 use tmrw_provider::{AuthStore, Message, Provider};
 use tmrw_tui::{
-    App, CodeModeAnswer, FileIndex, Header, Level, PermissionControl, TrustAnswer, Update,
+    App, CodeModeAnswer, Cycle, FileIndex, Header, Level, PermissionControl, TrustAnswer, Update,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -27,8 +27,8 @@ use crate::login::{LoginSettings, ScreenLogin};
 use crate::options::RunOptions;
 use crate::session::code_mode;
 use crate::session::{
-    Audience, Connection, Ending, Env, Harness, Interface, Permissions, Preflight, Progress,
-    SessionInfo, SessionPlan, Started, Startup,
+    Audience, Connection, Cycled, Ending, Env, Harness, Interface, Permissions, Preflight,
+    Progress, SessionInfo, SessionPlan, Started, Startup,
 };
 use crate::settings;
 use crate::trust::{Folder, Opening};
@@ -45,8 +45,24 @@ impl PermissionControl for Controls {
         self.0.remember(rule, scope)
     }
 
-    fn cycle_mode(&self) -> String {
-        self.0.cycle_mode().name().to_owned()
+    fn cycle_mode(&self) -> Cycle {
+        match self.0.cycle_mode() {
+            Cycled::To(mode) => Cycle::To(mode.name().to_owned()),
+            Cycled::Skipped { mode, why } => Cycle::Skipped {
+                mode: mode.name().to_owned(),
+                why,
+            },
+            Cycled::Consent => Cycle::Consent,
+        }
+    }
+
+    fn accept_auto(&self) -> Result<String, String> {
+        let saved = self.0.accept_auto();
+        saved.map(|()| self.mode())
+    }
+
+    fn set_fast(&self, on: bool) {
+        self.0.set_fast(on);
     }
 
     fn mode(&self) -> String {

@@ -24,8 +24,20 @@ pub trait PermissionControl: Send + Sync {
     /// A sentence for the person: the rule is not one, or saving it failed.
     fn remember(&self, rule: &str, scope: RuleScope) -> Result<(), String>;
 
-    /// Moves to the next permission mode and returns its name.
-    fn cycle_mode(&self) -> String;
+    /// Moves to the next permission mode, as Shift+Tab does.
+    fn cycle_mode(&self) -> Cycle;
+
+    /// The person accepted the auto mode on its screen: the host keeps the accord and goes to it.
+    /// Returns the name of the mode in force.
+    ///
+    /// # Errors
+    /// A sentence for the person: the accord could not be saved.
+    fn accept_auto(&self) -> Result<String, String> {
+        Ok(self.mode())
+    }
+
+    /// The fast tier is on or off from now on (`/fast`), which the auto mode depends on.
+    fn set_fast(&self, _on: bool) {}
 
     /// The name of the permission mode in force: a tool call may change it (`EnterPlanMode`, an
     /// approved plan).
@@ -42,6 +54,20 @@ pub trait PermissionControl: Send + Sync {
     /// (`.env`, the settings...). It reads the disk and the rules, so it is asked on a blocking
     /// thread.
     fn may_attach(&self, path: &Path) -> bool;
+}
+
+/// Where Shift+Tab went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cycle {
+    /// To the mode of this name.
+    To(String),
+    /// The auto mode was passed by, for `why`: to the mode of this name, the one after it.
+    Skipped {
+        mode: String,
+        why: tmrw_core::AutoUnavailable,
+    },
+    /// The auto mode comes next and waits for the person's accord: the mode has not changed.
+    Consent,
 }
 
 /// How long a question that comes up ignores the keys: a key meant for the input that the

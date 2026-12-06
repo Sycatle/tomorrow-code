@@ -486,7 +486,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 46] = [
+static SETTINGS: [Setting; 47] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -837,6 +837,21 @@ static SETTINGS: [Setting; 46] = [
             "How the model answers: `default`, `Proactive`, `Concise`, `Explanatory`, `Learning`, \
              or a style of `.claude/output-styles/` or of a plugin. `/output-style` changes it; \
              the status line gets it in `output_style.name`.",
+        ),
+    ),
+    Setting::new(
+        "autoMode.accepted",
+        Group::Agents,
+        Kind::Bool { default: false },
+        USER,
+        Localized::new("Mode auto accepté", "Auto mode accepted"),
+        Localized::new(
+            "L'accord donné une fois au mode auto : Shift+Tab et le web y passent sans redemander. \
+             Le classifieur décide des appels qu'aucune règle ne tranche ; une évasion du sandbox \
+             reste à la personne.",
+            "The accord given once to the auto mode: Shift+Tab and the web go to it without \
+             asking again. The classifier decides the calls no rule settles; a sandbox escape \
+             stays the person's.",
         ),
     ),
     Setting::new(

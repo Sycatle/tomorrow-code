@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use tmrw_config::{Lang, Report, Scope, SettingsStore};
 use tmrw_core::{
-    Answer, ApprovedMode, Checkout, Command, Delivery, DiffScope, EditDiff, Event, Gauge,
-    InboxKind, MissionNode, PlanStep, Proposal, Question, QueuedPrompt, RuleScope, SnapshotError,
-    Topic, TreeCost, TurnReview, WaitingSession, WindowPace,
+    Answer, ApprovedMode, AutoUnavailable, Checkout, Command, Delivery, DiffScope, EditDiff, Event,
+    Gauge, InboxKind, MissionNode, PlanStep, Proposal, Question, QueuedPrompt, RuleScope,
+    SnapshotError, Topic, TreeCost, TurnReview, WaitingSession, WindowPace,
 };
 use tmrw_provider::{Effort, ImageSource, Message, Usage};
 
@@ -55,6 +55,7 @@ use crate::mcp::McpServers;
 use crate::memory_panel::{MemoryOutcome, MemoryPanel};
 use crate::mentions;
 use crate::pager::Pager;
+use crate::permission::Cycle;
 use crate::permission::{
     CallChoice, Choice, Decision, Dialog, EnterChoice, PermissionControl, PlanChoice,
 };
@@ -300,6 +301,8 @@ pub struct App {
     effort_after_switch: Option<Effort>,
     /// `/fast` turned the fast tier on or off; `None` while the session is as it started.
     fast: Option<bool>,
+    /// Why Shift+Tab passed the auto mode by, and when: the footer says it a few seconds.
+    auto_skipped: Option<(AutoUnavailable, Instant)>,
     /// The side panel as the user set it with Ctrl+\; `None` leaves it to the width.
     side: Option<bool>,
     /// The width of the terminal at the last frame.
@@ -549,6 +552,7 @@ impl App {
             tasks: Tasks::default(),
             effort_after_switch: None,
             fast: None,
+            auto_skipped: None,
             side: None,
             width: 0,
             totals: Usage::default(),
@@ -2445,6 +2449,56 @@ impl App {
         self.hint
     }
 
+    /// Why Shift+Tab passed the auto mode by, for the few seconds the footer says it.
+    pub(crate) fn auto_skipped(&self) -> Option<AutoUnavailable> {
+        self.auto_skipped
+            .filter(|(_, at)| at.elapsed() < crate::mode::SKIPPED_FOR)
+            .map(|(why, _)| why)
+    }
+
+    /// Shift+Tab: the next mode, the auto mode passed by with its reason, or its screen of
+    /// accord the first time.
+    fn cycle_mode(&mut self) {
+        let Some(control) = &self.control else {
+            return;
+        };
+        self.auto_skipped = None;
+        match control.cycle_mode() {
+            Cycle::To(mode) => self.header.permission_mode = mode,
+            Cycle::Skipped { mode, why } => {
+                self.header.permission_mode = mode;
+                self.auto_skipped = Some((why, Instant::now()));
+            }
+            Cycle::Consent => {
+                let lang = self.lang;
+                let items = vec![
+                    Item::new(Picked::AcceptAuto, crate::mode::ACCEPT.get(lang), ""),
+                    Item::new(Picked::NeverMind, crate::mode::REFUSE.get(lang), ""),
+                ];
+                self.pick(
+                    Picker::new(crate::mode::CONSENT_TITLE.get(lang), items)
+                        .with_note(crate::mode::CONSENT.get(lang).to_owned()),
+                );
+            }
+        }
+        self.status_line.invalidate();
+    }
+
+    /// The person accepted the auto mode on its screen.
+    fn accept_auto(&mut self) {
+        let Some(control) = &self.control else {
+            return;
+        };
+        match control.accept_auto() {
+            Ok(mode) => self.header.permission_mode = mode,
+            Err(error) => {
+                self.header.permission_mode = control.mode();
+                self.notice(Level::Error, error);
+            }
+        }
+        self.status_line.invalidate();
+    }
+
     pub fn is_running(&self) -> bool {
         self.turn_started.is_some()
     }
@@ -3113,7 +3167,12 @@ impl App {
                 }
             }
             Event::Queue { prompts, .. } => prompts.clone_into(&mut self.queue),
-            Event::FastModeChanged { on, .. } => self.fast = Some(*on),
+            Event::FastModeChanged { on, .. } => {
+                self.fast = Some(*on);
+                if let Some(control) = &self.control {
+                    control.set_fast(*on);
+                }
+            }
             Event::Quota { windows, .. } => windows.clone_into(&mut self.quota),
             Event::Cost { cost, .. } => self.tree_cost = Some(*cost),
             Event::Checkout { checkout, .. } => self.checkout = Some(checkout.clone()),
@@ -3700,12 +3759,7 @@ impl App {
                 }
             }
             Action::Interrupt | Action::Complete => {}
-            Action::CycleMode => {
-                if let Some(control) = &self.control {
-                    self.header.permission_mode = control.cycle_mode();
-                    self.status_line.invalidate();
-                }
-            }
+            Action::CycleMode => self.cycle_mode(),
             Action::ToggleDepth => self.toggle_depth(),
             Action::FullHistory => return self.full_history(),
             // As in Claude Code: Ctrl+C clears what is typed, then quits on two presses.
@@ -4298,6 +4352,7 @@ impl App {
                         Ok(()) => self.notice(Level::Info, format!("Theme set to {name}")),
                         Err(error) => self.notice(Level::Error, error),
                     },
+                    Some(Picked::AcceptAuto) => self.accept_auto(),
                     Some(Picked::NeverMind) | None => {}
                 }
             }
@@ -5118,6 +5173,8 @@ mod tests {
         saved: Mutex<Vec<String>>,
         scopes: Mutex<Vec<RuleScope>>,
         fails: bool,
+        /// What Shift+Tab gives; `acceptEdits` when unset.
+        cycle: Option<crate::Cycle>,
     }
 
     impl PermissionControl for Fake {
@@ -5131,8 +5188,14 @@ mod tests {
             }
         }
 
-        fn cycle_mode(&self) -> String {
-            "acceptEdits".into()
+        fn cycle_mode(&self) -> crate::Cycle {
+            self.cycle
+                .clone()
+                .unwrap_or_else(|| crate::Cycle::To("acceptEdits".into()))
+        }
+
+        fn accept_auto(&self) -> Result<String, String> {
+            Ok("auto".into())
         }
 
         fn mode(&self) -> String {
@@ -5493,6 +5556,44 @@ mod tests {
         let mut app = app.with_control(Arc::new(Fake::default()));
         app.apply(Action::CycleMode);
         assert_eq!(app.header().permission_mode, "acceptEdits");
+    }
+
+    #[test]
+    fn the_auto_mode_asks_its_accord_and_a_refusal_keeps_the_mode() {
+        let fake = Fake {
+            cycle: Some(crate::Cycle::Consent),
+            ..Fake::default()
+        };
+        let mut app = app().with_control(Arc::new(fake));
+        app.apply(Action::CycleMode);
+        assert_eq!(app.header().permission_mode, "default", "nothing yet");
+        assert!(app.picker().is_some_and(|p| p.note().is_some()));
+        app.apply(Action::Interrupt);
+        assert!(app.picker().is_none());
+        assert_eq!(app.header().permission_mode, "default");
+
+        app.apply(Action::CycleMode);
+        app.apply(Action::Submit);
+        assert_eq!(app.header().permission_mode, "auto");
+    }
+
+    #[test]
+    fn shift_tab_says_why_it_passed_the_auto_mode_by() {
+        let fake = Fake {
+            cycle: Some(crate::Cycle::Skipped {
+                mode: "default".into(),
+                why: AutoUnavailable::FastMode,
+            }),
+            ..Fake::default()
+        };
+        let mut app = app().with_control(Arc::new(fake));
+        app.apply(Action::CycleMode);
+        assert_eq!(app.header().permission_mode, "default");
+        assert_eq!(app.auto_skipped(), Some(AutoUnavailable::FastMode));
+        assert_eq!(
+            crate::mode::unavailable(AutoUnavailable::FastMode, tmrw_config::Lang::Fr),
+            "auto indisponible : le mode rapide est actif"
+        );
     }
 
     #[test]
