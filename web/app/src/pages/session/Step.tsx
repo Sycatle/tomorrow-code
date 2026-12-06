@@ -1,4 +1,4 @@
-import { createSignal, For, Match, Show, Switch, untrack } from "solid-js";
+import { createSignal, For, type JSX, Match, Show, Switch, untrack } from "solid-js";
 import type { BodyPart } from "../../gen/BodyPart";
 import type { DiffLine } from "../../gen/DiffLine";
 import type { Step } from "../../gen/Step";
@@ -63,6 +63,22 @@ function Diff(props: { hunk: string; lines: DiffLine[] }) {
   );
 }
 
+/** An output past twelve lines shows its head, then all of it on demand; it never scrolls inside the feed. */
+function Clamp(props: { lines: number; children: JSX.Element }) {
+  const [all, setAll] = createSignal(false);
+  const long = () => props.lines > 12;
+  return (
+    <div class="clamp" classList={{ cut: long() && !all() }}>
+      {props.children}
+      <Show when={long()}>
+        <button class="raw-toggle" type="button" onClick={() => setAll(!all())}>
+          {all() ? t("session.show_less") : t("session.show_all")}
+        </button>
+      </Show>
+    </div>
+  );
+}
+
 function Raw(props: { text: string }) {
   const [shown, setShown] = createSignal(false);
   return (
@@ -70,9 +86,11 @@ function Raw(props: { text: string }) {
       <button class="raw-toggle" type="button" onClick={() => setShown(!shown())}>
         {shown() ? t("session.raw_hide") : t("session.raw_show")}
       </button>
-      <pre class="code raw" hidden={!shown()}>
-        {props.text}
-      </pre>
+      <Show when={shown()}>
+        <Clamp lines={props.text.split("\n").length}>
+          <pre class="code raw">{props.text}</pre>
+        </Clamp>
+      </Show>
     </>
   );
 }
@@ -95,16 +113,18 @@ export function Part(props: { p: BodyPart }) {
       </Match>
       <Match when={props.p.part === "terminal" ? (props.p as Extract<BodyPart, { part: "terminal" }>) : null}>
         {(x) => (
-          <pre class="code term">
-            <For each={x().lines}>
-              {(l) => (
-                <>
-                  {l.kind === "plain" ? l.text : <span class={`ln-${l.kind}`}>{l.text}</span>}
-                  {"\n"}
-                </>
-              )}
-            </For>
-          </pre>
+          <Clamp lines={x().lines.length}>
+            <pre class="code term">
+              <For each={x().lines}>
+                {(l) => (
+                  <>
+                    {l.kind === "plain" ? l.text : <span class={`ln-${l.kind}`}>{l.text}</span>}
+                    {"\n"}
+                  </>
+                )}
+              </For>
+            </pre>
+          </Clamp>
         )}
       </Match>
       <Match when={props.p.part === "refused" ? (props.p as Extract<BodyPart, { part: "refused" }>) : null}>
@@ -138,10 +158,12 @@ export function Part(props: { p: BodyPart }) {
   );
 }
 
-/** Diffs and running commands start open, and a failure stays open (spec 5.6); in a folded turn only the
- * failure does. The state is then the user's. */
+/** Diffs start open and a failure stays open (spec 5.6); in a folded turn only the failure does. Reasoning and
+ * command output start folded, even while running. The state is then the user's. */
 const opensByDefault = (s: Step, folded: boolean) =>
-  s.status !== "done" || (!folded && s.body.some((b) => b.part === "diff"));
+  s.status === "failed" ||
+  (s.kind !== "reasoning" && s.kind !== "bash" && s.status !== "done") ||
+  (!folded && s.body.some((b) => b.part === "diff"));
 
 export function StepView(props: { step: Step; folded?: boolean }) {
   const open = untrack(() => opensByDefault(props.step, props.folded ?? false));
@@ -177,7 +199,7 @@ export function StepView(props: { step: Step; folded?: boolean }) {
     return <span class="side num">{s.summary}</span>;
   };
   return (
-    <details class="z" open={open}>
+    <details class={`z k-${props.step.kind}`} open={open}>
       <summary>
         <span class="what">
           <Show when={props.step.heading} fallback={<Rich text={props.step.title} />}>

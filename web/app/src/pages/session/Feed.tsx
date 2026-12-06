@@ -11,6 +11,7 @@ import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
 import { branchSession } from "./branch";
 import { answerText } from "./exportText";
+import { Markdown } from "./Markdown";
 import { Rich } from "./Rich";
 import { StepView } from "./Step";
 
@@ -51,11 +52,7 @@ function BlockView(props: { b: Block; session: string; folded: boolean }) {
         )}
       </Match>
       <Match when={props.b.block === "text" ? (props.b as Extract<Block, { block: "text" }>) : null}>
-        {(x) => (
-          <p>
-            <Rich text={x().text} />
-          </p>
-        )}
+        {(x) => <Markdown class="prose" text={x().text} />}
       </Match>
       <Match when={props.b.block === "step" ? (props.b as Extract<Block, { block: "step" }>) : null}>
         {(x) => <StepView step={x().step} folded={props.folded} />}
@@ -114,13 +111,12 @@ function BlockView(props: { b: Block; session: string; folded: boolean }) {
 function RecapView(props: { r: Recap }) {
   return (
     <div class="recap">
-      <b>{t("session.recap")}</b>
       <span>{t("session.recap_files", { n: props.r.files })}</span>
       <Show when={props.r.tests}>
-        <span class="ok">{props.r.tests}</span>
+        <span>{props.r.tests}</span>
       </Show>
       <span class="num">{exact(props.r.secs)}</span>
-      <span class="num muted">{props.r.cost}</span>
+      <span class="num">{props.r.cost}</span>
     </div>
   );
 }
@@ -156,39 +152,42 @@ export function TurnView(props: {
     });
     toast(t("session.rewind.done"));
   };
+  const branch = () => (
+    <Show when={props.last}>
+      <button class="linkish" type="button" onClick={() => void branchSession(props.session)}>
+        {t("session.branch")}
+      </button>
+    </Show>
+  );
   return (
     <div class="turn">
-      <div class="you">
-        <Rich text={props.turn.user.text} />
-        <Show when={props.turn.user.attachments.length > 0}>
-          <div class="files">
-            <For each={props.turn.user.attachments}>
-              {(name) => (
-                <span class="atch">
-                  <span class="att-ico">
-                    <Icon name="file" />
+      <div class="you-row">
+        <div class="you">
+          <Rich text={props.turn.user.text} />
+          <Show when={props.turn.user.attachments.length > 0}>
+            <div class="files">
+              <For each={props.turn.user.attachments}>
+                {(name) => (
+                  <span class="atch">
+                    <span class="att-ico">
+                      <Icon name="file" />
+                    </span>
+                    <span class="att-name">
+                      <b>{name}</b>
+                    </span>
                   </span>
-                  <span class="att-name">
-                    <b>{name}</b>
-                  </span>
-                </span>
-              )}
-            </For>
-          </div>
-        </Show>
-      </div>
-      <div class="you-meta">
-        {t("session.you")} · {clock(props.turn.user.at)}
-        {" · "}
-        <button class="linkish" type="button" onClick={rewind}>
-          {t("session.rewind.here")}
-        </button>
-        <Show when={props.last}>
-          {" · "}
-          <button class="linkish" type="button" onClick={() => void branchSession(props.session)}>
-            {t("session.branch")}
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+        <div class="you-meta">
+          <span>{clock(props.turn.user.at)}</span>
+          <button class="linkish" type="button" title={t("session.rewind.here")} onClick={rewind}>
+            {t("session.rewind.short")}
           </button>
-        </Show>
+          {branch()}
+        </div>
       </div>
       <div class="agent">
         {/* A finished turn behind the last one keeps its prompt and answer; its steps shrink to their line. */}
@@ -197,21 +196,31 @@ export function TurnView(props: {
             <BlockView b={b} session={props.session} folded={!props.last && props.turn.recap !== null} />
           )}
         </For>
-        <Show when={answerText(props.turn)}>
-          {(text) => (
-            <button
-              class="linkish"
-              type="button"
-              title={t("session.copy_title")}
-              onClick={() =>
-                void navigator.clipboard?.writeText(text()).then(() => toast(t("session.insp.copied")))
-              }
-            >
-              {t("session.copy")}
-            </button>
-          )}
+        <Show when={answerText(props.turn) || props.turn.recap}>
+          <div class="msg-foot">
+            <span class="acts">
+              <Show when={answerText(props.turn)}>
+                {(text) => (
+                  <button
+                    class="linkish"
+                    type="button"
+                    title={t("session.copy_title")}
+                    onClick={() =>
+                      void navigator.clipboard?.writeText(text()).then(() => toast(t("session.insp.copied")))
+                    }
+                  >
+                    {t("session.copy")}
+                  </button>
+                )}
+              </Show>
+              <button class="linkish" type="button" title={t("session.rewind.here")} onClick={rewind}>
+                {t("session.rewind.short")}
+              </button>
+              {branch()}
+            </span>
+            <Show when={props.turn.recap}>{(r) => <RecapView r={r()} />}</Show>
+          </div>
         </Show>
-        <Show when={props.turn.recap}>{(r) => <RecapView r={r()} />}</Show>
       </div>
       <Show when={props.last && props.waiting}>{(w) => <WaitingView w={w()} />}</Show>
     </div>
