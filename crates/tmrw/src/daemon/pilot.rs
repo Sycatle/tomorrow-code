@@ -49,9 +49,10 @@ impl Pilot {
     fn stop(&self, graph: &TaskGraph, pending: &[InboxEntry], quota: Option<&str>) -> Option<Stop> {
         let root = self.root.to_string_lossy();
         let mine = pending.iter().filter(|entry| entry.project == root);
-        if mine.clone().any(|entry| {
-            matches!(entry.kind, InboxKind::Question | InboxKind::Framing)
-        }) {
+        if mine
+            .clone()
+            .any(|entry| matches!(entry.kind, InboxKind::Question | InboxKind::Framing))
+        {
             return Some(Stop::Question);
         }
         if mine.clone().any(|entry| !entry.reversible) {
@@ -70,7 +71,11 @@ impl Pilot {
         }
         if let Some((_, title)) = tails.values().find(|(failed, _)| *failed >= FAILURES) {
             return Some(Stop::Failures(
-                title.split(" (objective:").next().unwrap_or(title).to_owned(),
+                title
+                    .split(" (objective:")
+                    .next()
+                    .unwrap_or(title)
+                    .to_owned(),
             ));
         }
         quota.map(|reason| Stop::Quota(reason.to_owned()))
@@ -297,10 +302,7 @@ struct Item {
 
 impl Item {
     fn of(ticket: &Ticket) -> Self {
-        Self::new(
-            ticket.title(),
-            ticket.untrusted_body().unwrap_or_default(),
-        )
+        Self::new(ticket.title(), ticket.untrusted_body().unwrap_or_default())
     }
 
     fn new(title: &str, body: &str) -> Self {
@@ -407,9 +409,7 @@ impl Pilots {
                 continue;
             }
             let runs = |name: &str| (lane.runs)(&root, name);
-            pilot
-                .advance(graph, runs, (lane.places)(&root), go)
-                .await?;
+            pilot.advance(graph, runs, (lane.places)(&root), go).await?;
         }
         Ok(changed)
     }
@@ -492,7 +492,11 @@ mod tests {
         assert_eq!(independent(&items, &[], 1), vec![0]);
         assert_eq!(independent(&items, &[], 9), vec![0, 3, 4]);
         let flight = [Item::new("B1. Same file", "`docs/b.md`")];
-        assert_eq!(independent(&items[3..], &flight, 2), vec![1], "a file in flight waits");
+        assert_eq!(
+            independent(&items[3..], &flight, 2),
+            vec![1],
+            "a file in flight waits"
+        );
         let flight = [Item::new("A1. Router", "")];
         assert_eq!(independent(&items[1..2], &flight, 2), Vec::<usize>::new());
     }
@@ -544,7 +548,11 @@ mod tests {
         };
         file(NodeState::Failed);
         drop(file);
-        assert_eq!(pilot.stop(&graph, &[], None), None, "one failure is tried again");
+        assert_eq!(
+            pilot.stop(&graph, &[], None),
+            None,
+            "one failure is tried again"
+        );
         let other = [entry("/q", InboxKind::Question, true)];
         assert_eq!(pilot.stop(&graph, &other, None), None, "another project");
         let question = [entry("/p", InboxKind::Question, true)];

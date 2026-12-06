@@ -183,7 +183,9 @@ pub(super) async fn receive(path: &Path, params: &Value) -> Result<Value, RpcErr
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// The fresh access tokens of the logins held here; a double in the tests.
@@ -410,7 +412,10 @@ mod tests {
             .unwrap()
             .delegation()
             .unwrap();
-        assert!(delegation.token.expires > now + hour, "renewed for its full life");
+        assert!(
+            delegation.token.expires > now + hour,
+            "renewed for its full life"
+        );
         assert!(!delegation.due(now_ms()));
     }
 

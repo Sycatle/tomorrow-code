@@ -1262,7 +1262,10 @@ impl App {
     /// Meta+A: cuts the backlog pilot of the project, or restarts it.
     fn toggle_pilot(&mut self) {
         let Some(host) = self.host() else {
-            self.notice(Level::Warning, "The pilot is not available in this session.");
+            self.notice(
+                Level::Warning,
+                "The pilot is not available in this session.",
+            );
             return;
         };
         match host.pilot_switch() {

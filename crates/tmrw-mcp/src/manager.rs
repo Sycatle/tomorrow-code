@@ -935,8 +935,12 @@ impl Roster {
 
     /// Whether a server is connecting, for the first time or again.
     pub fn connecting(&self) -> bool {
-        self.each()
-            .any(|server| matches!(server.status(), Status::Connecting | Status::Reconnecting { .. }))
+        self.each().any(|server| {
+            matches!(
+                server.status(),
+                Status::Connecting | Status::Reconnecting { .. }
+            )
+        })
     }
 
     /// How many servers have not answered yet. Only goes down.

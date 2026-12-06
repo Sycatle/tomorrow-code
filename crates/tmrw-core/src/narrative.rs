@@ -534,11 +534,9 @@ impl PlanClock {
                         .flatten(),
                     agent: self.agents.get(&todo.content).cloned(),
                     proofs: match state {
-                        StepState::Done => self
-                            .proofs
-                            .get(&todo.content)
-                            .cloned()
-                            .unwrap_or_default(),
+                        StepState::Done => {
+                            self.proofs.get(&todo.content).cloned().unwrap_or_default()
+                        }
                         _ => Vec::new(),
                     },
                 }
@@ -1340,7 +1338,12 @@ FAIL\texample.com/date\t0.012s
         clock.called("TodoWrite", &todos("in_progress", "pending"), 0);
         clock.proved(proving("git commit -m fix", "[main 1234567] fix", false));
         assert_eq!(
-            Proof::of("Bash", &json!({"command": "cargo test"}), "Exit code 101", true),
+            Proof::of(
+                "Bash",
+                &json!({"command": "cargo test"}),
+                "Exit code 101",
+                true
+            ),
             None
         );
         let steps = clock
@@ -1359,7 +1362,10 @@ FAIL\texample.com/date\t0.012s
         let steps = clock
             .called("TodoWrite", &todos("completed", "completed"), 2)
             .unwrap();
-        assert!(matches!(steps[1].proofs(), [Proof::Check { exit_code: 0, .. }]));
+        assert!(matches!(
+            steps[1].proofs(),
+            [Proof::Check { exit_code: 0, .. }]
+        ));
         assert_eq!(steps[0].proofs().len(), 1, "a done step keeps its proofs");
     }
 
@@ -1380,7 +1386,11 @@ FAIL\texample.com/date\t0.012s
         clock.called("TodoWrite", &todo("in_progress"), 0);
         assert_eq!(clock.reminder(), None);
         clock.called("TodoWrite", &todo("completed"), 1);
-        assert!(clock.reminder().is_some_and(|text| text.contains("\"Fix\"")));
+        assert!(
+            clock
+                .reminder()
+                .is_some_and(|text| text.contains("\"Fix\""))
+        );
         clock.called("TodoWrite", &todo("completed"), 2);
         clock.called("TodoWrite", &todo("in_progress"), 3);
         clock.called("TodoWrite", &todo("completed"), 4);

@@ -472,11 +472,7 @@ fn headers(key: Option<&str>) -> HeaderMap {
     };
     set("content-type", "application/json", false);
     set("accept", "text/event-stream", false);
-    set(
-        "user-agent",
-        &crate::user_agent(),
-        false,
-    );
+    set("user-agent", &crate::user_agent(), false);
     if let Some(key) = key {
         set("authorization", &format!("Bearer {key}"), true);
     }

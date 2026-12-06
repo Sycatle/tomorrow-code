@@ -2826,7 +2826,10 @@ fn progress_line(app: &App, width: usize) -> Option<Line<'static>> {
     };
     let mut parts = Vec::new();
     if agents > 0 {
-        parts.push(format!("{agents} agent{}", if agents > 1 { "s" } else { "" }));
+        parts.push(format!(
+            "{agents} agent{}",
+            if agents > 1 { "s" } else { "" }
+        ));
     }
     if let Some(plan) = app.conversation().plan() {
         parts.push(format!("{}/{}", plan.done(), plan.total()));
@@ -2882,7 +2885,10 @@ fn progress_lines(
     let none = words("rien", "nothing").to_owned();
     let rows = [
         (words("Fait :", "Done:"), done.join(" · ")),
-        (words("En cours :", "Running:"), progress.doing().join(" · ")),
+        (
+            words("En cours :", "Running:"),
+            progress.doing().join(" · "),
+        ),
         (
             words("Suivant :", "Next:"),
             progress.next().unwrap_or_default().to_owned(),

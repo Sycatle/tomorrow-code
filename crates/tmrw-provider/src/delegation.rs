@@ -157,7 +157,10 @@ pub async fn issue_access(account: &Account) -> Result<AccessToken, ProviderErro
 
 /// [`issue_access`], renewed as well when the token would not outlive `after` (Unix
 /// milliseconds): the holder replaces a token a host has used most of.
-pub async fn issue_access_after(account: &Account, after: u64) -> Result<AccessToken, ProviderError> {
+pub async fn issue_access_after(
+    account: &Account,
+    after: u64,
+) -> Result<AccessToken, ProviderError> {
     if Delegation::read(&account.path)?.is_some() {
         return Err(no_refresh(account));
     }
@@ -405,12 +408,18 @@ mod tests {
         let dir = dir("received");
         let path = dir.join("d.json");
         delegation.write(&path).unwrap();
-        assert_eq!(Delegation::read(&path).unwrap().unwrap().received, 1_000_000);
+        assert_eq!(
+            Delegation::read(&path).unwrap().unwrap().received,
+            1_000_000
+        );
         let unknown = Delegation {
             received: 0,
             ..delegation
         };
-        assert!(!unknown.due(4_100_000), "without its age, only the margin counts");
+        assert!(
+            !unknown.due(4_100_000),
+            "without its age, only the margin counts"
+        );
         assert!(unknown.due(5_000_000 - REFRESH_MARGIN_MS));
     }
 

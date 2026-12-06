@@ -62,7 +62,11 @@ impl Proof {
             let url = output
                 .split_whitespace()
                 .find(|word| word.starts_with("https://") && word.contains("/pull/"))?;
-            let state = if words.contains(&"merge") { "merged" } else { "open" };
+            let state = if words.contains(&"merge") {
+                "merged"
+            } else {
+                "open"
+            };
             return Some(Self::PullRequest {
                 url: url.trim_end_matches(['.', ',']).to_owned(),
                 state: state.to_owned(),
@@ -116,7 +120,15 @@ fn verifies(words: &[&str]) -> bool {
         "deno", "mix", "swift",
     ];
     const VERBS: &[&str] = &[
-        "test", "check", "build", "clippy", "lint", "vet", "typecheck", "nextest", "verify",
+        "test",
+        "check",
+        "build",
+        "clippy",
+        "lint",
+        "vet",
+        "typecheck",
+        "nextest",
+        "verify",
     ];
     words.iter().enumerate().any(|(at, word)| {
         let word = word.rsplit('/').next().unwrap_or(word);
@@ -162,7 +174,11 @@ mod tests {
             })
         );
         assert_eq!(
-            bash("git -C /src/app commit -m x", "[detached HEAD 0f0f0f0f] x", false),
+            bash(
+                "git -C /src/app commit -m x",
+                "[detached HEAD 0f0f0f0f] x",
+                false
+            ),
             Some(Proof::Commit {
                 sha: "0f0f0f0f".into(),
                 repo: Some("/src/app".into())
@@ -178,7 +194,9 @@ mod tests {
             "test result: ok. 3 passed",
             false,
         );
-        assert!(matches!(green, Some(Proof::Check { exit_code: 0, ref excerpt, .. }) if excerpt.contains("3 passed")));
+        assert!(
+            matches!(green, Some(Proof::Check { exit_code: 0, ref excerpt, .. }) if excerpt.contains("3 passed"))
+        );
         assert_eq!(bash("cargo test", "Exit code 101\nfailed", true), None);
         assert_eq!(bash("ls -la", "total 0", false), None);
         assert!(bash("pnpm -C web/app check", "ok", false).is_some());
@@ -187,7 +205,11 @@ mod tests {
     #[test]
     fn a_pull_request_and_a_capture_are_proofs() {
         assert_eq!(
-            bash("gh pr create --fill", "https://github.com/a/b/pull/12\n", false),
+            bash(
+                "gh pr create --fill",
+                "https://github.com/a/b/pull/12\n",
+                false
+            ),
             Some(Proof::PullRequest {
                 url: "https://github.com/a/b/pull/12".into(),
                 state: "open".into()

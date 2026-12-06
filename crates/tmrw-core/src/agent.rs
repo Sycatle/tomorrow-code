@@ -2874,7 +2874,8 @@ impl Session {
             else {
                 continue;
             };
-            let Some((_, name, input)) = provers.iter().find(|(id, _, _)| **id == **tool_use_id) else {
+            let Some((_, name, input)) = provers.iter().find(|(id, _, _)| **id == **tool_use_id)
+            else {
                 continue;
             };
             if let Some(proof) = crate::proof::Proof::of(name, input, &content.text(), *is_error) {

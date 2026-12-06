@@ -175,9 +175,11 @@ fn events() -> Vec<Event> {
         },
         Event::Progress {
             session_id: session(),
-            progress: de(serde_json::json!({"trigger": "step", "done": [{"text": "a", "proof": "commit 1a2b3c4"}],
+            progress: de(
+                serde_json::json!({"trigger": "step", "done": [{"text": "a", "proof": "commit 1a2b3c4"}],
                 "doing": ["b"], "agents": 1, "next": "c", "finished": 1, "total": 3,
-                "eta_secs": 1200, "waiting": 1, "question": true})),
+                "eta_secs": 1200, "waiting": 1, "question": true}),
+            ),
         },
         Event::WorktreeConflict {
             session_id: session(),
@@ -282,13 +284,17 @@ fn heavy() -> Vec<Event> {
         Event::Plan {
             session_id: session(),
             steps: vec![
-                de(json!({"text": "read", "state": "done", "took": 4, "proofs": [{"kind": "commit", "sha": "1a2b3c4"}]})),
+                de(
+                    json!({"text": "read", "state": "done", "took": 4, "proofs": [{"kind": "commit", "sha": "1a2b3c4"}]}),
+                ),
                 de(json!({"text": "fix", "state": "running", "since": 9, "agent": "a1"})),
             ],
         },
         Event::Proof {
             session_id: session(),
-            proof: de(json!({"kind": "check", "command": "cargo test", "exit_code": 0, "excerpt": "ok"})),
+            proof: de(
+                json!({"kind": "check", "command": "cargo test", "exit_code": 0, "excerpt": "ok"}),
+            ),
         },
         Event::Queue {
             session_id: session(),

@@ -626,9 +626,9 @@ impl DaemonBackend {
             .iter()
             .map(away_row)
             .collect();
-        let deltas =
-            self.vue()
-                .refresh(&cards, &queued, &away, self.routines.listing(), &added);
+        let deltas = self
+            .vue()
+            .refresh(&cards, &queued, &away, self.routines.listing(), &added);
         for delta in deltas {
             let _ = self.live.send(delta);
         }
@@ -2832,11 +2832,17 @@ mod tests {
         };
         let row = away_row(&away);
         assert_eq!(row.host.as_deref(), Some("big"));
-        assert_eq!((row.project.as_str(), row.branch.as_str()), ("/p/code", "tmrw/s1"));
+        assert_eq!(
+            (row.project.as_str(), row.branch.as_str()),
+            ("/p/code", "tmrw/s1")
+        );
         assert_eq!(row.state, SessionState::Working);
         let detail = away_page(&away).detail();
         assert_eq!(detail.head.host, "big");
-        assert_eq!(detail.diff.map(|diff| diff.patch).as_deref(), Some("+two\n"));
+        assert_eq!(
+            detail.diff.map(|diff| diff.patch).as_deref(),
+            Some("+two\n")
+        );
     }
 
     #[test]

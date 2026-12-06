@@ -176,7 +176,11 @@ impl Executor {
                 .await
                 .unwrap_or_default();
             self.settle_merges();
-            let data = self.journal.parent().unwrap_or(Path::new(".")).to_path_buf();
+            let data = self
+                .journal
+                .parent()
+                .unwrap_or(Path::new("."))
+                .to_path_buf();
             let file = super::autopilot::ModesFile::new(&data);
             let modes = file.load();
             self.pilots

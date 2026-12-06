@@ -803,19 +803,11 @@ fn headers(credential: &Credential, extra: &[&str]) -> HeaderMap {
     match credential {
         Credential::ApiKey(key) | Credential::HelperKey(key) => {
             set("x-api-key", key.expose(), true);
-            set(
-                "user-agent",
-                &crate::user_agent(),
-                false,
-            );
+            set("user-agent", &crate::user_agent(), false);
         }
         Credential::Gateway(token) => {
             set("authorization", &format!("Bearer {}", token.expose()), true);
-            set(
-                "user-agent",
-                &crate::user_agent(),
-                false,
-            );
+            set("user-agent", &crate::user_agent(), false);
         }
         Credential::OAuth(token) => {
             set("authorization", &format!("Bearer {}", token.expose()), true);

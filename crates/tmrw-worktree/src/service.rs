@@ -337,7 +337,11 @@ fn exclude_places(git_dir: &Path) {
         return;
     }
     let _ = std::fs::create_dir_all(git_dir.join("info"));
-    let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    let separator = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
     if let Err(error) = std::fs::write(&file, format!("{text}{separator}{line}\n")) {
         tracing::warn!(%error, "info/exclude: the worktrees stay visible to git status");
     }

@@ -153,7 +153,11 @@ impl Progress {
     /// What waits for the person: `rien n'attend`, `1 question attend`, `2 permissions attendent`.
     pub fn waits(&self, french: bool) -> String {
         let n = self.waiting;
-        let what = if self.question { "question" } else { "permission" };
+        let what = if self.question {
+            "question"
+        } else {
+            "permission"
+        };
         match (french, n) {
             (true, 0) => "rien n'attend".into(),
             (false, 0) => "nothing waits".into(),
@@ -178,7 +182,13 @@ impl Progress {
                 None => item.text.clone(),
             })
             .collect();
-        let or_none = |text: String| if text.is_empty() { none.to_owned() } else { text };
+        let or_none = |text: String| {
+            if text.is_empty() {
+                none.to_owned()
+            } else {
+                text
+            }
+        };
         format!(
             "{} {} · {} {} · {} {}",
             words("Fait :", "Done:"),
@@ -280,7 +290,9 @@ impl ProgressWatch {
                 None
             }
             Event::Plan { steps, .. } => self.planned(steps),
-            Event::ToolCall { id, name, input, .. } => {
+            Event::ToolCall {
+                id, name, input, ..
+            } => {
                 match name.as_str() {
                     "Bash" => {
                         if let Some(command) = input.get("command").and_then(|c| c.as_str()) {
@@ -310,7 +322,8 @@ impl ProgressWatch {
                 ..
             } => {
                 self.questions.remove(id);
-                self.permissions.retain(|_, call| call.as_deref() != Some(id));
+                self.permissions
+                    .retain(|_, call| call.as_deref() != Some(id));
                 if self.delegations.remove(id).is_some() && self.delegations.is_empty() {
                     self.activity.clear();
                 }
@@ -455,7 +468,16 @@ fn proof_of(command: &str, output: &str) -> Option<String> {
             None => "commit".into(),
         });
     }
-    let checks = ["cargo check", "cargo test", "cargo build", "cargo clippy", "pnpm", "npm test", "pytest", "make"];
+    let checks = [
+        "cargo check",
+        "cargo test",
+        "cargo build",
+        "cargo clippy",
+        "pnpm",
+        "npm test",
+        "pytest",
+        "make",
+    ];
     checks
         .iter()
         .any(|check| command.contains(check))
@@ -554,7 +576,10 @@ mod tests {
         watch.observe(&started(), now);
         assert!(
             watch
-                .observe(&plan(&[("a", "running", None), ("b", "pending", None)]), now)
+                .observe(
+                    &plan(&[("a", "running", None), ("b", "pending", None)]),
+                    now
+                )
                 .is_none()
         );
         watch.observe(
@@ -647,7 +672,9 @@ mod tests {
             .expect("30 min of work push");
         assert_eq!(state.trigger(), ProgressTrigger::Interval);
         assert!(
-            watch.tick(start + PROGRESS_INTERVAL + Duration::from_secs(60)).is_none(),
+            watch
+                .tick(start + PROGRESS_INTERVAL + Duration::from_secs(60))
+                .is_none(),
             "the next is 30 min later"
         );
         assert!(watch.tick(start + PROGRESS_INTERVAL * 2).is_some());

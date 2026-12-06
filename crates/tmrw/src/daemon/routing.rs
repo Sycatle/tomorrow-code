@@ -703,9 +703,8 @@ pub(super) mod tests {
         );
         assert_eq!(away.project, code.display().to_string());
 
-        let checkout = |head: &str| {
-            json!({ "diff": "+two\n", "branch": "tmrw/s1", "head": head, "ahead": 1 })
-        };
+        let checkout =
+            |head: &str| json!({ "diff": "+two\n", "branch": "tmrw/s1", "head": head, "ahead": 1 });
         hosts.answer(protocol::JOB_LIST, json!([card("s1", JobState::Working)]));
         hosts.answer(protocol::SESSION_DIFF, checkout("h1"));
         dispatch.follow().await;
@@ -724,7 +723,11 @@ pub(super) mod tests {
         hosts.answer(protocol::SESSION_DIFF, checkout("h2"));
         dispatch.follow().await;
         dispatch.give_back_now("s1").await.unwrap();
-        assert_eq!(pushes(&hosts), 2, "a delivery asked for brings the new head");
+        assert_eq!(
+            pushes(&hosts),
+            2,
+            "a delivery asked for brings the new head"
+        );
         assert_eq!(AwayFile::of(file.data()).find("s1").unwrap().returned, "h2");
     }
 
@@ -935,7 +938,9 @@ impl Dispatch<'_> {
         let project = PathBuf::from(&away.project);
         match self.bring_back(&away.host, &project, &away.branch).await {
             Ok(()) => away.returned = away.head.clone(),
-            Err(reason) => tracing::warn!(session = %away.id, "the branch did not come back: {reason}"),
+            Err(reason) => {
+                tracing::warn!(session = %away.id, "the branch did not come back: {reason}")
+            }
         }
     }
 }

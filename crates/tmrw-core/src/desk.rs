@@ -110,7 +110,10 @@ impl Approver for Desk {
         let (call, agent) = CALLER
             .try_with(|caller| {
                 let agent = (caller.depth > 0).then(|| caller.session.to_string());
-                (Some(caller.call.to_string()).filter(|call| !call.is_empty()), agent)
+                (
+                    Some(caller.call.to_string()).filter(|call| !call.is_empty()),
+                    agent,
+                )
             })
             .unwrap_or_default();
         Box::pin(async move {
