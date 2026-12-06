@@ -1247,9 +1247,16 @@ fn the_last_model_of_a_session_is_its_last_call() {
     let journal = Journal::open(dir.path().join("journal.db")).unwrap();
     assert_eq!(journal.last_model("s1").unwrap(), None);
     let usage = tmrw_provider::Usage::default();
-    journal.record_turn_usage("s1", "demo/first", &usage).unwrap();
-    journal.record_turn_usage("s1", "demo/model", &usage).unwrap();
-    assert_eq!(journal.last_model("s1").unwrap().as_deref(), Some("demo/model"));
+    journal
+        .record_turn_usage("s1", "demo/first", &usage)
+        .unwrap();
+    journal
+        .record_turn_usage("s1", "demo/model", &usage)
+        .unwrap();
+    assert_eq!(
+        journal.last_model("s1").unwrap().as_deref(),
+        Some("demo/model")
+    );
 }
 
 #[tokio::test]

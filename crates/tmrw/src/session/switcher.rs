@@ -1023,7 +1023,12 @@ impl SessionHost for Switcher {
     fn project(&self, args: &str) -> Result<String, String> {
         let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
         let file = crate::projects::RegistryFile::of_machine(dirs.data());
-        crate::project_cli::run_line(&file, &crate::projects::System, std::path::Path::new(&self.inner.cwd), args)
+        crate::project_cli::run_line(
+            &file,
+            &crate::projects::System,
+            std::path::Path::new(&self.inner.cwd),
+            args,
+        )
     }
 
     fn project_in_background(

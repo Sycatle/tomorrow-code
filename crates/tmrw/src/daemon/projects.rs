@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-
 use tmrw_web_types::{Detection, Discovery, FoundFolder, NewProject};
 
 /// The most folders the dialog offers.
@@ -306,7 +305,11 @@ mod tests {
             claude_md: false,
             group: None,
         };
-        assert!(add_with(&list, refused.clone(), fake.clone()).await.is_err());
+        assert!(
+            add_with(&list, refused.clone(), fake.clone())
+                .await
+                .is_err()
+        );
         let home = NewProject::Open {
             path: "~/Workspace/old".into(),
             group: None,

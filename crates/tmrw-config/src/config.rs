@@ -1295,8 +1295,15 @@ mod tests {
         let group = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         let load = || Config::load(project.path(), user.path()).in_group(group.path());
-        write(user.path(), r#"{ "autonomy": "balanced", "maxConcurrent": 8 }"#);
-        write_in_tmrw(group.path(), FILE, r#"{ "autonomy": "autonomous", "maxConcurrent": 2 }"#);
+        write(
+            user.path(),
+            r#"{ "autonomy": "balanced", "maxConcurrent": 8 }"#,
+        );
+        write_in_tmrw(
+            group.path(),
+            FILE,
+            r#"{ "autonomy": "autonomous", "maxConcurrent": 2 }"#,
+        );
         assert_eq!(load().autonomy().ok(), Some("autonomous"));
         assert_eq!(load().max_concurrent().ok().flatten(), Some(2));
         write_in_tmrw(project.path(), FILE, r#"{ "maxConcurrent": 3 }"#);

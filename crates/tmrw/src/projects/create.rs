@@ -76,7 +76,8 @@ impl<'a> Creator<'a> {
         let name = plain(name)?;
         let (group, parent, org) = self.place(group)?;
         let folder = parent.join(name);
-        std::fs::create_dir_all(&parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        std::fs::create_dir_all(&parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
         std::fs::create_dir(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
         if claude_md {
             std::fs::write(folder.join("CLAUDE.md"), format!("# {name}\n"))
@@ -95,7 +96,16 @@ impl<'a> Creator<'a> {
             self.runner.run(
                 &folder,
                 "gh",
-                &["repo", "create", &repo, "--private", "--source", ".", "--remote", "origin"],
+                &[
+                    "repo",
+                    "create",
+                    &repo,
+                    "--private",
+                    "--source",
+                    ".",
+                    "--remote",
+                    "origin",
+                ],
             )?;
         }
         self.register(&folder, group)
@@ -142,12 +152,15 @@ impl<'a> Creator<'a> {
         if folder.exists() {
             return Err(format!("{} already exists", folder.display()));
         }
-        std::fs::create_dir_all(&parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        std::fs::create_dir_all(&parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
         let target = folder.display().to_string();
         if url {
-            self.runner.run(&parent, "git", &["clone", "--quiet", repo, &target])?;
+            self.runner
+                .run(&parent, "git", &["clone", "--quiet", repo, &target])?;
         } else {
-            self.runner.run(&parent, "gh", &["repo", "clone", repo, &target])?;
+            self.runner
+                .run(&parent, "gh", &["repo", "clone", repo, &target])?;
         }
         self.register(&folder, group)
     }
@@ -155,7 +168,9 @@ impl<'a> Creator<'a> {
     /// The repositories (`org/name`) of the GitHub org of `group` that are not projects yet.
     pub fn org_repos(&self, group: &str) -> Result<Vec<String>, String> {
         let registry = self.file.load()?;
-        let found = registry.group(group).ok_or_else(|| format!("no group {group}"))?;
+        let found = registry
+            .group(group)
+            .ok_or_else(|| format!("no group {group}"))?;
         let org = found
             .org()
             .ok_or_else(|| format!("{} is linked to no GitHub org", found.name()))?
@@ -163,7 +178,15 @@ impl<'a> Creator<'a> {
         let listed = self.runner.output(
             self.file.folders().workspace(),
             "gh",
-            &["repo", "list", &org, "--limit", "200", "--json", "nameWithOwner"],
+            &[
+                "repo",
+                "list",
+                &org,
+                "--limit",
+                "200",
+                "--json",
+                "nameWithOwner",
+            ],
         )?;
         let repos: Vec<serde_json::Value> =
             serde_json::from_str(&listed).map_err(|error| format!("gh repo list: {error}"))?;
@@ -189,7 +212,9 @@ impl<'a> Creator<'a> {
             true => repo.to_owned(),
             false => {
                 let registry = self.file.load()?;
-                let found = registry.group(group).ok_or_else(|| format!("no group {group}"))?;
+                let found = registry
+                    .group(group)
+                    .ok_or_else(|| format!("no group {group}"))?;
                 let org = found
                     .org()
                     .ok_or_else(|| format!("{} is linked to no GitHub org", found.name()))?;
@@ -200,13 +225,18 @@ impl<'a> Creator<'a> {
     }
 
     /// The id of `group`, the folder its projects go in (the workspace without one) and its org.
-    fn place(&self, group: Option<&str>) -> Result<(Option<String>, PathBuf, Option<String>), String> {
+    fn place(
+        &self,
+        group: Option<&str>,
+    ) -> Result<(Option<String>, PathBuf, Option<String>), String> {
         let workspace = self.file.folders().workspace().to_path_buf();
         let Some(key) = group else {
             return Ok((None, workspace, None));
         };
         let registry = self.file.load()?;
-        let group = registry.group(key).ok_or_else(|| format!("no group {key}"))?;
+        let group = registry
+            .group(key)
+            .ok_or_else(|| format!("no group {key}"))?;
         let folder = group.folder().map_or(workspace, PathBuf::from);
         Ok((
             Some(group.id().to_owned()),
@@ -215,7 +245,11 @@ impl<'a> Creator<'a> {
         ))
     }
 
-    fn register(&self, folder: &Path, group: Option<String>) -> Result<(ProjectId, PathBuf), String> {
+    fn register(
+        &self,
+        folder: &Path,
+        group: Option<String>,
+    ) -> Result<(ProjectId, PathBuf), String> {
         let id = self.file.update(|registry, folders| {
             let id = registry.add_local(folder, folders)?;
             if let Some(group) = &group {
@@ -317,7 +351,10 @@ pub(crate) mod tests {
                 ("git", ["init", ..]) => repo(dir, None),
                 ("git", ["clone", _, url, target]) => repo(Path::new(target), Some(url)),
                 ("gh", ["repo", "clone", name, target]) => {
-                    repo(Path::new(target), Some(&format!("git@github.com:{name}.git")));
+                    repo(
+                        Path::new(target),
+                        Some(&format!("git@github.com:{name}.git")),
+                    );
                 }
                 ("gh", ["repo", "list", ..]) => return Ok(self.listing.clone()),
                 _ => {}
@@ -353,16 +390,28 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(made, workspace.join("dev/neuf"));
         assert!(made.join("CLAUDE.md").is_file());
-        let (_, alone) = creator.create("solo", None, false, GitHub::Off, false).unwrap();
+        let (_, alone) = creator
+            .create("solo", None, false, GitHub::Off, false)
+            .unwrap();
         assert_eq!(alone, workspace.join("solo"));
         assert!(!alone.join(".git").exists());
-        assert!(creator.create("../out", None, false, GitHub::Off, false).is_err());
-        assert!(creator.create("x", Some("nope"), false, GitHub::Off, false).is_err());
+        assert!(
+            creator
+                .create("../out", None, false, GitHub::Off, false)
+                .is_err()
+        );
+        assert!(
+            creator
+                .create("x", Some("nope"), false, GitHub::Off, false)
+                .is_err()
+        );
 
         let (id, cloned) = creator.clone("dev/c", None).unwrap();
         assert_eq!(cloned, workspace.join("dev/c"), "the group of the org");
         assert_eq!(id.as_str(), "github.com/dev/c");
-        let (_, other) = creator.clone("https://github.com/me/tool.git", None).unwrap();
+        let (_, other) = creator
+            .clone("https://github.com/me/tool.git", None)
+            .unwrap();
         assert_eq!(other, workspace.join("tool"));
         assert!(creator.clone("dev/c", None).is_err());
 
@@ -400,15 +449,21 @@ pub(crate) mod tests {
         repo(&workspace.join("x/z"), None);
         file.update(|registry, folders| {
             registry.propose_groups(vec![workspace.join("dev"), workspace.join("x")], folders);
-            for key in registry.proposals().iter().map(|p| p.key()).collect::<Vec<_>>() {
+            for key in registry
+                .proposals()
+                .iter()
+                .map(|p| p.key())
+                .collect::<Vec<_>>()
+            {
                 registry.answer(&key, true, folders)?;
             }
             Ok(())
         })
         .unwrap();
         let fake = Fake {
-            listing: r#"[{"nameWithOwner":"dev/c"},{"nameWithOwner":"dev/A"},{"nameWithOwner":"dev/b"}]"#
-                .to_owned(),
+            listing:
+                r#"[{"nameWithOwner":"dev/c"},{"nameWithOwner":"dev/A"},{"nameWithOwner":"dev/b"}]"#
+                    .to_owned(),
             ..Fake::default()
         };
         let creator = Creator::new(&file, &fake);

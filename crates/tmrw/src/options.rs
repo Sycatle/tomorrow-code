@@ -164,7 +164,10 @@ impl RunOptions {
                 &std::env::current_dir().unwrap_or_default(),
             )
         });
-        if let Some(folder) = group.as_ref().and_then(crate::projects::SessionGroup::folder) {
+        if let Some(folder) = group
+            .as_ref()
+            .and_then(crate::projects::SessionGroup::folder)
+        {
             layers = layers.in_group(folder);
         }
         let mut add_dir = cli.add_dir.clone();

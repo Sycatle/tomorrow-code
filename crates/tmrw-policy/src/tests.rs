@@ -2369,7 +2369,11 @@ fn the_settings_of_the_group_come_between_the_user_and_the_project() {
     }
     let layers = crate::SettingLayers::default().in_group(&group);
     let files = layers.apply(crate::SettingsFiles::read(&project, &user));
-    let paths: Vec<_> = files.files().iter().map(|file| file.path().to_path_buf()).collect();
+    let paths: Vec<_> = files
+        .files()
+        .iter()
+        .map(|file| file.path().to_path_buf())
+        .collect();
     assert_eq!(
         paths,
         [

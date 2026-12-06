@@ -2877,8 +2877,14 @@ mod tests {
         let (sender, done) = std::sync::mpsc::channel();
         app.start_chore("project", "clone dev/app", done);
         assert!(app.has_chores());
-        assert_eq!(app.tasks().running().count(), 1, "the screen is free meanwhile");
-        sender.send(Ok("added github.com/dev/app".to_owned())).unwrap();
+        assert_eq!(
+            app.tasks().running().count(),
+            1,
+            "the screen is free meanwhile"
+        );
+        sender
+            .send(Ok("added github.com/dev/app".to_owned()))
+            .unwrap();
         app.tick();
         assert!(!app.has_chores());
         assert_eq!(app.tasks().running().count(), 0);
@@ -2886,7 +2892,11 @@ mod tests {
 
         submit(&mut app, "/project clone dev/other");
         assert_eq!(app.tasks().all().len(), 2);
-        assert!(last_notice(&app).contains("not available"), "{}", last_notice(&app));
+        assert!(
+            last_notice(&app).contains("not available"),
+            "{}",
+            last_notice(&app)
+        );
     }
 
     #[test]

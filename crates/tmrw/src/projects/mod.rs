@@ -318,7 +318,10 @@ mod tests {
         repo(&workspace.join("dev/b"), Some("git@github.com:dev/b.git"));
         repo(&workspace.join("solo"), None);
         let data = dir.path().join("data");
-        assert!(SessionGroup::of(&data, &workspace.join("dev/a")).is_none(), "no registry");
+        assert!(
+            SessionGroup::of(&data, &workspace.join("dev/a")).is_none(),
+            "no registry"
+        );
         let file = RegistryFile::new(&data, Folders::new(workspace.clone(), None, vec![]));
         file.update(|registry, folders| {
             registry.add_local(&workspace.join("solo"), folders)?;

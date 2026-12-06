@@ -490,7 +490,11 @@ struct HostQuery {
 
 /// The folders and repositories the New project dialog offers.
 async fn discover(State(app): State<Arc<App>>, Query(query): Query<HostQuery>) -> Response {
-    match app.backend.discover(&query.host, query.group.as_deref()).await {
+    match app
+        .backend
+        .discover(&query.host, query.group.as_deref())
+        .await
+    {
         Some(found) => Json(found).into_response(),
         None => StatusCode::NOT_IMPLEMENTED.into_response(),
     }

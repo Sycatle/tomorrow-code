@@ -2019,7 +2019,10 @@ mod tests {
         conversation.replay(&[user("one"), answer.clone(), user("two"), answer]);
 
         assert!(matches!(conversation.shown(0), Shown::Folded("one", _)));
-        assert!(matches!(conversation.shown(1), Shown::Entry(Entry::Assistant(_))));
+        assert!(matches!(
+            conversation.shown(1),
+            Shown::Entry(Entry::Assistant(_))
+        ));
         assert!(matches!(conversation.shown(2), Shown::Prompt("two", _)));
         assert!(matches!(conversation.shown(3), Shown::Entry(_)));
     }

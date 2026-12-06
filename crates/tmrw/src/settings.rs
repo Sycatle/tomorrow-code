@@ -320,9 +320,7 @@ mod tests {
     #[test]
     fn the_budget_of_the_group_comes_between_the_user_and_the_project() {
         let setup = Setup::new();
-        let budget = || {
-            session_budget(setup.project.path(), setup.user.path(), None, Some(2.0))
-        };
+        let budget = || session_budget(setup.project.path(), setup.user.path(), None, Some(2.0));
         assert_eq!(budget(), Some(2.0), "the group without any file");
         setup.run(set("budget", "1", "user"));
         assert_eq!(budget(), Some(2.0), "the group wins over the user");

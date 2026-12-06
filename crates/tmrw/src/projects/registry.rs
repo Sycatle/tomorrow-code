@@ -369,7 +369,10 @@ impl Registry {
 
     /// Sets the color, budget and places of the group `id`; `None` leaves it to the user.
     pub fn set_settings(&mut self, id: &str, settings: GroupSettings) -> Result<(), String> {
-        if settings.color.is_some_and(|color| !(1..=3).contains(&color)) {
+        if settings
+            .color
+            .is_some_and(|color| !(1..=3).contains(&color))
+        {
             return Err("a group color is 1, 2 or 3".to_owned());
         }
         if settings.slots == Some(0) {

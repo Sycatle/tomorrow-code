@@ -133,7 +133,10 @@ mod tests {
         let order: Vec<String> = queue.list().into_iter().map(|q| q.id).collect();
         assert_eq!(order, ["a", "c", "b"]);
         assert_eq!(queue.next(2, |_| true), None);
-        assert_eq!(queue.next(1, |q| q.id != "a").map(|q| q.id).as_deref(), Some("c"));
+        assert_eq!(
+            queue.next(1, |q| q.id != "a").map(|q| q.id).as_deref(),
+            Some("c")
+        );
         queue.push(queued("c"));
         assert_eq!(queue.next(1, |_| true).map(|q| q.id).as_deref(), Some("a"));
         assert_eq!(queue.take("b").map(|q| q.id).as_deref(), Some("b"));
@@ -142,7 +145,10 @@ mod tests {
 
     #[test]
     fn a_share_counts_the_sessions_of_its_folders_only() {
-        let share = Share::new(2, vec![PathBuf::from("/w/dev/a"), PathBuf::from("/w/dev/b")]);
+        let share = Share::new(
+            2,
+            vec![PathBuf::from("/w/dev/a"), PathBuf::from("/w/dev/b")],
+        );
         let one = [Path::new("/w/dev/a/src"), Path::new("/w/other")];
         assert!(share.has_room(one));
         let two = [Path::new("/w/dev/a"), Path::new("/w/dev/b")];

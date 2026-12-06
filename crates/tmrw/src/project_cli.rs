@@ -394,17 +394,34 @@ mod tests {
     fn groups_are_listed_renamed_merged_and_left_on_a_temporary_home() {
         let home = tempfile::tempdir().unwrap();
         let workspace = home.path().join("Workspace");
-        crate::projects::folders::tests::repo(&workspace.join("a/x"), Some("git@github.com:a/x.git"));
-        crate::projects::folders::tests::repo(&workspace.join("a/y"), Some("git@github.com:a/y.git"));
-        crate::projects::folders::tests::repo(&workspace.join("b/z"), Some("git@github.com:b/z.git"));
-        crate::projects::folders::tests::repo(&workspace.join("b/w"), Some("git@github.com:b/w.git"));
+        crate::projects::folders::tests::repo(
+            &workspace.join("a/x"),
+            Some("git@github.com:a/x.git"),
+        );
+        crate::projects::folders::tests::repo(
+            &workspace.join("a/y"),
+            Some("git@github.com:a/y.git"),
+        );
+        crate::projects::folders::tests::repo(
+            &workspace.join("b/z"),
+            Some("git@github.com:b/z.git"),
+        );
+        crate::projects::folders::tests::repo(
+            &workspace.join("b/w"),
+            Some("git@github.com:b/w.git"),
+        );
         let file = RegistryFile::new(
             &home.path().join(".local/share/tmrw"),
             Folders::new(workspace.clone(), Some(home.path().to_path_buf()), vec![]),
         );
         file.update(|registry, folders| {
             registry.propose_groups(vec![workspace.join("a"), workspace.join("b")], folders);
-            for key in registry.proposals().iter().map(|p| p.key()).collect::<Vec<_>>() {
+            for key in registry
+                .proposals()
+                .iter()
+                .map(|p| p.key())
+                .collect::<Vec<_>>()
+            {
                 registry.answer(&key, true, folders)?;
             }
             Ok(())
