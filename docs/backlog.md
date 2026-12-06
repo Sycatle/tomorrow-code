@@ -101,7 +101,7 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 - [ ] G1. Garde verte (fmt), mise à jour jamais à rebours, `doctor` sans panique, tests isolés du journal réel.
 - [ ] P1. État poussé (événements, 30 min, notification) et ligne fixe d'avancement au-dessus de la saisie.
 - [ ] P2. Pilote actif par défaut, parallèle jusqu'aux places, arrêt sur exception ; Entrée sur saisie vide = « go ».
-- [ ] P3. Quota géré : wrap-up à 85 %, bascule de compte, file « après réouverture » et reprise seule.
+- [x] P3. Quota géré : wrap-up à 85 %, bascule de compte, file « après réouverture » et reprise seule.
 - [ ] P4. Web Push chiffré (VAPID), réponses depuis la notification.
 - [ ] P5. Preuve obligatoire au « fait », « non vérifié » en ambre.
 - [ ] P6. Flotte multi-outils en lecture (Claude Code, opencode/syacode) et « Reprendre dans tmrw ».
