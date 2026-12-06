@@ -9,6 +9,7 @@ import { Lazy } from "../../lazy";
 import { Code } from "../../rich";
 import { href, project } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
+import { inScope } from "../../shell/scope";
 import { toast } from "../../ui";
 import { NoSource } from "../shared/NoSource";
 import "./tickets.css";
@@ -144,12 +145,12 @@ export default function Tickets() {
   const [goal, setGoal] = createSignal("");
   const [who, setWho] = createSignal<"all" | "agent" | "me">("all");
   const scoped = () => state.projects.find((p) => p.id === project());
-  const projects = () => state.projects.filter((p) => !project() || p.id === project());
+  const projects = () => state.projects.filter((p) => inScope(p.id));
   const visible = createMemo(() =>
     (all() ?? []).filter((tk) => {
       const needle = q().trim().toLowerCase();
       return (
-        (!project() || tk.project === project()) &&
+        inScope(tk.project) &&
         (!needle || `${tk.id} ${tk.title} ${tk.labels.join(" ")}`.toLowerCase().includes(needle)) &&
         (!goal() || tk.objective === goal()) &&
         (who() === "all" || (who() === "me" ? tk.mine : !tk.mine))
@@ -157,8 +158,8 @@ export default function Tickets() {
     }),
   );
   const count = (s: SessionState) =>
-    (all() ?? []).filter((tk) => (!project() || tk.project === project()) && tk.state === s).length;
-  const total = () => (all() ?? []).filter((tk) => !project() || tk.project === project()).length;
+    (all() ?? []).filter((tk) => inScope(tk.project) && tk.state === s).length;
+  const total = () => (all() ?? []).filter((tk) => inScope(tk.project)).length;
 
   return (
     <main class="page pg-tickets">
@@ -230,7 +231,7 @@ export default function Tickets() {
             onChange={(e) => setGoal(e.currentTarget.value)}
           >
             <option value="">{t("tickets.all_goals")}</option>
-            <For each={state.objectives.filter((o) => !project() || o.project === project())}>
+            <For each={state.objectives.filter((o) => inScope(o.project))}>
               {(o) => <option value={o.id}>{short(o.name)}</option>}
             </For>
           </select>

@@ -10,6 +10,7 @@ import { locale, t } from "../../i18n";
 import { Bold } from "../../rich";
 import { href, navigate, project } from "../../router";
 import { Icon } from "../../shell/Icon";
+import { inScope } from "../../shell/scope";
 import { toast } from "../../ui";
 import { EmptyBig } from "../shared/EmptyBig";
 import "./journal.css";
@@ -148,7 +149,7 @@ function BilanView() {
             <div class="b-sec">
               <div class="label">{t("journal.by_project")}</div>
               <div class="list">
-                <For each={b().projects.filter((p) => !project() || p.project === project())}>
+                <For each={b().projects.filter((p) => inScope(p.project))}>
                   {(p) => (
                     <div class="b-pj">
                       <span class="nm">

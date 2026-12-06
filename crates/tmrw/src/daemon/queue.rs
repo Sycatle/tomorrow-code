@@ -2,6 +2,7 @@
 //! in the order it will start, until a place frees (spec 2-web, § 3.7).
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The places of agents when `maxConcurrent` sets none.
@@ -16,6 +17,28 @@ pub(super) struct Queued {
     pub args: Vec<String>,
     /// When it was queued, in seconds since the epoch.
     pub at: u64,
+}
+
+/// Places a project or a group keeps for its own sessions, within the ceiling of the daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Share {
+    places: usize,
+    folders: Vec<PathBuf>,
+}
+
+impl Share {
+    pub fn new(places: usize, folders: Vec<PathBuf>) -> Self {
+        Self { places, folders }
+    }
+
+    /// Whether one more session fits, the sessions running in `cwds`.
+    pub fn has_room<'a>(&self, cwds: impl IntoIterator<Item = &'a Path>) -> bool {
+        let taken = cwds
+            .into_iter()
+            .filter(|cwd| self.folders.iter().any(|folder| cwd.starts_with(folder)))
+            .count();
+        taken < self.places
+    }
 }
 
 /// The sessions waiting for a place, first to start first.
@@ -45,11 +68,14 @@ impl SessionQueue {
         self.waiting().push_back(queued);
     }
 
-    /// The first session waiting, when `running` leaves a place.
-    pub fn next(&self, running: usize) -> Option<Queued> {
-        (running < self.cap)
-            .then(|| self.waiting().pop_front())
-            .flatten()
+    /// The first session waiting that `may` start, when `running` leaves a place.
+    pub fn next(&self, running: usize, may: impl Fn(&Queued) -> bool) -> Option<Queued> {
+        if running >= self.cap {
+            return None;
+        }
+        let mut waiting = self.waiting();
+        let index = waiting.iter().position(may)?;
+        waiting.remove(index)
     }
 
     /// Takes session `id` out of the queue, to start it beyond the ceiling.
@@ -106,9 +132,20 @@ mod tests {
         assert!(!queue.move_up("z"));
         let order: Vec<String> = queue.list().into_iter().map(|q| q.id).collect();
         assert_eq!(order, ["a", "c", "b"]);
-        assert_eq!(queue.next(2), None);
-        assert_eq!(queue.next(1).map(|q| q.id).as_deref(), Some("a"));
+        assert_eq!(queue.next(2, |_| true), None);
+        assert_eq!(queue.next(1, |q| q.id != "a").map(|q| q.id).as_deref(), Some("c"));
+        queue.push(queued("c"));
+        assert_eq!(queue.next(1, |_| true).map(|q| q.id).as_deref(), Some("a"));
         assert_eq!(queue.take("b").map(|q| q.id).as_deref(), Some("b"));
         assert_eq!(queue.list().len(), 1);
+    }
+
+    #[test]
+    fn a_share_counts_the_sessions_of_its_folders_only() {
+        let share = Share::new(2, vec![PathBuf::from("/w/dev/a"), PathBuf::from("/w/dev/b")]);
+        let one = [Path::new("/w/dev/a/src"), Path::new("/w/other")];
+        assert!(share.has_room(one));
+        let two = [Path::new("/w/dev/a"), Path::new("/w/dev/b")];
+        assert!(!share.has_room(two));
     }
 }

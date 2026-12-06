@@ -207,9 +207,33 @@ impl DaemonBackend {
             .count()
     }
 
+    /// The folders the sessions running are in.
+    fn running_cwds(&self) -> Vec<PathBuf> {
+        self.jobs
+            .list()
+            .into_iter()
+            .filter(|card| {
+                matches!(
+                    card.state,
+                    JobState::Starting | JobState::Working | JobState::Waiting
+                )
+            })
+            .map(|card| card.cwd)
+            .collect()
+    }
+
+    /// Whether the project or the group of `project` has a place left for one more session.
+    fn share_has_room(&self, project: &Path) -> bool {
+        share_of(&self.data, project).is_none_or(|share| {
+            share.has_room(self.running_cwds().iter().map(PathBuf::as_path))
+        })
+    }
+
     /// Starts the sessions of the queue while places are free.
     fn drain(&self) {
-        while let Some(queued) = self.queue.next(self.running()) {
+        while let Some(queued) = self.queue.next(self.running(), |queued| {
+            self.share_has_room(Path::new(&queued.project))
+        }) {
             if let Err(error) = self.launch(queued) {
                 tracing::warn!("a queued session did not start: {error}");
             }
@@ -828,7 +852,7 @@ impl DaemonBackend {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_secs()),
         };
-        if self.queue.has_room(self.running()) {
+        if self.queue.has_room(self.running()) && self.share_has_room(Path::new(project)) {
             return self.launch(queued);
         }
         // Every place is taken: it starts as soon as one frees, in its turn.
@@ -1972,6 +1996,36 @@ fn session_cap() -> usize {
         .ok()
         .flatten()
         .unwrap_or(super::queue::DEFAULT_CAP)
+}
+
+/// The places a session in `project` shares, the nearest wins: `maxConcurrent` set by the
+/// project itself, else the places of its group; `None` leaves it to the ceiling of the daemon.
+fn share_of(data: &Path, project: &Path) -> Option<super::queue::Share> {
+    let own = tmrw_config::Dirs::from_env().ok().and_then(|dirs| {
+        let effective = tmrw_config::SettingsStore::open(
+            tmrw_config::Schema::builtin(),
+            project,
+            dirs.config(),
+        )
+        .get("maxConcurrent", None)
+        .ok()?;
+        matches!(effective.decided_by(), Some(tmrw_config::Scope::Project))
+            .then(|| effective.value()?.as_u64())
+            .flatten()
+    });
+    if let Some(places) = own {
+        let places = usize::try_from(places).unwrap_or(usize::MAX);
+        return Some(super::queue::Share::new(places, vec![project.to_path_buf()]));
+    }
+    let group = crate::projects::SessionGroup::of(data, project)?;
+    let places = usize::try_from(group.group().settings().slots?).unwrap_or(usize::MAX);
+    let folders = group
+        .paths()
+        .iter()
+        .cloned()
+        .chain(group.folder().map(Path::to_path_buf))
+        .collect();
+    Some(super::queue::Share::new(places, folders))
 }
 
 /// The `autonomy` setting a session started in `root` takes, as the web shows it.

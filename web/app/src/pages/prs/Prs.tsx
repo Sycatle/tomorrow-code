@@ -8,6 +8,7 @@ import type { Key } from "../../i18n";
 import { locale, t } from "../../i18n";
 import { href, project } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
+import { inScope } from "../../shell/scope";
 import { toast } from "../../ui";
 import "./prs.css";
 
@@ -105,10 +106,10 @@ function Row(props: { pr: PullRequest }) {
 
 export default function Prs() {
   const [data] = createResource(load);
-  const items = () => (data()?.items ?? []).filter((p) => !project() || p.project === project());
+  const items = () => (data()?.items ?? []).filter((p) => inScope(p.project));
   const ready = () => items().filter((p) => p.state === "ready").length;
   const scoped = () => state.projects.find((p) => p.id === project());
-  const granted = () => (data()?.auto_merge ?? []).filter((a) => !project() || a.project === project());
+  const granted = () => (data()?.auto_merge ?? []).filter((a) => inScope(a.project));
   return (
     <main class="page pg-prs">
       <header class="page-head">

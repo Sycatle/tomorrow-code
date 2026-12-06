@@ -31,13 +31,27 @@ pub fn startup_tuning(cwd: &Path, dirs: Option<&Dirs>) -> Tuning {
 }
 
 /// The budget of a session with its subagents, in dollars: `budget` of the objective, else of
-/// the project, else of the user. Files that cannot be read set none.
-pub fn session_budget(cwd: &Path, config_dir: &Path, objective: Option<&str>) -> Option<f64> {
-    SettingsStore::open(Schema::builtin(), cwd, config_dir)
+/// the project, else `group` (the budget of its group), else of the user. Files that cannot be
+/// read set none.
+pub fn session_budget(
+    cwd: &Path,
+    config_dir: &Path,
+    objective: Option<&str>,
+    group: Option<f64>,
+) -> Option<f64> {
+    let effective = SettingsStore::open(Schema::builtin(), cwd, config_dir)
         .get("budget", objective)
-        .ok()?
-        .value()?
-        .as_f64()
+        .ok();
+    let own = effective.as_ref().is_some_and(|effective| {
+        matches!(
+            effective.decided_by(),
+            Some(Scope::Project | Scope::Objective(_))
+        )
+    });
+    match group {
+        Some(group) if !own => Some(group),
+        _ => effective?.value()?.as_f64(),
+    }
 }
 
 /// How many subagents a session lets run at once, for the files that its variables point to.
@@ -301,6 +315,19 @@ mod tests {
                 String::from_utf8(err).unwrap(),
             )
         }
+    }
+
+    #[test]
+    fn the_budget_of_the_group_comes_between_the_user_and_the_project() {
+        let setup = Setup::new();
+        let budget = || {
+            session_budget(setup.project.path(), setup.user.path(), None, Some(2.0))
+        };
+        assert_eq!(budget(), Some(2.0), "the group without any file");
+        setup.run(set("budget", "1", "user"));
+        assert_eq!(budget(), Some(2.0), "the group wins over the user");
+        setup.run(set("budget", "3", "project"));
+        assert_eq!(budget(), Some(3.0), "the project wins over the group");
     }
 
     fn set(key: &str, value: &str, scope: &str) -> ConfigCommand {

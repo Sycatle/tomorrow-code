@@ -127,6 +127,51 @@ impl RegistryFile {
     }
 }
 
+/// The group of the folder a session starts in, read once at its start.
+#[derive(Clone, Debug)]
+pub struct SessionGroup {
+    group: Group,
+    paths: Vec<PathBuf>,
+    at_folder: bool,
+}
+
+impl SessionGroup {
+    /// The group of the project holding `folder`, or of the group folder `folder` is; reads the
+    /// registry of `data` only, none before it exists.
+    pub fn of(data: &Path, folder: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(data.join("registry.json")).ok()?;
+        let registry: Registry = serde_json::from_str(&text).ok()?;
+        let root = Checkout::root_of(folder).unwrap_or_else(|| folder.to_path_buf());
+        let group = registry.group_at(&root)?.clone();
+        let paths = registry.group_paths(&group);
+        let at_folder = group.folder().is_some_and(|known| Path::new(known) == root);
+        Some(Self {
+            group,
+            paths,
+            at_folder,
+        })
+    }
+
+    pub fn group(&self) -> &Group {
+        &self.group
+    }
+
+    /// The folder of the group, whose `CLAUDE.md`, skills and settings its projects share.
+    pub fn folder(&self) -> Option<&Path> {
+        self.group.folder().map(Path::new)
+    }
+
+    /// The folders here of its projects.
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    /// Whether the session runs in the folder of the group itself, not in one of its projects.
+    pub fn at_folder(&self) -> bool {
+        self.at_folder
+    }
+}
+
 /// What tmrw knew of the projects before the registry: the folders added by hand
 /// (`projects.json`) and those the journal saw sessions in.
 pub struct Migration {
@@ -259,6 +304,33 @@ mod tests {
         assert!(!file.add_launched(&workspace.join("other")).unwrap(), "known already");
         assert!(!file.add_launched(&workspace).unwrap());
         assert_eq!(file.load().unwrap().projects().len(), 2);
+    }
+
+    #[test]
+    fn a_session_finds_its_group_by_project_or_by_the_group_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("Workspace");
+        repo(&workspace.join("dev/a"), Some("git@github.com:dev/a.git"));
+        repo(&workspace.join("dev/b"), Some("git@github.com:dev/b.git"));
+        repo(&workspace.join("solo"), None);
+        let data = dir.path().join("data");
+        assert!(SessionGroup::of(&data, &workspace.join("dev/a")).is_none(), "no registry");
+        let file = RegistryFile::new(&data, Folders::new(workspace.clone(), None, vec![]));
+        file.update(|registry, folders| {
+            registry.add_local(&workspace.join("solo"), folders)?;
+            registry.propose_groups(vec![workspace.join("dev")], folders);
+            let key = registry.proposals()[0].key();
+            registry.answer(&key, true, folders)
+        })
+        .unwrap();
+        std::fs::create_dir_all(workspace.join("dev/a/src")).unwrap();
+        let inside = SessionGroup::of(&data, &workspace.join("dev/a/src")).unwrap();
+        assert!(!inside.at_folder());
+        assert_eq!(inside.folder(), Some(workspace.join("dev").as_path()));
+        let above = SessionGroup::of(&data, &workspace.join("dev")).unwrap();
+        assert!(above.at_folder());
+        assert_eq!(above.paths().len(), 2);
+        assert!(SessionGroup::of(&data, &workspace.join("solo")).is_none());
     }
 
     #[test]

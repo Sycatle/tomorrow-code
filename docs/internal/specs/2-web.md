@@ -299,7 +299,10 @@ de tickets ou non. Sans ticket, une livraison est une branche ou une PR dont les
     désactivés.
   - Chaque ligne montre le chemin, GitHub et l'état (attend ou nombre au travail), plus un raccourci
     vers l'espace projet.
-- **Portée :** le contexte filtre toutes les pages. Il vient de `?p=`, sinon du dernier choix.
+- **Portée :** le contexte filtre toutes les pages. Il vient de `?p=`, sinon du dernier choix. Un groupe est un
+  contexte comme un projet : `?p=` reçoit son id et les pages gardent ses projets ; le rail montre alors ses réglages
+  (couleur, budget de session, places d'agents ; la valeur la plus proche gagne : projet, puis groupe, puis
+  utilisateur).
 - **Pied du sélecteur :** « Nouveau projet » et « Hôtes ».
 - **Nouveau projet :** une modale à trois onglets. Le pied choisit l'hôte, parmi les hôtes en ligne.
   - Nouveau dossier dans le workspace : git initialisé, dépôt GitHub privé en option, CLAUDE.md de

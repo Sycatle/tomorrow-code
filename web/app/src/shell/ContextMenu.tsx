@@ -7,9 +7,13 @@ import { t } from "../i18n";
 import { href, navigate, project } from "../router";
 import { contextOpen, setContextOpen, setNewProjectOpen } from "../ui";
 import { Icon, Logo } from "./Icon";
-import { currentProject } from "./scope";
+import { currentGroup, currentProject, registry } from "./scope";
 
 const dot = (p: Project) => `pdot p${p.color}`;
+
+/** Whether the folder `path` is a project of the group `id`. */
+const groupHas = (id: string, path: string): boolean =>
+  !!registry()?.projects.some((p) => p.group === id && p.copies.some((c) => c.path === path));
 
 /** Agents working and decisions waiting, as the small counters of the menu. */
 function Stat(props: { sessions: Session[] }) {
@@ -57,7 +61,7 @@ export function ContextMenu() {
         <Show
           when={currentProject()}
           fallback={
-            <span class="dots">
+            <span class="dots" classList={{ [`p${currentGroup()?.color ?? 0}`]: !!currentGroup() }}>
               <For each={state.projects}>{(p) => <span class={dot(p)} />}</For>
             </span>
           }
@@ -65,7 +69,11 @@ export function ContextMenu() {
           {(p) => <span class={dot(p())} />}
         </Show>
         <span class="name">
-          <b>{currentProject() ? projectName(currentProject()?.id ?? "") : t("ctx.all")}</b>
+          <b>
+            {currentProject()
+              ? projectName(currentProject()?.id ?? "")
+              : (currentGroup()?.name ?? t("ctx.all"))}
+          </b>
           <small>
             {currentProject()
               ? [host(currentProject() as Project)?.name, currentProject()?.branch]
@@ -89,7 +97,7 @@ export function ContextMenu() {
           type="button"
           role="menuitem"
           data-proj=""
-          class={currentProject() ? "" : "on"}
+          class={currentProject() || currentGroup() ? "" : "on"}
           onClick={() => pick("")}
         >
           <span class="dots">
@@ -99,10 +107,32 @@ export function ContextMenu() {
             <b>{t("ctx.all")}</b>
           </span>
           <Stat sessions={state.sessions} />
-          <Show when={!currentProject()}>
+          <Show when={!currentProject() && !currentGroup()}>
             <Icon name="check" />
           </Show>
         </button>
+        <For each={registry()?.groups ?? []}>
+          {(g) => (
+            <button
+              type="button"
+              role="menuitem"
+              data-proj={g.id}
+              class={currentGroup()?.id === g.id ? "on" : ""}
+              hidden={!!query() && !g.name.toLowerCase().includes(query().toLowerCase())}
+              onClick={() => pick(g.id)}
+            >
+              <span class={`pdot p${g.color ?? 0}`} />
+              <span class="l">
+                <b>{g.name}</b>
+                <small>{t("ctx.group_n", { n: g.projects.length })}</small>
+              </span>
+              <Stat sessions={state.sessions.filter((s) => groupHas(g.id, s.project))} />
+              <Show when={currentGroup()?.id === g.id}>
+                <Icon name="check" />
+              </Show>
+            </button>
+          )}
+        </For>
         <For each={state.hosts}>
           {(h) => {
             const list = () => state.projects.filter((p) => p.host === h.id);

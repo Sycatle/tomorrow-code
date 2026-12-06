@@ -1388,7 +1388,16 @@ impl Harness {
                 budget_usd: match (audience, &tmrw_dir) {
                     (Audience::Terminal, Some(dir)) => options
                         .max_budget_usd()
-                        .or_else(|| crate::settings::session_budget(&env.cwd, dir, None)),
+                        .or_else(|| {
+                            let group = tmrw_config::Dirs::from_vars(&judge_vars)
+                                .ok()
+                                .and_then(|dirs| {
+                                    crate::projects::SessionGroup::of(dirs.data(), &env.cwd)
+                                })
+                                .and_then(|group| group.group().settings().budget_cents)
+                                .map(|cents| cents as f64 / 100.0);
+                            crate::settings::session_budget(&env.cwd, dir, None, group)
+                        }),
                     _ => None,
                 },
             },

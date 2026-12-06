@@ -12,7 +12,7 @@ import { setNewProjectOpen, setPaletteOpen } from "../ui";
 import { ContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
-import { currentProject, groupOf, inScopeCounts, refetchRegistry, registry } from "./scope";
+import { currentGroup, currentProject, groupOf, inScopeCounts, refetchRegistry, registry } from "./scope";
 
 /** Detail pages light up the entry of their parent (spec 4.2). */
 const PARENT: Record<string, string> = {
@@ -76,6 +76,23 @@ export function Rail() {
     const name = prompt(t("nav.group_merge", { names: others.map((g) => g.name).join(", ") }))?.trim();
     const from = others.find((g) => g.name.toLowerCase() === name?.toLowerCase());
     if (from) void change({ cmd: "merge_groups", into: group.id, from: from.id });
+  };
+  /** Sends the settings of `group` with `patch` applied; an empty field leaves it to the user. */
+  const setGroup = (
+    group: ProjectGroup,
+    patch: Partial<Pick<ProjectGroup, "color" | "budget_cents" | "slots">>,
+  ) =>
+    change({
+      cmd: "set_group",
+      group: group.id,
+      color: group.color,
+      budget_cents: group.budget_cents,
+      slots: group.slots,
+      ...patch,
+    });
+  const number = (text: string): number | null => {
+    const n = Number(text);
+    return text.trim() && Number.isFinite(n) && n > 0 ? n : null;
   };
   const registered = (p: Project) =>
     registry()?.projects.find((x) => x.id === p.id || x.copies.some((c) => c.path === p.path));
@@ -143,6 +160,53 @@ export function Rail() {
           when={currentProject()}
           fallback={
             <>
+              <Show when={currentGroup()}>
+                {(g) => (
+                  <div class="grp-set">
+                    <div class="nav-grp">{t("nav.group_settings")}</div>
+                    <div class="grp-colors" role="radiogroup" aria-label={t("nav.group_color")}>
+                      <For each={[1, 2, 3]}>
+                        {(c) => (
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={g().color === c}
+                            class={`pdot p${c}`}
+                            title={t("nav.group_color")}
+                            onClick={() => setGroup(g(), { color: g().color === c ? null : c })}
+                          />
+                        )}
+                      </For>
+                    </div>
+                    <label>
+                      {t("nav.group_budget")}
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={(g().budget_cents ?? 0) / 100 || ""}
+                        onChange={(e) => {
+                          const usd = number(e.currentTarget.value);
+                          void setGroup(g(), { budget_cents: usd === null ? null : Math.round(usd * 100) });
+                        }}
+                      />
+                    </label>
+                    <label>
+                      {t("nav.group_slots")}
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={g().slots ?? ""}
+                        onChange={(e) => {
+                          const n = number(e.currentTarget.value);
+                          void setGroup(g(), { slots: n === null ? null : Math.round(n) });
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
+              </Show>
               <div class="nav-grp">{t("nav.projects")}</div>
               <For each={grouped()}>
                 {([group, projects]) => (

@@ -7,6 +7,7 @@ import { t } from "../../i18n";
 import { href, param, project } from "../../router";
 import { Icon } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
+import { inScope } from "../../shell/scope";
 import { Resume } from "../shared/Resume";
 import { Composer, pick } from "../view/Composer";
 import "./nouvelle.css";
@@ -29,11 +30,8 @@ export default function Nouvelle() {
     pick.level === ({ cautious: 0, balanced: 1, autonomous: 2 }[target()?.autonomy ?? "balanced"] ?? 1);
   const used = () => state.sessions.filter((s) => s.project === target()?.id && s.state === "working").length;
   const full = () => !!target() && used() >= (target()?.slots ?? 0);
-  const running = () =>
-    state.sessions.filter((s) => s.state === "working" && (!project() || s.project === project())).length;
-  const waiting = createMemo(
-    () => state.decisions.filter((d) => !project() || d.project === project()).length,
-  );
+  const running = () => state.sessions.filter((s) => s.state === "working" && inScope(s.project)).length;
+  const waiting = createMemo(() => state.decisions.filter((d) => inScope(d.project)).length);
   const scoped = () => state.projects.find((p) => p.id === project());
   const sorted = () => {
     const all = starters() ?? [];

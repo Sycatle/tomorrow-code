@@ -5,9 +5,10 @@ import type { Routine } from "../../gen/Routine";
 import { t } from "../../i18n";
 import { href, project } from "../../router";
 import { Icon } from "../../shell/Icon";
+import { inScope } from "../../shell/scope";
 import "./routines.css";
 
-const scoped = () => state.routines.filter((r) => !project() || r.project === project());
+const scoped = () => state.routines.filter((r) => inScope(r.project));
 const failed = (r: Routine) => r.runs[0]?.outcome === "failed";
 
 /** The three next fires, then the routines whose last run failed: the block of the Vue. */

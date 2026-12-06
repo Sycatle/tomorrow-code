@@ -8,6 +8,7 @@ import { locale, t } from "../../i18n";
 import { Bold } from "../../rich";
 import { href, navigate } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
+import { inScope } from "../../shell/scope";
 import { hideTip, showTip, tip } from "../../tip";
 import { toast } from "../../ui";
 import { EmptyBig } from "../shared/EmptyBig";
@@ -427,7 +428,7 @@ export default function Capacite() {
               <div class="section">
                 <div class="label">{t("cap.by_project")}</div>
                 <div class="card projs">
-                  <For each={rep().projects}>
+                  <For each={rep().projects.filter((p) => inScope(p.project))}>
                     {(p) => {
                       const pr = () => state.projects.find((x) => x.id === p.project);
                       return (

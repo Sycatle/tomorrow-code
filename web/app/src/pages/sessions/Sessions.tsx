@@ -9,6 +9,7 @@ import { t } from "../../i18n";
 import { Lazy } from "../../lazy";
 import { href, navigate, param, project } from "../../router";
 import { Icon, ProviderLogo } from "../../shell/Icon";
+import { inScope } from "../../shell/scope";
 import { toast } from "../../ui";
 import { RoutineList } from "../shared/Routines";
 import { slotState } from "./slots";
@@ -34,7 +35,7 @@ const PAGE = 25;
 const short = (name: string) => name.split(" :")[0]?.split(" (")[0] ?? name;
 
 function Places() {
-  const projects = () => state.projects.filter((p) => !project() || p.id === project());
+  const projects = () => state.projects.filter((p) => inScope(p.id));
   const host = () => state.hosts[0];
   const runs = () => state.sessions.filter((s) => s.state === "working").length;
   return (
@@ -235,9 +236,7 @@ export default function Sessions() {
   const [account, setAccount] = createSignal("");
   const goal = () => state.objectives.find((o) => o.id === param("o"));
   const scoped = createMemo(() =>
-    state.sessions.filter(
-      (s) => (!project() || s.project === project()) && (!param("o") || s.objective === param("o")),
-    ),
+    state.sessions.filter((s) => inScope(s.project) && (!param("o") || s.objective === param("o"))),
   );
   const count = (st: SessionState) => scoped().filter((s) => s.state === st).length;
   const list = createMemo(() =>

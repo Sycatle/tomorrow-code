@@ -8,6 +8,7 @@ import type { Key } from "../../i18n";
 import { t } from "../../i18n";
 import { href, project, setProject } from "../../router";
 import { Icon } from "../../shell/Icon";
+import { inScope } from "../../shell/scope";
 import { tip } from "../../tip";
 import { setNewProjectOpen, toast } from "../../ui";
 import { EmptyBig } from "../shared/EmptyBig";
@@ -235,8 +236,7 @@ export default function Objectifs() {
     state.objectives
       .filter(
         (o) =>
-          (!project() || o.project === project()) &&
-          (filter() === "all" || o.autopilot !== "manual" || o.health !== "on_track"),
+          inScope(o.project) && (filter() === "all" || o.autopilot !== "manual" || o.health !== "on_track"),
       )
       .sort((a, b) => RANK[a.health] - RANK[b.health]),
   );
@@ -246,7 +246,7 @@ export default function Objectifs() {
   const rhythm = () =>
     Math.round(
       state.objectives
-        .filter((o) => !project() || o.project === project())
+        .filter((o) => inScope(o.project))
         .reduce((sum, o) => sum + o.pace.slice(-7).reduce((a, b) => a + b, 0), 0),
     );
 

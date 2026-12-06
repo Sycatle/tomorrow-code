@@ -644,6 +644,21 @@ mod tests {
                 .is_none()
         );
         assert!(registry.detach(&group, "github.com/me/mine").is_err());
+
+        let settings = GroupSettings {
+            color: Some(2),
+            budget_cents: Some(150),
+            slots: Some(3),
+        };
+        registry.set_settings(&group, settings).unwrap();
+        assert_eq!(registry.groups()[0].settings(), settings);
+        let zero = GroupSettings {
+            slots: Some(0),
+            ..settings
+        };
+        assert!(registry.set_settings(&group, zero).is_err());
+        let text = serde_json::to_string(&registry).unwrap();
+        assert_eq!(serde_json::from_str::<Registry>(&text).unwrap(), registry);
     }
 
     #[test]
