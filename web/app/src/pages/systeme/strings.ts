@@ -14,7 +14,8 @@ export const fr = {
   "sys.ssh_accounts": "Comptes à transmettre (chiffrés par SSH) :",
   "sys.ssh_add": "Installer",
   "sys.ssh_adding": "Installation sur {host}…",
-  "sys.ssh_failed": "Échec sur {host} : `tmrw remote add {host}` donne le détail",
+  "sys.ssh_failed": "Échec sur {host}",
+  "sys.ssh_dev": "Build local (dev) : envoie ce binaire au lieu de la release",
   "sys.join_failed": "Aucune machine n'a ce code : relance `tmrw daemon --join` dessus",
   "sys.update_avail": "{v} dispo",
   "sys.unreachable":
@@ -114,7 +115,8 @@ export const en: Record<keyof typeof fr, string> = {
   "sys.ssh_accounts": "Accounts to send (encrypted over SSH):",
   "sys.ssh_add": "Install",
   "sys.ssh_adding": "Installing on {host}…",
-  "sys.ssh_failed": "Failed on {host}: `tmrw remote add {host}` gives the details",
+  "sys.ssh_failed": "Failed on {host}",
+  "sys.ssh_dev": "Local build (dev): send this binary instead of the release",
   "sys.join_failed": "No machine holds this code: run `tmrw daemon --join` on it again",
   "sys.update_avail": "{v} available",
   "sys.unreachable":

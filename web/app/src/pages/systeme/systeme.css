@@ -180,6 +180,12 @@
   gap: 6px;
   justify-items: start;
 }
+.pg-systeme .ssh-add pre {
+  max-width: 100%;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 640px) {
   .pg-systeme .h-res {
     grid-template-columns: minmax(0, 1fr);

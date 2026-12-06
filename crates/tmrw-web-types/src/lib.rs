@@ -709,10 +709,13 @@ pub enum Command {
         code: String,
     },
     /// `tmrw remote add` from the web: the host set up over SSH, with the accounts (`provider/name`)
-    /// chosen; the reply's text says it is online.
+    /// chosen; the reply's text says it is online. `dev` sends the local build, as `--dev`; a failure
+    /// is rejected with its cause.
     AddHost {
         host: String,
         accounts: Vec<String>,
+        #[serde(default)]
+        dev: bool,
     },
     ForgetHost {
         host: String,

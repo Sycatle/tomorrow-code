@@ -3,8 +3,10 @@ import { ask, isEmpty, send, state } from "../../data";
 import { ago, clock, dayUnit, nowSecs, projectName } from "../../format";
 import type { Access } from "../../gen/Access";
 import type { AuditKind } from "../../gen/AuditKind";
+import type { Command } from "../../gen/Command";
 import type { HostReport } from "../../gen/HostReport";
 import type { Pairing } from "../../gen/Pairing";
+import type { Reply } from "../../gen/Reply";
 import type { SandboxMode } from "../../gen/SandboxMode";
 import type { SandboxReport } from "../../gen/SandboxReport";
 import type { SystemReport } from "../../gen/SystemReport";
@@ -63,21 +65,33 @@ function days(secs: number): string {
 function AddOverSsh(p: { done: () => void }) {
   const [host, setHost] = createSignal("");
   const [chosen, setChosen] = createSignal<string[]>([]);
+  const [dev, setDev] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
-  const submit = () => {
+  const [why, setWhy] = createSignal("");
+  const submit = async () => {
     const name = host().trim();
     if (!name || busy()) return;
     setBusy(true);
+    setWhy("");
     toast(t("sys.ssh_adding", { host: name }));
-    void ask({ cmd: "add_host", host: name, accounts: chosen() }).then((reply) => {
-      setBusy(false);
-      if (reply?.reply === "answer") {
-        toast(reply.text);
-        p.done();
-      } else {
-        toast(t("sys.ssh_failed", { host: name }));
-      }
-    });
+    // The daemon rejects a failed bootstrap with its cause as the body: shown as is.
+    const cause = await fetch("/api/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cmd: "add_host", host: name, accounts: chosen(), dev: dev() } satisfies Command),
+    })
+      .then(async (res) => {
+        if (!res.ok) return (await res.text()) || String(res.status);
+        const reply = (await res.json()) as Reply;
+        if (reply.reply === "answer") toast(reply.text);
+        return "";
+      })
+      .catch((e: unknown) => String(e));
+    setBusy(false);
+    if (cause) {
+      setWhy(cause);
+      toast(t("sys.ssh_failed", { host: name }));
+    } else p.done();
   };
   return (
     <div class="ssh-add">
@@ -87,7 +101,7 @@ function AddOverSsh(p: { done: () => void }) {
         placeholder={t("sys.ssh_host")}
         value={host()}
         onInput={(e) => setHost(e.currentTarget.value)}
-        onKeyDown={(e) => e.key === "Enter" && submit()}
+        onKeyDown={(e) => e.key === "Enter" && void submit()}
       />
       <Show when={state.accounts.length > 0}>
         <small>{t("sys.ssh_accounts")}</small>
@@ -108,9 +122,16 @@ function AddOverSsh(p: { done: () => void }) {
           )}
         </For>
       </Show>
-      <button class="btn sm" type="button" disabled={busy() || !host().trim()} onClick={submit}>
+      <label>
+        <input type="checkbox" checked={dev()} onChange={(e) => setDev(e.currentTarget.checked)} />{" "}
+        {t("sys.ssh_dev")}
+      </label>
+      <button class="btn sm" type="button" disabled={busy() || !host().trim()} onClick={() => void submit()}>
         {t("sys.ssh_add")}
       </button>
+      <Show when={why()}>
+        <pre class="code bad">{why()}</pre>
+      </Show>
     </div>
   );
 }
