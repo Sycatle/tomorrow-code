@@ -1379,3 +1379,39 @@ Tout ce qui reste, de la matrice à la bascule, part dans un seul workflow, dans
   sombre et clair), relancé à chaque clôture de phase. Visuels : GIF héros du TUI, web bureau et téléphone, autonomie
   en action (après V12), Tomorrow Skills en action. Ordre : pipeline, terminal, web et Skills en parallèle de V12 ;
   le GIF d'autonomie quand V12 est livré.
+
+## Retours d'usage : file, sous-agents, récit du TUI (2026-12-06)
+
+Constat sur la session `tomorrow-labs` du 2026-12-05 (`d9ed2007`) : les 4 sous-agents lancés à 19:13:42 échouent au
+premier `Bash` (`bwrap: Can't find source path …/tomorrow-dev/.claude`), leur boucle ne relance aucune requête après
+l'erreur, trois sont arrêtés « by parent » à 19:14:14 et le quatrième n'a jamais de fin journalisée ; le parent n'en
+est pas averti et attend une notification qui ne vient pas.
+
+- **Boucle et sous-agents (bugs) :** un chemin absent n'est jamais monté par le sandbox (ignoré, pas d'échec) ; une
+  erreur d'outil revient au modèle et la boucle continue ; tout arrêt d'un sous-agent (parent, `task_stop`, erreur)
+  produit une fin journalisée et une notification au parent.
+- **File de messages :** remplace « File de prompts » (§ core) et « Au-dessus de la saisie » (mise en page du
+  2026-12-02) pour l'affichage. Point sûr élargi : le message part à la fin de chaque outil, y compris au milieu d'un
+  lot parallèle, et à la fin d'un texte en streaming ; rien n'est interrompu. Latence mesurée avant et après.
+  Affichage : chaque message en attente est une bulle grisée, en entier, en bas du récit (comme Claude Code et Codex),
+  qui devient normale à l'envoi ; jamais résumé en compteur ; ↑ sert seulement à le modifier.
+- **Sous-agents visibles :** une ligne par agent (ce qu'il fait en langage humain, durée, dernier outil), ouverte par
+  Ctrl-T ou Entrée dans le TUI, par un clic dans le web, sur son récit complet en direct ; bloqué en ambre, arrêté ou en
+  échec en rouge.
+- **Historique :** remplace « Tours » de la mise en page du 2026-12-02. Un tour fini ne se replie plus : la demande et
+  la réponse restent visibles ; seules ses étapes d'outils se réduisent en lignes (« Explored 9 files »).
+- **Titres des actions :** jamais un nom d'outil brut (`AskUserQuestion(…)`, `Bash(…)`) dans le récit. Chaque outil a
+  un libellé humain (« Asking you questions », « Running a command », « Reading a file ») ; chaque appel porte un
+  champ `description` court écrit par le modèle (comme `description` de Bash dans Claude Code), affiché en titre,
+  repli sur un titre dérivé par règle ; le détail brut reste en gris dessous, et complet dans Ctrl-O. Les libellés
+  fixes suivent la langue de l'interface (`Localized`) ; la `description` est écrite dans la langue de la conversation.
+- **Démon après un redémarrage :** constat du 2026-12-06, un binaire de dev jamais passé par `install.sh` n'a pas de
+  `tmrw.service` ; le redémarrage tue le démon et la PWA reste déconnectée. Un démon `transient` sans service fait
+  proposer l'installation par le TUI, la PWA et `tmrw doctor` (une touche ou un clic, accord demandé une fois et
+  retenu). `tmrw daemon install` reprend la main d'un démon `transient` en cours : ses sessions de fond passent au
+  service, puis il s'arrête (aujourd'hui le service échoue 5 fois sur « a daemon is already running » et systemd
+  abandonne). Le port web est activé par socket systemd : la première connexion de la PWA démarre le démon.
+- **En-tête :** le logo Horizon, la version, le modèle, le dossier et la branche restent en tête du récit et défilent
+  avec lui (comme Claude Code), au lieu de disparaître au premier message.
+- **Ordre :** boucle et sous-agents, puis file, puis visibilité des sous-agents, puis historique, titres et en-tête.
+  Chaque lot livre le TUI et le web ensemble.
