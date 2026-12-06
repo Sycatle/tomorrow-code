@@ -25,6 +25,11 @@ const EVERY: Duration = Duration::from_secs(30);
 /// What a session moved to another account is told.
 pub(super) const MOVED: &str = "The usage window of the previous account was nearly full: the session goes on on another account. Go on from where the work stands.";
 
+/// What a session is told when its window reopens.
+pub(super) const REOPENED: &str = "The usage window reopened. Go on from where the work stands.";
+/// When a full window whose reset the provider did not say is looked at again.
+const UNKNOWN_RESET: u64 = 3600;
+
 /// The name of the queue file, in the data folder of tmrw.
 pub(crate) const FILE: &str = "quota-queue.json";
 
@@ -49,8 +54,9 @@ impl Room {
     }
 }
 
-/// The subscription accounts of the registry at `path`, each with its room.
-pub(super) fn rooms(path: &Path) -> Vec<Room> {
+/// The subscription accounts of the registry at `path`, each with its room at `now`: a window
+/// whose reset has passed is empty again, whatever the last quota said.
+pub(super) fn rooms(path: &Path, now: u64) -> Vec<Room> {
     let Ok(registry) = AccountRegistry::new(path).load() else {
         return Vec::new();
     };
@@ -64,6 +70,7 @@ pub(super) fn rooms(path: &Path) -> Vec<Room> {
                 .iter()
                 .flat_map(|quota| [quota.five_hour.as_ref(), quota.seven_day.as_ref()])
                 .flatten()
+                .filter(|window| window.reset.is_none_or(|reset| reset > now))
                 .collect();
             Room {
                 provider: account.provider.clone(),
@@ -149,6 +156,8 @@ pub(super) enum Step {
     Move { session: String, to: String },
     /// The session waits for the reopening of its window.
     Hold { session: String, reopens: u64 },
+    /// The window of the session reopened: it goes on (`--resume` if its worker is gone).
+    Resume { session: String },
 }
 
 /// The queue « after the reopening » and the sessions that wind up, kept in a file.
@@ -195,10 +204,18 @@ impl Steward {
     /// on a full account winds up; once idle, it moves to the least full account of its provider
     /// that has room, else it waits for the reopening of its window.
     pub(super) fn look(&self, sessions: &[Seen], rooms: &[Room], now: u64) -> Vec<Step> {
-        let _ = now;
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let before = kept.clone();
         let mut steps = Vec::new();
+        let (due, waiting): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut kept.queue)
+            .into_iter()
+            .partition(|waiting| waiting.reopens <= now);
+        kept.queue = waiting;
+        steps.extend(
+            due.into_iter()
+                .filter_map(|waiting| waiting.session)
+                .map(|session| Step::Resume { session }),
+        );
         for session in sessions {
             let room = rooms.iter().find(|room| match &session.account {
                 Some(name) => room.name == *name,
@@ -219,7 +236,7 @@ impl Steward {
                             to: to.name.clone(),
                         }),
                         None => {
-                            let reopens = room.reopens.unwrap_or_default();
+                            let reopens = room.reopens.unwrap_or(now + UNKNOWN_RESET);
                             kept.queue.push(Waiting {
                                 session: Some(session.id.clone()),
                                 account: room.id(),
@@ -244,21 +261,27 @@ impl Steward {
     /// The account the pilot starts its next item on: `Ok(None)` the default one, `Ok(Some)` the
     /// name of another of the provider with room; `Err` the hour the window of the default one
     /// reopens, the pilot waiting in the queue until then.
-    pub(super) fn pick(&self, rooms: &[Room]) -> Result<Option<String>, u64> {
+    pub(super) fn pick(&self, rooms: &[Room], now: u64) -> Result<Option<String>, u64> {
         let Some(default) = rooms
             .iter()
             .find(|room| room.provider == PROVIDER && room.default)
         else {
             return Ok(None);
         };
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if default.has_room() {
+            // The window reopened: the pilot goes on.
+            let before = kept.queue.len();
+            kept.queue.retain(|waiting| waiting.session.is_some());
+            if kept.queue.len() != before {
+                self.save(&kept);
+            }
             return Ok(None);
         }
         if let Some(to) = other(rooms, PROVIDER) {
             return Ok(Some(to.name.clone()));
         }
-        let reopens = default.reopens.unwrap_or_default();
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let reopens = default.reopens.unwrap_or(now + UNKNOWN_RESET);
         if !kept.queue.iter().any(|waiting| waiting.session.is_none()) {
             kept.queue.push(Waiting {
                 session: None,
@@ -283,7 +306,7 @@ fn other<'a>(rooms: &'a [Room], provider: &str) -> Option<&'a Room> {
 pub(super) async fn run(steward: Arc<Steward>, jobs: Arc<Jobs>, registry: PathBuf) {
     let exe = std::env::current_exe().unwrap_or_default();
     loop {
-        let rooms = rooms(&registry);
+        let rooms = rooms(&registry, now());
         let sessions = Seen::of(&jobs.list());
         for step in steward.look(&sessions, &rooms, now()) {
             match step {
@@ -298,6 +321,16 @@ pub(super) async fn run(steward: Arc<Steward>, jobs: Arc<Jobs>, registry: PathBu
                 }
                 Step::Hold { session, reopens } => {
                     tracing::info!("{session} waits for the reopening at {reopens}");
+                }
+                Step::Resume { session } => {
+                    let exited = jobs
+                        .list()
+                        .iter()
+                        .any(|card| card.id == session && card.state == JobState::Exited);
+                    if exited && jobs.respawn(&session, exe.clone()).await.is_err() {
+                        continue;
+                    }
+                    let _ = jobs.reply(&session, REOPENED).await;
                 }
             }
         }
@@ -385,8 +418,8 @@ mod tests {
                 reopens: 3_600
             }]
         );
-        assert_eq!(steward.pick(&rooms), Err(7_200));
-        assert_eq!(steward.pick(&rooms), Err(7_200), "queued once");
+        assert_eq!(steward.pick(&rooms, 0), Err(7_200));
+        assert_eq!(steward.pick(&rooms, 0), Err(7_200), "queued once");
         assert_eq!(
             steward.queue(),
             [
@@ -403,9 +436,52 @@ mod tests {
             ]
         );
         let full = [room("perso", true, 0.90, 7_200), room("pro", false, 0.2, 0)];
-        assert_eq!(steward.pick(&full), Ok(Some("pro".into())));
+        assert_eq!(steward.pick(&full, 0), Ok(Some("pro".into())));
         let fresh = [room("perso", true, 0.2, 0)];
-        assert_eq!(steward.pick(&fresh), Ok(None));
+        assert_eq!(steward.pick(&fresh, 0), Ok(None));
+    }
+
+    #[test]
+    fn at_the_reopening_the_queue_resumes_by_itself_even_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let full = [room("perso", true, 0.92, 3_600)];
+        {
+            let steward = steward(dir.path());
+            steward.look(&[seen("s1", None, JobState::Working)], &full, 0);
+            steward.look(&[seen("s1", None, JobState::Idle)], &full, 10);
+            assert_eq!(steward.pick(&full, 10), Err(3_600));
+        }
+        // The daemon starts again: the queue is read back from its file.
+        let steward = steward(dir.path());
+        assert_eq!(steward.queue().len(), 2);
+        let exited = [seen("s1", None, JobState::Exited)];
+        assert_eq!(steward.look(&exited, &full, 3_599), [], "not yet");
+        assert_eq!(
+            steward.look(&exited, &full, 3_600),
+            [Step::Resume {
+                session: "s1".into()
+            }]
+        );
+        assert_eq!(steward.look(&exited, &full, 3_700), [], "resumed once");
+        let reopened = [room("perso", true, 0.0, 0)];
+        assert_eq!(steward.pick(&reopened, 3_600), Ok(None));
+        assert_eq!(steward.queue(), [], "the pilot goes on");
+    }
+
+    #[test]
+    fn a_window_past_its_reset_has_room_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = dir.path().join("accounts.json");
+        std::fs::write(
+            &registry,
+            r#"{"version":1,"default":{"anthropic":"perso"},"accounts":[{"provider":"anthropic","name":"perso","method":"oauth","source":"tmrw","path":"x","quota":{"updated_at":0,"status":"allowed","five_hour":{"utilization":0.9,"reset":3600}}}]}"#,
+        )
+        .unwrap();
+        let before = rooms(&registry, 3_000);
+        assert_eq!(before.len(), 1, "the registry reads");
+        assert_eq!(before[0].reopens, Some(3_600));
+        assert!(!before[0].has_room());
+        assert!(rooms(&registry, 3_600)[0].has_room());
     }
 
     #[test]

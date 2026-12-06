@@ -1023,8 +1023,9 @@ impl Executor {
 
     async fn start_ready(&mut self, load: &Load) {
         if let Some(quota) = &self.quota {
-            let rooms = super::quota::rooms(self.registry.path());
-            match quota.pick(&rooms) {
+            let now = super::quota::now();
+            let rooms = super::quota::rooms(self.registry.path(), now);
+            match quota.pick(&rooms, now) {
                 Ok(account) => self.account = account,
                 Err(reopens) => {
                     let wait = format!("the usage windows are full: resumes at {}", hour(reopens));
