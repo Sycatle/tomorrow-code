@@ -1,4 +1,6 @@
 import { createMemo, createResource, For, type JSX, Show } from "solid-js";
+import { t } from "../../i18n";
+import { toast } from "../../ui";
 import { type Inline, type Item, type Node, parse } from "./md";
 import { PathLink } from "./Rich";
 
@@ -59,13 +61,24 @@ function Code(props: { lang: string; v: string }) {
     async ([v, lang]) => (await import("./highlight")).highlight(v, lang),
   );
   return (
-    <pre class="md-code">
-      <code>
-        <Show when={spans()} fallback={props.v}>
-          {(s) => <For each={s()}>{([text, cls]) => (cls ? <span class={cls}>{text}</span> : text)}</For>}
-        </Show>
-      </code>
-    </pre>
+    <div class="md-code-w">
+      <button
+        class="md-copy"
+        type="button"
+        onClick={() =>
+          void navigator.clipboard?.writeText(props.v).then(() => toast(t("session.insp.copied")))
+        }
+      >
+        {t("session.copy")}
+      </button>
+      <pre class="md-code">
+        <code>
+          <Show when={spans()} fallback={props.v}>
+            {(s) => <For each={s()}>{([text, cls]) => (cls ? <span class={cls}>{text}</span> : text)}</For>}
+          </Show>
+        </code>
+      </pre>
+    </div>
   );
 }
 
