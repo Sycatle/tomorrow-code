@@ -151,6 +151,40 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub host: Option<String>,
+    /// The state the session last pushed, for its line in the Vue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<ProgressLine>,
+}
+
+/// The line of a pushed state: `3 agents · 2/5 · ETA 25 min · nothing waits`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProgressLine {
+    pub agents: u32,
+    pub finished: u32,
+    pub total: u32,
+    /// Minutes left; `None` before an element was timed.
+    pub eta_min: Option<u32>,
+    /// Questions and permissions that wait for the person.
+    pub waiting: u32,
+    /// What waits is a question.
+    pub question: bool,
+}
+
+impl ProgressLine {
+    pub fn of(progress: &tmrw_core::Progress) -> Self {
+        Self {
+            agents: progress.agents(),
+            finished: progress.finished(),
+            total: progress.total(),
+            eta_min: progress
+                .eta_secs()
+                .map(|secs| u32::try_from(secs.div_ceil(60).max(1)).unwrap_or(u32::MAX)),
+            waiting: progress.waiting(),
+            question: progress.asks(),
+        }
+    }
 }
 
 /// How a run of a routine ended.
@@ -1090,6 +1124,12 @@ pub enum Block {
         level: String,
         text: String,
     },
+    /// The state the session pushed: what was done (with its proof), what runs, what is next.
+    Progress {
+        done: Vec<String>,
+        doing: Vec<String>,
+        next: Option<String>,
+    },
 }
 
 /// A prompt waiting in the session's queue.
@@ -1491,6 +1531,10 @@ pub struct SessionDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub story: Option<AgentStory>,
+    /// The state the session last pushed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<ProgressLine>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1567,6 +1611,9 @@ pub enum DetailChange {
     },
     StorySet {
         story: AgentStory,
+    },
+    ProgressSet {
+        progress: ProgressLine,
     },
 }
 

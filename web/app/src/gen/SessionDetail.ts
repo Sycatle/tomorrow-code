@@ -10,6 +10,7 @@ import type { DiffSheet } from "./DiffSheet";
 import type { Mate } from "./Mate";
 import type { MissionNode } from "./MissionNode";
 import type { Permission } from "./Permission";
+import type { ProgressLine } from "./ProgressLine";
 import type { QueuedItem } from "./QueuedItem";
 import type { QuotaPace } from "./QuotaPace";
 import type { ReviewSummary } from "./ReviewSummary";
@@ -45,4 +46,8 @@ history: Array<string>,
 /**
  * The story of the subagent the page asked for last.
  */
-story?: AgentStory, };
+story?: AgentStory, 
+/**
+ * The state the session last pushed.
+ */
+progress?: ProgressLine, };

@@ -81,6 +81,8 @@ pub struct SessionProjection {
     commands: Vec<tmrw_core::CommandEntry>,
     history: Vec<String>,
     story: Option<tmrw_web_types::AgentStory>,
+    /// The state the session last pushed.
+    progress: Option<tmrw_web_types::ProgressLine>,
     /// The fast tier is on, which keeps the auto mode out of reach.
     fast: bool,
 }
@@ -132,6 +134,7 @@ impl SessionProjection {
             commands: Vec::new(),
             history: Vec::new(),
             story: None,
+            progress: None,
             fast: false,
         }
     }
@@ -297,6 +300,7 @@ impl SessionProjection {
             ticket: None,
             segments: Vec::new(),
             host: None,
+            progress: self.progress.clone(),
         }
     }
 
@@ -327,6 +331,7 @@ impl SessionProjection {
             commands: self.commands.clone(),
             history: self.history.clone(),
             story: self.story.clone(),
+            progress: self.progress.clone(),
         }
     }
 
@@ -625,6 +630,25 @@ impl SessionProjection {
                     todos: self.todos(),
                 });
                 out.push(DetailChange::TeamSet { team: self.team() });
+            }
+            Event::Progress { progress, .. } => {
+                let line = tmrw_web_types::ProgressLine::of(progress);
+                self.progress = Some(line.clone());
+                out.push(DetailChange::ProgressSet { progress: line });
+                let done = progress
+                    .done()
+                    .iter()
+                    .map(|item| match item.proof() {
+                        Some(proof) => format!("{} ({proof})", item.text()),
+                        None => item.text().to_owned(),
+                    })
+                    .collect();
+                let block = Block::Progress {
+                    done,
+                    doing: progress.doing().to_vec(),
+                    next: progress.next().map(str::to_owned),
+                };
+                self.add_block(block, out);
             }
             Event::Findings { findings, .. } => {
                 let findings = findings

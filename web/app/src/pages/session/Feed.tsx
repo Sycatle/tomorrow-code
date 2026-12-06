@@ -84,6 +84,21 @@ function BlockView(props: { b: Block; session: string; folded: boolean }) {
       >
         {(x) => <InterruptCard session={props.session} b={x()} />}
       </Match>
+      <Match when={props.b.block === "progress" ? (props.b as Extract<Block, { block: "progress" }>) : null}>
+        {(x) => (
+          <details class="progress" open={!props.folded}>
+            <summary>
+              {t("progress.done")} : {x().done.join(" · ") || t("progress.none")}
+            </summary>
+            <div class="muted">
+              {t("progress.doing")} : {x().doing.join(" · ") || t("progress.none")}
+            </div>
+            <div class="muted">
+              {t("progress.next")} : {x().next ?? t("progress.none")}
+            </div>
+          </details>
+        )}
+      </Match>
       <Match when={props.b.block === "notice" ? (props.b as Extract<Block, { block: "notice" }>) : null}>
         {(x) => (
           <div class={`notice ${x().level === "compact" ? "info" : x().level}`}>

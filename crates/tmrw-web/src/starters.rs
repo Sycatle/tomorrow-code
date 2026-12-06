@@ -79,6 +79,7 @@ mod tests {
             ticket: None,
             segments: Vec::new(),
             host: None,
+            progress: None,
         }
     }
 

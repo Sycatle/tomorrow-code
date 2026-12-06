@@ -11,6 +11,7 @@ import {
   Suspense,
 } from "solid-js";
 import { send } from "../../data";
+import { progressGauge, progressWaits } from "../../format";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
@@ -260,6 +261,17 @@ export default function SessionPage() {
                       <Icon name="panel" />
                     </button>
                   </div>
+                  <Show when={detail().progress}>
+                    {(p) => (
+                      <p class="s-progress">
+                        <span class="muted">{progressGauge(p())}</span>
+                        <Show when={progressGauge(p())}> · </Show>
+                        <span classList={{ muted: p().waiting === 0 }}>
+                          {p().waiting > 0 ? <b>{progressWaits(p())}</b> : progressWaits(p())}
+                        </span>
+                      </p>
+                    )}
+                  </Show>
                   <div class="s-meta">
                     <span class="tag mono">
                       <Icon name="branch" />

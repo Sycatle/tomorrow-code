@@ -2203,6 +2203,7 @@ fn row(card: &Card) -> Session {
         ticket: None,
         segments: Vec::new(),
         host: None,
+        progress: None,
     }
 }
 
@@ -2289,6 +2290,7 @@ fn queued_row(queued: &super::queue::Queued) -> Session {
         ticket: None,
         segments: Vec::new(),
         host: None,
+        progress: None,
     }
 }
 

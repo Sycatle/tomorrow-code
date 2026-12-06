@@ -1,4 +1,5 @@
-import { locale } from "./i18n";
+import type { ProgressLine } from "./gen/ProgressLine";
+import { locale, t } from "./i18n";
 
 /** "tomorrow-code" for "/home/me/Workspace/tomorrow-code": a project as people name it. */
 export const projectName = (id: string): string => id.split("/").filter(Boolean).pop() ?? id;
@@ -93,3 +94,19 @@ export function startOfDay(ts: number): number {
 }
 
 export { DAY, HOUR, MIN };
+
+/** "3 agents · 2/5 · ETA 25 min": the pushed state of a session, without what waits. */
+export const progressGauge = (p: ProgressLine): string =>
+  [
+    p.agents > 0 ? t("progress.agents", { n: p.agents }) : "",
+    p.total > 0 ? `${p.finished}/${p.total}` : "",
+    p.eta_min != null ? `ETA ${p.eta_min} min` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+/** "rien n'attend", "1 question attend": what the pushed state waits for. */
+export const progressWaits = (p: ProgressLine): string =>
+  p.waiting === 0
+    ? t("progress.nothing")
+    : t(p.question ? "progress.question" : "progress.permission", { n: p.waiting });
