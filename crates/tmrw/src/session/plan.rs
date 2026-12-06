@@ -4,7 +4,7 @@
 use clap::ValueEnum;
 use tmrw_context::{Environment, Instructions};
 use tmrw_core::{JournaledEdit, JournaledMessage, ResumedHistory, SessionId};
-use tmrw_provider::{ContentBlock, Message, Role};
+use tmrw_provider::{ContentBlock, Message, Role, SharedMessage};
 use tmrw_store::{Journal, Writer};
 
 use tmrw_tools::TaskBoards;
@@ -29,6 +29,9 @@ pub struct SessionPlan {
     name: Option<String>,
     /// The session this one branches from (`--fork-session`), recorded once it opens.
     forked_from: Option<String>,
+    /// The notifications of the background subagents whose end the resumed session never heard
+    /// of, which it reads once it opens.
+    unheard: Vec<String>,
 }
 
 fn open_journal(path: &std::path::Path) -> Result<Journal, String> {
@@ -132,6 +135,7 @@ impl SessionPlan {
         let rows = journal.messages(&id).map_err(store_error)?;
         let edits = journal.context_edits(&id).map_err(store_error)?;
         let left_mode = left_mode(&journal, &id)?;
+        let unheard = unheard_agents(&journal, &rows);
         // `--fork-session`: the conversation goes on in a branch; the resumed one stays.
         let (id, forked_from) = match options.fork() {
             None => (id, None),
@@ -152,6 +156,7 @@ impl SessionPlan {
             left_mode,
             name: None,
             forked_from,
+            unheard,
         })
     }
 
@@ -170,6 +175,7 @@ impl SessionPlan {
             left_mode: None,
             name: None,
             forked_from: None,
+            unheard: Vec::new(),
         })
     }
 
@@ -196,6 +202,7 @@ impl SessionPlan {
                 left_mode: None,
                 name: None,
                 forked_from: None,
+                unheard: Vec::new(),
             });
         };
         let id = Self::lookup(&journal, cwd, id)?
@@ -212,6 +219,7 @@ impl SessionPlan {
             left_mode,
             name: None,
             forked_from: None,
+            unheard: Vec::new(),
         })
     }
 
@@ -334,12 +342,25 @@ impl SessionPlan {
             id,
             cwd,
             journal,
-            rows,
+            mut rows,
             edits,
             name,
             forked_from,
+            unheard,
             ..
         } = self;
+        let unheard = (!unheard.is_empty()).then(|| {
+            SharedMessage::new(&Message {
+                role: Role::User,
+                content: unheard.into_iter().map(ContentBlock::text).collect(),
+            })
+        });
+        if let Some(message) = &unheard {
+            rows.push(JournaledMessage {
+                role: Role::User,
+                json: message.content_json().to_owned(),
+            });
+        }
         let calls = task_calls(&rows);
         boards.replay(
             &id,
@@ -359,6 +380,11 @@ impl SessionPlan {
             None => journal.open_session_as(&id, &cwd, account),
         }
         .map_err(|error| format!("cannot write the journal: {error}"))?;
+        if let Some(message) = &unheard {
+            journal
+                .append(&id, message)
+                .map_err(|error| format!("cannot write the journal: {error}"))?;
+        }
         if let Some(name) = name {
             journal
                 .record_title(&id, tmrw_store::TitleKind::Custom, name.trim())
@@ -366,6 +392,61 @@ impl SessionPlan {
         }
         Ok((id, history))
     }
+}
+
+/// The notifications of the background subagents launched in `rows` that never reached the
+/// session: the process that ran them ended before they did, or before their report reached it.
+fn unheard_agents(journal: &Journal, rows: &[JournaledMessage]) -> Vec<String> {
+    let mut described = std::collections::HashMap::new();
+    let mut launched = Vec::new();
+    let mut heard = std::collections::HashSet::new();
+    for row in rows {
+        let Ok(blocks) = serde_json::from_str::<Vec<ContentBlock>>(&row.json) else {
+            continue;
+        };
+        for block in blocks {
+            let text = match block {
+                ContentBlock::ToolUse { id, input, .. } => {
+                    if let Some(description) = input["description"].as_str() {
+                        described.insert(id, description.to_owned());
+                    }
+                    continue;
+                }
+                ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error: false,
+                } => {
+                    let text = content.text();
+                    let agent = text
+                        .starts_with("Async agent launched")
+                        .then(|| text.split_once("agentId: "))
+                        .flatten()
+                        .and_then(|(_, rest)| rest.split_whitespace().next());
+                    if let Some(agent) = agent {
+                        let description = described.get(&tool_use_id).cloned().unwrap_or_default();
+                        launched.push((agent.to_owned(), description));
+                    }
+                    text
+                }
+                ContentBlock::Text { text, .. } => text,
+                _ => continue,
+            };
+            for rest in text.split("<task-id>").skip(1) {
+                if let Some((id, _)) = rest.split_once("</task-id>") {
+                    heard.insert(id.to_owned());
+                }
+            }
+        }
+    }
+    launched
+        .into_iter()
+        .filter(|(agent, _)| !heard.contains(agent))
+        .map(|(agent, description)| {
+            let end = journal.subagent_end(&agent).ok().flatten();
+            tmrw_tools::Finished::unheard_agent(&agent, &description, end.as_ref())
+        })
+        .collect()
 }
 
 /// The calls of the task tools in `rows`, with the text of the result each one got, in order.
@@ -425,7 +506,6 @@ fn task_calls(rows: &[JournaledMessage]) -> Vec<(String, serde_json::Value, Stri
 mod open_tasks_tests {
     use super::*;
     use serde_json::json;
-    use tmrw_provider::SharedMessage;
 
     fn call(journal: &Journal, id: &str, tool: &str, input: serde_json::Value, result: &str) {
         let message = |role, block| {
@@ -479,5 +559,48 @@ mod open_tasks_tests {
         );
         assert_eq!(open_tasks(&journal, "s1"), ["#2. [pending] Livrer"]);
         assert!(open_tasks(&journal, "absent").is_empty());
+    }
+
+    #[test]
+    fn background_agents_whose_end_never_reached_the_session_are_told_on_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path().join("journal.db")).unwrap();
+        journal.open_session("s1", "/p").unwrap();
+        let launched = |agent: &str| {
+            format!("Async agent launched successfully.\nagentId: {agent} (internal ID)")
+        };
+        for (call_id, agent) in [("t1", "a1"), ("t2", "a2"), ("t3", "a3")] {
+            call(
+                &journal,
+                call_id,
+                "Agent",
+                json!({"description": agent}),
+                &launched(agent),
+            );
+        }
+        let heard = Message {
+            role: Role::User,
+            content: vec![ContentBlock::text(
+                "<task-notification>\n<task-id>a3</task-id>\n</task-notification>",
+            )],
+        };
+        journal.append("s1", &SharedMessage::new(&heard)).unwrap();
+        journal.open_child_session("a1", "s1", "/p").unwrap();
+        journal
+            .record_subagent_end(
+                "a1",
+                &tmrw_tools::SubagentEnd::Stopped {
+                    by: tmrw_tools::StoppedBy::Parent,
+                },
+            )
+            .unwrap();
+
+        let rows = journal.messages("s1").unwrap();
+        let unheard = unheard_agents(&journal, &rows);
+        assert_eq!(unheard.len(), 2, "{unheard:?}");
+        assert!(unheard[0].contains("<task-id>a1</task-id>\n<status>killed</status>"));
+        assert!(unheard[0].contains("Agent \"a1\" was stopped when the session's process ended"));
+        // No end in the journal: the process was killed before it recorded one.
+        assert!(unheard[1].contains("<task-id>a2</task-id>\n<status>killed</status>"));
     }
 }

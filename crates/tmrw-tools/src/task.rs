@@ -17,7 +17,7 @@ use tmrw_provider::{Effort, PromptCacheTtl, ToolSpec, ToolSpecs};
 use tokio::sync::Notify;
 
 use crate::agent_memory::MemoryScope;
-use crate::agent_runs::{AgentRuns, AgentStop, StopCause, StoppedBy};
+use crate::agent_runs::{AgentRuns, AgentStop, StopCause, StoppedBy, SubagentEnd};
 use crate::isolation::{Isolation, Report};
 use crate::plugin::PluginParts;
 use crate::send_message::{Addressbook, Launch};
@@ -1393,11 +1393,7 @@ impl Finished {
                 STOPPED_WITH_PARENT,
             ),
         };
-        let notification = format!(
-            "<task-notification>\n<task-id>{id}</task-id>\n<status>killed</status>\n\
-             <summary>Agent \"{description}\" {summary}</summary>\n\
-             </task-notification>"
-        );
+        let notification = agent_notification(&id, "killed", &description, summary);
         Self {
             id,
             description,
@@ -1406,6 +1402,34 @@ impl Finished {
             event: None,
             quiet: true,
         }
+    }
+
+    /// The notification of a background subagent whose end its parent never heard of: the
+    /// process that ran them ended first. `end` is what the journal kept of it; none when the
+    /// process was killed before it could record it.
+    pub fn unheard_agent(id: &str, description: &str, end: Option<&SubagentEnd>) -> String {
+        let (status, summary) = match end {
+            Some(SubagentEnd::Completed) => (
+                "completed",
+                "completed, but its report was lost when the session's process ended".to_owned(),
+            ),
+            Some(SubagentEnd::MaxTurns) => ("failed", "reached its maximum number of turns".into()),
+            Some(SubagentEnd::Error { message }) => ("failed", format!("failed: {message}")),
+            Some(SubagentEnd::Stopped {
+                by: StoppedBy::Person,
+            }) => ("killed", "was stopped by the user".into()),
+            Some(SubagentEnd::Stopped {
+                by: StoppedBy::TaskStop,
+            }) => ("killed", "was stopped".into()),
+            Some(SubagentEnd::Stopped {
+                by: StoppedBy::Parent,
+            })
+            | None => (
+                "killed",
+                "was stopped when the session's process ended".into(),
+            ),
+        };
+        agent_notification(id, status, description, &summary)
     }
 
     /// The same report, of a task a person stopped: it starts no turn of its own.
@@ -1421,6 +1445,14 @@ impl Finished {
 }
 
 /// What the host shows of a subagent a person stopped.
+fn agent_notification(id: &str, status: &str, description: &str, summary: &str) -> String {
+    format!(
+        "<task-notification>\n<task-id>{id}</task-id>\n<status>{status}</status>\n\
+         <summary>Agent \"{description}\" {summary}</summary>\n\
+         </task-notification>"
+    )
+}
+
 pub(crate) const STOPPED_BY_USER: &str = "Stopped by the user";
 const STOPPED_BY_TASK_STOP: &str = "Stopped by TaskStop";
 const STOPPED_WITH_PARENT: &str = "Stopped with the agent that launched it";
