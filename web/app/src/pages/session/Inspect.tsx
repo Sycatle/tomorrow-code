@@ -8,7 +8,7 @@ import { t } from "../../i18n";
 import { navigate } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { ask, toast } from "../../ui";
-import { Unverified, unverifiedTodo } from "./Feed";
+import { Proofs, Unverified, unverifiedTodo } from "./Feed";
 import { Rich } from "./Rich";
 import { Part, splitSides } from "./Step";
 
@@ -344,6 +344,7 @@ function Plan(props: { d: SessionDetail; onClose: () => void }) {
                     {" "}
                     <Unverified />
                   </Show>
+                  <Proofs proofs={x.proofs} project={props.d.head.project} />
                 </div>
               )}
             </For>

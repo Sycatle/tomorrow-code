@@ -22,6 +22,9 @@ const SEARCH_HITS: usize = 8;
 /// The lines a preview shows around what changed.
 const PREVIEW_MARGIN: u32 = 8;
 
+/// The most of a commit the page shows as a proof.
+const PROOF_MAX: usize = 200_000;
+
 /// One project's folder, as the Code page reads it.
 pub struct Code {
     root: PathBuf,
@@ -82,6 +85,39 @@ impl Code {
             .collect();
         entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.cmp(&b.name)));
         Ok(entries)
+    }
+
+    /// What `git show` says of the commit `sha` (a proof of work done), cut to 200 kB.
+    pub fn show_commit(&self, sha: &str) -> Result<String, String> {
+        if sha.len() < 7 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!("not a commit: {sha}"));
+        }
+        let mut text = self.git(&["show", "--no-color", "--stat", "--patch", sha, "--"])?;
+        if text.len() > PROOF_MAX {
+            let cut = (0..=PROOF_MAX).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0);
+            text.truncate(cut);
+            text.push_str("\n…");
+        }
+        Ok(text)
+    }
+
+    /// The image of a capture (a proof of work done), when it lies in the project.
+    pub fn capture(&self, path: &str) -> Result<(&'static str, Vec<u8>), String> {
+        let relative = Path::new(path)
+            .strip_prefix(&self.root)
+            .map(|inside| inside.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| path.to_owned());
+        let kind = match Path::new(&relative).extension().and_then(|e| e.to_str()) {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            _ => return Err(format!("not a capture: {path}")),
+        };
+        let full = self.inside(&relative)?;
+        std::fs::read(full)
+            .map(|bytes| (kind, bytes))
+            .map_err(|error| error.to_string())
     }
 
     pub fn file(&self, path: &str) -> Result<FileContent, String> {
@@ -392,5 +428,14 @@ mod tests {
         assert!(code.file("../escape").is_err());
         assert!(code.save("/etc/passwd", "no").is_err());
         assert!(code.commit("  ").is_err());
+
+        let head = code.git(&["rev-parse", "HEAD"]).unwrap();
+        let shown = code.show_commit(head.trim()).unwrap();
+        assert!(shown.contains("change line 20") && shown.contains("+changed"), "{shown}");
+        assert!(code.show_commit("--output=/tmp/x").is_err());
+        std::fs::write(root.join("shot.png"), b"png").unwrap();
+        let shot = root.join("shot.png").display().to_string();
+        assert_eq!(code.capture(&shot).unwrap(), ("image/png", b"png".to_vec()));
+        assert!(code.capture("/etc/passwd").is_err());
     }
 }

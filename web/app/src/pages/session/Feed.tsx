@@ -7,6 +7,7 @@ import type { SessionDetail } from "../../gen/SessionDetail";
 import type { Todo } from "../../gen/Todo";
 import type { Turn } from "../../gen/Turn";
 import type { Waiting } from "../../gen/Waiting";
+import type { WorkProof } from "../../gen/WorkProof";
 import { t } from "../../i18n";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
@@ -129,12 +130,74 @@ export function unverifiedTodo(todo: Todo): boolean {
   return todo.state === "done" && todo.proofs.length === 0;
 }
 
+/** What proves a done thing, each opened by a click: the diff of a commit, the output of a
+ * verification, the pull request, the capture. */
+export function Proofs(props: { proofs: WorkProof[]; project: string }) {
+  const [open, setOpen] = createSignal<number | null>(null);
+  const [text, setText] = createSignal("");
+  const query = (path: string, q: string) => `/api/${path}?p=${encodeURIComponent(props.project)}&${q}`;
+  const toggle = async (at: number, proof: WorkProof) => {
+    if (open() === at) return setOpen(null);
+    setOpen(at);
+    if (proof.kind === "check") return setText(`$ ${proof.command}  → ${proof.exit_code}\n${proof.excerpt}`);
+    if (proof.kind !== "commit") return;
+    setText("…");
+    const res = await fetch(query("commit", `q=${encodeURIComponent(proof.sha)}`));
+    setText(res.ok ? await res.json() : t("session.proof.missing"));
+  };
+  const label = (proof: WorkProof) =>
+    proof.kind === "commit"
+      ? `commit ${proof.sha.slice(0, 7)}`
+      : proof.kind === "check"
+        ? proof.command
+        : proof.kind === "pull_request"
+          ? `PR ${proof.state}`
+          : proof.path.split("/").pop();
+  return (
+    <span class="proofs">
+      <For each={props.proofs}>
+        {(proof, at) => (
+          <Switch>
+            <Match when={proof.kind === "pull_request" && proof}>
+              {(pr) => (
+                <a class="proof" href={pr().url} target="_blank" rel="noreferrer">
+                  {label(pr())}
+                </a>
+              )}
+            </Match>
+            <Match when={proof.kind === "capture" && proof}>
+              {(shot) => (
+                <a
+                  class="proof"
+                  href={query("capture", `path=${encodeURIComponent(shot().path)}`)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {label(shot())}
+                </a>
+              )}
+            </Match>
+            <Match when={true}>
+              <button class="proof" type="button" onClick={() => void toggle(at(), proof)}>
+                {label(proof)}
+              </button>
+              <Show when={open() === at()}>
+                <pre class="proof-out">{text()}</pre>
+              </Show>
+            </Match>
+          </Switch>
+        )}
+      </For>
+    </span>
+  );
+}
+
 /** What a done thing shows when nothing proves it, in amber. */
 export function Unverified() {
   return <span class="unverified">{t("session.unverified")}</span>;
 }
 
-function RecapView(props: { r: Recap }) {
+function RecapView(props: { r: Recap; project: string }) {
   return (
     <div class="recap">
       <span>{t("session.recap_files", { n: props.r.files })}</span>
@@ -144,6 +207,7 @@ function RecapView(props: { r: Recap }) {
       <Show when={props.r.files > 0 && props.r.proofs.length === 0}>
         <Unverified />
       </Show>
+      <Proofs proofs={props.r.proofs} project={props.project} />
       <span class="num">{exact(props.r.secs)}</span>
       <span class="num">{props.r.cost}</span>
     </div>
@@ -169,6 +233,7 @@ function WaitingView(props: { w: Waiting }) {
 export function TurnView(props: {
   turn: Turn;
   session: string;
+  project: string;
   last: boolean;
   waiting: Waiting | null;
   back: number;
@@ -247,7 +312,7 @@ export function TurnView(props: {
               </button>
               {branch()}
             </span>
-            <Show when={props.turn.recap}>{(r) => <RecapView r={r()} />}</Show>
+            <Show when={props.turn.recap}>{(r) => <RecapView r={r()} project={props.project} />}</Show>
           </div>
         </Show>
       </div>

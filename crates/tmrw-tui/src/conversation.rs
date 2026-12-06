@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tmrw_core::{
     Activity, Autocompact, Change, ContextChange, Delivery, DiffLine, EditDiff, Event, Findings,
-    Interruption, Plan, Proposal, Refusal, TestReport, ToolTitle, TurnRecap,
+    Interruption, Plan, Proof, Proposal, Refusal, TestReport, ToolTitle, TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
@@ -418,7 +418,23 @@ pub enum Entry {
     },
     /// The state the session pushed: done, running, next. It folds with its turn.
     Progress(Box<tmrw_core::Progress>),
+    /// What a call proved, which only Ctrl+O shows; `opened` holds what Enter opened in place:
+    /// the diff of a commit, the output of a verification.
+    Proof {
+        proof: Box<Proof>,
+        opened: Option<String>,
+    },
 }
+
+/// What Enter in Ctrl+O opens outside the terminal: a pull request, a capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProofTarget {
+    Url(String),
+    Path(String),
+}
+
+/// The most lines of a commit diff opened in place.
+const DIFF_LINES: usize = 400;
 
 /// How much of each finding shows: a line, then its summary, then its failure scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -556,6 +572,9 @@ impl Conversation {
             Entry::Tool(_) | Entry::Thinking { .. } | Entry::Command { .. }
         );
         if self.focus && !self.detailed && work {
+            return Shown::Hidden;
+        }
+        if !self.detailed && matches!(entry, Entry::Proof { .. }) {
             return Shown::Hidden;
         }
         match (self.places[at], entry) {
@@ -845,6 +864,39 @@ impl Conversation {
         true
     }
 
+    /// Enter in Ctrl+O on a proof: the diff of a commit or the output of a verification opens
+    /// in place (or closes); a pull request or a capture is given back to open outside.
+    pub fn open_proof(&mut self, at: usize) -> Option<Option<ProofTarget>> {
+        let Some(Entry::Proof { proof, opened }) = self.entries.get_mut(at) else {
+            return None;
+        };
+        let target = match (proof.as_ref(), opened.is_some()) {
+            (_, true) => {
+                *opened = None;
+                None
+            }
+            (Proof::Commit { sha, repo }, false) => {
+                *opened = Some(commit_diff(sha, repo.as_deref()));
+                None
+            }
+            (
+                Proof::Check {
+                    command,
+                    exit_code,
+                    excerpt,
+                },
+                false,
+            ) => {
+                *opened = Some(format!("$ {command}  → {exit_code}\n{excerpt}"));
+                None
+            }
+            (Proof::PullRequest { url, .. }, false) => Some(ProofTarget::Url(url.clone())),
+            (Proof::Capture { path }, false) => Some(ProofTarget::Path(path.clone())),
+        };
+        self.touch(at);
+        Some(target)
+    }
+
     /// Unfolds every finished turn, for Ctrl+O; returns the prompts of the turns it unfolded,
     /// for [`Conversation::refold`].
     pub fn unfold_all(&mut self) -> Vec<usize> {
@@ -902,7 +954,11 @@ impl Conversation {
         }
         self.detailed = shown;
         let judged = (0..self.entries.len())
-            .filter(|at| matches!(&self.entries[*at], Entry::Tool(call) if call.judged.is_some()))
+            .filter(|at| match &self.entries[*at] {
+                Entry::Tool(call) => call.judged.is_some(),
+                Entry::Proof { .. } => true,
+                _ => false,
+            })
             .collect::<Vec<_>>();
         for at in judged {
             self.touch(at);
@@ -1300,6 +1356,10 @@ impl Conversation {
                 if let Some(turn) = self.turns.last_mut() {
                     turn.recap.proved(proof);
                 }
+                self.push(Entry::Proof {
+                    proof: Box::new(proof.clone()),
+                    opened: None,
+                });
             }
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. }
@@ -1741,6 +1801,31 @@ fn wait_reason(kind: tmrw_provider::ErrorKind) -> Option<&'static str> {
         tmrw_provider::ErrorKind::Overloaded => Some("The API is overloaded"),
         _ => None,
     }
+}
+
+
+/// What `git show` says of the commit `sha`, in `repo` or the folder of the session, cut to
+/// [`DIFF_LINES`] lines.
+fn commit_diff(sha: &str, repo: Option<&str>) -> String {
+    let mut git = std::process::Command::new("git");
+    if let Some(repo) = repo {
+        git.arg("-C").arg(repo);
+    }
+    let output = git
+        .args(["show", "--no-color", "--stat", "--patch", sha, "--"])
+        .stdin(std::process::Stdio::null())
+        .output();
+    let text = match output {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout).into_owned(),
+        Ok(output) => String::from_utf8_lossy(&output.stderr).into_owned(),
+        Err(error) => error.to_string(),
+    };
+    let mut lines: Vec<&str> = text.lines().take(DIFF_LINES + 1).collect();
+    if lines.len() > DIFF_LINES {
+        lines.truncate(DIFF_LINES);
+        lines.push("…");
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]

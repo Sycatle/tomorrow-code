@@ -323,6 +323,7 @@ export default function SessionPage() {
                         <TurnView
                           turn={turn}
                           session={detail().head.id}
+                          project={detail().head.project}
                           last={i() === detail().turns.length - 1}
                           waiting={detail().waiting}
                           back={detail().turns.length - i()}

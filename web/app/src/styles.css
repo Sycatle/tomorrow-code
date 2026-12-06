@@ -3483,3 +3483,28 @@ body.compact-rail .rail-foot .btn {
   color: var(--warn);
   font-weight: 500;
 }
+
+.proofs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+}
+.proof {
+  font: inherit;
+  font-size: 0.85em;
+  padding: 0 6px;
+  border: 1px solid var(--ok);
+  border-radius: 4px;
+  color: var(--ok);
+  background: none;
+  cursor: pointer;
+  text-decoration: none;
+}
+.proof-out {
+  flex-basis: 100%;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 0.8em;
+}

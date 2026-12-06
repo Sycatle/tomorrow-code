@@ -1159,6 +1159,21 @@ fn entry_lines(
             lines.extend(findings_lines(findings, *zoom, width, theme, links));
         }
         Entry::Progress(progress) => lines.extend(progress_lines(progress, width, theme, lang)),
+        Entry::Proof { proof, opened } => {
+            lines.push(Line::from(vec![
+                Span::styled("  ✓ ", Style::new().fg(theme.ok)),
+                Span::styled(
+                    wrap::truncate(&clean(&proof.label()), width.saturating_sub(4).max(1)),
+                    Style::new().fg(theme.dim),
+                ),
+            ]));
+            for line in opened.iter().flat_map(|text| text.lines()) {
+                lines.push(dim(
+                    wrap::truncate(&format!("    {}", clean(line)), width.max(1)),
+                    theme,
+                ));
+            }
+        }
     }
     if !matches!(entry, Entry::Tool(_) | Entry::Thinking { .. }) {
         lines.push(Line::from(""));
@@ -3498,6 +3513,34 @@ mod tests {
         });
         app.on_event(&text("Done."));
         app.on_event(&ended());
+    }
+
+    #[test]
+    fn enter_in_ctrl_o_opens_the_output_of_a_verification_that_proved_the_work() {
+        let mut app = app();
+        app.send("test".into());
+        app.on_event(&started(1_000));
+        app.on_event(&Event::Proof {
+            session_id: session(),
+            proof: tmrw_core::Proof::Check {
+                command: "cargo test".into(),
+                exit_code: 0,
+                excerpt: "test result: ok. 12 passed".into(),
+            },
+        });
+        app.on_event(&ended());
+        assert!(
+            !screen(&mut app, 100, 20).contains("cargo test → 0"),
+            "only Ctrl+O shows a proof"
+        );
+
+        app.apply(Action::Transcript);
+        assert!(screen(&mut app, 100, 20).contains("✓ cargo test → 0"));
+        app.apply(Action::Up);
+        app.apply(Action::Submit);
+
+        let screen = screen(&mut app, 100, 20);
+        assert!(screen.contains("test result: ok. 12 passed"), "{screen}");
     }
 
     #[test]

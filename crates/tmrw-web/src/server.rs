@@ -165,6 +165,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/files", get(code_files))
         .route("/api/search", get(code_search))
         .route("/api/git", get(code_git))
+        .route("/api/commit", get(code_commit))
+        .route("/api/capture", get(code_capture))
         .route("/api/access", get(access))
         .route("/api/welcome", get(welcome))
         .route("/share/{token}", get(share))
@@ -671,6 +673,24 @@ async fn code_search(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>
         Ok(code.search(&query.q))
     })
     .await
+}
+
+/// The diff of a commit that proves work done (`q` is its sha).
+async fn code_commit(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    on_code(&app, query.p.as_deref(), move |code, _| code.show_commit(&query.q)).await
+}
+
+/// The image of a capture that proves work done, when it lies in the project.
+async fn code_capture(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    let Some((_, root)) = app.backend.code_root(query.p.as_deref()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let read = tokio::task::spawn_blocking(move || crate::Code::new(root).capture(&query.path));
+    match read.await {
+        Ok(Ok((kind, bytes))) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
+        Ok(Err(error)) => (StatusCode::NOT_FOUND, error).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// The git state of the project, with the sessions that work on it (four at most).

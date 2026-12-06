@@ -36,7 +36,7 @@ use crate::cache::LineCache;
 use crate::composer::Composer;
 use crate::config_panel::{ConfigPanel, Outcome};
 use crate::context_page::ContextPage;
-use crate::conversation::{Conversation, Level, TurnChanges};
+use crate::conversation::{Conversation, Level, ProofTarget, TurnChanges};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
@@ -4536,8 +4536,18 @@ impl App {
                 {
                     conversation.restore(at, &messages);
                 }
-                if !conversation.toggle_turn(at) {
-                    conversation.zoom(at);
+                match conversation.open_proof(at) {
+                    Some(Some(ProofTarget::Url(target) | ProofTarget::Path(target))) => {
+                        if let Err(error) = open_with_system(Path::new(&target)) {
+                            self.notice(Level::Error, error.to_string());
+                        }
+                    }
+                    Some(None) => {}
+                    None => {
+                        if !conversation.toggle_turn(at) {
+                            conversation.zoom(at);
+                        }
+                    }
                 }
             }
             Action::Insert('y') => self.clipboard = Some(self.lines.text(transcript.cursor())),
