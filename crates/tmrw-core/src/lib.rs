@@ -108,7 +108,7 @@ pub use merge_queue::{Landing, MergeHost, MergeQueue, QueuedUnit, Rebase};
 pub use mission_board::{Gesture, MissionBoard, MissionNode};
 pub use narrative::{
     Activity, Change, DiffLine, EditDiff, FileChange, Plan, PlanStep, StepState, TestFailure,
-    TestReport, TurnRecap,
+    TestReport, ToolTitle, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};

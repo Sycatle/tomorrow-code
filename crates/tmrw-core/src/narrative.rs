@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
+use tmrw_config::{Lang, Localized};
 use tmrw_tools::{Todo, TodoStatus};
 
 /// What a tool call is doing, for the line that explains the wait.
@@ -87,6 +88,225 @@ impl Activity {
     /// A read or a search: what a run of them in a row tells in one line.
     pub fn explores(&self) -> bool {
         matches!(self, Self::Reading { .. } | Self::Searching { .. })
+    }
+}
+
+/// A tool call as the story titles it: the `description` the model wrote on the call, else the
+/// human label of its tool, with its short target when it has one (`Reading config.rs`). Never
+/// the raw name of the tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolTitle {
+    words: ToolWords,
+    description: Option<String>,
+    target: Option<String>,
+}
+
+/// What a tool is called on screen: its label, and how a title names its target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ToolWords {
+    Known {
+        label: Localized,
+        target: Option<(&'static str, Localized)>,
+    },
+    /// A tool of the MCP server it names.
+    Server(String),
+    Unknown,
+}
+
+/// The longest target a title shows.
+const TARGET_CHARS: usize = 40;
+const USING_SERVER: Localized = Localized::new("Utilise {}", "Using {}");
+const USING_TOOL: Localized = Localized::new("Utilise un outil", "Using a tool");
+
+impl ToolWords {
+    fn of(name: &str) -> Self {
+        let words = |fr, en| Self::Known {
+            label: Localized::new(fr, en),
+            target: None,
+        };
+        let aimed = |fr, en, key, fr_target, en_target| Self::Known {
+            label: Localized::new(fr, en),
+            target: Some((key, Localized::new(fr_target, en_target))),
+        };
+        match name {
+            "AskUserQuestion" => words("Pose des questions", "Asking you questions"),
+            "Bash" | "PowerShell" | "BashOutput" => {
+                words("Lance une commande", "Running a command")
+            }
+            "Read" => aimed(
+                "Lit un fichier",
+                "Reading a file",
+                "file_path",
+                "Lit {}",
+                "Reading {}",
+            ),
+            "Write" => aimed(
+                "Écrit un fichier",
+                "Writing a file",
+                "file_path",
+                "Écrit {}",
+                "Writing {}",
+            ),
+            "Edit" | "MultiEdit" => aimed(
+                "Modifie un fichier",
+                "Editing a file",
+                "file_path",
+                "Modifie {}",
+                "Editing {}",
+            ),
+            "NotebookEdit" => aimed(
+                "Modifie un notebook",
+                "Editing a notebook",
+                "notebook_path",
+                "Modifie {}",
+                "Editing {}",
+            ),
+            "Grep" => aimed(
+                "Cherche dans le code",
+                "Searching the code",
+                "pattern",
+                "Cherche {}",
+                "Searching {}",
+            ),
+            "Glob" => aimed(
+                "Cherche des fichiers",
+                "Finding files",
+                "pattern",
+                "Cherche {}",
+                "Finding {}",
+            ),
+            "WebFetch" => aimed(
+                "Lit une page web",
+                "Reading a web page",
+                "url",
+                "Lit {}",
+                "Reading {}",
+            ),
+            "WebSearch" => aimed(
+                "Cherche sur le web",
+                "Searching the web",
+                "query",
+                "Cherche sur le web : {}",
+                "Searching the web: {}",
+            ),
+            "Task" | "Agent" => words("Délègue une tâche", "Delegating a task"),
+            "Skill" => aimed(
+                "Utilise un skill",
+                "Using a skill",
+                "skill",
+                "Utilise le skill {}",
+                "Using the {} skill",
+            ),
+            "TodoWrite" => words("Met à jour le plan", "Updating the plan"),
+            "TaskCreate" => words("Ajoute une tâche", "Adding a task"),
+            "TaskUpdate" => words("Met à jour une tâche", "Updating a task"),
+            "TaskGet" | "TaskList" | "TaskOutput" | "Poll" => {
+                words("Regarde où en sont les tâches", "Checking on the tasks")
+            }
+            "TaskStop" | "KillShell" => words("Arrête une tâche", "Stopping a task"),
+            "SendMessage" => words("Envoie un message", "Sending a message"),
+            "ListAgents" => words("Liste les agents", "Listing the agents"),
+            "TeamCreate" => words("Forme une équipe", "Forming a team"),
+            "TeamDelete" => words("Dissout l'équipe", "Disbanding the team"),
+            "CronCreate" => words("Planifie une tâche", "Scheduling a task"),
+            "CronDelete" => words("Annule une tâche planifiée", "Cancelling a scheduled task"),
+            "CronList" => words("Liste les tâches planifiées", "Listing the scheduled tasks"),
+            "ScheduleWakeup" => words("Programme un réveil", "Scheduling a wake-up"),
+            "PushNotification" => words("T'envoie une notification", "Sending you a notification"),
+            "SendUserFile" => words("T'envoie un fichier", "Sending you a file"),
+            "Monitor" => words("Surveille une commande", "Watching a command"),
+            "Workflow" => words("Lance un workflow", "Running a workflow"),
+            "Artifact" => words("Publie une page", "Publishing a page"),
+            "LSP" => words(
+                "Interroge le serveur de langage",
+                "Asking the language server",
+            ),
+            "REPL" => words("Exécute du code", "Running code"),
+            "ReportFindings" => words("Rapporte ses constats", "Reporting findings"),
+            "RequestEffort" => words("Demande plus d'effort", "Asking for more effort"),
+            "StructuredOutput" => words("Rend le résultat", "Giving the result"),
+            "ToolSearch" => words("Cherche des outils", "Looking for tools"),
+            "EnterPlanMode" => words("Prépare un plan", "Planning"),
+            "ExitPlanMode" => words("Présente le plan", "Presenting the plan"),
+            "EnterWorktree" => words("Ouvre un worktree", "Opening a worktree"),
+            "ExitWorktree" => words("Quitte le worktree", "Leaving the worktree"),
+            "Touch" => words("Touche un fichier", "Touching a file"),
+            _ => match name
+                .strip_prefix("mcp__")
+                .and_then(|rest| rest.split("__").next())
+            {
+                Some(server) if !server.is_empty() => Self::Server(server.to_owned()),
+                _ => Self::Unknown,
+            },
+        }
+    }
+
+    fn label(&self, lang: Lang) -> String {
+        match self {
+            Self::Known { label, .. } => label.get(lang).to_owned(),
+            Self::Server(server) => USING_SERVER.fill(lang, &[server]),
+            Self::Unknown => USING_TOOL.get(lang).to_owned(),
+        }
+    }
+}
+
+impl ToolTitle {
+    /// The call `name` with `input`.
+    pub fn of(name: &str, input: &Value) -> Self {
+        let words = ToolWords::of(name);
+        let text = |key: &str| {
+            input
+                .get(key)
+                .and_then(Value::as_str)
+                .map(first_line)
+                .filter(|text| !text.is_empty())
+        };
+        let target = match &words {
+            ToolWords::Known {
+                target: Some((key, _)),
+                ..
+            } => text(key).map(|target| short_target(key, &target)),
+            _ => None,
+        };
+        Self {
+            words,
+            description: text("description"),
+            target,
+        }
+    }
+
+    /// The fixed label of the tool, in the language of the interface: `Asking you questions`.
+    pub fn label(&self, lang: Lang) -> String {
+        self.words.label(lang)
+    }
+
+    /// The title of the call: the description the model wrote, else the label with the target.
+    pub fn title(&self, lang: Lang) -> String {
+        if let Some(description) = &self.description {
+            return description.clone();
+        }
+        match (&self.words, &self.target) {
+            (
+                ToolWords::Known {
+                    target: Some((_, template)),
+                    ..
+                },
+                Some(target),
+            ) => template.fill(lang, &[target]),
+            _ => self.label(lang),
+        }
+    }
+}
+
+/// A path shows its file name; any target shows at most [`TARGET_CHARS`] characters.
+fn short_target(key: &str, target: &str) -> String {
+    let target = match key {
+        "file_path" | "notebook_path" => target.rsplit('/').next().unwrap_or(target),
+        _ => target,
+    };
+    match target.char_indices().nth(TARGET_CHARS) {
+        Some((at, _)) => format!("{}…", &target[..at]),
+        None => target.to_owned(),
     }
 }
 
@@ -712,6 +932,26 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn an_action_is_titled_in_words_never_by_its_tool() {
+        let ask = ToolTitle::of("AskUserQuestion", &json!({"questions": []}));
+        assert_eq!(ask.title(Lang::En), "Asking you questions");
+        assert_eq!(ask.title(Lang::Fr), "Pose des questions");
+        let read = ToolTitle::of("Read", &json!({"file_path": "/src/config.rs"}));
+        assert_eq!(read.title(Lang::Fr), "Lit config.rs");
+        let run = ToolTitle::of(
+            "Bash",
+            &json!({"command": "ls", "description": "Liste le dossier"}),
+        );
+        assert_eq!(run.title(Lang::En), "Liste le dossier");
+        let mcp = ToolTitle::of("mcp__github__create_issue", &json!({}));
+        assert_eq!(mcp.title(Lang::En), "Using github");
+        assert_eq!(
+            ToolTitle::of("Frobnicate", &json!({})).title(Lang::En),
+            "Using a tool"
+        );
+    }
 
     #[test]
     fn a_call_says_what_it_does() {

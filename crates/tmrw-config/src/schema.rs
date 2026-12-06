@@ -58,7 +58,7 @@ impl Lang {
 }
 
 /// A text in both languages. A `{}` in it is a place for a value, filled by [`Self::fill`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Localized {
     fr: &'static str,
     en: &'static str,
