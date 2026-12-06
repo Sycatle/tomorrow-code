@@ -668,6 +668,7 @@ impl Subagents {
             occupation: None,
             cooldown: Default::default(),
             wrap: crate::pace::Wrap::Open,
+            wrap_told: crate::pace::Wrap::Open,
             decision: None,
             asides: None,
             id: SessionId(id.clone()),

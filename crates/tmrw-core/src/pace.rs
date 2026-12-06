@@ -63,7 +63,7 @@ impl StepKind {
 
 /// How full the fullest usage window of the account is: past 85 % the session winds up, past 95 %
 /// it winds up for good.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) enum Wrap {
     #[default]
     Open,
@@ -81,6 +81,20 @@ impl Wrap {
             f if f >= Self::NOW => Self::Now,
             f if f >= Self::SOON => Self::Soon,
             _ => Self::Open,
+        }
+    }
+
+    /// What the model is told once the windows reach this wrap-up: finish, commit, write where
+    /// the work stands, so that another account or the reopened window takes it over.
+    pub(crate) fn notice(self) -> Option<&'static str> {
+        match self {
+            Self::Open => None,
+            Self::Soon => Some(
+                "The usage windows of the account are 85 % full: wrap up. Finish the action in progress, start nothing long, commit the work done, then write where it stands (what is done, what is left, the next step) and end the turn. The work goes on later, on another account or when the window reopens.",
+            ),
+            Self::Now => Some(
+                "The usage windows of the account are 95 % full: stop now. Commit what is done, write where it stands (what is left, the next step) and end the turn.",
+            ),
         }
     }
 
@@ -224,5 +238,13 @@ mod tests {
         pacer.stepped(call("ls"), false);
         assert_eq!(pacer.stepped(call("ls"), false), Effort::High);
         assert_eq!(pacer.kind, StepKind::Debug);
+    }
+
+    #[test]
+    fn past_85_percent_the_model_is_told_to_commit_and_write_where_it_stands() {
+        assert_eq!(Wrap::of(0.84).notice(), None);
+        assert!(Wrap::of(0.85).notice().unwrap().contains("commit the work"));
+        assert!(Wrap::of(0.97).notice().unwrap().contains("stop now"));
+        assert!(Wrap::Soon < Wrap::Now);
     }
 }

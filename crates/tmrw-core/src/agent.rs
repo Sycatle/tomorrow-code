@@ -508,6 +508,7 @@ impl Core {
                 occupation: None,
                 cooldown: Cooldown::default(),
                 wrap: Wrap::Open,
+                wrap_told: Wrap::Open,
                 decision: None,
                 id,
                 events: event_tx,
@@ -738,6 +739,8 @@ pub(crate) struct Session {
     pub(crate) cooldown: Cooldown,
     /// The wrap-up the usage windows call for.
     pub(crate) wrap: Wrap,
+    /// The highest wrap-up the model was told of.
+    pub(crate) wrap_told: Wrap,
     /// The decision of the Router the step in progress follows, by its number in the journal.
     pub(crate) decision: Option<u64>,
 }
@@ -2294,6 +2297,7 @@ impl Session {
             if self.reminders.is_some() && self.provider.capabilities(&self.model).system_messages {
                 self.remind(Step::Results).await;
             }
+            self.tell_wrap().await;
             if let Some(stuck) = stuck {
                 self.replan(stuck).await?;
             }
@@ -2603,6 +2607,21 @@ impl Session {
     fn steer(&mut self) {
         if let Some(effort) = self.steering.read(&self.id.0, &self.model) {
             self.effort.for_turn(effort);
+        }
+    }
+
+    /// The windows rose to a wrap-up the model was not told of: it is told once, after the
+    /// results of the step, to finish, commit and write where the work stands.
+    async fn tell_wrap(&mut self) {
+        if self.wrap <= self.wrap_told {
+            return;
+        }
+        if let Some(text) = self.wrap.notice()
+            && self
+                .notice(SystemNotice::text(text.to_owned(), ClearAt::Never))
+                .await
+        {
+            self.wrap_told = self.wrap;
         }
     }
 
