@@ -1424,9 +1424,9 @@ impl Backend for DaemonBackend {
                 self.sync();
                 Ok(None)
             }
-            Command::AnswerProposal { key, accept } => self.registry_change(|registry, folders| {
-                registry.answer(&key, accept, folders)
-            }),
+            Command::AnswerProposal { key, accept } => {
+                self.registry_change(|registry, folders| registry.answer(&key, accept, folders))
+            }
             Command::RenameGroup { group, name } => {
                 self.registry_change(|registry, _| registry.rename_group(&group, &name))
             }
@@ -1526,7 +1526,10 @@ impl Backend for DaemonBackend {
 
     fn registry(&self) -> Option<tmrw_web_types::ProjectRegistry> {
         let list = super::projects::ProjectList::new(&self.data);
-        list.registry().load().ok().map(|registry| super::projects::view(&registry))
+        list.registry()
+            .load()
+            .ok()
+            .map(|registry| super::projects::view(&registry))
     }
 
     async fn pull_requests(&self) -> Option<tmrw_web_types::PullRequests> {

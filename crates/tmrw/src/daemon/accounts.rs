@@ -3,8 +3,12 @@
 
 use std::path::Path;
 
+use serde_json::{Value, json};
+
 use tmrw_provider::{AccountRegistry, Method, Registry};
 use tmrw_web_types::{Account, Usage};
+
+use super::protocol::{REFUSED, RpcError};
 
 /// The accounts of the registry at `path`, the default of each provider first; none when it
 /// cannot be read.
@@ -117,9 +121,57 @@ fn view(account: &tmrw_provider::Account) -> Account {
     }
 }
 
+/// `account.token`, asked by a host over the SSH bridge for a delegated account: the access
+/// token of the login held here, renewed under its lock when it nears its expiry. Never the
+/// refresh token; no token reaches the log nor an error.
+pub(super) async fn issue(path: &Path, params: &Value) -> Result<Value, RpcError> {
+    let field = |name: &str| params[name].as_str().unwrap_or_default();
+    let (provider, name) = (field("provider"), field("name"));
+    let registry = AccountRegistry::new(path)
+        .load()
+        .map_err(|error| RpcError::new(REFUSED, error.message))?;
+    let account = registry
+        .get(provider, name)
+        .ok_or_else(|| RpcError::new(REFUSED, format!("no account {provider}/{name} here")))?;
+    let token = tmrw_provider::issue_access(account)
+        .await
+        .map_err(|error| RpcError::new(REFUSED, error.message))?;
+    Ok(json!({ "access": token.access, "expires": token.expires }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_host_gets_the_access_token_and_never_the_refresh_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokens = dir.path().join("work.json");
+        std::fs::write(
+            &tokens,
+            r#"{"anthropic": {"type": "oauth", "access": "acc", "refresh": "ref",
+                              "expires": 4102444800000}}"#,
+        )
+        .unwrap();
+        let path = dir.path().join("accounts.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"version": 1, "accounts": [{{"provider": "anthropic", "name": "work",
+                     "method": "oauth", "source": "tmrw", "path": {:?}}}]}}"#,
+                tokens
+            ),
+        )
+        .unwrap();
+        let params = json!({ "provider": "anthropic", "name": "work" });
+        let answer = issue(&path, &params).await.unwrap();
+        assert_eq!(
+            answer,
+            json!({ "access": "acc", "expires": 4_102_444_800_000_u64 })
+        );
+        let absent = json!({ "provider": "anthropic", "name": "other" });
+        assert!(issue(&path, &absent).await.is_err());
+    }
 
     #[tokio::test]
     async fn the_default_account_comes_first_and_a_switch_changes_it() {

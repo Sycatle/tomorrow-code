@@ -186,9 +186,18 @@ mod tests {
         let home = dir.path().join("home");
         let workspace = home.join("Workspace");
         let cache = home.join(".cache");
-        repo(&workspace.join("dev/code"), Some("https://github.com/dev/code.git"));
-        repo(&workspace.join("dev/labs"), Some("https://github.com/dev/labs.git"));
-        repo(&workspace.join("dev/skills"), Some("https://github.com/dev/skills.git"));
+        repo(
+            &workspace.join("dev/code"),
+            Some("https://github.com/dev/code.git"),
+        );
+        repo(
+            &workspace.join("dev/labs"),
+            Some("https://github.com/dev/labs.git"),
+        );
+        repo(
+            &workspace.join("dev/skills"),
+            Some("https://github.com/dev/skills.git"),
+        );
         repo(&workspace.join("app"), Some("git@github.com:me/app.git"));
         repo(&workspace.join("app/target/tmp/t"), None);
         repo(&cache.join("work/slot"), None);
@@ -213,7 +222,10 @@ mod tests {
 
         let mut paths = registry.local_paths();
         paths.sort();
-        assert_eq!(paths, [path(&workspace.join("app")), path(&workspace.join("plain"))]);
+        assert_eq!(
+            paths,
+            [path(&workspace.join("app")), path(&workspace.join("plain"))]
+        );
         let keys: Vec<String> = registry.proposals().iter().map(Proposal::key).collect();
         assert_eq!(
             keys,

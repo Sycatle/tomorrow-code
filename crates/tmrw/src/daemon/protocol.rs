@@ -36,6 +36,8 @@ pub(crate) const TELEPORT_IMPORT: &str = "teleport.import";
 pub(crate) const TELEPORT_FREEZE: &str = "teleport.freeze";
 pub(crate) const TELEPORT_CODE_EXPORT: &str = "teleport.code_export";
 pub(crate) const TELEPORT_CODE_IMPORT: &str = "teleport.code_import";
+/// A fresh access token of a delegated account, asked by a host of the holder.
+pub(crate) const ACCOUNT_TOKEN: &str = "account.token";
 
 /// JSON-RPC's codes, and the one of the daemon's own refusals.
 pub(crate) const METHOD_NOT_FOUND: i64 = -32601;

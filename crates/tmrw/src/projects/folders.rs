@@ -50,10 +50,14 @@ impl Folders {
         let cache = std::env::var_os("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".cache")));
-        let left_out = [Some(std::env::temp_dir()), Some(PathBuf::from("/tmp")), cache]
-            .into_iter()
-            .flatten()
-            .collect();
+        let left_out = [
+            Some(std::env::temp_dir()),
+            Some(PathBuf::from("/tmp")),
+            cache,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         Self::new(workspace, home, left_out)
     }
 
@@ -79,7 +83,10 @@ impl Folders {
     /// The workspace, the home and their parents: they hold projects, never one.
     fn above_workspace(&self, folder: &Path) -> bool {
         self.workspace.starts_with(folder)
-            || self.home.as_deref().is_some_and(|home| home.starts_with(folder))
+            || self
+                .home
+                .as_deref()
+                .is_some_and(|home| home.starts_with(folder))
     }
 
     /// Whether `folder` may be a group: a folder of the workspace, below it.

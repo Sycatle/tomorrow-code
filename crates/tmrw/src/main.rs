@@ -1128,11 +1128,17 @@ fn wire(
                     accounts: plan,
                     ..GeminiConfig::default()
                 })),
-                _ => Arc::new(AnthropicProvider::with_config(AnthropicConfig {
-                    accounts: plan,
-                    api_key_helper: helper,
-                    ..AnthropicConfig::default()
-                })),
+                _ => {
+                    let lang = SettingsStore::open(Schema::builtin(), &cwd, dirs.config())
+                        .lang(|var| std::env::var(var).ok());
+                    let holder = tmrw::remote::SshHolder::new(&dirs, lang);
+                    Arc::new(AnthropicProvider::with_config(AnthropicConfig {
+                        accounts: plan,
+                        api_key_helper: helper,
+                        holder: Some(Arc::new(holder)),
+                        ..AnthropicConfig::default()
+                    }))
+                }
             };
             (account, provider)
         }

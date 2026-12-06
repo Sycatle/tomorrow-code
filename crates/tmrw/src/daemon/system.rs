@@ -29,10 +29,12 @@ pub(super) async fn report(
         sandbox: Some(sandbox()),
         hosts: std::iter::once(staged(
             host(data, bytes, places),
-            std::env::var_os("TMRW_DEMO_HOST").map(PathBuf::from).as_deref(),
+            std::env::var_os("TMRW_DEMO_HOST")
+                .map(PathBuf::from)
+                .as_deref(),
         ))
-            .chain(remotes.into_iter().map(remote))
-            .collect(),
+        .chain(remotes.into_iter().map(remote))
+        .collect(),
         devices: Vec::new(),
         maintenance: maintenance(data),
         audit: audit(data, titles),
@@ -140,7 +142,7 @@ fn staged(measured: HostReport, file: Option<&Path>) -> HostReport {
     serde_json::from_value(serde_json::Value::Object(report)).unwrap_or(measured)
 }
 
-pub(super) fn hostname() -> String {
+pub(crate) fn hostname() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
         .map(|name| name.trim().to_owned())

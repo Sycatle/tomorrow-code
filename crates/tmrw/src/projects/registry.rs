@@ -252,11 +252,10 @@ impl Registry {
             || self.proposals.iter().any(|open| open.key() == key)
             || match &proposal {
                 Proposal::Project { path } => self.at_path(path).is_some(),
-                Proposal::Group { folder, org, .. } => self
-                    .groups
-                    .iter()
-                    .any(|group| group.folder.is_some() && group.folder == *folder
-                        || folder.is_none() && group.org.is_some() && group.org == *org),
+                Proposal::Group { folder, org, .. } => self.groups.iter().any(|group| {
+                    group.folder.is_some() && group.folder == *folder
+                        || folder.is_none() && group.org.is_some() && group.org == *org
+                }),
             };
         if !settled {
             self.proposals.push(proposal);
@@ -482,8 +481,14 @@ mod tests {
     fn setup() -> (tempfile::TempDir, PathBuf, Folders) {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("Workspace");
-        repo(&workspace.join("dev/code"), Some("git@github.com:dev/code.git"));
-        repo(&workspace.join("dev/labs"), Some("https://github.com/dev/labs"));
+        repo(
+            &workspace.join("dev/code"),
+            Some("git@github.com:dev/code.git"),
+        );
+        repo(
+            &workspace.join("dev/labs"),
+            Some("https://github.com/dev/labs"),
+        );
         repo(&workspace.join("mine"), Some("git@github.com:me/mine.git"));
         let folders = Folders::new(workspace.clone(), Some(dir.path().to_path_buf()), vec![]);
         (dir, workspace, folders)
@@ -497,14 +502,25 @@ mod tests {
             .add_local(&workspace.join("dev/code"), &folders)
             .unwrap();
         assert_eq!(id.as_str(), "github.com/dev/code");
-        repo(&dir.path().join("elsewhere/code"), Some("https://github.com/Dev/code.git"));
+        repo(
+            &dir.path().join("elsewhere/code"),
+            Some("https://github.com/Dev/code.git"),
+        );
         registry
             .add_local(&dir.path().join("elsewhere/code"), &folders)
             .unwrap();
         assert_eq!(registry.projects().len(), 1);
-        assert_eq!(registry.projects()[0].copies().len(), 1, "one copy per host");
+        assert_eq!(
+            registry.projects()[0].copies().len(),
+            1,
+            "one copy per host"
+        );
         assert!(registry.add_local(&workspace, &folders).is_err());
-        assert!(registry.add_local(&workspace.join("dev"), &folders).is_err());
+        assert!(
+            registry
+                .add_local(&workspace.join("dev"), &folders)
+                .is_err()
+        );
         registry.archive("github.com/dev/code", true).unwrap();
         assert!(registry.local_paths().is_empty());
     }
@@ -515,7 +531,10 @@ mod tests {
         let mut registry = Registry::new();
         registry.propose_groups(vec![workspace.join("dev"), workspace.clone()], &folders);
         assert_eq!(registry.proposals().len(), 1, "the workspace is no group");
-        let Proposal::Group { name, org, members, .. } = &registry.proposals()[0] else {
+        let Proposal::Group {
+            name, org, members, ..
+        } = &registry.proposals()[0]
+        else {
             panic!("a group");
         };
         assert_eq!((name.as_str(), org.as_deref()), ("dev", Some("dev")));
@@ -533,11 +552,16 @@ mod tests {
         let group = registry.groups()[0].id().to_owned();
         assert_eq!(registry.groups()[0].projects().len(), 2);
         registry.propose_groups(vec![workspace.join("dev")], &folders);
-        assert!(registry.proposals().is_empty(), "the org is covered by the folder");
+        assert!(
+            registry.proposals().is_empty(),
+            "the org is covered by the folder"
+        );
 
         registry.rename_group(&group, "Tomorrow").unwrap();
         assert_eq!(registry.groups()[0].name(), "Tomorrow");
-        registry.add_local(&workspace.join("mine"), &folders).unwrap();
+        registry
+            .add_local(&workspace.join("mine"), &folders)
+            .unwrap();
         registry.groups.push(Group {
             id: "other".into(),
             name: "Other".into(),
@@ -549,9 +573,11 @@ mod tests {
         assert_eq!(registry.groups().len(), 1);
         assert_eq!(registry.groups()[0].projects().len(), 3);
         registry.detach(&group, "github.com/me/mine").unwrap();
-        assert!(registry
-            .group_of(&ProjectId::of_remote("git@github.com:me/mine.git").unwrap())
-            .is_none());
+        assert!(
+            registry
+                .group_of(&ProjectId::of_remote("git@github.com:me/mine.git").unwrap())
+                .is_none()
+        );
         assert!(registry.detach(&group, "github.com/me/mine").is_err());
     }
 
@@ -564,7 +590,9 @@ mod tests {
         let folders = Folders::new(workspace.clone(), None, vec![]);
         let mut registry = Registry::new();
         registry.add_local(&workspace.join("a"), &folders).unwrap();
-        registry.add_local(&workspace.join("x/b"), &folders).unwrap();
+        registry
+            .add_local(&workspace.join("x/b"), &folders)
+            .unwrap();
         registry.propose_groups(Vec::new(), &folders);
         assert_eq!(registry.proposals().len(), 1);
         assert_eq!(registry.proposals()[0].key(), "group:org:org");

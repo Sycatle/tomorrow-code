@@ -623,6 +623,10 @@ impl Connection {
             protocol::TELEPORT_CODE_IMPORT => {
                 super::teleport::code_import(state.journal.as_deref(), params).await
             }
+            protocol::ACCOUNT_TOKEN => match tmrw_config::Dirs::from_env() {
+                Ok(dirs) => super::accounts::issue(&dirs.accounts_registry(), params).await,
+                Err(error) => Err(RpcError::new(protocol::REFUSED, error.to_string())),
+            },
             protocol::TELEPORT_EXPORT => {
                 super::teleport::export(state.journal.as_deref(), params).await
             }

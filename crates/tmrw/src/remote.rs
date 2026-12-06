@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
-use tmrw_config::{Config, Dirs};
+use tmrw_config::{Config, Dirs, Lang, Localized};
 use tokio::process::Command;
 
 use crate::daemon::{CallError, Client};
@@ -192,6 +192,66 @@ impl Ssh {
     }
 }
 
+const UNREACHABLE: Localized = Localized::new(
+    "compte délégué : le poste {} est injoignable",
+    "delegated account: the workstation {} is unreachable",
+);
+
+/// The holder of the delegated accounts of this host, the machine that sent them, reached over
+/// the SSH bridge to its daemon (`account.token`). The token comes back on the bridge's stdout,
+/// never in a command line.
+#[derive(Debug)]
+pub struct SshHolder {
+    ssh: Ssh,
+    lang: Lang,
+}
+
+impl SshHolder {
+    pub fn new(dirs: &Dirs, lang: Lang) -> Self {
+        Self {
+            ssh: Ssh::from_config(dirs),
+            lang,
+        }
+    }
+}
+
+impl tmrw_provider::TokenHolder for SshHolder {
+    fn fresh<'a>(
+        &'a self,
+        holder: &'a str,
+        account: &'a tmrw_provider::Account,
+    ) -> futures::future::BoxFuture<'a, Result<tmrw_provider::AccessToken, String>> {
+        Box::pin(async move {
+            let ask = async {
+                let mut client = self.ssh.client(holder).map_err(|error| error.to_string())?;
+                let answer = client
+                    .call(
+                        crate::daemon::protocol::ACCOUNT_TOKEN,
+                        serde_json::json!({ "provider": account.provider, "name": account.name }),
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                match (answer["access"].as_str(), answer["expires"].as_u64()) {
+                    (Some(access), Some(expires)) if !access.is_empty() => {
+                        Ok(tmrw_provider::AccessToken {
+                            access: tmrw_provider::Secret::new(access),
+                            expires,
+                        })
+                    }
+                    _ => Err("the holder sent no token".to_owned()),
+                }
+            };
+            tokio::time::timeout(PROBE, ask)
+                .await
+                .map_err(|_| format!("{holder} did not answer"))?
+        })
+    }
+
+    fn unreachable(&self, holder: &str) -> String {
+        UNREACHABLE.fill(self.lang, &[&holder])
+    }
+}
+
 impl RemoteArgs {
     /// Returns the exit code.
     pub async fn run(self, dirs: &Dirs, out: &mut impl Write, err: &mut impl Write) -> i32 {
@@ -351,16 +411,23 @@ pub(crate) async fn add(
     out: &mut (dyn Write + Send),
 ) -> Result<String, String> {
     let known = local_accounts(dirs);
-    let transfers = accounts
-        .iter()
-        .map(|id| {
-            let account = known
-                .iter()
-                .find(|account| format!("{}/{}", account.provider, account.name) == *id)
-                .ok_or_else(|| format!("no account {id} here"))?;
-            crate::bootstrap::Transfer::of(account)
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let holder = crate::daemon::system::hostname();
+    let mut transfers = Vec::new();
+    for id in accounts {
+        let account = known
+            .iter()
+            .find(|account| format!("{}/{}", account.provider, account.name) == *id)
+            .ok_or_else(|| format!("no account {id} here"))?;
+        transfers.push(match crate::bootstrap::Transfer::delegates(account) {
+            true => {
+                let token = tmrw_provider::issue_access(account)
+                    .await
+                    .map_err(|error| format!("{id}: {}", error.message))?;
+                crate::bootstrap::Transfer::delegation(account, token, &holder)?
+            }
+            false => crate::bootstrap::Transfer::of(account)?,
+        });
+    }
     let ssh = Ssh::from_config(dirs);
     let shell = HostShell { ssh: &ssh, host };
     let local = crate::bootstrap::LocalBuild::current()?;

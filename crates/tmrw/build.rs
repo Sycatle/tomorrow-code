@@ -19,11 +19,11 @@ fn main() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let root = Path::new(&manifest).join("../..");
     println!("cargo:rerun-if-env-changed=TMRW_VERSION");
-    for path in ["HEAD".to_owned()].into_iter().chain(output(
-        "git",
-        &["symbolic-ref", "-q", "HEAD"],
-        &root,
-    )) {
+    for path in
+        ["HEAD".to_owned()]
+            .into_iter()
+            .chain(output("git", &["symbolic-ref", "-q", "HEAD"], &root))
+    {
         if let Some(file) = output("git", &["rev-parse", "--git-path", &path], &root) {
             println!("cargo:rerun-if-changed={}", root.join(file).display());
         }

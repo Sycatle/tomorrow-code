@@ -28,7 +28,9 @@ impl ProjectId {
 
     /// The GitHub organization (or account) of the repository.
     pub fn org(&self) -> Option<&str> {
-        self.github().and_then(|repo| repo.split_once('/')).map(|(org, _)| org)
+        self.github()
+            .and_then(|repo| repo.split_once('/'))
+            .map(|(org, _)| org)
     }
 
     /// `owner/name` on GitHub.
@@ -59,7 +61,10 @@ fn normalize(url: &str) -> Option<String> {
     let host = authority.rsplit('@').next()?;
     let host = host.split(':').next()?.to_ascii_lowercase();
     let path = path.trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path).trim_end_matches('/');
+    let path = path
+        .strip_suffix(".git")
+        .unwrap_or(path)
+        .trim_end_matches('/');
     if host.is_empty() || path.is_empty() {
         return None;
     }
@@ -149,7 +154,11 @@ mod tests {
         ];
         for form in forms {
             let id = ProjectId::of_remote(form).unwrap();
-            assert_eq!(id.as_str(), "github.com/tomorrow-dev/tomorrow-code", "{form}");
+            assert_eq!(
+                id.as_str(),
+                "github.com/tomorrow-dev/tomorrow-code",
+                "{form}"
+            );
             assert_eq!(id.org(), Some("tomorrow-dev"));
         }
         let gitlab = ProjectId::of_remote("git@gitlab.com:Team/Repo.git").unwrap();

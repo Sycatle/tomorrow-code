@@ -83,30 +83,61 @@ pub(crate) struct Transfer {
     source: &'static str,
     file: &'static str,
     tokens: Vec<u8>,
+    /// A delegated login: the store an earlier bootstrap sent under another file name goes.
+    delegated: bool,
 }
 
 impl Transfer {
-    pub(crate) fn of(account: &tmrw_provider::Account) -> Result<Self, String> {
-        use tmrw_provider::Source;
+    /// A Claude subscription login leaves as a delegation: its access token and the name of this
+    /// machine, which keeps the refresh token and renews for the host.
+    pub(crate) fn delegation(
+        account: &tmrw_provider::Account,
+        token: tmrw_provider::AccessToken,
+        holder: &str,
+    ) -> Result<Self, String> {
+        let mut transfer = Self::named(account)?;
+        transfer.source = tmrw_provider::Source::Tmrw.label();
+        transfer.file = "auth.json";
+        transfer.tokens = tmrw_provider::Delegation::new(token, holder).to_bytes();
+        transfer.delegated = true;
+        Ok(transfer)
+    }
+
+    /// Whether `account` leaves as a delegation rather than a copy.
+    pub(crate) fn delegates(account: &tmrw_provider::Account) -> bool {
+        account.provider == tmrw_provider::ANTHROPIC
+            && account.method == tmrw_provider::Method::Oauth
+            && account.delegation().is_none()
+    }
+
+    fn named(account: &tmrw_provider::Account) -> Result<Self, String> {
         if !tmrw_provider::is_valid_name(&account.name)
             || !tmrw_provider::is_valid_name(&account.provider)
         {
             return Err(format!("{} is not a name to send", account.name));
         }
-        let file = match account.source {
-            Source::ClaudeCode => ".credentials.json",
-            Source::GeminiCli => "oauth_creds.json",
-            Source::Tmrw | Source::Fork | Source::Codex => "auth.json",
-        };
-        let tokens = std::fs::read(&account.path)
-            .map_err(|error| format!("cannot read the tokens of {}: {error}", account.name))?;
         Ok(Self {
             provider: account.provider.clone(),
             name: account.name.clone(),
             source: account.source.label(),
-            file,
-            tokens,
+            file: "auth.json",
+            tokens: Vec::new(),
+            delegated: false,
         })
+    }
+
+    /// A copy of the token file: an API key, or a login of another provider.
+    pub(crate) fn of(account: &tmrw_provider::Account) -> Result<Self, String> {
+        use tmrw_provider::Source;
+        let mut transfer = Self::named(account)?;
+        transfer.file = match account.source {
+            Source::ClaudeCode => ".credentials.json",
+            Source::GeminiCli => "oauth_creds.json",
+            Source::Tmrw | Source::Fork | Source::Codex => "auth.json",
+        };
+        transfer.tokens = std::fs::read(&account.path)
+            .map_err(|error| format!("cannot read the tokens of {}: {error}", account.name))?;
+        Ok(transfer)
     }
 
     /// `provider/name`, as the web names the account.
@@ -120,8 +151,13 @@ impl Transfer {
             "\"${{XDG_DATA_HOME:-$HOME/.local/share}}/tmrw/sent-accounts/{}-{}\"",
             self.provider, self.name
         );
+        // The login an earlier bootstrap sent goes with the delegation that replaces it.
+        let previous = match self.delegated {
+            true => format!(" && rm -f {folder}/.credentials.json {folder}/oauth_creds.json"),
+            false => String::new(),
+        };
         format!(
-            "umask 077 && mkdir -p {folder} && cat > {folder}/{file} && {REMOTE_BIN} auth import --provider {provider} --source {source} --path {folder}/{file} --account {name}",
+            "umask 077 && mkdir -p {folder} && cat > {folder}/{file}{previous} && {REMOTE_BIN} auth import --provider {provider} --source {source} --path {folder}/{file} --account {name}",
             file = self.file,
             provider = self.provider,
             source = self.source,
@@ -417,6 +453,7 @@ mod tests {
             source: "claude-code",
             file: ".credentials.json",
             tokens: b"SECRET-REFRESH".to_vec(),
+            delegated: false,
         };
         let report = Bootstrap::new(&shell, &releases, &local)
             .run(&plan(false, vec![account]), &mut Vec::new())
@@ -449,6 +486,42 @@ mod tests {
             .unwrap();
         assert_eq!(sent.1, b"SECRET-REFRESH");
         assert!(sent.0.contains("--source claude-code") && sent.0.contains("--account work"));
+        assert!(calls.iter().all(|(script, _)| !script.contains("SECRET")));
+    }
+
+    #[tokio::test]
+    async fn a_claude_login_leaves_as_a_delegation_without_its_refresh_token() {
+        let shell = FakeShell::new("x86_64\ntmrw 0.2.0 (commit a, built b)\nservice\n");
+        let account = tmrw_provider::Account {
+            provider: tmrw_provider::ANTHROPIC.into(),
+            name: "work".into(),
+            method: tmrw_provider::Method::Oauth,
+            source: tmrw_provider::Source::ClaudeCode,
+            path: PathBuf::from("/nonexistent/.credentials.json"),
+            quota: None,
+        };
+        assert!(Transfer::delegates(&account));
+        let token = tmrw_provider::AccessToken {
+            access: tmrw_provider::Secret::new("SECRET-ACCESS"),
+            expires: 42,
+        };
+        let transfer = Transfer::delegation(&account, token, "poste").unwrap();
+        Bootstrap::new(&shell, &releases("0.2.0"), &local("0.2.0"))
+            .run(&plan(false, vec![transfer]), &mut Vec::new())
+            .await
+            .unwrap();
+        let calls = shell.calls.lock().unwrap();
+        let sent = calls
+            .iter()
+            .find(|(script, _)| script.contains("auth import"))
+            .unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&sent.1).unwrap();
+        assert_eq!(file["anthropic"]["type"], "delegated");
+        assert_eq!(file["anthropic"]["holder"], "poste");
+        assert!(file["anthropic"].get("refresh").is_none());
+        assert!(sent.0.contains("--source tmrw") && sent.0.contains("/auth.json --account work"));
+        // The login W4 sent before is replaced, not left behind.
+        assert!(sent.0.contains("rm -f") && sent.0.contains(".credentials.json"));
         assert!(calls.iter().all(|(script, _)| !script.contains("SECRET")));
     }
 
@@ -520,6 +593,7 @@ mod tests {
             source: "codex",
             file: "auth.json",
             tokens: b"x".to_vec(),
+            delegated: false,
         };
         let report = Bootstrap::new(&shell, &releases("0.2.0"), &local("0.2.0"))
             .run(&plan(false, vec![account]), &mut Vec::new())
