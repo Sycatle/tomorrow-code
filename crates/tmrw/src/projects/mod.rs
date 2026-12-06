@@ -43,6 +43,11 @@ impl RegistryFile {
         Self::new(data, Folders::of_machine())
     }
 
+    /// The folder of the data of this machine the registry lives in.
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+
     pub fn folders(&self) -> &Folders {
         &self.folders
     }

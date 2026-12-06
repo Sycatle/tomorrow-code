@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::client::Bridge;
@@ -103,8 +104,32 @@ impl LocalGit for Git {
 /// its branch, uncommitted work included.
 pub(super) async fn diff_of(cwd: &Path) -> Result<String, String> {
     let base = super::review::merge_base(cwd).unwrap_or_else(|| "HEAD".to_owned());
+    git_out(cwd, &["diff", &base]).await
+}
+
+/// The host's side of `session.diff`, whole: the diff of the checkout at `cwd`, its branch, its
+/// head and how many commits it holds over its base.
+pub(super) async fn checkout_of(cwd: &Path) -> Result<Value, String> {
+    let diff = diff_of(cwd).await?;
+    let base = super::review::merge_base(cwd).unwrap_or_else(|| "HEAD".to_owned());
+    let branch = git_out(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+    let head = git_out(cwd, &["rev-parse", "HEAD"]).await?;
+    let ahead = git_out(cwd, &["rev-list", "--count", &format!("{base}..HEAD")])
+        .await?
+        .trim()
+        .parse::<u32>()
+        .unwrap_or_default();
+    Ok(json!({
+        "diff": diff,
+        "branch": branch.trim(),
+        "head": head.trim(),
+        "ahead": ahead,
+    }))
+}
+
+async fn git_out(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let output = tokio::process::Command::new("git")
-        .args(["diff", &base])
+        .args(args)
         .current_dir(cwd)
         .output()
         .await
@@ -140,10 +165,11 @@ pub(super) struct SshHosts {
 
 impl SshHosts {
     pub(super) fn of(dirs: &tmrw_config::Dirs) -> Self {
-        Self {
-            ssh: Ssh::from_config(dirs),
-            remotes: dirs.config().join("remotes.json"),
-        }
+        Self::new(Ssh::from_config(dirs), dirs.config().join("remotes.json"))
+    }
+
+    pub(super) fn new(ssh: Ssh, remotes: PathBuf) -> Self {
+        Self { ssh, remotes }
     }
 
     /// The free places of `host`: its own ceiling less the sessions that run there.
@@ -288,8 +314,12 @@ impl<'a> Dispatch<'a> {
         // The host knows its own binary and environment.
         launch.exe = PathBuf::new();
         launch.env = Vec::new();
+        let id = launch.id.clone();
+        let copy = launch.cwd.display().to_string();
         let mut bridge = self.hosts.bridge(host).await?;
-        bridge.call(protocol::JOB_SPAWN, json!(launch)).await
+        let card = bridge.call(protocol::JOB_SPAWN, json!(launch)).await?;
+        Away::new(&id, host, &local, &copy).keep(&AwayFile::of(self.registry.data()))?;
+        Ok(card)
     }
 }
 
@@ -378,6 +408,16 @@ pub(super) mod tests {
         pub(in super::super) calls: Arc<Mutex<Vec<(String, String, Value)>>>,
         /// The scripts run on the hosts, with the size of their input.
         pub(in super::super) scripts: Mutex<Vec<(String, String, usize)>>,
+        /// What the daemons of the hosts answer, by method; `{"id": "card"}` otherwise.
+        pub(in super::super) answers: Arc<Mutex<Vec<(String, Value)>>>,
+    }
+
+    impl FakeHosts {
+        fn answer(&self, method: &str, answer: Value) {
+            let mut answers = self.answers.lock().unwrap();
+            answers.retain(|(known, _)| known != method);
+            answers.push((method.to_owned(), answer));
+        }
     }
 
     struct FakeGit(Option<&'static str>);
@@ -409,7 +449,11 @@ pub(super) mod tests {
         }
     }
 
-    struct Recorder(String, Arc<Mutex<Vec<(String, String, Value)>>>);
+    struct Recorder(
+        String,
+        Arc<Mutex<Vec<(String, String, Value)>>>,
+        Arc<Mutex<Vec<(String, Value)>>>,
+    );
 
     impl Bridge for Recorder {
         fn call<'a>(
@@ -421,7 +465,14 @@ pub(super) mod tests {
                 .lock()
                 .unwrap()
                 .push((self.0.clone(), method.to_owned(), params));
-            Box::pin(async { Ok(json!({ "id": "card" })) })
+            let answer = self
+                .2
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(known, _)| known == method)
+                .map_or_else(|| json!({ "id": "card" }), |(_, answer)| answer.clone());
+            Box::pin(async move { Ok(answer) })
         }
     }
 
@@ -432,7 +483,11 @@ pub(super) mod tests {
         }
 
         fn bridge<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Box<dyn Bridge>, String>> {
-            let recorder = Recorder(host.to_owned(), Arc::clone(&self.calls));
+            let recorder = Recorder(
+                host.to_owned(),
+                Arc::clone(&self.calls),
+                Arc::clone(&self.answers),
+            );
             Box::pin(async move { Ok(Box::new(recorder) as Box<dyn Bridge>) })
         }
 
@@ -635,6 +690,45 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_remote_session_comes_back_once_at_the_end_of_a_turn_with_commits() {
+        let (_dir, file, code) = registry();
+        with_copy(&file);
+        let hosts = FakeHosts::default();
+        let dispatch = Dispatch::with_git(&file, &hosts, &FakeGit(Some("dev/code")));
+        dispatch.place("big", launch(&code)).await.unwrap();
+        let away = AwayFile::of(file.data()).find("s1").unwrap();
+        assert_eq!(
+            (away.host.as_str(), away.copy.as_str()),
+            ("big", "/srv/Workspace/dev/code")
+        );
+        assert_eq!(away.project, code.display().to_string());
+
+        let checkout = |head: &str| {
+            json!({ "diff": "+two\n", "branch": "tmrw/s1", "head": head, "ahead": 1 })
+        };
+        hosts.answer(protocol::JOB_LIST, json!([card("s1", JobState::Working)]));
+        hosts.answer(protocol::SESSION_DIFF, checkout("h1"));
+        dispatch.follow().await;
+        assert!(hosts.scripts.lock().unwrap().is_empty(), "the turn runs");
+        let away = AwayFile::of(file.data()).find("s1").unwrap();
+        assert_eq!((away.diff.as_str(), away.ahead), ("+two\n", 1));
+
+        hosts.answer(protocol::JOB_LIST, json!([card("s1", JobState::Idle)]));
+        dispatch.follow().await;
+        dispatch.follow().await;
+        dispatch.give_back_now("s1").await.unwrap();
+        let pushes = |hosts: &FakeHosts| hosts.scripts.lock().unwrap().len();
+        assert_eq!(pushes(&hosts), 1, "one head comes back once");
+
+        hosts.answer(protocol::JOB_LIST, json!([card("s1", JobState::Working)]));
+        hosts.answer(protocol::SESSION_DIFF, checkout("h2"));
+        dispatch.follow().await;
+        dispatch.give_back_now("s1").await.unwrap();
+        assert_eq!(pushes(&hosts), 2, "a delivery asked for brings the new head");
+        assert_eq!(AwayFile::of(file.data()).find("s1").unwrap().returned, "h2");
+    }
+
+    #[tokio::test]
     async fn the_diff_of_a_remote_session_is_asked_of_its_host() {
         let (_dir, file, _) = registry();
         let hosts = FakeHosts::default();
@@ -665,5 +759,183 @@ pub(super) mod tests {
         std::fs::write(dir.path().join("a.txt"), "two\n").unwrap();
         let diff = diff_of(dir.path()).await.unwrap();
         assert!(diff.contains("+two"));
+    }
+}
+
+/// A session this machine started on a host (`session.place`), as this machine follows it: the
+/// Vue lists it with its host, the review reads its diff, and its branch comes back once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Away {
+    pub(super) id: String,
+    pub(super) host: String,
+    /// The project on this machine.
+    pub(super) project: String,
+    /// Its copy on the host, where the session runs.
+    pub(super) copy: String,
+    /// The card the host gave at the last look; `None` before it.
+    #[serde(default)]
+    pub(super) card: Option<Card>,
+    #[serde(default)]
+    pub(super) branch: String,
+    #[serde(default)]
+    pub(super) head: String,
+    /// Commits of the branch over its base.
+    #[serde(default)]
+    pub(super) ahead: u32,
+    /// The diff as `session.diff` gave it at the last look.
+    #[serde(default)]
+    pub(super) diff: String,
+    /// Why the last look got no diff.
+    #[serde(default)]
+    pub(super) diff_error: Option<String>,
+    /// The head that came back last: the same head never comes back twice.
+    #[serde(default)]
+    pub(super) returned: String,
+}
+
+impl Away {
+    fn new(id: &str, host: &str, project: &str, copy: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            host: host.to_owned(),
+            project: project.to_owned(),
+            copy: copy.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    fn keep(self, file: &AwayFile) -> Result<(), String> {
+        file.update(|all| {
+            all.retain(|away| away.id != self.id);
+            all.push(self);
+        })
+    }
+
+    /// Whether the turn is over: the session waits for a message, or ended.
+    fn at_rest(&self) -> bool {
+        self.card.as_ref().is_some_and(|card| {
+            matches!(
+                card.state,
+                JobState::Idle | JobState::Waiting | JobState::Exited
+            )
+        })
+    }
+
+    /// Whether commits wait to come back.
+    fn pending(&self) -> bool {
+        self.ahead > 0 && !self.head.is_empty() && self.head != self.returned
+    }
+
+    /// Done with: ended, and nothing more to bring back.
+    fn settled(&self) -> bool {
+        self.card
+            .as_ref()
+            .is_some_and(|card| card.state == JobState::Exited)
+            && !self.pending()
+    }
+}
+
+/// The sessions this machine started on hosts: `remote-sessions.json` beside the registry.
+pub(super) struct AwayFile(PathBuf);
+
+impl AwayFile {
+    pub(super) fn of(data: &Path) -> Self {
+        Self(data.join("remote-sessions.json"))
+    }
+
+    pub(super) fn load(&self) -> Vec<Away> {
+        std::fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn find(&self, id: &str) -> Option<Away> {
+        self.load().into_iter().find(|away| away.id == id)
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Vec<Away>)) -> Result<(), String> {
+        let mut all = self.load();
+        change(&mut all);
+        let text = serde_json::to_string(&all).map_err(|error| error.to_string())?;
+        std::fs::write(&self.0, text).map_err(|error| error.to_string())
+    }
+}
+
+impl Dispatch<'_> {
+    /// One look at the sessions this machine started on hosts: their cards and diffs, and the
+    /// branch of each whose turn is over with new commits comes back, as the delivery of a local
+    /// session goes on at the end of its turn. A host that does not answer is left for the next
+    /// look.
+    pub(super) async fn follow(&self) {
+        let file = AwayFile::of(self.registry.data());
+        let all = file.load();
+        let mut seen = Vec::new();
+        for away in all.iter().filter(|away| !away.settled()) {
+            let Ok(mut bridge) = self.hosts.bridge(&away.host).await else {
+                continue;
+            };
+            let Ok(list) = bridge.call(protocol::JOB_LIST, Value::Null).await else {
+                continue;
+            };
+            let cards: Vec<Card> = serde_json::from_value(list).unwrap_or_default();
+            let mut away = away.clone();
+            away.card = cards.into_iter().find(|card| card.id == away.id);
+            let checkout = bridge
+                .call(protocol::SESSION_DIFF, json!({ "id": away.id }))
+                .await;
+            match checkout {
+                Ok(checkout) => {
+                    let text = |name: &str| checkout[name].as_str().unwrap_or_default().to_owned();
+                    away.branch = text("branch");
+                    away.head = text("head");
+                    away.ahead = u32::try_from(checkout["ahead"].as_u64().unwrap_or_default())
+                        .unwrap_or(u32::MAX);
+                    away.diff = text("diff");
+                    away.diff_error = None;
+                }
+                Err(reason) => away.diff_error = Some(reason),
+            }
+            if away.at_rest() && away.pending() {
+                self.give_back(&mut away).await;
+            }
+            seen.push(away);
+        }
+        let _ = file.update(|all| {
+            for away in seen {
+                if let Some(entry) = all.iter_mut().find(|entry| entry.id == away.id) {
+                    *entry = away;
+                }
+            }
+        });
+    }
+
+    /// `session.return` of the session `id` this machine started on a host: its branch comes
+    /// back now, unless that head came back already.
+    pub(super) async fn give_back_now(&self, id: &str) -> Result<(), String> {
+        let file = AwayFile::of(self.registry.data());
+        let mut away = file
+            .find(id)
+            .ok_or_else(|| format!("{id} is not a session of this machine on a host"))?;
+        if !away.pending() {
+            return Ok(());
+        }
+        self.give_back(&mut away).await;
+        match away.returned == away.head {
+            true => file.update(|all| {
+                if let Some(entry) = all.iter_mut().find(|entry| entry.id == away.id) {
+                    entry.returned = away.returned.clone();
+                }
+            }),
+            false => Err(format!("the branch {} did not come back", away.branch)),
+        }
+    }
+
+    async fn give_back(&self, away: &mut Away) {
+        let project = PathBuf::from(&away.project);
+        match self.bring_back(&away.host, &project, &away.branch).await {
+            Ok(()) => away.returned = away.head.clone(),
+            Err(reason) => tracing::warn!(session = %away.id, "the branch did not come back: {reason}"),
+        }
     }
 }

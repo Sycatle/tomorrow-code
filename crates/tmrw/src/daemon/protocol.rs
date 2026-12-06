@@ -46,6 +46,8 @@ pub(crate) const SESSION_PLACE: &str = "session.place";
 /// `host`, forwarded to that host over the bridge.
 pub(crate) const SESSION_DIFF: &str = "session.diff";
 /// The branch of a session on a host comes back: pushed to the git remote, else fetched here.
+/// With `host`, `cwd` and `branch` as given; with `id` only, the session this machine started on
+/// a host (a delivery asked for), once per head.
 pub(crate) const SESSION_RETURN: &str = "session.return";
 /// The accounts a holder delegated to this host, with the expiry of the token in use.
 pub(crate) const ACCOUNT_DELEGATED: &str = "account.delegated";

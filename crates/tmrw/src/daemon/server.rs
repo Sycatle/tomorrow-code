@@ -758,8 +758,9 @@ impl Connection {
                 let id = Self::target(state, params)?;
                 let card = state.jobs.list().into_iter().find(|card| card.id == id);
                 let cwd = card.ok_or_else(|| refused(format!("no session {id}")))?.cwd;
-                let diff = super::routing::diff_of(&cwd).await.map_err(refused)?;
-                return Ok(json!({ "id": id, "diff": diff }));
+                let mut checkout = super::routing::checkout_of(&cwd).await.map_err(refused)?;
+                checkout["id"] = json!(id);
+                return Ok(checkout);
             }
             (protocol::SESSION_RETURN, Some(host)) => {
                 let cwd = std::path::PathBuf::from(field("cwd"));
@@ -770,7 +771,11 @@ impl Connection {
                     .map_err(refused);
             }
             (protocol::SESSION_RETURN, None) => {
-                return Err(refused("no host to bring the branch back from".to_owned()));
+                return dispatch
+                    .give_back_now(&field("id"))
+                    .await
+                    .map(|()| Value::Null)
+                    .map_err(refused);
             }
             _ => {}
         }

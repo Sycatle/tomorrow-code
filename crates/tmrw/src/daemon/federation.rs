@@ -122,6 +122,19 @@ impl Federation {
             self.hosts
                 .insert(name, seen.ok().flatten().unwrap_or_default());
         }
+        self.follow_away().await;
+    }
+
+    /// The sessions this machine started on hosts (`session.place`): their cards and diffs, and
+    /// their branch once a turn ends with new commits.
+    async fn follow_away(&self) {
+        let Some(data) = self.file.parent() else {
+            return;
+        };
+        let registry = crate::projects::RegistryFile::of_machine(data);
+        let hosts = super::routing::SshHosts::new(self.ssh.clone(), self.remotes.clone());
+        let dispatch = super::routing::Dispatch::new(&registry, &hosts);
+        let _ = tokio::time::timeout(PROBE * 6, dispatch.follow()).await;
     }
 
     async fn look(&self, host: &str) -> Option<Host> {
