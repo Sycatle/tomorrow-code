@@ -103,7 +103,7 @@ migration, la suite en dépend. TUI et web dans le même lot.
 
 - [x] W1. Modèle : registre des projets (identité par remote git, copies par hôte, archivage), groupes (dossier, org,
   confirmation unique), migration depuis la liste déduite du journal ; dossiers conteneurs jamais projets.
-- [ ] W2. Création et import : `tmrw project new|add|clone`, `/project`, « Nouveau projet » du web, ajout d'office
+- [x] W2. Création et import : `tmrw project new|add|clone`, `/project`, « Nouveau projet » du web, ajout d'office
   signalé au lancement dans un dépôt inconnu (touche pour retirer), propositions issues du journal ; verrou du registre.
 - [ ] W3. Groupes : vue filtrable, budget, places, couleur ; contexte partagé (`CLAUDE.md`, skills, réglages) ; lien
   org GitHub (lister, cloner, créer).
