@@ -145,6 +145,11 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
 
+    /// The registry of the projects; `None` when the backend keeps none.
+    fn registry(&self) -> Option<tmrw_web_types::ProjectRegistry> {
+        None
+    }
+
     /// The open pull requests of the projects; `None` when the backend follows none.
     async fn pull_requests(&self) -> Option<tmrw_web_types::PullRequests> {
         None

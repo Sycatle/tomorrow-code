@@ -582,8 +582,7 @@ impl DaemonBackend {
         let cards = self.jobs.list();
         self.pages()
             .retain(|id, _| cards.iter().any(|card| &card.id == id));
-        let mut added = super::projects::ProjectList::new(&self.data).paths();
-        added.extend(journal_folders(&self.data.join("journal.db")));
+        let added = super::projects::ProjectList::new(&self.data).paths();
         let queued = self.queue.list();
         let deltas = self
             .vue()
@@ -591,6 +590,22 @@ impl DaemonBackend {
         for delta in deltas {
             let _ = self.live.send(delta);
         }
+    }
+
+    /// Changes the registry of the projects, then the Vue.
+    fn registry_change(
+        &self,
+        change: impl FnOnce(
+            &mut crate::projects::Registry,
+            &crate::projects::Folders,
+        ) -> Result<(), String>,
+    ) -> Result<Option<Reply>, Rejected> {
+        super::projects::ProjectList::new(&self.data)
+            .registry()
+            .update(change)
+            .map_err(Rejected::new)?;
+        self.sync();
+        Ok(None)
     }
 
     fn routine(&self, id: &str, op: &str) -> Result<Option<Reply>, Rejected> {
@@ -1398,6 +1413,21 @@ impl Backend for DaemonBackend {
                 self.sync();
                 Ok(None)
             }
+            Command::AnswerProposal { key, accept } => self.registry_change(|registry, folders| {
+                registry.answer(&key, accept, folders)
+            }),
+            Command::RenameGroup { group, name } => {
+                self.registry_change(|registry, _| registry.rename_group(&group, &name))
+            }
+            Command::MergeGroups { into, from } => {
+                self.registry_change(|registry, _| registry.merge_groups(&into, &from))
+            }
+            Command::DetachProject { group, project } => {
+                self.registry_change(|registry, _| registry.detach(&group, &project))
+            }
+            Command::ArchiveProject { project, archived } => {
+                self.registry_change(|registry, _| registry.archive(&project, archived))
+            }
             Command::Commit { project, message } => {
                 let code = self.code(&project)?;
                 tokio::task::spawn_blocking(move || code.commit(&message))
@@ -1481,6 +1511,11 @@ impl Backend for DaemonBackend {
             &known,
             repos,
         ))
+    }
+
+    fn registry(&self) -> Option<tmrw_web_types::ProjectRegistry> {
+        let list = super::projects::ProjectList::new(&self.data);
+        list.registry().load().ok().map(|registry| super::projects::view(&registry))
     }
 
     async fn pull_requests(&self) -> Option<tmrw_web_types::PullRequests> {
@@ -2231,34 +2266,6 @@ fn decisions(session: &str, projection: &SessionProjection, now: i64) -> Vec<Dec
 }
 
 /// The page of a session from its card: its head, before its events.
-/// The folders the journal saw sessions in, as projects: those still there, out of the
-/// temporary and cache folders and of the build trees, which tests and benches fill.
-fn journal_folders(journal: &Path) -> Vec<String> {
-    let Some(folders) = tmrw_store::Journal::open(journal)
-        .ok()
-        .and_then(|journal| journal.session_folders().ok())
-    else {
-        return Vec::new();
-    };
-    let temp = std::env::temp_dir();
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
-    folders
-        .into_iter()
-        .filter(|folder| {
-            let path = Path::new(folder);
-            path.is_dir()
-                && !path.starts_with(&temp)
-                && !path.starts_with("/tmp")
-                && cache
-                    .as_deref()
-                    .is_none_or(|cache| !path.starts_with(cache))
-                && !path.components().any(|part| part.as_os_str() == "target")
-        })
-        .collect()
-}
-
 /// The page of a session the daemon hears of: what it already said, from the journal, when it
 /// started before the page (a terminal session, or any session after a restart of the daemon).
 fn page(card: &Card, journal: &Path) -> SessionProjection {

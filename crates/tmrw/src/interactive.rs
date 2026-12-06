@@ -137,6 +137,12 @@ pub async fn run(
         let probe = Probe::new(dirs.data());
         tokio::task::spawn_blocking(move || probe.full())
     });
+    // The repository tmrw is launched in joins the projects, off the way of the screen.
+    if let Some(dirs) = &dirs {
+        let registry = crate::projects::RegistryFile::of_machine(dirs.data());
+        let launched = cwd.clone();
+        tokio::task::spawn_blocking(move || registry.add_launched(&launched));
+    }
     // The look of the screen (theme, keys, status line) is read from the same files as `/config`.
     let own = dirs
         .as_ref()

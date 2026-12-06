@@ -150,6 +150,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/delivery", get(delivery))
         .route("/api/attachment", get(attachment))
         .route("/api/discover", get(discover))
+        .route("/api/projects", get(registry))
         .route("/api/bilan", get(bilan))
         .route("/api/objective", get(objective))
         .route("/api/capacity", get(capacity))
@@ -487,6 +488,14 @@ struct HostQuery {
 async fn discover(State(app): State<Arc<App>>, Query(query): Query<HostQuery>) -> Response {
     match app.backend.discover(&query.host).await {
         Some(found) => Json(found).into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
+    }
+}
+
+/// The projects, their groups and the proposals.
+async fn registry(State(app): State<Arc<App>>) -> Response {
+    match app.backend.registry() {
+        Some(registry) => Json(registry).into_response(),
         None => StatusCode::NOT_IMPLEMENTED.into_response(),
     }
 }

@@ -689,6 +689,29 @@ pub enum Command {
         host: String,
         project: NewProject,
     },
+    /// Accepts or refuses a proposal of the registry; it is not made again.
+    AnswerProposal {
+        key: String,
+        accept: bool,
+    },
+    RenameGroup {
+        group: String,
+        name: String,
+    },
+    /// The projects of `from` join `into`, and `from` is gone.
+    MergeGroups {
+        into: String,
+        from: String,
+    },
+    /// Takes a project out of its group.
+    DetachProject {
+        group: String,
+        project: String,
+    },
+    ArchiveProject {
+        project: String,
+        archived: bool,
+    },
     SetSetting {
         scope: String,
         key: String,
@@ -2184,6 +2207,61 @@ pub struct Discovery {
     pub workspace: String,
     pub folders: Vec<FoundFolder>,
     pub repos: Vec<String>,
+}
+
+/// The registry of the projects (decision « Projets, groupes et hôtes »): the projects, their
+/// groups and what is proposed once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectRegistry {
+    pub projects: Vec<RegisteredProject>,
+    pub groups: Vec<ProjectGroup>,
+    pub proposals: Vec<ProjectProposal>,
+}
+
+/// A project: a repository identified by its remote (else its folder), with a copy per host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RegisteredProject {
+    pub id: String,
+    pub name: String,
+    pub repo: bool,
+    pub copies: Vec<ProjectCopy>,
+    pub archived: bool,
+    /// The id of its group.
+    pub group: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectCopy {
+    pub host: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectGroup {
+    pub id: String,
+    pub name: String,
+    pub folder: Option<String>,
+    pub org: Option<String>,
+    /// The ids of its projects.
+    pub projects: Vec<String>,
+}
+
+/// A folder offered as a project, or projects offered as a group; answered once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectProposal {
+    /// What `AnswerProposal` names.
+    pub key: String,
+    pub group: bool,
+    pub name: String,
+    pub folder: Option<String>,
+    pub org: Option<String>,
+    /// The folders of the projects a group would hold.
+    pub members: Vec<String>,
 }
 
 /// The three ways to add a project.

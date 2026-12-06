@@ -1,6 +1,6 @@
 //! The projects the person adds from the web (`GET /api/discover`, `AddProject`): what the
-//! workspace folder holds, and the list of added projects the daemon keeps beside its journal,
-//! which the page shows even before a session ran there.
+//! workspace folder holds, and the projects of the registry, which the page shows even before a
+//! session ran there.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,34 +12,116 @@ const FOLDERS: usize = 30;
 /// How long `gh` may take to list the repositories.
 const GH_WAIT: Duration = Duration::from_secs(15);
 
-/// The projects added by hand, in `projects.json` of the daemon's folder.
+/// The projects of the daemon: those of the registry on this machine (`registry.json`).
 pub(super) struct ProjectList {
-    file: PathBuf,
+    file: crate::projects::RegistryFile,
 }
 
 impl ProjectList {
     pub(super) fn new(data: &Path) -> Self {
         Self {
-            file: data.join("projects.json"),
+            file: crate::projects::RegistryFile::of_machine(data),
         }
     }
 
-    /// The folders added, in the order they were.
+    #[cfg(test)]
+    fn with(data: &Path, folders: crate::projects::Folders) -> Self {
+        Self {
+            file: crate::projects::RegistryFile::new(data, folders),
+        }
+    }
+
+    pub(super) fn registry(&self) -> &crate::projects::RegistryFile {
+        &self.file
+    }
+
+    /// The folders of the projects here, archived ones left out.
     pub(super) fn paths(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
+        self.file
+            .load()
+            .map(|registry| registry.local_paths())
             .unwrap_or_default()
     }
 
     pub(super) fn add(&self, path: &Path) -> Result<(), String> {
-        let mut paths = self.paths();
-        let path = path.display().to_string();
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-        let text = serde_json::to_string_pretty(&paths).map_err(|error| error.to_string())?;
-        std::fs::write(&self.file, text).map_err(|error| error.to_string())
+        self.file
+            .update(|registry, folders| registry.add_local(path, folders).map(drop))
+    }
+}
+
+/// The registry as the page reads it.
+pub(super) fn view(registry: &crate::projects::Registry) -> tmrw_web_types::ProjectRegistry {
+    use crate::projects::Proposal;
+    let projects = registry
+        .projects()
+        .iter()
+        .map(|project| tmrw_web_types::RegisteredProject {
+            id: project.id().as_str().to_owned(),
+            name: project.name().to_owned(),
+            repo: project.is_repo(),
+            copies: project
+                .copies()
+                .iter()
+                .map(|copy| tmrw_web_types::ProjectCopy {
+                    host: copy.host().to_owned(),
+                    path: copy.path().to_owned(),
+                })
+                .collect(),
+            archived: project.archived(),
+            group: registry
+                .group_of(project.id())
+                .map(|group| group.id().to_owned()),
+        })
+        .collect();
+    let groups = registry
+        .groups()
+        .iter()
+        .map(|group| tmrw_web_types::ProjectGroup {
+            id: group.id().to_owned(),
+            name: group.name().to_owned(),
+            folder: group.folder().map(str::to_owned),
+            org: group.org().map(str::to_owned),
+            projects: group
+                .projects()
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect(),
+        })
+        .collect();
+    let proposals = registry
+        .proposals()
+        .iter()
+        .map(|proposal| match proposal {
+            Proposal::Project { path } => tmrw_web_types::ProjectProposal {
+                key: proposal.key(),
+                group: false,
+                name: Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone()),
+                folder: Some(path.clone()),
+                org: None,
+                members: Vec::new(),
+            },
+            Proposal::Group {
+                name,
+                folder,
+                org,
+                members,
+            } => tmrw_web_types::ProjectProposal {
+                key: proposal.key(),
+                group: true,
+                name: name.clone(),
+                folder: folder.clone(),
+                org: org.clone(),
+                members: members.clone(),
+            },
+        })
+        .collect();
+    tmrw_web_types::ProjectRegistry {
+        projects,
+        groups,
+        proposals,
     }
 }
 
@@ -255,7 +337,8 @@ mod tests {
             "[remote \"origin\"]\n\turl = git@github.com:me/old.git\n",
         )
         .unwrap();
-        let list = ProjectList::new(dir.path());
+        let folders = crate::projects::Folders::new(workspace.clone(), None, Vec::new());
+        let list = ProjectList::with(dir.path(), folders);
 
         let found = discover(&workspace, &[], Vec::new());
         assert_eq!(found.folders.len(), 1);
