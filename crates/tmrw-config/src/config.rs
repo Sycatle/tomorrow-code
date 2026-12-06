@@ -602,6 +602,7 @@ struct Settings {
     ssh_command: Result<Option<String>, ConfigError>,
     autonomy: Result<Option<String>, ConfigError>,
     tickets_source: Result<Option<String>, ConfigError>,
+    autopilot_default: Result<Option<bool>, ConfigError>,
 }
 
 impl Settings {
@@ -685,6 +686,17 @@ impl Settings {
                     file: file.into(),
                     field: "tickets.source".into(),
                     expected: "a backlog path or github:<owner>/<repo>",
+                }),
+            },
+            autopilot_default: match &value["autopilot"]["default"] {
+                Value::Null => Ok(None),
+                Value::String(mode) if matches!(mode.as_str(), "on" | "off") => {
+                    Ok(Some(mode == "on"))
+                }
+                _ => Err(ConfigError::Context {
+                    file: file.into(),
+                    field: "autopilot.default".into(),
+                    expected: "on or off",
                 }),
             },
             router_mode: match &value["router"]["mode"] {
@@ -964,6 +976,17 @@ impl Config {
             }
         }
         Ok(None)
+    }
+
+    /// `autopilot.default` of the nearest file that sets it: whether the pilot of an objective
+    /// the person never set runs (`on`, the default) or waits for them (`off`).
+    pub fn autopilot_default(&self) -> Result<bool, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(on) = layer.settings()?.autopilot_default.as_ref()? {
+                return Ok(*on);
+            }
+        }
+        Ok(true)
     }
 
     /// `tickets.source` of the nearest file that sets it: the path of the backlog file (relative

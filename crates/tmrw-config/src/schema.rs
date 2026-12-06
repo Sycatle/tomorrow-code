@@ -486,7 +486,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 48] = [
+static SETTINGS: [Setting; 49] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -665,6 +665,24 @@ static SETTINGS: [Setting; 48] = [
              de mêmes clés, choisis par `default_permissions`.",
             "Rules `allow`, `ask`, `deny`, `defaultMode`, and `profiles`: named profiles with \
              the same keys, picked by `default_permissions`.",
+        ),
+    ),
+    Setting::new(
+        "autopilot.default",
+        Group::Agents,
+        Kind::Choice {
+            options: &["on", "off"],
+            default: "on",
+        },
+        USER_AND_PROJECT,
+        Localized::new("Pilote par défaut", "Default pilot"),
+        Localized::new(
+            "Pilote d'un objectif du backlog que la personne n'a pas réglé : `on`, il enchaîne \
+             les items cadrés et lance en parallèle les indépendants jusqu'aux places libres ; \
+             `off`, il attend un « go ». Un mode choisi à la main sur l'objectif l'emporte.",
+            "Pilot of a backlog objective the person did not set: `on`, it chains the framed \
+             items and starts the independent ones in parallel up to the free places; `off`, it \
+             waits for a \"go\". A mode set by hand on the objective wins.",
         ),
     ),
     Setting::new(

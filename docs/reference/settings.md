@@ -156,6 +156,16 @@ Permissions
 
 Rules `allow`, `ask`, `deny`, `defaultMode`, and `profiles`: named profiles with the same keys, picked by `default_permissions`.
 
+### `autopilot.default`
+
+Default pilot
+
+- Type: one of on, off
+- Default: `on`
+- Scopes: user, project
+
+Pilot of a backlog objective the person did not set: `on`, it chains the framed items and starts the independent ones in parallel up to the free places; `off`, it waits for a "go". A mode set by hand on the objective wins.
+
 ### `maxConcurrent`
 
 Parallel nodes
