@@ -1462,3 +1462,15 @@ son numéro à la main ; un build local annonce `0.1.0` sans identité (le binai
   phase ; chaque build publié incrémente.
 - **Poste :** suit le canal nightly par la mise à jour du daemon ; un build de dev passe par `cargo run` ou
   `release/install-dev.sh` (étiqueté `-dev+sha`, remplacé à la nightly suivante).
+
+## Mode auto dans Shift+Tab (2026-12-06)
+
+Constat : le mode `auto` (classifieur) n'est atteint que par `--permission-mode auto` ; Shift+Tab ne le propose pas
+(`crates/tmrw/src/session/permissions.rs`, `cycle_mode`). Complète la ligne « Modes » de la parité.
+
+- **Cycle :** `default` → `acceptEdits` → `plan` → `auto` → `bypassPermissions` (s'il est offert) → `default`, comme
+  Claude Code.
+- **Accord :** au premier passage, un écran court (le classifieur décide, `sandbox_escape` reste à la personne, refus
+  dans `/permissions`) ; l'accord est retenu dans les réglages utilisateur, ensuite plus de question.
+- **Indisponible** (fast mode, pas de petit modèle, Jev coupé) : le cycle saute `auto` et le pied dit pourquoi
+  quelques secondes. Le web propose le même choix dans le compositeur.

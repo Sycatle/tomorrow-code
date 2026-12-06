@@ -82,6 +82,10 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
   `release.sh` sans argument de version (commit `Cargo.toml` + `CHANGELOG.md`, tag), `-dev+sha[.dirty]` et commit/date
   dans `tmrw --version`, `release/install-dev.sh`, tri correct par la mise à jour du daemon.
 
+### Mode auto dans Shift+Tab (décision du 2026-12-06)
+
+- [ ] M1. `auto` dans le cycle après `plan`, accord unique retenu, saut motivé quand le classifieur manque ; web.
+
 ### Projets, groupes et hôtes (décision du 2026-12-06)
 
 Détail : `docs/internal/decisions.md`, « Projets, groupes et hôtes ». Nouveau sous-système : W1 pose le modèle et la
