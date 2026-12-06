@@ -854,19 +854,22 @@ impl Drop for Scoped {
     }
 }
 
+/// A live subagent: its session id and the journal it is open in.
+type LiveRun = (String, Arc<dyn Journal>);
+
 /// The subagents whose session is open in a journal and whose end is not recorded yet: whoever
 /// takes one out records its end, once.
 #[derive(Default)]
 struct LiveRuns {
     next: AtomicU64,
-    runs: Mutex<HashMap<u64, (String, Arc<dyn Journal>)>>,
+    runs: Mutex<HashMap<u64, LiveRun>>,
 }
 
 /// Those of the process, which it ends as it exits.
 static LIVE: LazyLock<LiveRuns> = LazyLock::new(LiveRuns::default);
 
 impl LiveRuns {
-    fn runs(&self) -> MutexGuard<'_, HashMap<u64, (String, Arc<dyn Journal>)>> {
+    fn runs(&self) -> MutexGuard<'_, HashMap<u64, LiveRun>> {
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
