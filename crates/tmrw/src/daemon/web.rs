@@ -1184,6 +1184,14 @@ impl Backend for DaemonBackend {
                 super::system::run_maintenance(&self.data, &id).map_err(Rejected::new)?;
                 Ok(None)
             }
+            Command::AnswerServiceOffer { install } => {
+                let dirs = tmrw_config::Dirs::from_env()
+                    .map_err(|error| Rejected::new(error.to_string()))?;
+                super::ServiceOffer::new(&dirs)
+                    .answer(install)
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
             Command::CleanWorktrees { .. } => {
                 let projects: Vec<PathBuf> =
                     self.jobs.list().into_iter().map(|card| card.cwd).collect();

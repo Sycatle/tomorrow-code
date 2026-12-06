@@ -1,9 +1,9 @@
 //! `tmrw doctor`, `/doctor` and `/checkup`: the profile of the machine, what the settings that
 //! are `auto` come to on it, the logins found, the files of settings read, and what is wrong.
-//! Nothing is written. The exit code is 1 when something is wrong.
+//! Nothing is written but the answer to the offer of the service. The exit code is 1 when something is wrong.
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -18,6 +18,13 @@ pub fn run(cwd: &Path, dirs: &Dirs, out: &mut impl Write, err: &mut impl Write) 
     if let Err(error) = write!(out, "{text}") {
         let _ = writeln!(err, "Error: cannot write: {error}");
         return 1;
+    }
+    let offer = crate::daemon::ServiceOffer::new(dirs);
+    if std::io::stdin().is_terminal()
+        && offer.pending()
+        && let Err(error) = offer.ask(&mut std::io::stdin().lock(), out)
+    {
+        let _ = writeln!(err, "Error: {error}");
     }
     i32::from(problems)
 }

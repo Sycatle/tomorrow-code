@@ -990,6 +990,16 @@ async fn session_here(cli: Cli) -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+    if !options.print()
+        && let Ok(dirs) = tmrw_config::Dirs::from_env()
+    {
+        let offer = tmrw::daemon::ServiceOffer::new(&dirs);
+        if offer.pending()
+            && let Err(error) = offer.ask(&mut io::stdin().lock(), &mut io::stdout())
+        {
+            eprintln!("Error: {error}");
+        }
+    }
     // A text prompt is read whole before anything else is set up, as it always was: the process
     // holds little while it waits for it. A `stream-json` client writes as the turns go, so its
     // lines are read when the run asks.

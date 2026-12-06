@@ -659,6 +659,11 @@ pub enum Command {
     RunMaintenance {
         id: String,
     },
+    /// The answer to the offer of the service, kept once; `install` installs it and takes over
+    /// the running daemon.
+    AnswerServiceOffer {
+        install: bool,
+    },
     /// `/sandbox mode`: the mode goes to the user's settings.
     SetSandboxMode {
         mode: SandboxMode,
@@ -1964,6 +1969,9 @@ pub struct SystemReport {
     pub devices: Vec<Device>,
     pub maintenance: Vec<MaintenanceRow>,
     pub audit: Vec<AuditEvent>,
+    /// A transient daemon serves the page without the service, which a reboot would stop: the
+    /// page offers to install it until the offer is answered (`AnswerServiceOffer`).
+    pub service_offer: bool,
 }
 
 /// Where the phone stands to reach this machine.

@@ -9,4 +9,9 @@ export type SystemReport = {
 /**
  * The sandbox of the host that serves the page.
  */
-sandbox: SandboxReport | null, hosts: Array<HostReport>, devices: Array<Device>, maintenance: Array<MaintenanceRow>, audit: Array<AuditEvent>, };
+sandbox: SandboxReport | null, hosts: Array<HostReport>, devices: Array<Device>, maintenance: Array<MaintenanceRow>, audit: Array<AuditEvent>, 
+/**
+ * A transient daemon serves the page without the service, which a reboot would stop: the
+ * page offers to install it until the offer is answered (`AnswerServiceOffer`).
+ */
+service_offer: boolean, };

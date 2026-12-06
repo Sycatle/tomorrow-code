@@ -36,6 +36,8 @@ pub(super) async fn report(
         devices: Vec::new(),
         maintenance: maintenance(data),
         audit: audit(data, titles),
+        service_offer: tmrw_config::Dirs::from_env()
+            .is_ok_and(|dirs| super::ServiceOffer::new(&dirs).pending()),
     }
 }
 

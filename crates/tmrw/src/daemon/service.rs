@@ -3,6 +3,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -19,6 +20,9 @@ const SOCKET: &str = "tmrw.socket";
 const LINGER_MARK: &str = "tmrw-linger";
 /// How long an on-demand daemon has to open its socket.
 const SPAWN_WAIT: Duration = Duration::from_secs(5);
+
+/// Where the answer to the offer of the service is kept, in the state folder.
+const OFFER_FILE: &str = "service-offer";
 
 /// What `daemon stop` of a transient daemon tells the sessions that outlive it.
 pub const TRANSIENT_STOP: &str = "Background sessions still running will stop in about a minute. Run 'tmrw agents' to keep them.";
@@ -157,6 +161,89 @@ impl Service {
                  enable-linger $USER' to keep it running."
             );
         }
+    }
+}
+
+/// The offer to install the service while a transient daemon runs without one, which a reboot
+/// would kill: made by the TUI, the web and `tmrw doctor`, answered once and remembered.
+pub struct ServiceOffer {
+    file: PathBuf,
+    service: Service,
+    socket: PathBuf,
+    log: PathBuf,
+}
+
+impl ServiceOffer {
+    pub fn new(dirs: &tmrw_config::Dirs) -> Self {
+        Self {
+            file: dirs.state().join(OFFER_FILE),
+            service: Service::new(dirs),
+            socket: dirs.daemon_socket(),
+            log: dirs.daemon_log(),
+        }
+    }
+
+    /// Whether to make the offer: no service, a transient daemon running, no answer yet.
+    pub fn pending(&self) -> bool {
+        !self.file.exists()
+            && !self.service.installed()
+            && probe(&self.socket).is_ok_and(|status| status.origin == protocol::Origin::Transient)
+    }
+
+    /// Keeps the answer; an accepted offer starts `tmrw daemon install` in the background, which
+    /// takes over the running daemon.
+    pub fn answer(&self, install: bool) -> Result<(), String> {
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+        }
+        let word = if install { "accepted" } else { "declined" };
+        std::fs::write(&self.file, word)
+            .map_err(|error| format!("cannot write {}: {error}", self.file.display()))?;
+        if !install {
+            return Ok(());
+        }
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log)
+            .map_err(|error| format!("cannot open {}: {error}", self.log.display()))?;
+        let exe = std::env::current_exe().map_err(|error| format!("cannot find tmrw: {error}"))?;
+        Command::new(exe)
+            .args(["daemon", "install"])
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().map_err(|error| error.to_string())?)
+            .stderr(log)
+            .process_group(0)
+            .spawn()
+            .map(drop)
+            .map_err(|error| format!("cannot run tmrw daemon install: {error}"))
+    }
+
+    /// Asks on the terminal, Enter meaning yes; for `tmrw doctor` and the opening of the TUI.
+    pub fn ask(&self, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(), String> {
+        let _ = write!(
+            out,
+            "A background daemon runs without the service: a reboot stops it and the web stays \
+             offline. Install the service (once, remembered)? [Y/n] "
+        );
+        let _ = out.flush();
+        let mut line = String::new();
+        input
+            .read_line(&mut line)
+            .map_err(|error| error.to_string())?;
+        let install = !matches!(line.trim(), "n" | "N" | "no" | "non");
+        self.answer(install)?;
+        let _ = writeln!(
+            out,
+            "{}",
+            if install {
+                "installing the service: 'tmrw daemon status' tells when it runs"
+            } else {
+                "not installed; 'tmrw daemon install' does it later"
+            }
+        );
+        Ok(())
     }
 }
 
