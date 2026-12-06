@@ -210,6 +210,7 @@ impl SessionPlan {
         let rows = journal.messages(&id).map_err(store_error)?;
         let edits = journal.context_edits(&id).map_err(store_error)?;
         let left_mode = left_mode(&journal, &id)?;
+        let unheard = unheard_agents(&journal, &rows);
         Ok(Self {
             id,
             cwd: cwd.to_owned(),
@@ -219,7 +220,7 @@ impl SessionPlan {
             left_mode,
             name: None,
             forked_from: None,
-            unheard: Vec::new(),
+            unheard,
         })
     }
 
@@ -396,6 +397,7 @@ impl SessionPlan {
 
 /// The notifications of the background subagents launched in `rows` that never reached the
 /// session: the process that ran them ended before they did, or before their report reached it.
+/// Those still running in this process, under a session switched away from, are left out.
 fn unheard_agents(journal: &Journal, rows: &[JournaledMessage]) -> Vec<String> {
     let mut described = std::collections::HashMap::new();
     let mut launched = Vec::new();
@@ -441,7 +443,7 @@ fn unheard_agents(journal: &Journal, rows: &[JournaledMessage]) -> Vec<String> {
     }
     launched
         .into_iter()
-        .filter(|(agent, _)| !heard.contains(agent))
+        .filter(|(agent, _)| !heard.contains(agent) && !tmrw_core::subagent_runs(agent))
         .map(|(agent, description)| {
             let end = journal.subagent_end(&agent).ok().flatten();
             tmrw_tools::Finished::unheard_agent(&agent, &description, end.as_ref())
@@ -602,5 +604,35 @@ mod open_tasks_tests {
         assert!(unheard[0].contains("Agent \"a1\" was stopped when the session's process ended"));
         // No end in the journal: the process was killed before it recorded one.
         assert!(unheard[1].contains("<task-id>a2</task-id>\n<status>killed</status>"));
+    }
+    #[test]
+    fn a_session_reopened_by_a_switch_is_told_once_of_the_agents_it_never_heard_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        let journal = Journal::open(&path).unwrap();
+        journal.open_session("s1", "/p").unwrap();
+        call(
+            &journal,
+            "t1",
+            "Agent",
+            json!({"description": "Chercher"}),
+            "Async agent launched successfully.\nagentId: a1 (internal ID)",
+        );
+
+        let boards = TaskBoards::default();
+        for _ in 0..2 {
+            SessionPlan::for_switch(&path, "/p", Some("s1"))
+                .unwrap()
+                .begin(None, &boards)
+                .unwrap();
+        }
+
+        let told = journal
+            .messages("s1")
+            .unwrap()
+            .iter()
+            .filter(|row| row.json.contains("<task-id>a1</task-id>"))
+            .count();
+        assert_eq!(told, 1);
     }
 }

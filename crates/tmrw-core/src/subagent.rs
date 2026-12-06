@@ -881,6 +881,10 @@ impl LiveRuns {
         self.runs().remove(&key).map(|(_, journal)| journal)
     }
 
+    fn holds(&self, child: &str) -> bool {
+        self.runs().values().any(|(id, _)| id == child)
+    }
+
     /// Records the end of every run as stopped by process exit, and waits at most `within` for
     /// the journals to commit it.
     fn end_all(&self, within: Duration) {
@@ -913,6 +917,12 @@ impl LiveRuns {
 /// any thread: the runs dropped afterwards do not record theirs again.
 pub fn end_live_subagents(within: Duration) {
     LIVE.end_all(within);
+}
+
+/// Whether `child` runs in this process with its session open in a journal: its end is still to
+/// come, and no resumed session is to be told it was lost.
+pub fn subagent_runs(child: &str) -> bool {
+    LIVE.holds(child)
 }
 
 /// A subagent's run, which tells its host when it ends, even when it is dropped, and journals
