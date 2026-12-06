@@ -86,6 +86,11 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 
 - [ ] M1. `auto` dans le cycle après `plan`, accord unique retenu, saut motivé quand le classifieur manque ; web.
 
+### Rendu du fil dans le web (décision du 2026-12-06)
+
+- [ ] F1. Markdown GFM partout (messages, plans, exports) et fil « lecture façon Claude.ai » (colonne, bulles, étapes
+  sur une ligne, sorties repliées sans défilement imbriqué, actions au survol).
+
 ### Projets, groupes et hôtes (décision du 2026-12-06)
 
 Détail : `docs/internal/decisions.md`, « Projets, groupes et hôtes ». Nouveau sous-système : W1 pose le modèle et la

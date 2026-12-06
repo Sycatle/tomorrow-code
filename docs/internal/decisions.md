@@ -1474,3 +1474,16 @@ Constat : le mode `auto` (classifieur) n'est atteint que par `--permission-mode 
   dans `/permissions`) ; l'accord est retenu dans les réglages utilisateur, ensuite plus de question.
 - **Indisponible** (fast mode, pas de petit modèle, Jev coupé) : le cycle saute `auto` et le pied dit pourquoi
   quelques secondes. Le web propose le même choix dans le compositeur.
+
+## Rendu du fil dans le web (2026-12-06)
+
+Constat : la réponse de l'agent s'affiche en texte brut, sauts de ligne écrasés (tableaux en `| … |`, `**gras**` visible) ;
+le rendu Markdown maison (`web/app/src/pages/session/Markdown.tsx`) ne sert qu'aux plans ; sorties de commande dans des
+cadres à double barre de défilement.
+
+- **Markdown :** une bibliothèque GFM (tableaux, listes de tâches, barré), HTML assaini, coloration par lezer, chemins
+  `fichier:ligne` cliquables ; le même rendu pour messages, plans et exports.
+- **Direction : lecture façon Claude.ai.** Colonne centrée (~760 px), prose de l'agent aérée (16 px, interligne 1.6),
+  message de l'utilisateur en bulle ; chaque étape d'outil tient sur une ligne avec son titre humain (U5) et se déplie ;
+  sorties repliées, jamais de défilement imbriqué (hauteur bornée et « Afficher tout ») ; réflexion repliée ; actions
+  (Copier, Rembobiner, Brancher) au survol ; bilan du tour discret en pied.
