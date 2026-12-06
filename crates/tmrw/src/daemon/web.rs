@@ -756,7 +756,7 @@ impl DaemonBackend {
     }
 
     /// `GiveToAgent`: a session starts on the ticket, in its project, linked to it in the journal.
-    fn give_to_agent(&self, id: &str) -> Result<Reply, Rejected> {
+    async fn give_to_agent(&self, id: &str) -> Result<Reply, Rejected> {
         let roots: Vec<PathBuf> = self.vue().projects.keys().map(PathBuf::from).collect();
         let watched = self
             .work
@@ -777,7 +777,7 @@ impl DaemonBackend {
         // A ticket of a group works in the group's folder, on one branch per repository it
         // touches; the delivery opens one pull request per repository, followed as a set.
         let id = format!("{} {}", ticket.source, ticket.reference);
-        let set = crate::projects::SessionGroup::of(&self.data, &watched.root).map(|group| {
+        let mut set = crate::projects::SessionGroup::of(&self.data, &watched.root).map(|group| {
             let sets = super::pr_set::PrSets::new(&self.data);
             let set = sets.get(&id).unwrap_or_else(|| {
                 let repos = super::pr_set::deduce(&ticket.title, &ticket.labels, group.paths());
@@ -788,16 +788,22 @@ impl DaemonBackend {
                 .map_or_else(|| watched.root.clone(), Path::to_path_buf);
             (sets, set, folder)
         });
-        let cwd = match &set {
-            Some((_, set, folder)) => {
-                set.start(&super::pr_set::System).map_err(Rejected::new)?;
-                let repos: Vec<String> = set
-                    .members()
-                    .iter()
-                    .map(|member| format!("- {}", member.repo().display()))
-                    .collect();
+        let mut args = Vec::new();
+        let cwd = match &mut set {
+            Some((sets, set, folder)) => {
+                set.start().await.map_err(Rejected::new)?;
+                sets.put(set);
+                let mut repos = Vec::new();
+                for member in set.members() {
+                    args.extend(["--add-dir".to_owned(), member.workdir().display().to_string()]);
+                    repos.push(format!(
+                        "- {}, in the worktree {}",
+                        member.repo().display(),
+                        member.workdir().display()
+                    ));
+                }
                 text.push_str(&format!(
-                    "\n\nThis ticket spans these repositories of the group, each on the branch `{}`; commit in each one you change, tmrw opens their pull requests:\n{}",
+                    "\n\nThis ticket spans these repositories of the group, each on the branch `{}` in a worktree of its own; work and commit only in the worktree of each one you change, never in the repository itself (the person works there). tmrw opens their pull requests:\n{}",
                     set.branch(),
                     repos.join("\n")
                 ));
@@ -805,7 +811,7 @@ impl DaemonBackend {
             }
             None => watched.root.clone(),
         };
-        let reply = self.spawn(&cwd.display().to_string(), text, Vec::new())?;
+        let reply = self.spawn(&cwd.display().to_string(), text, args)?;
         if let (Some((sets, mut set, _)), Reply::Started { session }) = (set, &reply) {
             set.worked_by(session);
             sets.put(&set);
@@ -1578,9 +1584,9 @@ impl Backend for DaemonBackend {
                     self.sync();
                     reply.map(Some)
                 }
-                None => self.give_to_agent(&id).map(Some),
+                None => self.give_to_agent(&id).await.map(Some),
             },
-            Command::GiveToAgent { ticket } => self.give_to_agent(&ticket).map(Some),
+            Command::GiveToAgent { ticket } => self.give_to_agent(&ticket).await.map(Some),
             Command::SetTicketRepos { ticket, repos } => {
                 self.set_ticket_repos(&ticket, repos).map(|()| None)
             }

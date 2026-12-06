@@ -56,6 +56,9 @@ pub(super) struct Member {
     #[serde(default)]
     url: Option<String>,
     state: PrState,
+    /// The session worktree the agent works the branch in; the person's copy is never touched.
+    #[serde(default)]
+    worktree: Option<PathBuf>,
 }
 
 impl Member {
@@ -69,6 +72,11 @@ impl Member {
 
     pub(super) fn state(&self) -> &PrState {
         &self.state
+    }
+
+    /// Where the agent works this repository: its session worktree once the work started.
+    pub(super) fn workdir(&self) -> &Path {
+        self.worktree.as_deref().unwrap_or(&self.repo)
     }
 
     /// The number of its pull request, read from its link.
@@ -121,6 +129,7 @@ impl PrSet {
                     repo,
                     url: None,
                     state: PrState::Branch,
+                    worktree: None,
                 })
                 .collect(),
             asked: false,
@@ -158,29 +167,49 @@ impl PrSet {
             .all(|member| member.state == PrState::Merged)
     }
 
-    /// Opens the branch of the ticket in every repository, from its default branch.
+    /// Opens the branch of the ticket in every repository, each in a session worktree of the pool
+    /// the sessions use, so the person's copy keeps its branch, index and files. A worktree
+    /// already open is kept.
     ///
     /// # Errors
-    /// The repository whose branch could not be made, and why.
-    pub(super) fn start(&self, launcher: &dyn Launcher) -> Result<(), String> {
-        for member in &self.members {
-            let exists = launcher
-                .run(
-                    &member.repo,
-                    "git",
-                    &["rev-parse", "--verify", &self.branch],
-                )
-                .is_ok();
-            let args: &[&str] = if exists {
-                &["switch", &self.branch]
-            } else {
-                &["switch", "-c", &self.branch]
-            };
-            launcher
-                .run(&member.repo, "git", args)
+    /// The repository whose worktree could not be made, and why.
+    pub(super) async fn start(&mut self) -> Result<(), String> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let name = self.branch.replace('/', "-");
+        for member in &mut self.members {
+            if member.worktree.as_deref().is_some_and(Path::is_dir) {
+                continue;
+            }
+            let service = tmrw_worktree::Worktrees::new(
+                tmrw_hooks::Hooks::default(),
+                tmrw_worktree::WorktreeSettings::load(&member.repo, home.as_deref()),
+            );
+            let made = service
+                .create(tmrw_worktree::Request {
+                    owner: &name,
+                    session: &name,
+                    launch: &member.repo,
+                    name: &name,
+                    branch: &self.branch,
+                    what: "worktree",
+                    pooled: true,
+                })
+                .await
                 .map_err(|error| format!("{}: {error}", member.name()))?;
+            member.worktree = Some(made.path);
         }
         Ok(())
+    }
+
+    /// Once the set merged: the worktrees to give back, with their repository; forgotten here.
+    pub(super) fn release(&mut self) -> Vec<(PathBuf, PathBuf)> {
+        if !self.settled() {
+            return Vec::new();
+        }
+        self.members
+            .iter_mut()
+            .filter_map(|member| Some((member.repo.clone(), member.worktree.take()?)))
+            .collect()
     }
 
     /// The delivery: pushes the branch and opens a pull request in each repository the work
@@ -310,9 +339,13 @@ impl PrSet {
             match launcher.run(
                 &member.repo,
                 "gh",
-                &["pr", "merge", &url, "--squash", "--delete-branch"],
+                &["pr", "merge", &url, "--squash"],
             ) {
-                Ok(_) => member.state = PrState::Merged,
+                Ok(_) => {
+                    member.state = PrState::Merged;
+                    let delete = ["push", "--quiet", "origin", "--delete", &self.branch];
+                    let _ = launcher.run(&member.repo, "git", &delete);
+                }
                 Err(error) => {
                     member.state = PrState::Failed(format!("the merge failed: {error}"));
                     break;
@@ -522,6 +555,33 @@ impl Coordinator {
             tick.tick().await;
             let (data, cards) = (self.data.clone(), self.jobs.list());
             let _ = tokio::task::spawn_blocking(move || Self::pass(&data, &cards, &System)).await;
+            Self::clean(&self.data).await;
+        }
+    }
+
+    /// The worktrees of the sets that merged go back to the pool, their local branch with them.
+    async fn clean(data: &Path) {
+        let sets = PrSets::new(data);
+        for (_, mut set) in sets.all() {
+            let released = set.release();
+            if released.is_empty() {
+                continue;
+            }
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            for (repo, path) in released {
+                let service = tmrw_worktree::Worktrees::new(
+                    tmrw_hooks::Hooks::default(),
+                    tmrw_worktree::WorktreeSettings::load(&repo, home.as_deref()),
+                );
+                let session = set.session().unwrap_or_default().to_owned();
+                if let Err(error) = service
+                    .remove(&session, &repo, &path, Some(set.branch()))
+                    .await
+                {
+                    tracing::warn!(%error, "the worktree of a pull request set stays");
+                }
+            }
+            sets.put(&set);
         }
     }
 
@@ -704,16 +764,6 @@ mod tests {
         let fake = Fake::default();
         let mut set = set();
         assert_eq!(set.branch(), "tmrw/42");
-        set.start(&fake).unwrap();
-        assert_eq!(
-            fake.calls
-                .borrow()
-                .iter()
-                .filter(|c| c.contains("switch -c tmrw/42"))
-                .count(),
-            3
-        );
-
         set.deliver(&fake).unwrap();
         // `docs` was not touched: it leaves the set.
         let urls: Vec<&str> = set.members().iter().filter_map(Member::url).collect();
@@ -801,6 +851,55 @@ mod tests {
         let mut set = set();
         set.deliver(fake).unwrap();
         set
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        System.run(dir, "git", args).unwrap()
+    }
+
+    /// The branch, the status and the files of the person's copy.
+    fn copy_of(repo: &Path) -> (String, String, String) {
+        let status = git(repo, &["status", "--porcelain"])
+            .lines()
+            .filter(|line| *line != "?? .claude/")
+            .collect::<Vec<_>>()
+            .join("\n");
+        (
+            git(repo, &["branch", "--show-current"]),
+            status,
+            std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn the_branches_open_in_session_worktrees_and_the_copy_of_the_person_stays_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut repos = Vec::new();
+        for name in ["api", "web"] {
+            let repo = dir.path().join(name);
+            std::fs::create_dir(&repo).unwrap();
+            git(&repo, &["init", "-q", "-b", "main"]);
+            std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+            std::fs::write(repo.join("b.txt"), "one\n").unwrap();
+            git(&repo, &["add", "."]);
+            let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"];
+            git(&repo, &commit);
+            git(&repo, &["switch", "-qc", "mine"]);
+            std::fs::write(repo.join("a.txt"), "being edited\n").unwrap();
+            std::fs::write(repo.join("b.txt"), "staged\n").unwrap();
+            git(&repo, &["add", "b.txt"]);
+            repos.push(repo.canonicalize().unwrap());
+        }
+        let before: Vec<_> = repos.iter().map(|repo| copy_of(repo)).collect();
+        let mut set = PrSet::new("github:acme/api #42", "Share the session", repos.clone());
+        set.start().await.unwrap();
+        set.start().await.unwrap();
+        let after: Vec<_> = repos.iter().map(|repo| copy_of(repo)).collect();
+        assert_eq!(before, after);
+        for member in set.members() {
+            assert_ne!(member.workdir(), member.repo());
+            assert_eq!(git(member.workdir(), &["branch", "--show-current"]), "tmrw/42\n");
+        }
     }
 
     #[test]
