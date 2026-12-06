@@ -11,6 +11,7 @@ use crate::auth::{
     self, AuthStore, OAuthEndpoints, StoredCredential, TokenFile, auth_error, lock_beside, now_ms,
     read_json, write_atomic,
 };
+use crate::delegation::Delegation;
 use crate::quota::Quota;
 use crate::secret::Secret;
 use serde::{Deserialize, Serialize};
@@ -119,12 +120,25 @@ impl Account {
                 Ok(Some(StoredCredential::ApiKey(_))) => TokenState::ApiKey,
                 _ => TokenState::Missing,
             },
-            Method::Oauth => match self.token_file().read() {
-                Ok(Some(tokens)) if tokens.expires > now_ms() => TokenState::Valid(tokens.expires),
-                Ok(Some(tokens)) => TokenState::Expired(tokens.expires),
-                _ => TokenState::Missing,
-            },
+            Method::Oauth => {
+                let expires = match self.token_file().read() {
+                    Ok(Some(tokens)) => Some(tokens.expires),
+                    _ => self.delegation().map(|delegation| delegation.token.expires),
+                };
+                match expires {
+                    Some(expires) if expires > now_ms() => TokenState::Valid(expires),
+                    Some(expires) => TokenState::Expired(expires),
+                    None => TokenState::Missing,
+                }
+            }
         }
+    }
+
+    /// The holder and access token of a delegated login: this machine holds no refresh token.
+    pub fn delegation(&self) -> Option<Delegation> {
+        (self.method == Method::Oauth)
+            .then(|| Delegation::read(&self.path).ok().flatten())
+            .flatten()
     }
 
     /// Two stores that hold the same refresh token are one login: a refresh through one
@@ -554,6 +568,7 @@ pub async fn import_account(
     let method = match (source, account.auth_store().load()) {
         (Source::Tmrw, Ok(Some(StoredCredential::ApiKey(_)))) => Method::ApiKey,
         _ if account.token_file().read()?.is_some() => Method::Oauth,
+        (Source::Tmrw, _) if Delegation::read(path)?.is_some() => Method::Oauth,
         _ => {
             return Err(auth_error(format!(
                 "no {} subscription login in {}",
@@ -567,6 +582,8 @@ pub async fn import_account(
         }
     };
     let account = Account { method, ..account };
+    // A delegation sent by `tmrw remote add` takes the place of the login sent before it.
+    let delegated = account.delegation().is_some();
     registry
         .update(|registry| {
             if let Some(known) = registry
@@ -580,7 +597,7 @@ pub async fn import_account(
                     same_login: None,
                 });
             }
-            if registry.get(provider, name).is_some() {
+            if registry.get(provider, name).is_some() && !delegated {
                 return Err(auth_error(format!(
                     "an account named '{name}' already exists with another store"
                 )));

@@ -678,3 +678,150 @@ async fn without_accounts_a_quota_429_is_still_typed_and_nothing_is_stored() {
 
     assert_eq!(error.kind, ErrorKind::QuotaExhausted);
 }
+
+/// The holder of delegated accounts, its answer fixed by the test.
+#[derive(Debug)]
+struct FixedHolder(Option<&'static str>);
+
+impl tmrw_provider::TokenHolder for FixedHolder {
+    fn fresh<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a Account,
+    ) -> futures::future::BoxFuture<'a, Result<tmrw_provider::AccessToken, String>> {
+        let answer = self
+            .0
+            .map(|access| tmrw_provider::AccessToken {
+                access: tmrw_provider::Secret::new(access),
+                expires: FAR,
+            })
+            .ok_or_else(|| "ssh: no route to host".to_owned());
+        Box::pin(async move { answer })
+    }
+}
+
+fn delegated_store(path: &Path, access: &str, expires: u64) -> Account {
+    let delegation = tmrw_provider::Delegation::new(
+        tmrw_provider::AccessToken {
+            access: tmrw_provider::Secret::new(access),
+            expires,
+        },
+        "poste",
+    );
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, delegation.to_bytes()).unwrap();
+    account(Source::Tmrw, path)
+}
+
+#[tokio::test]
+async fn a_delegated_token_the_api_refuses_is_renewed_by_the_holder_once() {
+    let server = TestServer::start(vec![
+        Reply::api_error(401, "authentication_error", "OAuth token has expired"),
+        Reply::sse(TOOLS_SSE).with_headers(&ALLOWED),
+    ])
+    .await;
+    let dir = TempDir::new();
+    let registry = registry(&dir);
+    let work = named(
+        "work",
+        delegated_store(&dir.join("sent/auth.json"), "stale", FAR),
+    );
+    let mut provider_config = config(&server, &dir);
+    provider_config.accounts = AccountPlan::new(vec![work.clone()], registry.clone());
+    provider_config.holder = Some(std::sync::Arc::new(FixedHolder(Some("fresh"))));
+    let provider = AnthropicProvider::with_config(provider_config);
+
+    let events = collect(&provider).await;
+
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    let tokens: Vec<_> = server
+        .requests()
+        .iter()
+        .map(|r| r.headers["authorization"].clone())
+        .collect();
+    assert_eq!(tokens, ["Bearer stale", "Bearer fresh"]);
+    let stored = read(&work.path);
+    assert_eq!(stored["anthropic"]["access"], "fresh");
+    assert!(stored["anthropic"].get("refresh").is_none());
+}
+
+#[tokio::test]
+async fn an_expired_delegation_with_its_holder_out_of_reach_moves_to_the_next_account() {
+    let server = TestServer::start(vec![Reply::sse(TOOLS_SSE).with_headers(&ALLOWED)]).await;
+    let dir = TempDir::new();
+    let registry = registry(&dir);
+    let (fork_path, _) = token_dirs(&dir);
+    let work = named(
+        "work",
+        delegated_store(&dir.join("sent/auth.json"), "stale", 1),
+    );
+    let perso = named(
+        "perso",
+        fork_store(&fork_path, "perso-access", "perso-refresh", FAR),
+    );
+    let mut provider_config = config(&server, &dir);
+    provider_config.accounts = AccountPlan::new(vec![work, perso], registry.clone());
+    provider_config.holder = Some(std::sync::Arc::new(FixedHolder(None)));
+    let provider = AnthropicProvider::with_config(provider_config);
+
+    let events = collect(&provider).await;
+
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    let switches = common::switches(&events);
+    assert_eq!(
+        (switches[0].from.as_str(), switches[0].to.as_str()),
+        ("work", "perso")
+    );
+    assert_eq!(
+        switches[0].reason,
+        "delegated account: the workstation poste is unreachable"
+    );
+    assert_eq!(
+        server.requests()[0].headers["authorization"],
+        "Bearer perso-access"
+    );
+}
+
+#[tokio::test]
+async fn an_expired_delegation_alone_says_its_holder_is_out_of_reach() {
+    let server = TestServer::start(Vec::new()).await;
+    let dir = TempDir::new();
+    let registry = registry(&dir);
+    let work = named(
+        "work",
+        delegated_store(&dir.join("sent/auth.json"), "stale", 1),
+    );
+    let mut provider_config = config(&server, &dir);
+    provider_config.accounts = AccountPlan::new(vec![work], registry.clone());
+    provider_config.holder = Some(std::sync::Arc::new(FixedHolder(None)));
+    let provider = AnthropicProvider::with_config(provider_config);
+
+    let events = collect(&provider).await;
+
+    let error = events.last().unwrap().as_ref().unwrap_err();
+    assert_eq!(
+        error.message,
+        "account 'work': delegated account: the workstation poste is unreachable"
+    );
+    assert!(!error.message.contains("stale"));
+}
+
+#[tokio::test]
+async fn a_delegation_replaces_the_login_sent_before_under_the_same_name() {
+    let dir = TempDir::new();
+    let registry = registry(&dir);
+    let old = claude_store(&dir.join("sent"), "a", "old-refresh", FAR);
+    import(&registry, Source::ClaudeCode, &old.path, "work")
+        .await
+        .unwrap();
+    let new = delegated_store(&dir.join("sent/auth.json"), "acc", FAR);
+    let imported = import(&registry, Source::Tmrw, &new.path, "work")
+        .await
+        .unwrap();
+    assert!(imported.added);
+    let known = registry.load().unwrap();
+    let work = known.get(ANTHROPIC, "work").unwrap();
+    assert_eq!(work.path, new.path);
+    assert_eq!(work.method, Method::Oauth);
+    assert!(work.delegation().is_some());
+}

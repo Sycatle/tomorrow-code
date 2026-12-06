@@ -199,6 +199,7 @@ pub fn config(server: &TestServer, dir: &TempDir) -> AnthropicConfig {
         api_key_helper: None,
         auth_token: None,
         custom_headers: Vec::new(),
+        holder: None,
     }
 }
 

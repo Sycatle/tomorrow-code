@@ -5,6 +5,7 @@ use crate::auth::{self, AuthStore, OAuthEndpoints, OAuthTokens, StoredCredential
 use crate::cache::{CacheMiss, CacheTracker, MissCause, PREFIX_TTL, Segments, TURN_TTL, Turn};
 use crate::claude::ClaudeModel;
 use crate::context_management::{self, AppliedEdit, SystemPolicy};
+use crate::delegation::{self, TokenHolder};
 use crate::key_helper::ApiKeyHelper;
 use crate::quota::{self, Exhausted, Quota};
 use crate::secret::Secret;
@@ -40,8 +41,6 @@ const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 /// Adds `speed: fast` to the request: the fast mode of Claude Code (`/fast`).
 const FAST_BETA: &str = "fast-mode-2026-02-01";
 const BILLING_SALT: &str = "59cf53e54c78";
-/// Refresh only when the token expires within this long before the access token expires.
-const REFRESH_MARGIN_MS: u64 = 60_000;
 /// Substrings of a 401/403 message that mean "this client may not use the subscription", as
 /// opposed to a bad credential.
 const UNAUTHORIZED_CLIENT_MARKERS: [&str; 4] = [
@@ -72,6 +71,8 @@ pub struct AnthropicConfig {
     pub auth_token: Option<Secret>,
     /// `ANTHROPIC_CUSTOM_HEADERS`, sent with every request.
     pub custom_headers: Vec<(String, String)>,
+    /// The way to the machine that holds the refresh token of the delegated accounts.
+    pub holder: Option<Arc<dyn TokenHolder>>,
 }
 
 impl Default for AnthropicConfig {
@@ -96,6 +97,7 @@ impl Default for AnthropicConfig {
                 .filter(|token| !token.is_empty())
                 .map(Secret::new),
             custom_headers: crate::network::custom_headers(),
+            holder: None,
         }
     }
 }
@@ -231,6 +233,12 @@ impl Provider for AnthropicProvider {
 /// the betas the account was refused, so that the request went without them.
 type Opened = (reqwest::Response, Turn, Vec<Feature>, Option<Quota>);
 
+/// Why one account of the chain did not serve the request.
+enum Attempt {
+    NoCredential(ProviderError),
+    Failed(Failure),
+}
+
 /// A failed request: the error to report, and the exhausted window when the response says the
 /// subscription ran out.
 struct Failure {
@@ -279,24 +287,34 @@ impl Inner {
         let start = self.active.load(Ordering::Relaxed) % chain.len();
         let mut hits = Vec::new();
         let mut resets: Vec<u64> = Vec::new();
+        let mut out_of_reach = None;
         for step in 0..chain.len() {
             let index = (start + step) % chain.len();
             let account = &chain[index];
-            let credential = self
-                .account_credential(account)
-                .await
-                .map_err(|error| in_account(account, error))?;
-            let failure = match self.send(request, &credential, Some((plan, account))).await {
+            let delegated = account.delegation().is_some();
+            let failure = match self.try_account(request, plan, account, delegated).await {
                 Ok(opened) => {
                     self.active.store(index, Ordering::Relaxed);
                     return Ok(opened);
                 }
                 Err(failure) => failure,
             };
-            let Some(hit) = failure.exhausted else {
-                return Err(in_account(account, refused(failure.error, &credential)));
+            // A delegated account whose holder is out of reach steps aside, as an exhausted one.
+            let reason = match (failure, delegated) {
+                (Attempt::Failed(failure), _) => match failure.exhausted {
+                    Some(hit) => {
+                        resets.extend(hit.reset);
+                        describe(&hit)
+                    }
+                    None => return Err(in_account(account, failure.error)),
+                },
+                (Attempt::NoCredential(error), true) => {
+                    let reason = error.message.clone();
+                    out_of_reach = Some(in_account(account, error));
+                    reason
+                }
+                (Attempt::NoCredential(error), false) => return Err(in_account(account, error)),
             };
-            let reason = describe(&hit);
             if step + 1 < chain.len() {
                 let next = &chain[(index + 1) % chain.len()];
                 switches.push(AccountSwitch {
@@ -306,8 +324,10 @@ impl Inner {
                     reason: reason.clone(),
                 });
             }
-            resets.extend(hit.reset);
             hits.push(format!("{}: {reason}", account.name));
+        }
+        if let Some(error) = out_of_reach.filter(|_| hits.len() == 1) {
+            return Err(error);
         }
         let soonest = resets.iter().copied().min();
         let error = ProviderError {
@@ -323,6 +343,62 @@ impl Inner {
         })
     }
 
+    /// One account of the chain. A delegated account the API refuses asks its holder for a fresh
+    /// token, once.
+    async fn try_account(
+        &self,
+        request: &Arc<Request>,
+        plan: &AccountPlan,
+        account: &Account,
+        delegated: bool,
+    ) -> Result<Opened, Attempt> {
+        let credential = self
+            .account_credential(account)
+            .await
+            .map_err(Attempt::NoCredential)?;
+        let failure = match self.send(request, &credential, Some((plan, account))).await {
+            Ok(opened) => return Ok(opened),
+            Err(failure) => failure,
+        };
+        let refused_token = match &credential {
+            Credential::OAuth(token) if delegated && failure.error.kind == ErrorKind::Auth => token,
+            _ => {
+                return Err(Attempt::Failed(Failure {
+                    error: refused(failure.error, &credential),
+                    ..failure
+                }));
+            }
+        };
+        let fresh = self
+            .delegated(account, Some(refused_token))
+            .await
+            .map_err(Attempt::NoCredential)?;
+        self.send(request, &fresh, Some((plan, account)))
+            .await
+            .map_err(|failure| {
+                Attempt::Failed(Failure {
+                    error: refused(failure.error, &fresh),
+                    ..failure
+                })
+            })
+    }
+
+    /// The access token of a delegated account, from its file or from its holder.
+    async fn delegated(
+        &self,
+        account: &Account,
+        refused: Option<&Secret>,
+    ) -> Result<Credential, ProviderError> {
+        let holder = self.config.holder.as_deref().ok_or_else(|| {
+            auth::auth_error(
+                "this account is delegated and this process cannot reach the machine that holds it",
+            )
+        })?;
+        delegation::delegated_access(holder, account, refused)
+            .await
+            .map(Credential::OAuth)
+    }
+
     async fn account_credential(&self, account: &Account) -> Result<Credential, ProviderError> {
         match account.method {
             Method::ApiKey => match AuthStore::new(&account.path).load()? {
@@ -332,6 +408,7 @@ impl Inner {
                     account.name
                 ))),
             },
+            Method::Oauth if account.delegation().is_some() => self.delegated(account, None).await,
             Method::Oauth => {
                 let file = account.token_file();
                 let tokens = file.read()?.ok_or_else(|| {
@@ -389,27 +466,15 @@ impl Inner {
         Ok(None)
     }
 
-    /// Refreshes only a token that expires within the margin. The refresh token is shared with
-    /// the fork or Claude Code and rotates, so the exchange runs under the file lock, after
-    /// re-reading the file, and its result goes back to the file the login came from.
+    /// The access token of `file`, renewed when it expires within the margin ([`auth::renew`]).
     async fn fresh_access(
         &self,
         file: &TokenFile,
         tokens: OAuthTokens,
     ) -> Result<Credential, ProviderError> {
-        if tokens.expires > auth::now_ms() + REFRESH_MARGIN_MS {
-            return Ok(Credential::OAuth(tokens.access));
-        }
-        let _lock = file.lock().await?;
-        let current = file
-            .read()?
-            .ok_or_else(|| auth::auth_error("the Claude login disappeared; run `tmrw login`"))?;
-        if current.expires > auth::now_ms() + REFRESH_MARGIN_MS {
-            return Ok(Credential::OAuth(current.access));
-        }
-        let renewed = auth::refresh(&self.http, &self.config.oauth, &current).await?;
-        file.write(&renewed)?;
-        Ok(Credential::OAuth(renewed.access))
+        auth::renew(&self.http, &self.config.oauth, file, tokens)
+            .await
+            .map(|tokens| Credential::OAuth(tokens.access))
     }
 
     /// The betas `account` was refused.

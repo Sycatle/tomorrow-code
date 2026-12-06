@@ -31,6 +31,8 @@ const CLAUDE_CODE_KEY: &str = "claudeAiOauth";
 /// Default lifetime when the token endpoint omits `expires_in`.
 const DEFAULT_LIFETIME_SECS: u64 = 3600;
 const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+/// Refresh only when the access token expires within this long.
+pub(crate) const REFRESH_MARGIN_MS: u64 = 60_000;
 
 #[derive(Debug, Clone)]
 pub struct OAuthEndpoints {
@@ -616,6 +618,31 @@ pub(crate) async fn refresh(
         Some(&tokens.refresh),
     )
     .await
+}
+
+/// The tokens of `file`, refreshed only when the access token expires within the margin. The
+/// refresh token is shared with the fork or Claude Code and rotates, so the exchange runs under
+/// the file lock, after re-reading the file, and its result goes back to the file the login came
+/// from: one rotation however many callers ask at once.
+pub(crate) async fn renew(
+    http: &reqwest::Client,
+    endpoints: &OAuthEndpoints,
+    file: &TokenFile,
+    tokens: OAuthTokens,
+) -> Result<OAuthTokens, ProviderError> {
+    if tokens.expires > now_ms() + REFRESH_MARGIN_MS {
+        return Ok(tokens);
+    }
+    let _lock = file.lock().await?;
+    let current = file
+        .read()?
+        .ok_or_else(|| auth_error("the Claude login disappeared; run `tmrw login`"))?;
+    if current.expires > now_ms() + REFRESH_MARGIN_MS {
+        return Ok(current);
+    }
+    let renewed = refresh(http, endpoints, &current).await?;
+    file.write(&renewed)?;
+    Ok(renewed)
 }
 
 pub(crate) fn now_ms() -> u64 {

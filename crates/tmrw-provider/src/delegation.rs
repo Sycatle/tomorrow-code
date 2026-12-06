@@ -1,0 +1,316 @@
+//! Delegated accounts (decision « Comptes OAuth sur plusieurs hôtes »): a host holds only the
+//! access token of a subscription login and the name of the machine that holds its refresh token.
+//! When the token nears its expiry, or the API refuses it, the host asks the holder for a fresh
+//! one; the holder renews under its own lock, so the refresh token rotates in one place only.
+//! Cut off from the holder, the host lives on the token it has until it expires.
+
+use crate::ProviderError;
+use crate::accounts::{Account, Method};
+use crate::auth::{self, OAuthEndpoints, REFRESH_MARGIN_MS, auth_error, lock_beside, now_ms};
+use crate::secret::Secret;
+use futures::future::BoxFuture;
+use serde_json::{Value, json};
+use std::fmt;
+use std::path::Path;
+
+/// The entry of a delegated account's file, `{"anthropic": {"type": "delegated", ...}}`.
+const ENTRY: &str = "anthropic";
+const TYPE: &str = "delegated";
+
+/// An access token without its refresh token: what the holder hands out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessToken {
+    pub access: Secret,
+    /// Unix time in milliseconds.
+    pub expires: u64,
+}
+
+/// The file of a delegated account: the access token in use and the machine that renews it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delegation {
+    pub token: AccessToken,
+    /// The holder as the host reaches it over SSH.
+    pub holder: String,
+}
+
+impl Delegation {
+    pub fn new(token: AccessToken, holder: impl Into<String>) -> Self {
+        Self {
+            token,
+            holder: holder.into(),
+        }
+    }
+
+    /// `None` when the file is missing or holds another kind of login.
+    pub fn read(path: &Path) -> Result<Option<Self>, ProviderError> {
+        let Some(root) = auth::read_json(path)? else {
+            return Ok(None);
+        };
+        let entry = &root[ENTRY];
+        if entry["type"] != TYPE {
+            return Ok(None);
+        }
+        let text = |name: &str| entry[name].as_str().filter(|value| !value.is_empty());
+        let (Some(access), Some(holder), Some(expires)) =
+            (text("access"), text("holder"), entry["expires"].as_u64())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self::new(
+            AccessToken {
+                access: Secret::new(access),
+                expires,
+            },
+            holder,
+        )))
+    }
+
+    /// The content of the file, as it travels to the host.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec_pretty(&self.json()).unwrap_or_default()
+    }
+
+    fn json(&self) -> Value {
+        json!({ ENTRY: {
+            "type": TYPE,
+            "access": self.token.access,
+            "expires": self.token.expires,
+            "holder": self.holder,
+        }})
+    }
+
+    fn write(&self, path: &Path) -> Result<(), ProviderError> {
+        auth::write_atomic(path, &self.json(), 0o600)
+    }
+}
+
+/// The way to the holder of delegated accounts: the SSH bridge to its daemon in use, a double in
+/// the tests.
+pub trait TokenHolder: Send + Sync + fmt::Debug {
+    /// A fresh access token of `account` from `holder`; the reason when the holder cannot be
+    /// reached or refuses. The reason never carries a token.
+    fn fresh<'a>(
+        &'a self,
+        holder: &'a str,
+        account: &'a Account,
+    ) -> BoxFuture<'a, Result<AccessToken, String>>;
+
+    /// The error once the token expired and the holder is still out of reach.
+    fn unreachable(&self, holder: &str) -> String {
+        format!("delegated account: the workstation {holder} is unreachable")
+    }
+}
+
+/// The holder's side: the access token of a local subscription login of `account`, renewed
+/// under its lock when it nears its expiry. Never the refresh token.
+pub async fn issue_access(account: &Account) -> Result<AccessToken, ProviderError> {
+    issue_access_with(
+        &crate::network::plain(),
+        &OAuthEndpoints::default(),
+        account,
+    )
+    .await
+}
+
+pub async fn issue_access_with(
+    http: &reqwest::Client,
+    endpoints: &OAuthEndpoints,
+    account: &Account,
+) -> Result<AccessToken, ProviderError> {
+    if account.method != Method::Oauth || Delegation::read(&account.path)?.is_some() {
+        return Err(auth_error(format!(
+            "account '{}' holds no refresh token here",
+            account.name
+        )));
+    }
+    let file = account.token_file();
+    let tokens = file
+        .read()?
+        .ok_or_else(|| auth_error(format!("account '{}' has no login", account.name)))?;
+    let tokens = auth::renew(http, endpoints, &file, tokens).await?;
+    Ok(AccessToken {
+        access: tokens.access,
+        expires: tokens.expires,
+    })
+}
+
+/// The host's side: the access token of the delegated `account`, asked of its holder when it
+/// nears its expiry or when the API refused `refused`. Out of reach, the holder leaves the token
+/// in use until it expires.
+pub(crate) async fn delegated_access(
+    holder: &dyn TokenHolder,
+    account: &Account,
+    refused: Option<&Secret>,
+) -> Result<Secret, ProviderError> {
+    let missing = || auth_error(format!("account '{}' is no longer delegated", account.name));
+    let usable = |current: &Delegation| match refused {
+        Some(refused) => current.token.access != *refused,
+        None => current.token.expires > now_ms() + REFRESH_MARGIN_MS,
+    };
+    let current = Delegation::read(&account.path)?.ok_or_else(missing)?;
+    if usable(&current) {
+        return Ok(current.token.access);
+    }
+    let _lock = lock_beside(&account.path).await?;
+    // Another session of this host may have asked in the meantime.
+    let current = Delegation::read(&account.path)?.ok_or_else(missing)?;
+    if usable(&current) {
+        return Ok(current.token.access);
+    }
+    match holder.fresh(&current.holder, account).await {
+        Ok(token) => {
+            let renewed = Delegation::new(token, current.holder);
+            renewed.write(&account.path)?;
+            Ok(renewed.token.access)
+        }
+        Err(reason) => {
+            tracing::warn!(
+                account = %account.name,
+                holder = %current.holder,
+                "no fresh token from the holder: {reason}"
+            );
+            if refused.is_none() && current.token.expires > now_ms() {
+                return Ok(current.token.access);
+            }
+            Err(auth_error(holder.unreachable(&current.holder)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::Source;
+    use std::sync::Mutex;
+
+    #[derive(Debug)]
+    struct FakeHolder {
+        answer: Option<AccessToken>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl TokenHolder for FakeHolder {
+        fn fresh<'a>(
+            &'a self,
+            holder: &'a str,
+            _: &'a Account,
+        ) -> BoxFuture<'a, Result<AccessToken, String>> {
+            self.asked.lock().unwrap().push(holder.to_owned());
+            let answer = self
+                .answer
+                .clone()
+                .ok_or_else(|| "ssh: no route".to_owned());
+            Box::pin(async move { answer })
+        }
+    }
+
+    fn holder(answer: Option<(&str, u64)>) -> FakeHolder {
+        FakeHolder {
+            answer: answer.map(|(access, expires)| AccessToken {
+                access: Secret::new(access),
+                expires,
+            }),
+            asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn delegated(dir: &Path, access: &str, expires: u64) -> Account {
+        let path = dir.join("auth.json");
+        Delegation::new(
+            AccessToken {
+                access: Secret::new(access),
+                expires,
+            },
+            "poste",
+        )
+        .write(&path)
+        .unwrap();
+        Account {
+            provider: crate::ANTHROPIC.into(),
+            name: "work".into(),
+            method: Method::Oauth,
+            source: Source::Tmrw,
+            path,
+            quota: None,
+        }
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("tmrw-delegation-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_file_round_trips_without_a_refresh_token() {
+        let dir = dir("file");
+        let account = delegated(&dir, "acc", 42);
+        let read = Delegation::read(&account.path).unwrap().unwrap();
+        assert_eq!(read.holder, "poste");
+        assert_eq!(read.token.expires, 42);
+        let text = std::fs::read_to_string(&account.path).unwrap();
+        assert!(!text.contains("refresh"));
+        assert!(account.token_file().read().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_valid_token_is_used_without_asking_the_holder() {
+        let dir = dir("valid");
+        let account = delegated(&dir, "acc", now_ms() + 3_600_000);
+        let holder = holder(None);
+        let access = delegated_access(&holder, &account, None).await.unwrap();
+        assert_eq!(access.expose(), "acc");
+        assert!(holder.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_token_near_its_expiry_is_renewed_by_the_holder_and_stored() {
+        let dir = dir("near");
+        let account = delegated(&dir, "old", now_ms() + 10_000);
+        let holder = holder(Some(("new", now_ms() + 3_600_000)));
+        let access = delegated_access(&holder, &account, None).await.unwrap();
+        assert_eq!(access.expose(), "new");
+        assert_eq!(*holder.asked.lock().unwrap(), ["poste"]);
+        let stored = Delegation::read(&account.path).unwrap().unwrap();
+        assert_eq!(stored.token.access.expose(), "new");
+        assert_eq!(stored.holder, "poste");
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_is_renewed_even_before_its_expiry() {
+        let dir = dir("refused");
+        let account = delegated(&dir, "old", now_ms() + 3_600_000);
+        let holder = holder(Some(("new", now_ms() + 3_600_000)));
+        let access = delegated_access(&holder, &account, Some(&Secret::new("old")))
+            .await
+            .unwrap();
+        assert_eq!(access.expose(), "new");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_holder_leaves_the_token_until_it_expires() {
+        let dir = dir("unreachable");
+        let holder = holder(None);
+        let account = delegated(&dir, "old", now_ms() + 10_000);
+        let access = delegated_access(&holder, &account, None).await.unwrap();
+        assert_eq!(access.expose(), "old");
+
+        let account = delegated(&dir, "old", now_ms() - 1);
+        let error = delegated_access(&holder, &account, None).await.unwrap_err();
+        assert_eq!(
+            error.message,
+            "delegated account: the workstation poste is unreachable"
+        );
+        assert!(!error.message.contains("old"));
+    }
+
+    #[tokio::test]
+    async fn the_holder_never_hands_out_a_delegated_token_again() {
+        let dir = dir("issue");
+        let account = delegated(&dir, "acc", now_ms() + 3_600_000);
+        let error = issue_access(&account).await.unwrap_err();
+        assert!(error.message.contains("no refresh token"));
+    }
+}

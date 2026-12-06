@@ -15,6 +15,7 @@ mod cache;
 mod claude;
 mod compat;
 mod context_management;
+mod delegation;
 mod fallback;
 mod gemini;
 mod key_helper;
@@ -83,6 +84,7 @@ pub use context_management::{
     INLINE_TOOLS_BETA, KEPT_TOOL_USES, ServerClearing, SystemNotice, ThinkingKeep, ToolChange,
     ToolUseClearing,
 };
+pub use delegation::{AccessToken, Delegation, TokenHolder, issue_access, issue_access_with};
 pub use fallback::FallbackProvider;
 pub use gemini::{GeminiConfig, GeminiProvider};
 pub use key_helper::{ApiKeyHelper, DEFAULT_HELPER_TTL};
