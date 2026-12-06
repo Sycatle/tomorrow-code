@@ -2200,6 +2200,7 @@ fn away_page(away: &super::routing::Away) -> SessionProjection {
         account: String::new(),
         model: String::new(),
         host: away.host.clone(),
+        version: String::new(),
         worktree: away.copy.clone(),
         journal: String::new(),
         permission: PermissionMode::Ask,
