@@ -51,11 +51,12 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     let tall = area.height > STACKED;
     // The panel says what the pile would: the pile goes while it shows, but for the wait line,
     // the one sign that the agent works.
-    let mut stack = match side {
+    let mut stack: Vec<Line<'static>> = progress_line(app, width).into_iter().collect();
+    stack.extend(match side {
         true if app.is_running() && !app.dialog().is_open() => vec![wait_line(app, width)],
         true => Vec::new(),
         false => stack_rows(app, width, tall),
-    };
+    });
     if let Some(effort) = effort_label(app).filter(|_| !app.dialog().is_open() && !side) {
         // A short terminal puts it beside the one line of the pile, room permitting.
         match stack.pop() {
@@ -1145,6 +1146,7 @@ fn entry_lines(
         Entry::Findings { findings, zoom } => {
             lines.extend(findings_lines(findings, *zoom, width, theme, links));
         }
+        Entry::Progress(progress) => lines.extend(progress_lines(progress, width, theme, lang)),
     }
     if !matches!(entry, Entry::Tool(_) | Entry::Thinking { .. }) {
         lines.push(Line::from(""));
@@ -2800,6 +2802,93 @@ fn plan_line(plan: &tmrw_core::Plan, width: usize, theme: Theme, lang: Lang) -> 
 
 /// What the agent is doing while the turn runs: `◒ Running the tests · 1m 12s · esc to
 /// interrupt`.
+/// The fixed line of the pushed state, over the input and beside the side panel too:
+/// `3 agents · 2/5 · ETA 25 min · rien n'attend`, what waits in bold. The agents and the plan
+/// are read live; the ETA is the one of the last state.
+fn progress_line(app: &App, width: usize) -> Option<Line<'static>> {
+    let progress = app.progress()?;
+    let french = app.lang() != Lang::En;
+    let agents = match app.is_running() {
+        true => app.conversation().team().count(),
+        false => 0,
+    };
+    let mut parts = Vec::new();
+    if agents > 0 {
+        parts.push(format!("{agents} agent{}", if agents > 1 { "s" } else { "" }));
+    }
+    if let Some(plan) = app.conversation().plan() {
+        parts.push(format!("{}/{}", plan.done(), plan.total()));
+    }
+    if let Some(eta) = progress.eta_secs().filter(|_| app.is_running()) {
+        parts.push(format!("ETA {} min", eta.div_ceil(60).max(1)));
+    }
+    let dialog = app.dialog();
+    let asks = dialog.is_open() || dialog.waiting().next().is_some();
+    let waits = match (asks, progress.waiting()) {
+        (true, 0) if french => "1 question attend".to_owned(),
+        (true, 0) => "1 question waits".to_owned(),
+        (true, _) => progress.waits(french),
+        (false, _) => match french {
+            true => "rien n'attend".to_owned(),
+            false => "nothing waits".to_owned(),
+        },
+    };
+    let theme = app.theme();
+    let dim = Style::new().fg(theme.dim);
+    let mut head = parts.join(" · ");
+    if !head.is_empty() {
+        head.push_str(" · ");
+    }
+    let room = width.saturating_sub(waits.width()).max(1);
+    let waits_style = match asks {
+        true => Style::new().bold(),
+        false => dim,
+    };
+    Some(Line::from(vec![
+        Span::styled(wrap::truncate(&head, room), dim),
+        Span::styled(waits, waits_style),
+    ]))
+}
+
+/// A pushed state in the story: what was done, what runs, what comes next.
+fn progress_lines(
+    progress: &tmrw_core::Progress,
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+) -> Vec<Line<'static>> {
+    let french = lang != Lang::En;
+    let words = |fr: &'static str, en: &'static str| if french { fr } else { en };
+    let done = progress
+        .done()
+        .iter()
+        .map(|item| match item.proof() {
+            Some(proof) => format!("{} ({proof})", item.text()),
+            None => item.text().to_owned(),
+        })
+        .collect::<Vec<_>>();
+    let none = words("rien", "nothing").to_owned();
+    let rows = [
+        (words("Fait :", "Done:"), done.join(" · ")),
+        (words("En cours :", "Running:"), progress.doing().join(" · ")),
+        (
+            words("Suivant :", "Next:"),
+            progress.next().unwrap_or_default().to_owned(),
+        ),
+    ];
+    let mut lines = Vec::new();
+    for (label, text) in rows {
+        let text = if text.is_empty() { none.clone() } else { text };
+        let head = format!("  ⎿  {label} ");
+        let room = width.saturating_sub(head.width()).max(1);
+        lines.push(Line::from(vec![
+            Span::styled(head, Style::new().fg(theme.dim)),
+            Span::raw(wrap::truncate(&clean(&text), room)),
+        ]));
+    }
+    lines
+}
+
 fn wait_line(app: &App, width: usize) -> Line<'static> {
     let theme = app.theme();
     let lang = app.lang();
@@ -3796,6 +3885,37 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             "Task",
             serde_json::json!({"description": "adding zone cases", "subagent_type": "tests"}),
         ));
+    }
+
+    fn pushed(app: &mut App, waiting: u32) {
+        let progress = serde_json::json!({"trigger": "step",
+            "done": [{"text": "Read", "proof": "commit 1a2b3c4"}], "doing": ["adding zone cases"],
+            "agents": 2, "next": "Test", "finished": 1, "total": 3, "eta_secs": 1500,
+            "waiting": waiting, "question": waiting > 0});
+        app.on_event(&Event::Progress {
+            session_id: session(),
+            progress: serde_json::from_value(progress).unwrap(),
+        });
+    }
+
+    #[test]
+    fn the_pushed_state_stands_over_the_input_with_the_side_panel_open_too() {
+        let mut app = app();
+        team_at_work(&mut app);
+        pushed(&mut app, 0);
+
+        let shown = screen(&mut app, 100, 30);
+        assert!(
+            shown.contains("2 agents · 1/3 · ETA 25 min · nothing waits"),
+            "{shown}"
+        );
+        assert!(shown.contains("⎿  Done: Read (commit 1a2b3c4)"), "{shown}");
+        assert!(shown.contains("⎿  Running: adding zone cases"), "{shown}");
+        assert!(shown.contains("⎿  Next: Test"), "{shown}");
+
+        app.apply(Action::SidePanel);
+        let side = screen(&mut app, 100, 30);
+        assert!(side.contains("ETA 25 min · nothing waits"), "{side}");
     }
 
     #[test]

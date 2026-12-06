@@ -416,6 +416,8 @@ pub enum Entry {
         findings: Box<Findings>,
         zoom: FindingsZoom,
     },
+    /// The state the session pushed: done, running, next. It folds with its turn.
+    Progress(Box<tmrw_core::Progress>),
 }
 
 /// How much of each finding shows: a line, then its summary, then its failure scenario.
@@ -805,7 +807,7 @@ impl Conversation {
         let answer = self.answer(head, end);
         for at in head + 1..end {
             let between = match &self.entries[at] {
-                Entry::Thinking { .. } => true,
+                Entry::Thinking { .. } | Entry::Progress(_) => true,
                 Entry::Assistant(_) => Some(at) != answer,
                 _ => false,
             };
@@ -1283,9 +1285,12 @@ impl Conversation {
             | Event::SubagentActivity { .. }
             | Event::AgentTranscript { .. }
             | Event::AgentWritten { .. } => {}
+            // The state the session pushed: its line stands over the input, its three lines here.
+            Event::Progress { progress, .. } => {
+                self.push(Entry::Progress(Box::new(progress.clone())));
+            }
             // The queue stands over the input, the quota and the cost in the status row.
             Event::Queue { .. }
-            | Event::Progress { .. }
             | Event::Quota { .. }
             | Event::Cost { .. }
             | Event::Checkout { .. }

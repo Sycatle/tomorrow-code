@@ -275,6 +275,8 @@ pub struct App {
     service_offer: Option<Arc<dyn crate::host::ServiceOffer>>,
     /// The steps of the plan, as the core last told them.
     steps: Vec<PlanStep>,
+    /// The state the session last pushed: what the line over the input draws from.
+    progress: Option<tmrw_core::Progress>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
     details: bool,
     /// The agent of the pile that Ctrl+T has under the cursor.
@@ -547,6 +549,7 @@ impl App {
             interrupted: None,
             service_offer: None,
             steps: Vec::new(),
+            progress: None,
             details: false,
             agent_cursor: 0,
             agent_behind: false,
@@ -2583,6 +2586,11 @@ impl App {
         &self.steps
     }
 
+    /// The state the session last pushed.
+    pub fn progress(&self) -> Option<&tmrw_core::Progress> {
+        self.progress.as_ref()
+    }
+
     /// The entry under the cursor of Ctrl+O while it is open, and whether the cursor moved since
     /// the window last showed it.
     pub(crate) fn transcript_cursor(&mut self) -> Option<(usize, bool)> {
@@ -3287,6 +3295,7 @@ impl App {
             Event::Checkout { checkout, .. } => self.checkout = Some(checkout.clone()),
             Event::Waiting { sessions, .. } => sessions.clone_into(&mut self.waiting),
             Event::Plan { steps, .. } => steps.clone_into(&mut self.steps),
+            Event::Progress { progress, .. } => self.progress = Some(progress.clone()),
             // A queued prompt opens a turn of its own, as a prompt sent now would.
             Event::Delivered {
                 delivery: Delivery::Turn,
