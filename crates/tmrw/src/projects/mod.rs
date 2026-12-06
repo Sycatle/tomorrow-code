@@ -6,11 +6,19 @@ mod folders;
 mod identity;
 mod registry;
 
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use fs4::{FileExt, TryLockError};
 
 pub use folders::{Folders, Kind};
 pub use identity::{Checkout, ProjectId};
 pub use registry::{Answer, Copy, Group, LOCAL, Project, Proposal, Registry};
+
+/// How long a change of the registry waits for another process to finish its own.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The file of the registry, in the data folder of tmrw.
 pub struct RegistryFile {
@@ -53,11 +61,13 @@ impl RegistryFile {
         }
     }
 
-    /// Changes the registry with `change` and writes it back.
+    /// Changes the registry with `change` and writes it back, holding `registry.json.lock`: the
+    /// daemon and the TUI never overwrite each other's change. Blocking.
     pub fn update<T>(
         &self,
         change: impl FnOnce(&mut Registry, &Folders) -> Result<T, String>,
     ) -> Result<T, String> {
+        let _lock = self.lock()?;
         let mut registry = self.load()?;
         let done = change(&mut registry, &self.folders)?;
         self.save(&registry)?;
@@ -73,6 +83,30 @@ impl RegistryFile {
             return Ok(());
         }
         self.update(|registry, folders| registry.add_local(&root, folders).map(drop))
+    }
+
+    /// The lock is released when the file is closed.
+    fn lock(&self) -> Result<File, String> {
+        std::fs::create_dir_all(&self.data).map_err(|error| error.to_string())?;
+        let path = self.data.join("registry.json.lock");
+        let fail = |error: std::io::Error| format!("cannot lock {}: {error}", path.display());
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(fail)?;
+        let deadline = Instant::now() + LOCK_TIMEOUT;
+        loop {
+            match FileExt::try_lock(&file) {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => return Err(fail(error.into())),
+            }
+        }
     }
 
     fn save(&self, registry: &Registry) -> Result<(), String> {
@@ -204,5 +238,32 @@ mod tests {
         file.add_launched(&workspace.join("other/src")).unwrap();
         file.add_launched(&workspace).unwrap();
         assert_eq!(file.load().unwrap().projects().len(), 2);
+    }
+
+    #[test]
+    fn concurrent_changes_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("Workspace");
+        for index in 0..8 {
+            repo(&workspace.join(format!("p{index}")), None);
+        }
+        let data = dir.path().join("data");
+        let file = RegistryFile::new(&data, Folders::new(workspace.clone(), None, vec![]));
+        file.load().unwrap();
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let file = RegistryFile::new(&data, Folders::new(workspace.clone(), None, vec![]));
+                let folder = workspace.join(format!("p{index}"));
+                scope.spawn(move || {
+                    file.update(|registry, folders| {
+                        let added = registry.add_local(&folder, folders).map(drop);
+                        std::thread::sleep(Duration::from_millis(5));
+                        added
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert_eq!(file.load().unwrap().projects().len(), 8);
     }
 }
