@@ -293,9 +293,15 @@ impl RemoteArgs {
 
 /// The shell of a host over the `ssh` of tmrw; the script and its input go through stdin and
 /// one quoted `sh -c`, so no secret lands in a command line.
-struct HostShell<'a> {
+pub(crate) struct HostShell<'a> {
     ssh: &'a Ssh,
     host: &'a str,
+}
+
+impl<'a> HostShell<'a> {
+    pub(crate) fn new(ssh: &'a Ssh, host: &'a str) -> Self {
+        Self { ssh, host }
+    }
 }
 
 impl crate::bootstrap::Shell for HostShell<'_> {
