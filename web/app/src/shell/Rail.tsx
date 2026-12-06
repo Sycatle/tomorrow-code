@@ -1,6 +1,7 @@
-import { createMemo, For, type JSX, Show } from "solid-js";
+import { createMemo, createResource, For, type JSX, Show } from "solid-js";
 import { send, state } from "../data";
 import { projectName } from "../format";
+import type { Discovery } from "../gen/Discovery";
 import type { Project } from "../gen/Project";
 import type { ProjectGroup } from "../gen/ProjectGroup";
 import type { ProjectProposal } from "../gen/ProjectProposal";
@@ -34,6 +35,42 @@ function Link(props: { page: Page; label?: string; to?: string; right?: JSX.Elem
 }
 
 const nn = (n: number | string): JSX.Element => (n ? <span class="nn">{n}</span> : null);
+
+/** The repositories of the org of `group` not cloned yet, each cloned in a click on the first host online. */
+function OrgRepos(props: { group: ProjectGroup }) {
+  const host = () => (state.hosts.find((h) => h.online) ?? state.hosts[0])?.id ?? "";
+  const [found, { refetch }] = createResource(
+    (): [string, string] => [host(), props.group.id],
+    async ([h, g]): Promise<Discovery | null> => {
+      const res = await fetch(
+        `/api/discover?host=${encodeURIComponent(h)}&group=${encodeURIComponent(g)}`,
+      ).catch(() => null);
+      return res?.ok ? ((await res.json()) as Discovery) : null;
+    },
+  );
+  const clone = async (repo: string) => {
+    const project = { source: "clone" as const, repo, group: props.group.id };
+    if (!(await send({ cmd: "add_project", host: host(), project }))) return;
+    toast(t("nav.cloning", { repo }), { ms: 3500 });
+    refetch();
+  };
+  return (
+    <Show when={(found()?.repos.length ?? 0) > 0}>
+      <div class="nav-grp">{t("nav.org_repos", { org: props.group.org ?? "" })}</div>
+      <For each={found()?.repos}>
+        {(repo) => (
+          <div class="prop" title={repo}>
+            <Icon name="folder" />
+            <span class="txt mono">{repo.split("/")[1] ?? repo}</span>
+            <button type="button" class="btn icon" title={t("nav.clone")} onClick={() => clone(repo)}>
+              <Icon name="plus" />
+            </button>
+          </div>
+        )}
+      </For>
+    </Show>
+  );
+}
 
 export function Rail() {
   const projectTag = (id: string) => {
@@ -221,6 +258,9 @@ export function Rail() {
                         }}
                       />
                     </label>
+                    <Show when={g().org}>
+                      <OrgRepos group={g()} />
+                    </Show>
                   </div>
                 )}
               </Show>
