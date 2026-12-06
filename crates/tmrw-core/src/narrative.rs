@@ -3,7 +3,7 @@
 //! what a turn did ([`TurnRecap`]). Every host reads them here, so the terminal and the web say the
 //! same thing of the same call.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -415,6 +415,10 @@ pub(crate) struct PlanClock {
     written: usize,
     /// The proofs of each done step, by its text.
     proofs: BTreeMap<String, Vec<Proof>>,
+    /// The steps whose missing proof the model was told about, by their text: told once.
+    reminded: BTreeSet<String>,
+    /// The steps completed without proof, which the model has not been told about yet.
+    unproved: Vec<String>,
 }
 
 impl PlanClock {
@@ -479,6 +483,22 @@ impl PlanClock {
         self.ledger.push(proof);
     }
 
+    /// The reminder the model gets for the steps it completed without proof since the last
+    /// one, each told once.
+    pub(crate) fn reminder(&mut self) -> Option<String> {
+        if self.unproved.is_empty() {
+            return None;
+        }
+        let steps = std::mem::take(&mut self.unproved)
+            .into_iter()
+            .map(|text| format!("\"{text}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!(
+            "You marked {steps} completed, but no proof was produced while it ran: no commit, no green test, check or build command, no pull request, no capture. It shows as not verified. Run the verification that proves it (or commit the work), then go on."
+        ))
+    }
+
     /// The step `text` is completed: it takes the proofs made since it began.
     fn complete(&mut self, text: &str) {
         if self.proofs.contains_key(text) {
@@ -486,6 +506,9 @@ impl PlanClock {
         }
         let from = self.opened.get(text).copied().unwrap_or(self.written);
         let proofs = self.ledger[from.min(self.ledger.len())..].to_vec();
+        if proofs.is_empty() && self.reminded.insert(text.to_owned()) {
+            self.unproved.push(text.to_owned());
+        }
         if !proofs.is_empty() {
             self.proofs.insert(text.to_owned(), proofs);
         }
@@ -1332,5 +1355,19 @@ FAIL\texample.com/date\t0.012s
         let steps = clock.called("TodoWrite", &todo("completed"), 1).unwrap();
         assert!(steps[0].unverified());
         assert!(!steps[1].unverified(), "a pending step is not claimed done");
+    }
+
+    #[test]
+    fn a_step_completed_without_proof_is_reminded_once() {
+        let todo = |status: &str| json!({"todos": [{"content": "Fix", "activeForm": "Fixing", "status": status}, {"content": "Ship", "activeForm": "Shipping", "status": "pending"}]});
+        let mut clock = PlanClock::default();
+        clock.called("TodoWrite", &todo("in_progress"), 0);
+        assert_eq!(clock.reminder(), None);
+        clock.called("TodoWrite", &todo("completed"), 1);
+        assert!(clock.reminder().is_some_and(|text| text.contains("\"Fix\"")));
+        clock.called("TodoWrite", &todo("completed"), 2);
+        clock.called("TodoWrite", &todo("in_progress"), 3);
+        clock.called("TodoWrite", &todo("completed"), 4);
+        assert_eq!(clock.reminder(), None, "told once per todo");
     }
 }

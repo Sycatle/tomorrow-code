@@ -2264,6 +2264,10 @@ impl Session {
                 None => Vec::new(),
             };
             results.extend(self.notify(finished).await?);
+            // A step marked completed with nothing to prove it: the model is asked, once.
+            if let Some(reminder) = self.plan.reminder() {
+                results.push(reminder_block(&reminder));
+            }
             // What the user sent meanwhile steers the turn from here.
             results.extend(self.prompts.steer().await?);
             if asked_to_end && failed {
