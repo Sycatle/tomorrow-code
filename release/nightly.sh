@@ -69,8 +69,7 @@ if cargo fmt --all --check >"$state/guard.log" 2>&1 &&
   cargo clippy -j 6 --workspace --all-targets -- -D warnings >>"$state/guard.log" 2>&1 &&
   cargo test -j 6 --workspace --no-fail-fast -- --test-threads=4 >>"$state/guard.log" 2>&1; then
   echo "$started ${commit:0:8} green" >>"$state/history"
-  base="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-  "$root/release/release.sh" "$base-nightly.$(date -u +%Y%m%d%H%M)" "$commit"
+  "$root/release/release.sh" "$commit"
 else
   echo "$commit" >"$state/red"
   echo "$started ${commit:0:8} red, see $state/guard.log" >>"$state/history"
