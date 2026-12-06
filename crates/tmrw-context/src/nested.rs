@@ -327,6 +327,7 @@ mod tests {
             additional: &[],
             excludes: &[],
             memory: None,
+            group: None,
         };
         Nested::new(&sources, &Instructions::load(&sources))
     }

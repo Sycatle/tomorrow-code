@@ -132,6 +132,7 @@ impl DirectoryAdder {
             additional: &[],
             excludes: &[],
             memory: None,
+            group: None,
         };
         let instructions = tmrw_context::Instructions::of_added(&sources, dir);
         rules.add(&instructions);

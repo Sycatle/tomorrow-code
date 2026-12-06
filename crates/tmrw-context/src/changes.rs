@@ -217,6 +217,7 @@ impl Changes {
             additional: &additional,
             excludes: &self.excludes,
             memory: None,
+            group: None,
         })
     }
 
@@ -444,6 +445,7 @@ mod tests {
             additional: &[],
             excludes: &[],
             memory: None,
+            group: None,
         };
         Changes::new(&sources, &Instructions::load(&sources))
     }
@@ -514,6 +516,7 @@ mod tests {
             additional: &[],
             excludes: &[],
             memory: None,
+            group: None,
         };
         let text = Instructions::load(&sources).render().unwrap();
         text.strip_prefix("<system-reminder>\n")

@@ -193,6 +193,9 @@ pub struct SettingLayers {
     flag: Option<(PathBuf, String)>,
     /// `--ignore-rules`: the `.rules` files are not read.
     rules_ignored: bool,
+    /// The folder of the group of the project, whose settings come between the user's and the
+    /// project's.
+    group: Option<PathBuf>,
 }
 
 impl SettingLayers {
@@ -260,6 +263,7 @@ impl SettingLayers {
             skipped,
             flag,
             rules_ignored: false,
+            group: None,
         })
     }
 
@@ -273,6 +277,13 @@ impl SettingLayers {
     /// `--ignore-rules`: the `.rules` files of execpolicy are left out.
     pub fn ignoring_rules(mut self) -> Self {
         self.rules_ignored = true;
+        self
+    }
+
+    /// The session runs in a project of the group of `folder`: the settings of that folder
+    /// (`.claude/settings*.json`, `.tmrw/tmrw*.jsonc`) apply above the user's, below the project's.
+    pub fn in_group(mut self, folder: &Path) -> Self {
+        self.group = Some(folder.to_path_buf());
         self
     }
 
@@ -293,6 +304,21 @@ impl SettingLayers {
 
     /// `files` without the levels left out, and with `--settings` last: over all of them.
     pub fn apply(&self, mut files: SettingsFiles) -> SettingsFiles {
+        if let Some(group) = &self.group {
+            let at = files
+                .files
+                .iter()
+                .position(|file| file.source != Source::User)
+                .unwrap_or(files.files.len());
+            let shared = SettingsFiles::read_project(group);
+            files.unreadable = files.unreadable.take().or(shared.unreadable);
+            let fresh: Vec<SettingsFile> = shared
+                .files
+                .into_iter()
+                .filter(|file| !files.files.iter().any(|known| known.path == file.path))
+                .collect();
+            files.files.splice(at..at, fresh);
+        }
         files.files.retain(|file| self.reads(file.source));
         if let Some((anchor, json)) = &self.flag {
             files.files.push(SettingsFile {

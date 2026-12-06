@@ -672,3 +672,31 @@ async fn an_agent_preloads_its_skills_once_each_under_the_frame_of_claude_code()
     );
     assert_eq!(capped.warnings.len(), 33);
 }
+
+#[test]
+fn the_folder_of_the_group_comes_between_the_user_and_the_project() {
+    let tree = tempfile::tempdir().unwrap();
+    let skill = |root: &Path, name: &str, description: &str| {
+        write(
+            root,
+            &format!("skills/{name}"),
+            &format!("---\ndescription: {description}\n---\nbody\n"),
+        );
+    };
+    let (group, user) = (tree.path().join("dev"), tree.path().join("user"));
+    let project = group.join("app");
+    skill(&user, "shared", "user");
+    skill(&user, "mine", "user");
+    skill(&group.join(".claude"), "shared", "group");
+    skill(&group.join(".claude"), "team", "group");
+    skill(&project.join(".claude"), "team", "project");
+
+    let roots = ExtensionRoots::new(&project, std::slice::from_ref(&user)).with_group(&group);
+    let skills = Skills::load(&roots);
+    let description = |name: &str| skills.find(name).map(|def| def.description().to_owned());
+    assert_eq!(description("shared").as_deref(), Some("group"));
+    assert_eq!(description("team").as_deref(), Some("project"));
+    assert_eq!(description("mine").as_deref(), Some("user"));
+    let at_group = ExtensionRoots::new(&group, std::slice::from_ref(&user)).with_group(&group);
+    assert_eq!(at_group.dirs("skills").count(), 4, "the group folder once");
+}

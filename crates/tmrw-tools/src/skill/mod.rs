@@ -459,6 +459,17 @@ impl ExtensionRoots {
         }
     }
 
+    /// The same roots, with `.tmrw`, `.agents` and `.claude` of `folder`, the folder of the group
+    /// of the project, between the user's and the project's: the project wins over the group.
+    pub fn with_group(mut self, folder: &Path) -> Self {
+        let group = [".claude", ".agents", ".tmrw"].map(|name| folder.join(name));
+        if self.roots.len() >= 3 && !self.roots.iter().any(|root| group.contains(root)) {
+            let at = self.roots.len() - 3;
+            self.roots.splice(at..at, group);
+        }
+        self
+    }
+
     /// The same roots, with the bundled skills of `dir` ([`bundled::materialize`]).
     pub fn with_bundled(self, dir: PathBuf) -> Self {
         Self {

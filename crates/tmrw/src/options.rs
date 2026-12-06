@@ -106,6 +106,8 @@ pub struct RunOptions {
     plugin_dir: Vec<PathBuf>,
     plugin_url: Vec<String>,
     add_dir: Vec<PathBuf>,
+    /// The folder of the group of the project, whose `CLAUDE.md`, skills and settings it shares.
+    group: Option<PathBuf>,
     verbose: bool,
 }
 
@@ -153,6 +155,21 @@ impl RunOptions {
         }
         if cli.ignore_rules {
             layers = layers.ignoring_rules();
+        }
+        // A project of a group shares the context of the group's folder; a session in that folder
+        // belongs to the group and works in all its projects.
+        let group = tmrw_config::Dirs::from_env().ok().and_then(|dirs| {
+            crate::projects::SessionGroup::of(
+                dirs.data(),
+                &std::env::current_dir().unwrap_or_default(),
+            )
+        });
+        if let Some(folder) = group.as_ref().and_then(crate::projects::SessionGroup::folder) {
+            layers = layers.in_group(folder);
+        }
+        let mut add_dir = cli.add_dir.clone();
+        if let Some(group) = group.as_ref().filter(|group| group.at_folder()) {
+            add_dir.extend(group.paths().iter().cloned());
         }
         let fallback_models = cli.fallback_models()?;
         let models = tmrw_config::Dirs::from_env().map_or_else(
@@ -252,7 +269,11 @@ impl RunOptions {
             plugin_dir: cli.plugin_dir,
             plugin_url: cli.plugin_url,
             verbose: cli.verbose,
-            add_dir: cli.add_dir,
+            add_dir,
+            group: group
+                .as_ref()
+                .and_then(crate::projects::SessionGroup::folder)
+                .map(Path::to_path_buf),
         })
     }
 
@@ -604,6 +625,11 @@ impl RunOptions {
 
     pub fn add_dir(&self) -> &[PathBuf] {
         &self.add_dir
+    }
+
+    /// The folder of the group of the project, if it has one.
+    pub fn group_folder(&self) -> Option<&Path> {
+        self.group.as_deref()
     }
 }
 

@@ -5,12 +5,13 @@
 //! 1. the managed policy file (`/etc/claude-code/CLAUDE.md` on Linux) and its `.claude/rules`;
 //! 2. the user's `AGENTS.md`, `CLAUDE.md` and `rules/*.md`, in each user directory (`~/.claude`,
 //!    `~/.agents`, the config directory of tmrw);
-//! 3. for each directory from the git root down to the working directory, `AGENTS.md`,
+//! 3. the folder of the group of the project, if it has one, as one level of the project;
+//! 4. for each directory from the git root down to the working directory, `AGENTS.md`,
 //!    `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` then `CLAUDE.local.md`. Outside a git
 //!    repository, the working directory only;
-//! 4. with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, for each directory of `--add-dir`,
+//! 5. with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, for each directory of `--add-dir`,
 //!    `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` then `CLAUDE.local.md`;
-//! 5. the index of the auto memory, `MEMORY.md` ([`AutoMemory`]).
+//! 6. the index of the auto memory, `MEMORY.md` ([`AutoMemory`]).
 //!
 //! A rule whose frontmatter has `paths:` is left for when a matching file is read; the others
 //! load with the files. A rules directory is read recursively, by name. `claudeMdExcludes`
@@ -210,6 +211,9 @@ pub struct Sources<'a> {
     pub excludes: &'a [String],
     /// The auto memory of the project, unless it is turned off.
     pub memory: Option<&'a AutoMemory>,
+    /// The folder of the group of the project: its files come between the user's and the
+    /// project's, as those of a parent directory.
+    pub group: Option<&'a Path>,
 }
 
 /// The managed policy directory of Claude Code on this platform.
@@ -247,6 +251,9 @@ impl Instructions {
             reader.read(&dir.join("AGENTS.md"), Scope::User, 0);
             reader.read(&dir.join("CLAUDE.md"), Scope::User, 0);
             reader.rules(&dir.join("rules"), Scope::User);
+        }
+        if let Some(group) = sources.group.filter(|group| !project_dirs.contains(group)) {
+            reader.project_level(group);
         }
         for dir in &project_dirs {
             reader.project_level(dir);
@@ -495,6 +502,7 @@ impl Reader {
     /// project and the user directories, symbolic links resolved.
     pub(crate) fn new(sources: &Sources<'_>) -> Self {
         let bounds = std::iter::once(project_root(sources.cwd))
+            .chain(sources.group)
             .chain(sources.user_dirs.iter().copied())
             .chain(sources.additional.iter().copied())
             .filter_map(|dir| dir.canonicalize().ok())
@@ -969,6 +977,18 @@ mod tests {
             excludes: &[String],
             memory: Option<&AutoMemory>,
         ) -> Instructions {
+            self.load_full(cwd, added, excludes, memory, None)
+        }
+
+        fn load_full(
+            &self,
+            cwd: &str,
+            added: &[&str],
+            excludes: &[String],
+            memory: Option<&AutoMemory>,
+            group: Option<&str>,
+        ) -> Instructions {
+            let group = group.map(|dir| self.path(dir));
             let added = added.iter().map(|dir| self.path(dir)).collect::<Vec<_>>();
             let additional = added.iter().map(PathBuf::as_path).collect::<Vec<_>>();
             let managed = self.path("etc/claude-code");
@@ -984,6 +1004,7 @@ mod tests {
                 additional: &additional,
                 excludes,
                 memory,
+                group: group.as_deref(),
             })
         }
     }
@@ -1022,6 +1043,20 @@ mod tests {
                 "web dot-claude"
             ]
         );
+    }
+
+    #[test]
+    fn the_folder_of_the_group_comes_between_the_user_and_the_project_once() {
+        let tree = Tree::new();
+        tree.repo("ws/dev/app");
+        tree.file("home/.claude/CLAUDE.md", "user");
+        tree.file("ws/dev/CLAUDE.md", "group");
+        tree.file("ws/dev/app/CLAUDE.md", "project");
+
+        let loaded = tree.load_full("ws/dev/app", &[], &[], None, Some("ws/dev"));
+        assert_eq!(contents(&loaded), ["user", "group", "project"]);
+        let at_group = tree.load_full("ws/dev", &[], &[], None, Some("ws/dev"));
+        assert_eq!(contents(&at_group), ["user", "group"]);
     }
 
     #[test]

@@ -2351,3 +2351,34 @@ fn a_session_in_a_worktree_writes_there_and_nowhere_else() {
     let back = policy.check_for("s", Mode::AcceptEdits, "Edit", &input, Path::new(CWD));
     assert!(is_allow(&back));
 }
+
+#[test]
+fn the_settings_of_the_group_come_between_the_user_and_the_project() {
+    let tree = tempfile::tempdir().unwrap();
+    let (user, group) = (tree.path().join("user"), tree.path().join("dev"));
+    let project = group.join("app");
+    for (dir, file) in [
+        (&user, "settings.json"),
+        (&group, ".claude/settings.json"),
+        (&group, ".tmrw/tmrw.jsonc"),
+        (&project, ".claude/settings.json"),
+    ] {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "{}").unwrap();
+    }
+    let layers = crate::SettingLayers::default().in_group(&group);
+    let files = layers.apply(crate::SettingsFiles::read(&project, &user));
+    let paths: Vec<_> = files.files().iter().map(|file| file.path().to_path_buf()).collect();
+    assert_eq!(
+        paths,
+        [
+            user.join("settings.json"),
+            group.join(".claude/settings.json"),
+            group.join(".tmrw/tmrw.jsonc"),
+            project.join(".claude/settings.json"),
+        ]
+    );
+    let at_group = layers.apply(crate::SettingsFiles::read(&group, &user));
+    assert_eq!(at_group.files().len(), 3, "the folder of the group once");
+}

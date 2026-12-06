@@ -472,6 +472,10 @@ impl Harness {
             true => ExtensionRoots::new(&env.cwd, &user_dirs),
             false => ExtensionRoots::none(),
         };
+        let roots = match options.group_folder().filter(|_| discovery.discovers()) {
+            Some(folder) => roots.with_group(folder),
+            None => roots,
+        };
         let roots = roots
             .with_added(if discovery.customizes() { &added } else { &[] })
             .with_plugins(plugins.parts(warnings));
@@ -559,6 +563,7 @@ impl Harness {
             let user_dirs = user_dirs.iter().rev().cloned().collect::<Vec<_>>();
             let (home, cwd, root) = (home.clone(), env.cwd.clone(), project_root.clone());
             let (config_dir, vars) = (config_dir.clone(), env.vars.clone());
+            let group = options.group_folder().map(Path::to_path_buf);
             let layers = options.layers().clone();
             let discovers = discovery.discovers();
             let added = match vars
@@ -583,6 +588,7 @@ impl Harness {
                     additional: &additional,
                     excludes: settings.excludes(),
                     memory: auto_memory.as_ref(),
+                    group: group.as_deref(),
                 };
                 // `--bare` and `--safe-mode` find no instruction file.
                 let instructions = match discovers {

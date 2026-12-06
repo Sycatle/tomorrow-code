@@ -17,14 +17,15 @@ const derived = createRoot(() => {
   // The registry, read again when the projects of the Vue change or a group is changed.
   const [registry, { refetch }] = createResource(() => state.projects.length + 1, loadRegistry);
   const currentGroup = createMemo(() => registry()?.groups.find((g) => g.id === project()));
-  /** The folders of the projects of the group in scope: the ids of the Vue. */
+  /** The folders of the projects of the group in scope (the ids of the Vue) and its own folder. */
   const groupPaths = createMemo(() => {
     const group = currentGroup();
     if (!group) return null;
     const ids = new Set(group.projects);
-    return new Set(
-      (registry()?.projects ?? []).filter((p) => ids.has(p.id)).flatMap((p) => p.copies.map((c) => c.path)),
-    );
+    const paths = (registry()?.projects ?? [])
+      .filter((p) => ids.has(p.id))
+      .flatMap((p) => p.copies.map((c) => c.path));
+    return new Set(group.folder ? [...paths, group.folder] : paths);
   });
   return { registry, refetch, currentGroup, groupPaths };
 });

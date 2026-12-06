@@ -54,6 +54,7 @@ impl SessionDir {
             additional: &[],
             excludes: &[],
             memory: None,
+            group: None,
         };
         if let Some(text) = tmrw_context::Instructions::of_added(&sources, dir).render_files() {
             self.hooks.hold(session, text);
