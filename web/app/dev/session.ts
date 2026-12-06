@@ -234,6 +234,7 @@ export function detailFor(s: Session): SessionDetail {
     head: {
       id: s.id,
       budget_pct: null,
+      auto_unavailable: null,
       title: s.title,
       state: s.state,
       branch: s.branch,

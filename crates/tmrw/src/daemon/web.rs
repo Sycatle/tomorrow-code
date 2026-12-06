@@ -806,6 +806,7 @@ impl DaemonBackend {
             journal: String::new(),
             permission: PermissionMode::Ask,
             started_at: task.started_at,
+            classifier: None,
         };
         Some(SessionProjection::replay(identity, &messages, ended))
     }
@@ -2334,6 +2335,7 @@ fn archived_page(path: &Path, id: &str) -> Option<SessionProjection> {
         journal: String::new(),
         permission: PermissionMode::Ask,
         started_at: 0,
+        classifier: None,
     };
     Some(SessionProjection::replay(identity, &messages, true))
 }
@@ -2370,6 +2372,9 @@ fn identity(card: &Card) -> SessionIdentity {
         journal: String::new(),
         permission: PermissionMode::Ask,
         started_at: card.started as i64,
+        classifier: tmrw_config::Dirs::from_env()
+            .ok()
+            .and_then(|dirs| crate::session::auto_classifier_unavailable(dirs.config())),
     }
 }
 

@@ -445,6 +445,28 @@ impl GrayZone {
             .unwrap_or_default()
     }
 
+    /// [`Self::unavailable`] of the judge the user's `tmrw.jsonc` in `tmrw_dir` and the
+    /// process's variables set, for a host that does not run the session (the daemon of the web).
+    pub(crate) fn unavailable_in(tmrw_dir: &std::path::Path) -> Option<tmrw_core::AutoUnavailable> {
+        struct Unasked;
+        impl CallJudge for Unasked {
+            fn name(&self) -> &'static str {
+                "small-model"
+            }
+            fn weigh<'a>(&'a self, _call: &'a Call) -> BoxFuture<'a, Result<Answered, String>> {
+                Box::pin(async { Err("not asked".to_owned()) })
+            }
+        }
+        let settings = tmrw_policy::SettingsFiles::read_user_tmrw(tmrw_dir)
+            .files()
+            .first()
+            .and_then(|file| serde_json::from_str::<Value>(file.json()).ok());
+        let vars = std::env::vars().collect();
+        Self::configured(settings.as_ref(), &vars, Arc::new(Unasked))
+            .0
+            .unavailable()
+    }
+
     /// Why the auto mode has no classifier: no judge, or one the user switched off.
     pub(super) fn unavailable(&self) -> Option<tmrw_core::AutoUnavailable> {
         if self.judge.is_none() {

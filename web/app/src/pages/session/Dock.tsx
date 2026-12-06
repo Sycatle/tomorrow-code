@@ -8,6 +8,7 @@ import type { Mate } from "../../gen/Mate";
 import type { PermissionMode } from "../../gen/PermissionMode";
 import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
+import type { SettingsDoc } from "../../gen/SettingsDoc";
 import { loadStrings, t } from "../../i18n";
 import { modelsFor } from "../../models";
 import { NEW_SESSION } from "../../nav";
@@ -332,11 +333,47 @@ export function SessionComposer(props: { d: SessionDetail }) {
             ? `${(a.usage.spent_cents / 100).toFixed(2)} $`
             : `${a.usage.used}/${a.usage.limit}`,
     }));
+  const autoOff = (): string | null => {
+    const why = props.d.head.auto_unavailable;
+    return why ? t("session.perm.auto_off", { why: t(`session.perm.why.${why}`) }) : null;
+  };
   const perms = (): Option[] => [
     { label: t("session.perm.ask"), note: t("session.perm.ask_note"), value: "ask" },
-    { label: t("session.perm.auto"), note: t("session.perm.auto_note"), value: "auto" },
+    { label: t("session.perm.auto"), note: autoOff() ?? t("session.perm.auto_note"), value: "auto" },
     { label: t("session.perm.plan"), note: t("session.perm.plan_note"), value: "plan" },
   ];
+  // The auto mode is accepted once, in `autoMode.accepted` of the user's settings, as Shift+Tab does.
+  const [consent, setConsent] = createSignal(false);
+  const setPermission = (mode: PermissionMode) => {
+    void send({ cmd: "set_permission", id: id(), mode });
+    const label = perms().find((o) => o.value === mode)?.label ?? mode;
+    toast(t("session.t.perm", { name: label }), { ms: 1800 });
+  };
+  const autoAccepted = async (): Promise<boolean> => {
+    const res = await fetch("/api/settings?scope=global");
+    if (!res.ok) return false;
+    const doc = (await res.json()) as SettingsDoc;
+    const value = doc.sections.flatMap((s) => s.items).find((s) => s.key === "autoMode.accepted")?.value;
+    return value?.t === "bool" && value.v;
+  };
+  const pickPermission = async (mode: PermissionMode) => {
+    if (mode === "auto") {
+      const off = autoOff();
+      if (off) return toast(off, { ms: 4000 });
+      if (!(await autoAccepted())) return setConsent(true);
+    }
+    setPermission(mode);
+  };
+  const acceptAuto = async () => {
+    setConsent(false);
+    await send({
+      cmd: "set_setting",
+      scope: "global",
+      key: "autoMode.accepted",
+      value: { t: "bool", v: true },
+    });
+    setPermission("auto");
+  };
 
   const submit = (strict = false) => {
     const value = text().trim();
@@ -604,11 +641,20 @@ export function SessionComposer(props: { d: SessionDetail }) {
           title={t("session.pill.perm")}
           options={perms()}
           value={props.d.head.permission}
-          onPick={(o) => {
-            void send({ cmd: "set_permission", id: id(), mode: o.value as PermissionMode });
-            toast(t("session.t.perm", { name: o.label }), { ms: 1800 });
-          }}
+          onPick={(o) => void pickPermission(o.value as PermissionMode)}
         />
+        <Show when={consent()}>
+          <div class="cmp-pop" role="dialog" style="left:0;bottom:calc(100% + 6px);top:auto;max-width:28rem">
+            <strong>{t("session.perm.consent_title")}</strong>
+            <p>{t("session.perm.consent")}</p>
+            <button class="pill" type="button" onClick={() => void acceptAuto()}>
+              {t("session.perm.accept")}
+            </button>
+            <button class="pill" type="button" onClick={() => setConsent(false)}>
+              {t("session.perm.refuse")}
+            </button>
+          </div>
+        </Show>
         <Pill
           icon="bot"
           title={t("session.pill.effort")}

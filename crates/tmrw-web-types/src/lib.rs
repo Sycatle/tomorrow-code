@@ -1323,6 +1323,9 @@ pub struct SessionHead {
     pub worktree: String,
     pub journal: String,
     pub host: String,
+    /// Why the auto mode cannot be chosen now; `None` when it can.
+    #[serde(default)]
+    pub auto_unavailable: Option<tmrw_core::AutoUnavailable>,
 }
 
 /// Full state of one session at `seq`; its deltas continue from `seq + 1`.

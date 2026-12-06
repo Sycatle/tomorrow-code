@@ -2018,3 +2018,10 @@ fn user_dir_for_executors(
         .and_then(|dir| tmrw_config::Config::load(cwd, dir).executors().ok())
         .unwrap_or_default()
 }
+
+/// Why the auto mode has no classifier, from the user's `tmrw.jsonc` in `tmrw_dir`.
+pub(crate) fn auto_classifier_unavailable(
+    tmrw_dir: &std::path::Path,
+) -> Option<tmrw_core::AutoUnavailable> {
+    gray_zone::GrayZone::unavailable_in(tmrw_dir)
+}

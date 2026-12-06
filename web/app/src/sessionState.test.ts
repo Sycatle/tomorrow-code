@@ -21,6 +21,7 @@ const empty = (): SessionDetail => ({
     worktree: "",
     journal: "",
     host: "",
+    auto_unavailable: null,
   },
   turns: [{ id: "t", user: { text: "", at: 0, attachments: [] }, blocks: [], recap: null }],
   team: [],

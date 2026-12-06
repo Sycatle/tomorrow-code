@@ -34,6 +34,8 @@ pub struct SessionIdentity {
     pub journal: String,
     pub permission: PermissionMode,
     pub started_at: Timestamp,
+    /// Why the auto mode has no classifier for this session, as its host's settings say.
+    pub classifier: Option<tmrw_core::AutoUnavailable>,
 }
 
 /// The state of one session, fed one event at a time.
@@ -76,6 +78,8 @@ pub struct SessionProjection {
     commands: Vec<tmrw_core::CommandEntry>,
     history: Vec<String>,
     story: Option<tmrw_web_types::AgentStory>,
+    /// The fast tier is on, which keeps the auto mode out of reach.
+    fast: bool,
 }
 
 impl SessionProjection {
@@ -124,6 +128,7 @@ impl SessionProjection {
             commands: Vec::new(),
             history: Vec::new(),
             story: None,
+            fast: false,
         }
     }
 
@@ -262,6 +267,10 @@ impl SessionProjection {
             worktree: id.worktree.clone(),
             journal: id.journal.clone(),
             host: id.host.clone(),
+            auto_unavailable: match self.fast {
+                true => Some(tmrw_core::AutoUnavailable::FastMode),
+                false => id.classifier,
+            },
         }
     }
 
@@ -330,6 +339,10 @@ impl SessionProjection {
     fn project(&mut self, event: &Event, now: u64, out: &mut Vec<DetailChange>) {
         match event {
             Event::TurnStarted { at, .. } => self.begin_turn(*at, out),
+            Event::FastModeChanged { on, .. } => {
+                self.fast = *on;
+                out.push(DetailChange::HeadSet { head: self.head() });
+            }
             Event::TextDelta { text, .. } => self.text_delta(text, out),
             Event::ThinkingDelta { text, .. } => self.thinking_delta(text, out),
             Event::AssistantMessage { message, usage, .. } => {
@@ -1587,6 +1600,7 @@ mod tests {
             journal: String::new(),
             permission: PermissionMode::Ask,
             started_at: 0,
+            classifier: None,
         }
     }
 

@@ -939,6 +939,7 @@ mod tests {
                 journal: String::new(),
                 permission: tmrw_web_types::PermissionMode::Ask,
                 started_at: 0,
+                classifier: None,
             };
             Some(crate::projection::SessionProjection::new(identity).detail())
         }
