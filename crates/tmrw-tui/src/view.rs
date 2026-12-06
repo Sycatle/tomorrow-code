@@ -49,8 +49,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     };
     let input_height = input_lines.len().clamp(1, max_rows) as u16 + 2;
     let tall = area.height > STACKED;
-    // The panel says what the pile would: the pile goes while it shows.
+    // The panel says what the pile would: the pile goes while it shows, but for the wait line,
+    // the one sign that the agent works.
     let mut stack = match side {
+        true if app.is_running() && !app.dialog().is_open() => vec![wait_line(app, width)],
         true => Vec::new(),
         false => stack_rows(app, width, tall),
     };
