@@ -33,6 +33,84 @@ impl Wanted {
     }
 }
 
+/// A SemVer version, ordered as the releases are: `X.Y.Z-nightly.N` before `X.Y.Z`, the old
+/// `nightly.<date>` before any `nightly.N` of the same base, and a local `-dev+<sha>` build replaced by
+/// any release.
+#[derive(Debug, PartialEq, Eq)]
+struct Version {
+    core: [u64; 3],
+    pre: Vec<String>,
+}
+
+impl Version {
+    fn parse(text: &str) -> Self {
+        let text = text.trim_start_matches('v');
+        let text = text.split_once('+').map_or(text, |(version, _)| version);
+        let (core, pre) = text.split_once('-').unwrap_or((text, ""));
+        let mut parts = core.split('.').map(|part| part.parse().unwrap_or(0));
+        Self {
+            core: [(); 3].map(|()| parts.next().unwrap_or(0)),
+            pre: pre
+                .split('.')
+                .filter(|part| !part.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
+    fn dev(&self) -> bool {
+        self.pre.first().is_some_and(|tag| tag == "dev")
+    }
+
+    /// The old nightlies were numbered by date (`nightly.202612051353`), the new ones count from 1.
+    fn dated(&self) -> bool {
+        self.pre.len() == 2 && self.pre[0] == "nightly" && self.pre[1].len() >= 8
+    }
+
+    /// Whether this release should replace the binary of version `current`.
+    fn replaces(&self, current: &str) -> bool {
+        let current = Self::parse(current);
+        current.dev() || self.cmp(&current) == std::cmp::Ordering::Greater
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        self.core.cmp(&other.core).then_with(|| {
+            match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => return Ordering::Equal,
+                (true, false) => return Ordering::Greater,
+                (false, true) => return Ordering::Less,
+                (false, false) => {}
+            }
+            match (self.dated(), other.dated()) {
+                (true, false) if other.pre[0] == "nightly" => return Ordering::Less,
+                (false, true) if self.pre[0] == "nightly" => return Ordering::Greater,
+                _ => {}
+            }
+            for (left, right) in self.pre.iter().zip(&other.pre) {
+                let order = match (left.parse::<u64>(), right.parse::<u64>()) {
+                    (Ok(left), Ok(right)) => left.cmp(&right),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => left.cmp(right),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            self.pre.len().cmp(&other.pre.len())
+        })
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Release {
     tag_name: String,
@@ -70,7 +148,7 @@ struct Releases {
 impl Releases {
     fn new() -> Result<Self, String> {
         let client = reqwest::Client::builder()
-            .user_agent(concat!("tmrw/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("tmrw/", env!("TMRW_VERSION")))
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self {
@@ -212,7 +290,7 @@ pub(crate) async fn newer(dirs: &Dirs, rejected: &[String]) -> Result<Option<Dow
     let releases = Releases::new()?;
     let release = releases.release(&channel(dirs)).await?;
     let version = release.version().to_owned();
-    if version == env!("CARGO_PKG_VERSION") || rejected.contains(&version) {
+    if !Version::parse(&version).replaces(env!("TMRW_VERSION")) || rejected.contains(&version) {
         return Ok(None);
     }
     let bytes = releases.verified(&release).await?;
@@ -231,7 +309,7 @@ async fn fetch(
 ) -> Result<(), String> {
     let releases = Releases::new()?;
     let release = releases.release(wanted).await?;
-    if current == Some(release.version()) {
+    if current.is_some_and(|current| !Version::parse(release.version()).replaces(current)) {
         let _ = writeln!(out, "tmrw {} is up to date", release.version());
         return Ok(());
     }
@@ -274,7 +352,7 @@ pub async fn install(
 /// `tmrw update`: replaces the running binary by the newest release of the channel.
 pub async fn update(dirs: &Dirs, out: &mut impl Write, err: &mut impl Write) -> i32 {
     let result = match std::env::current_exe() {
-        Ok(path) => fetch(&channel(dirs), &path, Some(env!("CARGO_PKG_VERSION")), out).await,
+        Ok(path) => fetch(&channel(dirs), &path, Some(env!("TMRW_VERSION")), out).await,
         Err(error) => Err(error.to_string()),
     };
     finish(result, err)
@@ -305,4 +383,37 @@ pub fn uninstall(purge: bool, dirs: &Dirs, out: &mut impl Write, err: &mut impl 
         }
     }
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Version;
+
+    fn replaces(release: &str, current: &str) -> bool {
+        Version::parse(release).replaces(current)
+    }
+
+    #[test]
+    fn version_orders_nightly_counters_numerically() {
+        assert!(replaces("0.2.0-nightly.10", "0.2.0-nightly.9"));
+        assert!(!replaces("0.2.0-nightly.9", "0.2.0-nightly.10"));
+        assert!(!replaces("0.2.0-nightly.3", "0.2.0-nightly.3"));
+        assert!(replaces("0.2.0", "0.2.0-nightly.12"));
+        assert!(replaces("0.3.0-nightly.1", "0.2.0"));
+        assert!(!replaces("0.2.0-nightly.1", "0.2.0"));
+    }
+
+    #[test]
+    fn version_dev_build_is_always_replaced() {
+        assert!(replaces("0.1.0-nightly.1", "0.2.0-dev+abc1234.dirty"));
+        assert!(replaces("0.1.0", "0.1.0-dev+abc1234"));
+    }
+
+    #[test]
+    fn version_dated_nightly_is_older_than_counter() {
+        assert!(replaces("0.1.0-nightly.1", "0.1.0-nightly.202612051837"));
+        assert!(replaces("0.2.0-nightly.1", "0.1.0-nightly.202612051837"));
+        assert!(!replaces("0.1.0-nightly.202612051837", "0.1.0-nightly.2"));
+        assert!(replaces("v0.1.0-nightly.202612051837", "0.1.0-nightly.202612051353"));
+    }
 }
