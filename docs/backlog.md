@@ -107,7 +107,7 @@ migration, la suite en dépend. TUI et web dans le même lot.
   signalé au lancement dans un dépôt inconnu (touche pour retirer), propositions issues du journal ; verrou du registre.
 - [ ] W3. Groupes : vue filtrable, budget, places, couleur ; contexte partagé (`CLAUDE.md`, skills, réglages) ; lien
   org GitHub (lister, cloner, créer).
-- [ ] W4. Hôtes : bootstrap complet par `tmrw remote add` et Système > Hôtes (binaire signé, service, mises à jour,
+- [x] W4. Hôtes : bootstrap complet par `tmrw remote add` et Système > Hôtes (binaire signé, service, mises à jour,
   comptes).
 - [ ] W5. Multi-hôte : routage (hôte préféré, places libres, choix affiché), clone automatique de la copie absente,
   retour du travail par le remote git ou par SSH, revue du diff à distance.
