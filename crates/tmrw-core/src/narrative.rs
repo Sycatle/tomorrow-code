@@ -11,6 +11,8 @@ use similar::{ChangeTag, TextDiff};
 use tmrw_config::{Lang, Localized};
 use tmrw_tools::{Todo, TodoStatus};
 
+use crate::proof::Proof;
+
 /// What a tool call is doing, for the line that explains the wait.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Activity {
@@ -351,6 +353,10 @@ pub struct PlanStep {
     /// The kind of subagent the step went to, when it was delegated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
+    /// What proves it done: the commits, green verifications, pull requests and captures made
+    /// while it ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    proofs: Vec<Proof>,
 }
 
 impl PlanStep {
@@ -376,6 +382,15 @@ impl PlanStep {
     pub fn agent(&self) -> Option<&str> {
         self.agent.as_deref()
     }
+
+    pub fn proofs(&self) -> &[Proof] {
+        &self.proofs
+    }
+
+    /// A done step with no proof: shown "not verified", never "done".
+    pub fn unverified(&self) -> bool {
+        self.state == StepState::Done && self.proofs.is_empty()
+    }
 }
 
 /// Times the steps of the plan of a session and names the subagent each delegated step went to:
@@ -391,6 +406,15 @@ pub(crate) struct PlanClock {
     took: BTreeMap<String, u64>,
     /// The subagent of each delegated step, by its text.
     agents: BTreeMap<String, String>,
+    /// The proofs the session produced, in order.
+    ledger: Vec<Proof>,
+    /// Where the ledger stood when each step went in progress, by its text.
+    opened: BTreeMap<String, usize>,
+    /// Where the ledger stood at the last list written: the start of a step completed without
+    /// being seen in progress.
+    written: usize,
+    /// The proofs of each done step, by its text.
+    proofs: BTreeMap<String, Vec<Proof>>,
 }
 
 impl PlanClock {
@@ -410,6 +434,9 @@ impl PlanClock {
                     match todo.status {
                         TodoStatus::InProgress => {
                             self.began.entry(todo.content.clone()).or_insert(now);
+                            self.opened
+                                .entry(todo.content.clone())
+                                .or_insert(self.ledger.len());
                         }
                         TodoStatus::Completed => {
                             if let Some(began) = self.began.get(&todo.content) {
@@ -417,6 +444,7 @@ impl PlanClock {
                                     .entry(todo.content.clone())
                                     .or_insert(now.saturating_sub(*began));
                             }
+                            self.complete(&todo.content);
                         }
                         TodoStatus::Pending => {}
                     }
@@ -425,7 +453,10 @@ impl PlanClock {
                 self.began.retain(|text, _| kept(text));
                 self.took.retain(|text, _| kept(text));
                 self.agents.retain(|text, _| kept(text));
+                self.opened.retain(|text, _| kept(text));
+                self.proofs.retain(|text, _| kept(text));
                 self.todos = todos;
+                self.written = self.ledger.len();
             }
             "Task" | "Agent" => {
                 let Activity::Delegating { agent, .. } = Activity::of(name, input) else {
@@ -440,6 +471,24 @@ impl PlanClock {
             _ => return None,
         }
         Some(self.steps())
+    }
+
+    /// A call of the session proved something: it goes to the steps in progress once they are
+    /// completed.
+    pub(crate) fn proved(&mut self, proof: Proof) {
+        self.ledger.push(proof);
+    }
+
+    /// The step `text` is completed: it takes the proofs made since it began.
+    fn complete(&mut self, text: &str) {
+        if self.proofs.contains_key(text) {
+            return;
+        }
+        let from = self.opened.get(text).copied().unwrap_or(self.written);
+        let proofs = self.ledger[from.min(self.ledger.len())..].to_vec();
+        if !proofs.is_empty() {
+            self.proofs.insert(text.to_owned(), proofs);
+        }
     }
 
     fn steps(&self) -> Vec<PlanStep> {
@@ -461,6 +510,14 @@ impl PlanClock {
                         .then(|| self.took.get(&todo.content).copied())
                         .flatten(),
                     agent: self.agents.get(&todo.content).cloned(),
+                    proofs: match state {
+                        StepState::Done => self
+                            .proofs
+                            .get(&todo.content)
+                            .cloned()
+                            .unwrap_or_default(),
+                        _ => Vec::new(),
+                    },
                 }
             })
             .collect()
@@ -1225,5 +1282,55 @@ FAIL\texample.com/date\t0.012s
             ("Fixing offsets", Some(280), Some("tests"))
         );
         assert_eq!(clock.called("Read", &json!({}), 400), None);
+    }
+
+    fn proving(command: &str, output: &str, failed: bool) -> Proof {
+        Proof::of("Bash", &json!({ "command": command }), output, failed).unwrap()
+    }
+
+    #[test]
+    fn a_completed_step_carries_the_proofs_made_since_it_began() {
+        let todos = |first: &str, second: &str| {
+            json!({"todos": [
+                {"content": "Fix", "activeForm": "Fixing", "status": first},
+                {"content": "Test", "activeForm": "Testing", "status": second},
+            ]})
+        };
+        let mut clock = PlanClock::default();
+        clock.proved(proving("git commit -m old", "[main aaaaaaa] old", false));
+        clock.called("TodoWrite", &todos("in_progress", "pending"), 0);
+        clock.proved(proving("git commit -m fix", "[main 1234567] fix", false));
+        assert_eq!(
+            Proof::of("Bash", &json!({"command": "cargo test"}), "Exit code 101", true),
+            None
+        );
+        let steps = clock
+            .called("TodoWrite", &todos("completed", "in_progress"), 1)
+            .unwrap();
+        assert_eq!(
+            steps[0].proofs(),
+            [Proof::Commit {
+                sha: "1234567".into(),
+                repo: None
+            }]
+        );
+        assert!(!steps[0].unverified());
+
+        clock.proved(proving("cargo test", "test result: ok", false));
+        let steps = clock
+            .called("TodoWrite", &todos("completed", "completed"), 2)
+            .unwrap();
+        assert!(matches!(steps[1].proofs(), [Proof::Check { exit_code: 0, .. }]));
+        assert_eq!(steps[0].proofs().len(), 1, "a done step keeps its proofs");
+    }
+
+    #[test]
+    fn a_step_completed_without_proof_is_not_verified() {
+        let todo = |status: &str| json!({"todos": [{"content": "Fix", "activeForm": "Fixing", "status": status}, {"content": "Ship", "activeForm": "Shipping", "status": "pending"}]});
+        let mut clock = PlanClock::default();
+        clock.called("TodoWrite", &todo("in_progress"), 0);
+        let steps = clock.called("TodoWrite", &todo("completed"), 1).unwrap();
+        assert!(steps[0].unverified());
+        assert!(!steps[1].unverified(), "a pending step is not claimed done");
     }
 }

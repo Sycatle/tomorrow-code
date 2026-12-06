@@ -40,6 +40,7 @@ mod parking;
 mod peers;
 mod planb;
 mod postmortem;
+mod proof;
 mod proposal;
 mod queue;
 mod recall;
@@ -111,6 +112,7 @@ pub use narrative::{
     TestReport, ToolTitle, TurnRecap,
 };
 pub use outputs::BoundedOutputs;
+pub use proof::Proof;
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use planb::{Choices, PlanB, ProviderChoice, notice as plan_b_notice};
 pub use postmortem::{Failure, Motif, Postmortem};
@@ -943,6 +945,13 @@ pub enum Event {
     Plan {
         session_id: SessionId,
         steps: Vec<PlanStep>,
+    },
+    /// A call of the session proved work done (a commit, a green verification, a pull request,
+    /// a capture), taken from what the call really did. The steps of the plan completed after it
+    /// carry it; the recap of the turn counts it.
+    Proof {
+        session_id: SessionId,
+        proof: Proof,
     },
     /// The findings of a code review, as the model reported them with `ReportFindings`: once per
     /// review, most severe first, and again with their outcome after `--fix`. The journal holds

@@ -870,6 +870,7 @@ impl Turns {
                 | Event::Checkout { .. }
                 | Event::Waiting { .. }
                 | Event::Plan { .. }
+                | Event::Proof { .. }
                 | Event::WorktreeConflict { .. }
                 | Event::Stagnation { .. } => {}
                 // A headless run keeps no snapshots and asks for none.

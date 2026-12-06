@@ -2198,7 +2198,17 @@ impl Session {
                     EffortRequest::of(name, input).map(|request| (id.clone(), request))
                 })
                 .collect::<Vec<_>>();
+            // The calls that may prove work done, matched with their results below.
+            let provers = match self.depth {
+                0 => tool_uses
+                    .iter()
+                    .filter(|(_, name, _)| *name == "Bash" || name.contains("screenshot"))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
             let (mut results, tool_stop, deferred) = self.run_tools(tool_uses, room).await?;
+            self.collect_proofs(&provers, &results).await?;
             for (id, request) in effort_requests {
                 let answer = self.answer_effort(&request).await;
                 for block in &mut results {
@@ -2790,6 +2800,36 @@ impl Session {
     /// Runs the calls of one message and returns their results, in the order of the calls.
     /// Consecutive calls of tools that allow it run at the same time; any other runs alone. The
     /// budget of each result is the share `room` leaves (see [`ToolOutputs::bound`]).
+    /// The proofs the calls `provers` gave by their `results`, for the plan and the hosts.
+    async fn collect_proofs(
+        &mut self,
+        provers: &[(Arc<str>, String, Value)],
+        results: &[ContentBlock],
+    ) -> Result<(), Closed> {
+        for block in results {
+            let ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } = block
+            else {
+                continue;
+            };
+            let Some((_, name, input)) = provers.iter().find(|(id, _, _)| **id == **tool_use_id) else {
+                continue;
+            };
+            if let Some(proof) = crate::proof::Proof::of(name, input, &content.text(), *is_error) {
+                self.plan.proved(proof.clone());
+                self.emit(Event::Proof {
+                    session_id: self.id.clone(),
+                    proof,
+                })
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn run_tools(
         &self,
         calls: Vec<(Arc<str>, String, Value)>,

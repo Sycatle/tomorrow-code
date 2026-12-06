@@ -1289,7 +1289,8 @@ impl Conversation {
             | Event::Cost { .. }
             | Event::Checkout { .. }
             | Event::Waiting { .. }
-            | Event::Plan { .. } => {}
+            | Event::Plan { .. }
+            | Event::Proof { .. } => {}
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. }
             | Event::PermissionWithdrawn { .. }

@@ -276,9 +276,13 @@ fn heavy() -> Vec<Event> {
         Event::Plan {
             session_id: session(),
             steps: vec![
-                de(json!({"text": "read", "state": "done", "took": 4})),
+                de(json!({"text": "read", "state": "done", "took": 4, "proofs": [{"kind": "commit", "sha": "1a2b3c4"}]})),
                 de(json!({"text": "fix", "state": "running", "since": 9, "agent": "a1"})),
             ],
+        },
+        Event::Proof {
+            session_id: session(),
+            proof: de(json!({"kind": "check", "command": "cargo test", "exit_code": 0, "excerpt": "ok"})),
         },
         Event::Queue {
             session_id: session(),

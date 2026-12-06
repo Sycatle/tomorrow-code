@@ -143,7 +143,13 @@
       {
         "text": "read",
         "state": "done",
-        "took": 4
+        "took": 4,
+        "proofs": [
+          {
+            "kind": "commit",
+            "sha": "1a2b3c4"
+          }
+        ]
       },
       {
         "text": "fix",
@@ -152,6 +158,16 @@
         "agent": "a1"
       }
     ]
+  },
+  {
+    "type": "proof",
+    "session_id": "s1",
+    "proof": {
+      "kind": "check",
+      "command": "cargo test",
+      "exit_code": 0,
+      "excerpt": "ok"
+    }
   },
   {
     "type": "queue",

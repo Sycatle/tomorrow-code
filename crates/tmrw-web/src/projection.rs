@@ -1504,6 +1504,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         Stagnation,
         WorktreeConflict,
         Plan,
+        Proof,
         Findings,
         Checkout,
         Waiting,
