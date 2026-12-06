@@ -3,6 +3,10 @@
 //! When the token nears its expiry, or the API refuses it, the host asks the holder for a fresh
 //! one; the holder renews under its own lock, so the refresh token rotates in one place only.
 //! Cut off from the holder, the host lives on the token it has until it expires.
+//!
+//! The holder is often out of the host's reach (behind a NAT, a laptop): it pushes the fresh
+//! token over the bridge it opens to the host (`account.delegate`), and the host never connects
+//! back. Claude, ChatGPT (Codex) and Google (Gemini) logins are delegated the same way.
 
 use crate::ProviderError;
 use crate::accounts::{Account, Method};
@@ -13,8 +17,7 @@ use serde_json::{Value, json};
 use std::fmt;
 use std::path::Path;
 
-/// The entry of a delegated account's file, `{"anthropic": {"type": "delegated", ...}}`.
-const ENTRY: &str = "anthropic";
+/// A delegated account's file is `{"<provider>": {"type": "delegated", ...}}`.
 const TYPE: &str = "delegated";
 
 /// An access token without its refresh token: what the holder hands out.
@@ -23,19 +26,23 @@ pub struct AccessToken {
     pub access: Secret,
     /// Unix time in milliseconds.
     pub expires: u64,
+    /// The ChatGPT account the token belongs to, which a ChatGPT request names.
+    pub account_id: Option<String>,
 }
 
 /// The file of a delegated account: the access token in use and the machine that renews it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delegation {
+    pub provider: String,
     pub token: AccessToken,
     /// The holder as the host reaches it over SSH.
     pub holder: String,
 }
 
 impl Delegation {
-    pub fn new(token: AccessToken, holder: impl Into<String>) -> Self {
+    pub fn new(provider: impl Into<String>, token: AccessToken, holder: impl Into<String>) -> Self {
         Self {
+            provider: provider.into(),
             token,
             holder: holder.into(),
         }
@@ -46,10 +53,12 @@ impl Delegation {
         let Some(root) = auth::read_json(path)? else {
             return Ok(None);
         };
-        let entry = &root[ENTRY];
-        if entry["type"] != TYPE {
+        let Some((provider, entry)) = root
+            .as_object()
+            .and_then(|entries| entries.iter().find(|(_, entry)| entry["type"] == TYPE))
+        else {
             return Ok(None);
-        }
+        };
         let text = |name: &str| entry[name].as_str().filter(|value| !value.is_empty());
         let (Some(access), Some(holder), Some(expires)) =
             (text("access"), text("holder"), entry["expires"].as_u64())
@@ -57,9 +66,11 @@ impl Delegation {
             return Ok(None);
         };
         Ok(Some(Self::new(
+            provider.as_str(),
             AccessToken {
                 access: Secret::new(access),
                 expires,
+                account_id: text("account_id").map(str::to_owned),
             },
             holder,
         )))
@@ -71,12 +82,16 @@ impl Delegation {
     }
 
     fn json(&self) -> Value {
-        json!({ ENTRY: {
+        let mut entry = json!({
             "type": TYPE,
             "access": self.token.access,
             "expires": self.token.expires,
             "holder": self.holder,
-        }})
+        });
+        if let Some(id) = &self.token.account_id {
+            entry["account_id"] = json!(id);
+        }
+        json!({ self.provider.as_str(): entry })
     }
 
     fn write(&self, path: &Path) -> Result<(), ProviderError> {
@@ -84,8 +99,8 @@ impl Delegation {
     }
 }
 
-/// The way to the holder of delegated accounts: the SSH bridge to its daemon in use, a double in
-/// the tests.
+/// The way to the holder of delegated accounts: in use, none (the holder pushes, see
+/// [`Pushed`]); a double in the tests.
 pub trait TokenHolder: Send + Sync + fmt::Debug {
     /// A fresh access token of `account` from `holder`; the reason when the holder cannot be
     /// reached or refuses. The reason never carries a token.
@@ -101,15 +116,55 @@ pub trait TokenHolder: Send + Sync + fmt::Debug {
     }
 }
 
-/// The holder's side: the access token of a local subscription login of `account`, renewed
-/// under its lock when it nears its expiry. Never the refresh token.
+/// The host's holder when the holder pushes its tokens: nothing to ask, the host waits for the
+/// next push and lives on the token it has meanwhile.
+#[derive(Debug, Default)]
+pub struct Pushed;
+
+impl TokenHolder for Pushed {
+    fn fresh<'a>(
+        &'a self,
+        holder: &'a str,
+        _: &'a Account,
+    ) -> BoxFuture<'a, Result<AccessToken, String>> {
+        Box::pin(async move { Err(format!("waiting for {holder} to push a fresh token")) })
+    }
+}
+
+/// The holder's side: the access token of a local subscription login of `account` (Claude,
+/// ChatGPT or Google), renewed under its lock when it nears its expiry. Never the refresh token.
 pub async fn issue_access(account: &Account) -> Result<AccessToken, ProviderError> {
-    issue_access_with(
-        &crate::network::plain(),
-        &OAuthEndpoints::default(),
-        account,
-    )
-    .await
+    if Delegation::read(&account.path)?.is_some() {
+        return Err(no_refresh(account));
+    }
+    match account.provider.as_str() {
+        crate::OPENAI => crate::OpenAiProvider::new().issue(account).await,
+        crate::GEMINI => crate::GeminiProvider::new().issue(account).await,
+        _ => {
+            issue_access_with(
+                &crate::network::plain(),
+                &OAuthEndpoints::default(),
+                account,
+            )
+            .await
+        }
+    }
+}
+
+fn no_refresh(account: &Account) -> ProviderError {
+    auth_error(format!(
+        "account '{}' holds no refresh token here",
+        account.name
+    ))
+}
+
+/// The host's side of a push: the fresh token of the delegated `account` takes the place of the
+/// one in use, the holder kept. Refused for an account that is not delegated here.
+pub async fn receive(account: &Account, token: AccessToken) -> Result<(), ProviderError> {
+    let _lock = lock_beside(&account.path).await?;
+    let current = Delegation::read(&account.path)?
+        .ok_or_else(|| auth_error(format!("account '{}' is not delegated here", account.name)))?;
+    Delegation::new(current.provider, token, current.holder).write(&account.path)
 }
 
 pub async fn issue_access_with(
@@ -118,10 +173,7 @@ pub async fn issue_access_with(
     account: &Account,
 ) -> Result<AccessToken, ProviderError> {
     if account.method != Method::Oauth || Delegation::read(&account.path)?.is_some() {
-        return Err(auth_error(format!(
-            "account '{}' holds no refresh token here",
-            account.name
-        )));
+        return Err(no_refresh(account));
     }
     let file = account.token_file();
     let tokens = file
@@ -131,6 +183,7 @@ pub async fn issue_access_with(
     Ok(AccessToken {
         access: tokens.access,
         expires: tokens.expires,
+        account_id: None,
     })
 }
 
@@ -159,7 +212,7 @@ pub(crate) async fn delegated_access(
     }
     match holder.fresh(&current.holder, account).await {
         Ok(token) => {
-            let renewed = Delegation::new(token, current.holder);
+            let renewed = Delegation::new(current.provider, token, current.holder);
             renewed.write(&account.path)?;
             Ok(renewed.token.access)
         }
@@ -209,6 +262,7 @@ mod tests {
             answer: answer.map(|(access, expires)| AccessToken {
                 access: Secret::new(access),
                 expires,
+                account_id: None,
             }),
             asked: Mutex::new(Vec::new()),
         }
@@ -217,9 +271,11 @@ mod tests {
     fn delegated(dir: &Path, access: &str, expires: u64) -> Account {
         let path = dir.join("auth.json");
         Delegation::new(
+            crate::ANTHROPIC,
             AccessToken {
                 access: Secret::new(access),
                 expires,
+                account_id: None,
             },
             "poste",
         )
@@ -304,6 +360,61 @@ mod tests {
             "delegated account: the workstation poste is unreachable"
         );
         assert!(!error.message.contains("old"));
+    }
+
+    #[tokio::test]
+    async fn a_pushed_token_replaces_the_one_in_use_and_keeps_the_holder() {
+        let dir = dir("pushed");
+        let account = delegated(&dir, "old", now_ms() + 10_000);
+        let fresh = AccessToken {
+            access: Secret::new("new"),
+            expires: now_ms() + 3_600_000,
+            account_id: None,
+        };
+        receive(&account, fresh).await.unwrap();
+        let access = delegated_access(&Pushed, &account, None).await.unwrap();
+        assert_eq!(access.expose(), "new");
+        assert_eq!(account.delegation().unwrap().holder, "poste");
+
+        let plain = dir.join("plain.json");
+        std::fs::write(&plain, "{}").unwrap();
+        let other = Account {
+            path: plain,
+            ..account
+        };
+        let token = AccessToken {
+            access: Secret::new("x"),
+            expires: 1,
+            account_id: None,
+        };
+        assert!(receive(&other, token).await.is_err());
+    }
+
+    #[test]
+    fn a_chatgpt_delegation_keeps_its_provider_and_account_id() {
+        let dir = dir("chatgpt");
+        let path = dir.join("auth.json");
+        let token = AccessToken {
+            access: Secret::new("acc"),
+            expires: 42,
+            account_id: Some("acct-1".into()),
+        };
+        Delegation::new(crate::OPENAI, token, "poste")
+            .write(&path)
+            .unwrap();
+        let read = Delegation::read(&path).unwrap().unwrap();
+        assert_eq!(read.provider, crate::OPENAI);
+        assert_eq!(read.token.account_id.as_deref(), Some("acct-1"));
+    }
+
+    #[tokio::test]
+    async fn without_a_push_the_host_lives_on_its_token_then_says_so() {
+        let dir = dir("waiting");
+        let account = delegated(&dir, "old", now_ms() + 10_000);
+        let access = delegated_access(&Pushed, &account, None).await.unwrap();
+        assert_eq!(access.expose(), "old");
+        let account = delegated(&dir, "old", now_ms() - 1);
+        assert!(delegated_access(&Pushed, &account, None).await.is_err());
     }
 
     #[tokio::test]

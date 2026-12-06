@@ -85,6 +85,9 @@ pub struct GeminiConfig {
     /// How long the `onboardUser` operation may run before the request gives up. The Gemini
     /// CLI never gives up; a request here must not hang on it.
     pub onboard_timeout: Duration,
+    /// The way to the machine that holds the refresh token of the delegated accounts; unset,
+    /// the holder pushes them ([`crate::Pushed`]).
+    pub holder: Option<Arc<dyn crate::TokenHolder>>,
 }
 
 impl Default for GeminiConfig {
@@ -105,6 +108,7 @@ impl Default for GeminiConfig {
             project: env("GOOGLE_CLOUD_PROJECT").or_else(|| env("GOOGLE_CLOUD_PROJECT_ID")),
             onboard_poll: Duration::from_secs(5),
             onboard_timeout: Duration::from_secs(120),
+            holder: None,
         }
     }
 }
@@ -134,6 +138,14 @@ enum Credential {
 }
 
 impl GeminiProvider {
+    /// The holder's side of a delegated login of `account`: see `Inner::issue`.
+    pub(crate) async fn issue(
+        &self,
+        account: &Account,
+    ) -> Result<crate::AccessToken, ProviderError> {
+        self.inner.issue(account).await
+    }
+
     pub fn new() -> Self {
         Self::with_config(GeminiConfig::default())
     }
@@ -311,6 +323,14 @@ impl Inner {
                     account.name
                 ))),
             },
+            Method::Oauth if account.delegation().is_some() => {
+                let holder = self.config.holder.as_deref().unwrap_or(&crate::Pushed);
+                let token = crate::delegation::delegated_access(holder, account, None).await?;
+                Ok(Credential::CodeAssist {
+                    token,
+                    file: account.path.clone(),
+                })
+            }
             Method::Oauth => {
                 let file = account.token_file();
                 let tokens = file.read()?.ok_or_else(|| {
@@ -351,23 +371,49 @@ impl Inner {
         file: &TokenFile,
         tokens: OAuthTokens,
     ) -> Result<Credential, ProviderError> {
-        let google = |token: Secret| Credential::CodeAssist {
-            token,
+        let tokens = self.fresh_tokens(file, tokens).await?;
+        Ok(Credential::CodeAssist {
+            token: tokens.access,
             file: file.path().to_path_buf(),
-        };
+        })
+    }
+
+    async fn fresh_tokens(
+        &self,
+        file: &TokenFile,
+        tokens: OAuthTokens,
+    ) -> Result<OAuthTokens, ProviderError> {
         if tokens.expires > auth::now_ms() + REFRESH_MARGIN_MS {
-            return Ok(google(tokens.access));
+            return Ok(tokens);
         }
         let _lock = file.lock().await?;
         let current = file
             .read()?
             .ok_or_else(|| auth::auth_error("the Google login disappeared"))?;
         if current.expires > auth::now_ms() + REFRESH_MARGIN_MS {
-            return Ok(google(current.access));
+            return Ok(current);
         }
         let renewed = self.refresh(&current).await?;
         file.write(&renewed)?;
-        Ok(google(renewed.access))
+        Ok(renewed)
+    }
+
+    /// The holder's side of a delegated Google login: its access token, renewed here when it
+    /// nears its expiry. Never the refresh token.
+    pub(crate) async fn issue(
+        &self,
+        account: &Account,
+    ) -> Result<crate::AccessToken, ProviderError> {
+        let file = account.token_file();
+        let tokens = file
+            .read()?
+            .ok_or_else(|| auth::auth_error(format!("account '{}' has no login", account.name)))?;
+        let tokens = self.fresh_tokens(&file, tokens).await?;
+        Ok(crate::AccessToken {
+            access: tokens.access,
+            expires: tokens.expires,
+            account_id: None,
+        })
     }
 
     /// The OAuth refresh: a form-encoded POST. Google answers with a new access token and, as a

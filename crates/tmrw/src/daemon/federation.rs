@@ -68,10 +68,14 @@ pub(super) struct Federation {
     hosts: BTreeMap<String, Host>,
     placed: BTreeMap<i64, Placed>,
     looked: Option<Instant>,
+    /// The logins this machine delegated: each look at a host pushes their fresh tokens.
+    issuer: super::accounts::Registered,
+    /// This machine as its delegations name it.
+    holder: String,
 }
 
 impl Federation {
-    pub(super) fn new(ssh: Ssh, remotes: PathBuf, file: PathBuf) -> Self {
+    pub(super) fn new(ssh: Ssh, remotes: PathBuf, file: PathBuf, accounts: PathBuf) -> Self {
         let placed = std::fs::read_to_string(&file)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
@@ -83,6 +87,8 @@ impl Federation {
             hosts: BTreeMap::new(),
             placed,
             looked: None,
+            issuer: super::accounts::Registered(accounts),
+            holder: super::system::hostname(),
         }
     }
 
@@ -121,6 +127,10 @@ impl Federation {
     async fn look(&self, host: &str) -> Option<Host> {
         let mut client = self.ssh.client(host).ok()?;
         client.status().await.ok()?;
+        let push = super::accounts::TokenPush::new(&self.issuer, &self.holder);
+        if let Err(reason) = push.run(&mut client).await {
+            tracing::debug!(%host, "no token pushed: {reason}");
+        }
         let list = client.call(protocol::JOB_LIST, Value::Null).await.ok()?;
         let cards = serde_json::from_value(list).ok()?;
         let script =

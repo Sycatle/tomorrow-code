@@ -197,54 +197,27 @@ const UNREACHABLE: Localized = Localized::new(
     "delegated account: the workstation {} is unreachable",
 );
 
-/// The holder of the delegated accounts of this host, the machine that sent them, reached over
-/// the SSH bridge to its daemon (`account.token`). The token comes back on the bridge's stdout,
-/// never in a command line.
+/// The holder of the delegated accounts of this host, the machine that sent them. The holder
+/// pushes fresh tokens over the bridge it opens here (`account.delegate`): this host never
+/// connects back to it, so a workstation behind a NAT or a laptop still renews for it.
 #[derive(Debug)]
-pub struct SshHolder {
-    ssh: Ssh,
+pub struct PushedHolder {
     lang: Lang,
 }
 
-impl SshHolder {
-    pub fn new(dirs: &Dirs, lang: Lang) -> Self {
-        Self {
-            ssh: Ssh::from_config(dirs),
-            lang,
-        }
+impl PushedHolder {
+    pub fn new(lang: Lang) -> Self {
+        Self { lang }
     }
 }
 
-impl tmrw_provider::TokenHolder for SshHolder {
+impl tmrw_provider::TokenHolder for PushedHolder {
     fn fresh<'a>(
         &'a self,
         holder: &'a str,
         account: &'a tmrw_provider::Account,
     ) -> futures::future::BoxFuture<'a, Result<tmrw_provider::AccessToken, String>> {
-        Box::pin(async move {
-            let ask = async {
-                let mut client = self.ssh.client(holder).map_err(|error| error.to_string())?;
-                let answer = client
-                    .call(
-                        crate::daemon::protocol::ACCOUNT_TOKEN,
-                        serde_json::json!({ "provider": account.provider, "name": account.name }),
-                    )
-                    .await
-                    .map_err(|error| error.to_string())?;
-                match (answer["access"].as_str(), answer["expires"].as_u64()) {
-                    (Some(access), Some(expires)) if !access.is_empty() => {
-                        Ok(tmrw_provider::AccessToken {
-                            access: tmrw_provider::Secret::new(access),
-                            expires,
-                        })
-                    }
-                    _ => Err("the holder sent no token".to_owned()),
-                }
-            };
-            tokio::time::timeout(PROBE, ask)
-                .await
-                .map_err(|_| format!("{holder} did not answer"))?
-        })
+        tmrw_provider::Pushed.fresh(holder, account)
     }
 
     fn unreachable(&self, holder: &str) -> String {

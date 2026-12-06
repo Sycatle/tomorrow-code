@@ -33,6 +33,7 @@ fn config(server: &TestServer, dir: &TempDir) -> GeminiConfig {
         project: None,
         onboard_poll: Duration::from_millis(10),
         onboard_timeout: Duration::from_millis(500),
+        holder: None,
     }
 }
 

@@ -84,7 +84,9 @@ pub use context_management::{
     INLINE_TOOLS_BETA, KEPT_TOOL_USES, ServerClearing, SystemNotice, ThinkingKeep, ToolChange,
     ToolUseClearing,
 };
-pub use delegation::{AccessToken, Delegation, TokenHolder, issue_access, issue_access_with};
+pub use delegation::{
+    AccessToken, Delegation, Pushed, TokenHolder, issue_access, issue_access_with, receive,
+};
 pub use fallback::FallbackProvider;
 pub use gemini::{GeminiConfig, GeminiProvider};
 pub use key_helper::{ApiKeyHelper, DEFAULT_HELPER_TTL};

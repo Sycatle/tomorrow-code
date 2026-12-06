@@ -1,8 +1,9 @@
 //! The accounts of the Vue: the registry of `tmrw auth`, each account with the windows of its last
 //! quota seen, and `SwitchAccount`, which makes another account the default of its provider.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use tmrw_provider::{AccountRegistry, Method, Registry};
@@ -121,56 +122,268 @@ fn view(account: &tmrw_provider::Account) -> Account {
     }
 }
 
-/// `account.token`, asked by a host over the SSH bridge for a delegated account: the access
-/// token of the login held here, renewed under its lock when it nears its expiry. Never the
-/// refresh token; no token reaches the log nor an error.
-pub(super) async fn issue(path: &Path, params: &Value) -> Result<Value, RpcError> {
-    let field = |name: &str| params[name].as_str().unwrap_or_default();
-    let (provider, name) = (field("provider"), field("name"));
+/// `account.delegated`: the accounts of this host whose holder is `params.holder`, with the
+/// expiry of the token in use; never the token.
+pub(super) fn delegated(path: &Path, params: &Value) -> Result<Value, RpcError> {
+    let holder = params["holder"].as_str().unwrap_or_default();
     let registry = AccountRegistry::new(path)
         .load()
         .map_err(|error| RpcError::new(REFUSED, error.message))?;
+    let held: Vec<Value> = registry
+        .accounts
+        .iter()
+        .filter_map(|account| Some((account, account.delegation()?)))
+        .filter(|(_, delegation)| delegation.holder == holder)
+        .map(|(account, delegation)| {
+            json!({
+                "provider": account.provider,
+                "name": account.name,
+                "expires": delegation.token.expires,
+            })
+        })
+        .collect();
+    Ok(Value::Array(held))
+}
+
+/// `account.delegate`: a fresh access token of a delegated account, pushed by its holder over
+/// the bridge it opened. No token reaches the log nor an error.
+pub(super) async fn receive(path: &Path, params: &Value) -> Result<Value, RpcError> {
+    let field = |name: &str| params[name].as_str().unwrap_or_default();
+    let (provider, name) = (field("provider"), field("name"));
+    let refused = |message: String| RpcError::new(REFUSED, message);
+    let registry = AccountRegistry::new(path)
+        .load()
+        .map_err(|error| refused(error.message))?;
     let account = registry
         .get(provider, name)
-        .ok_or_else(|| RpcError::new(REFUSED, format!("no account {provider}/{name} here")))?;
-    let token = tmrw_provider::issue_access(account)
+        .ok_or_else(|| refused(format!("no account {provider}/{name} here")))?;
+    let (Some(access), Some(expires)) = (
+        params["access"]
+            .as_str()
+            .filter(|access| !access.is_empty()),
+        params["expires"].as_u64(),
+    ) else {
+        return Err(refused("no token in the push".to_owned()));
+    };
+    let token = tmrw_provider::AccessToken {
+        access: tmrw_provider::Secret::new(access),
+        expires,
+        account_id: params["account_id"].as_str().map(str::to_owned),
+    };
+    tmrw_provider::receive(account, token)
         .await
-        .map_err(|error| RpcError::new(REFUSED, error.message))?;
-    Ok(json!({ "access": token.access, "expires": token.expires }))
+        .map_err(|error| refused(error.message))?;
+    Ok(Value::Null)
+}
+
+/// The calls the holder makes on a host, over the bridge in use; a double in the tests.
+pub(super) trait Bridge: Send {
+    fn call<'a>(
+        &'a mut self,
+        method: &'a str,
+        params: Value,
+    ) -> BoxFuture<'a, Result<Value, String>>;
+}
+
+impl Bridge for super::client::Client {
+    fn call<'a>(
+        &'a mut self,
+        method: &'a str,
+        params: Value,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            super::client::Client::call(self, method, params)
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+}
+
+/// The fresh access tokens of the logins held here; a double in the tests.
+pub(super) trait Issuer: Send + Sync {
+    fn issue<'a>(
+        &'a self,
+        provider: &'a str,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<tmrw_provider::AccessToken, String>>;
+}
+
+/// The logins of the registry at `path`, renewed under their lock when they near their expiry.
+pub(super) struct Registered(pub(super) PathBuf);
+
+impl Issuer for Registered {
+    fn issue<'a>(
+        &'a self,
+        provider: &'a str,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<tmrw_provider::AccessToken, String>> {
+        Box::pin(async move {
+            let registry = AccountRegistry::new(&self.0)
+                .load()
+                .map_err(|error| error.message)?;
+            let account = registry
+                .get(provider, name)
+                .ok_or_else(|| format!("no account {provider}/{name} here"))?;
+            tmrw_provider::issue_access(account)
+                .await
+                .map_err(|error| error.message)
+        })
+    }
+}
+
+/// The holder's side (decision « Comptes OAuth sur plusieurs hôtes »): on the bridge this machine
+/// opens to a host, the logins it delegated there get the token in use here whenever it differs
+/// from the host's (renewed, or rotated). The host never has to reach this machine.
+pub(super) struct TokenPush<'a> {
+    issuer: &'a dyn Issuer,
+    /// This machine as the delegations name it.
+    holder: &'a str,
+}
+
+impl<'a> TokenPush<'a> {
+    pub(super) fn new(issuer: &'a dyn Issuer, holder: &'a str) -> Self {
+        Self { issuer, holder }
+    }
+
+    /// How many tokens went to the host.
+    pub(super) async fn run(&self, host: &mut dyn Bridge) -> Result<usize, String> {
+        let held = host
+            .call(
+                super::protocol::ACCOUNT_DELEGATED,
+                json!({ "holder": self.holder }),
+            )
+            .await?;
+        let mut pushed = 0;
+        for entry in held.as_array().into_iter().flatten() {
+            let field = |name: &str| entry[name].as_str().unwrap_or_default();
+            let (provider, name) = (field("provider"), field("name"));
+            let token = match self.issuer.issue(provider, name).await {
+                Ok(token) => token,
+                Err(reason) => {
+                    tracing::warn!(account = %name, "no token to push: {reason}");
+                    continue;
+                }
+            };
+            if entry["expires"].as_u64() == Some(token.expires) {
+                continue;
+            }
+            let push = json!({
+                "provider": provider,
+                "name": name,
+                "access": token.access,
+                "expires": token.expires,
+                "account_id": token.account_id,
+            });
+            host.call(super::protocol::ACCOUNT_DELEGATE, push).await?;
+            pushed += 1;
+        }
+        Ok(pushed)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::protocol;
     use super::*;
 
-    #[tokio::test]
-    async fn a_host_gets_the_access_token_and_never_the_refresh_token() {
-        let dir = tempfile::tempdir().unwrap();
-        let tokens = dir.path().join("work.json");
-        std::fs::write(
-            &tokens,
-            r#"{"anthropic": {"type": "oauth", "access": "acc", "refresh": "ref",
-                              "expires": 4102444800000}}"#,
-        )
-        .unwrap();
-        let path = dir.path().join("accounts.json");
+    /// A host whose daemon is this one, on the registry at `path`.
+    struct Host(PathBuf, Vec<String>);
+
+    impl Bridge for Host {
+        fn call<'a>(
+            &'a mut self,
+            method: &'a str,
+            params: Value,
+        ) -> BoxFuture<'a, Result<Value, String>> {
+            self.1.push(method.to_owned());
+            Box::pin(async move {
+                match method {
+                    protocol::ACCOUNT_DELEGATED => delegated(&self.0, &params),
+                    _ => receive(&self.0, &params).await,
+                }
+                .map_err(|error| error.message().to_owned())
+            })
+        }
+    }
+
+    struct Desk(u64);
+
+    impl Issuer for Desk {
+        fn issue<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<tmrw_provider::AccessToken, String>> {
+            let expires = self.0;
+            Box::pin(async move {
+                Ok(tmrw_provider::AccessToken {
+                    access: tmrw_provider::Secret::new("fresh"),
+                    expires,
+                    account_id: Some("acct".into()),
+                })
+            })
+        }
+    }
+
+    fn host_with_delegation(dir: &Path, provider: &str, holder: &str) -> PathBuf {
+        let tokens = dir.join("sent.json");
+        let delegation = tmrw_provider::Delegation::new(
+            provider,
+            tmrw_provider::AccessToken {
+                access: tmrw_provider::Secret::new("old"),
+                expires: 1_000,
+                account_id: None,
+            },
+            holder,
+        );
+        std::fs::write(&tokens, delegation.to_bytes()).unwrap();
+        let path = dir.join("accounts.json");
         std::fs::write(
             &path,
             format!(
-                r#"{{"version": 1, "accounts": [{{"provider": "anthropic", "name": "work",
-                     "method": "oauth", "source": "tmrw", "path": {:?}}}]}}"#,
-                tokens
+                r#"{{"version": 1, "accounts": [{{"provider": "{provider}", "name": "work",
+                     "method": "oauth", "source": "tmrw", "path": {tokens:?}}}]}}"#
             ),
         )
         .unwrap();
-        let params = json!({ "provider": "anthropic", "name": "work" });
-        let answer = issue(&path, &params).await.unwrap();
-        assert_eq!(
-            answer,
-            json!({ "access": "acc", "expires": 4_102_444_800_000_u64 })
-        );
-        let absent = json!({ "provider": "anthropic", "name": "other" });
-        assert!(issue(&path, &absent).await.is_err());
+        path
+    }
+
+    #[tokio::test]
+    async fn the_desk_pushes_a_fresh_token_over_its_own_bridge_to_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = host_with_delegation(dir.path(), "openai", "poste");
+        let mut host = Host(path.clone(), Vec::new());
+        let pushed = TokenPush::new(&Desk(2_000), "poste")
+            .run(&mut host)
+            .await
+            .unwrap();
+        assert_eq!(pushed, 1);
+        let registry = AccountRegistry::new(&path).load().unwrap();
+        let delegation = registry
+            .get("openai", "work")
+            .unwrap()
+            .delegation()
+            .unwrap();
+        assert_eq!(delegation.token.access.expose(), "fresh");
+        assert_eq!(delegation.token.expires, 2_000);
+        assert_eq!(delegation.token.account_id.as_deref(), Some("acct"));
+        assert_eq!(delegation.holder, "poste");
+
+        // Up to date: nothing more goes.
+        host.1.clear();
+        let again = TokenPush::new(&Desk(2_000), "poste").run(&mut host).await;
+        assert_eq!(again, Ok(0));
+        assert_eq!(host.1, [protocol::ACCOUNT_DELEGATED]);
+    }
+
+    #[tokio::test]
+    async fn the_logins_of_another_holder_are_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = host_with_delegation(dir.path(), "gemini", "portable");
+        let mut host = Host(path, Vec::new());
+        let pushed = TokenPush::new(&Desk(2_000), "poste").run(&mut host).await;
+        assert_eq!(pushed, Ok(0));
     }
 
     #[tokio::test]

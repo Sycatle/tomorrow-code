@@ -92,6 +92,9 @@ pub struct OpenAiConfig {
     /// and `prompt_cache_options.ttl` for the newer ones. This client sends only one of them per
     /// request, the one the model has, so that a lifetime is never asked for twice.
     pub explicit_cache: Option<ExplicitCache>,
+    /// The way to the machine that holds the refresh token of the delegated accounts; unset,
+    /// the holder pushes them ([`crate::Pushed`]).
+    pub holder: Option<Arc<dyn crate::TokenHolder>>,
 }
 
 /// How long an explicit cache write is kept, and what it costs: the default one (30 minutes,
@@ -143,6 +146,7 @@ impl Default for OpenAiConfig {
             accounts: None,
             cache_retention: None,
             explicit_cache: None,
+            holder: None,
         }
     }
 }
@@ -202,6 +206,14 @@ enum Credential {
 }
 
 impl OpenAiProvider {
+    /// The holder's side of a delegated login of `account`: see `Inner::issue`.
+    pub(crate) async fn issue(
+        &self,
+        account: &Account,
+    ) -> Result<crate::AccessToken, ProviderError> {
+        self.inner.issue(account).await
+    }
+
     pub fn new() -> Self {
         Self::with_config(OpenAiConfig::default())
     }
@@ -434,6 +446,14 @@ impl Inner {
                     account.name
                 ))),
             },
+            Method::Oauth if let Some(delegation) = account.delegation() => {
+                let holder = self.config.holder.as_deref().unwrap_or(&crate::Pushed);
+                let token = crate::delegation::delegated_access(holder, account, None).await?;
+                Ok(Credential::ChatGpt {
+                    token,
+                    account_id: delegation.token.account_id,
+                })
+            }
             Method::Oauth => {
                 let file = account.token_file();
                 let tokens = file.read()?.ok_or_else(|| {
@@ -478,19 +498,46 @@ impl Inner {
         file: &TokenFile,
         tokens: OAuthTokens,
     ) -> Result<Credential, ProviderError> {
+        let tokens = self.fresh_tokens(file, tokens).await?;
+        Ok(chatgpt(file, tokens.access))
+    }
+
+    async fn fresh_tokens(
+        &self,
+        file: &TokenFile,
+        tokens: OAuthTokens,
+    ) -> Result<OAuthTokens, ProviderError> {
         if tokens.expires > auth::now_ms() + REFRESH_MARGIN_MS {
-            return Ok(chatgpt(file, tokens.access));
+            return Ok(tokens);
         }
         let _lock = file.lock().await?;
         let current = file
             .read()?
             .ok_or_else(|| auth::auth_error("the ChatGPT login disappeared"))?;
         if current.expires > auth::now_ms() + REFRESH_MARGIN_MS {
-            return Ok(chatgpt(file, current.access));
+            return Ok(current);
         }
         let (renewed, id_token) = self.refresh(&current).await?;
         file.write_with_id(&renewed, id_token.as_ref())?;
-        Ok(chatgpt(file, renewed.access))
+        Ok(renewed)
+    }
+
+    /// The holder's side of a delegated ChatGPT login: its access token, renewed here when it
+    /// nears its expiry, and the account it belongs to. Never the refresh token.
+    pub(crate) async fn issue(
+        &self,
+        account: &Account,
+    ) -> Result<crate::AccessToken, ProviderError> {
+        let file = account.token_file();
+        let tokens = file
+            .read()?
+            .ok_or_else(|| auth::auth_error(format!("account '{}' has no login", account.name)))?;
+        let tokens = self.fresh_tokens(&file, tokens).await?;
+        Ok(crate::AccessToken {
+            access: tokens.access,
+            expires: tokens.expires,
+            account_id: file.account_id(),
+        })
     }
 
     /// The OAuth refresh: a form-encoded POST, which the token endpoint of OpenAI requires.

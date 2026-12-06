@@ -32,6 +32,7 @@ fn config(server: &TestServer, dir: &TempDir) -> OpenAiConfig {
         accounts: None,
         cache_retention: None,
         explicit_cache: None,
+        holder: None,
     }
 }
 
@@ -1112,6 +1113,39 @@ fn usage_limit(headers: bool) -> Reply {
         ]),
         false => reply,
     }
+}
+
+#[tokio::test]
+async fn a_delegated_chatgpt_login_sends_the_pushed_token_and_its_account() {
+    let server = TestServer::start(vec![Reply::sse(&fixture_text("openai_text.sse"))]).await;
+    let dir = TempDir::new();
+    let path = dir.join("sent/auth.json");
+    let delegation = tmrw_provider::Delegation::new(
+        OPENAI,
+        tmrw_provider::AccessToken {
+            access: Secret::new(jwt(FAR, "plus")),
+            expires: FAR,
+            account_id: Some("acct-desk".into()),
+        },
+        "poste",
+    );
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, delegation.to_bytes()).unwrap();
+    let account = Account {
+        provider: OPENAI.into(),
+        name: "desk".into(),
+        method: Method::Oauth,
+        source: Source::Tmrw,
+        path,
+        quota: None,
+    };
+    let (provider, _) = with_accounts(&server, &dir, &[account]).await;
+
+    let events = run(&provider, gpt()).await;
+
+    done(&events);
+    let request = &server.requests()[0];
+    assert_eq!(request.headers["chatgpt-account-id"], "acct-desk");
 }
 
 #[tokio::test]

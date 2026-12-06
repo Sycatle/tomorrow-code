@@ -233,6 +233,7 @@ impl Supervisor {
             crate::remote::Ssh::from_config(&dirs),
             dirs.config().join("remotes.json"),
             journal.with_file_name("remote-nodes.json"),
+            dirs.accounts_registry(),
         );
         let config = tmrw_config::Config::load(&cwd, dirs.config());
         let profile = config.guard_profile().unwrap_or("fast").to_owned();
@@ -623,8 +624,12 @@ impl Connection {
             protocol::TELEPORT_CODE_IMPORT => {
                 super::teleport::code_import(state.journal.as_deref(), params).await
             }
-            protocol::ACCOUNT_TOKEN => match tmrw_config::Dirs::from_env() {
-                Ok(dirs) => super::accounts::issue(&dirs.accounts_registry(), params).await,
+            protocol::ACCOUNT_DELEGATED => match tmrw_config::Dirs::from_env() {
+                Ok(dirs) => super::accounts::delegated(&dirs.accounts_registry(), params),
+                Err(error) => Err(RpcError::new(protocol::REFUSED, error.to_string())),
+            },
+            protocol::ACCOUNT_DELEGATE => match tmrw_config::Dirs::from_env() {
+                Ok(dirs) => super::accounts::receive(&dirs.accounts_registry(), params).await,
                 Err(error) => Err(RpcError::new(protocol::REFUSED, error.to_string())),
             },
             protocol::TELEPORT_EXPORT => {

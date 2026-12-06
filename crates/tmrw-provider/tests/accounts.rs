@@ -694,6 +694,7 @@ impl tmrw_provider::TokenHolder for FixedHolder {
             .map(|access| tmrw_provider::AccessToken {
                 access: tmrw_provider::Secret::new(access),
                 expires: FAR,
+                account_id: None,
             })
             .ok_or_else(|| "ssh: no route to host".to_owned());
         Box::pin(async move { answer })
@@ -702,9 +703,11 @@ impl tmrw_provider::TokenHolder for FixedHolder {
 
 fn delegated_store(path: &Path, access: &str, expires: u64) -> Account {
     let delegation = tmrw_provider::Delegation::new(
+        tmrw_provider::ANTHROPIC,
         tmrw_provider::AccessToken {
             access: tmrw_provider::Secret::new(access),
             expires,
+            account_id: None,
         },
         "poste",
     );

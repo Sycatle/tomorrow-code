@@ -1119,26 +1119,27 @@ fn wire(
                 .then(|| LoginSettings::load(&vars).helper())
                 .flatten();
             let account = plan.as_ref().map(|plan| plan.chain[0].name.clone());
+            let lang = SettingsStore::open(Schema::builtin(), &cwd, dirs.config())
+                .lang(|var| std::env::var(var).ok());
+            let holder: Arc<dyn tmrw_provider::TokenHolder> =
+                Arc::new(tmrw::remote::PushedHolder::new(lang));
             let provider: Arc<dyn Provider> = match name {
                 OPENAI => Arc::new(OpenAiProvider::with_config(OpenAiConfig {
                     accounts: plan,
+                    holder: Some(holder),
                     ..OpenAiConfig::default()
                 })),
                 GEMINI => Arc::new(GeminiProvider::with_config(GeminiConfig {
                     accounts: plan,
+                    holder: Some(holder),
                     ..GeminiConfig::default()
                 })),
-                _ => {
-                    let lang = SettingsStore::open(Schema::builtin(), &cwd, dirs.config())
-                        .lang(|var| std::env::var(var).ok());
-                    let holder = tmrw::remote::SshHolder::new(&dirs, lang);
-                    Arc::new(AnthropicProvider::with_config(AnthropicConfig {
-                        accounts: plan,
-                        api_key_helper: helper,
-                        holder: Some(Arc::new(holder)),
-                        ..AnthropicConfig::default()
-                    }))
-                }
+                _ => Arc::new(AnthropicProvider::with_config(AnthropicConfig {
+                    accounts: plan,
+                    api_key_helper: helper,
+                    holder: Some(holder),
+                    ..AnthropicConfig::default()
+                })),
             };
             (account, provider)
         }

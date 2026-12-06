@@ -88,8 +88,9 @@ pub(crate) struct Transfer {
 }
 
 impl Transfer {
-    /// A Claude subscription login leaves as a delegation: its access token and the name of this
-    /// machine, which keeps the refresh token and renews for the host.
+    /// A subscription login (Claude, ChatGPT, Google) leaves as a delegation: its access token
+    /// and the name of this machine, which keeps the refresh token and pushes fresh access tokens
+    /// to the host.
     pub(crate) fn delegation(
         account: &tmrw_provider::Account,
         token: tmrw_provider::AccessToken,
@@ -98,14 +99,20 @@ impl Transfer {
         let mut transfer = Self::named(account)?;
         transfer.source = tmrw_provider::Source::Tmrw.label();
         transfer.file = "auth.json";
-        transfer.tokens = tmrw_provider::Delegation::new(token, holder).to_bytes();
+        transfer.tokens =
+            tmrw_provider::Delegation::new(account.provider.as_str(), token, holder).to_bytes();
         transfer.delegated = true;
         Ok(transfer)
     }
 
     /// Whether `account` leaves as a delegation rather than a copy.
     pub(crate) fn delegates(account: &tmrw_provider::Account) -> bool {
-        account.provider == tmrw_provider::ANTHROPIC
+        [
+            tmrw_provider::ANTHROPIC,
+            tmrw_provider::OPENAI,
+            tmrw_provider::GEMINI,
+        ]
+        .contains(&account.provider.as_str())
             && account.method == tmrw_provider::Method::Oauth
             && account.delegation().is_none()
     }
@@ -501,9 +508,20 @@ mod tests {
             quota: None,
         };
         assert!(Transfer::delegates(&account));
+        for provider in [tmrw_provider::OPENAI, tmrw_provider::GEMINI] {
+            let other = tmrw_provider::Account {
+                provider: provider.into(),
+                ..account.clone()
+            };
+            assert!(
+                Transfer::delegates(&other),
+                "{provider} logins are delegated too"
+            );
+        }
         let token = tmrw_provider::AccessToken {
             access: tmrw_provider::Secret::new("SECRET-ACCESS"),
             expires: 42,
+            account_id: None,
         };
         let transfer = Transfer::delegation(&account, token, "poste").unwrap();
         Bootstrap::new(&shell, &releases("0.2.0"), &local("0.2.0"))
