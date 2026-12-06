@@ -44,17 +44,11 @@ impl Service {
         self.unit.exists()
     }
 
-    pub fn install(&self, log: Option<&Path>, out: &mut dyn Write) -> Result<(), String> {
+    /// Writes the unit, its daemon logging to `log` (the transient daemon's file by default), and
+    /// starts it.
+    pub fn install(&self, log: &Path, out: &mut dyn Write) -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|error| format!("cannot find tmrw: {error}"))?;
-        let mut exec = format!("{} daemon", exe.display());
-        if let Some(log) = log {
-            exec.push_str(&format!(" --log-file {}", log.display()));
-        }
-        exec.push_str(" run --origin service");
-        let text = format!(
-            "[Unit]\nDescription=Tomorrow Code background sessions\n\n[Service]\nExecStart={exec}\n\
-             Restart=on-failure\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
-        );
+        let text = unit_text(&exe, log);
         if let Some(dir) = self.unit.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
@@ -149,6 +143,57 @@ impl Service {
     }
 }
 
+/// The text of `tmrw.service`: the daemon of `exe`, its log in `log`.
+fn unit_text(exe: &Path, log: &Path) -> String {
+    format!(
+        "[Unit]\nDescription=Tomorrow Code background sessions\n\n[Service]\n\
+         ExecStart={} daemon --log-file {} run --origin service\n\
+         Restart=on-failure\nKillMode=process\n\n[Install]\nWantedBy=default.target\n",
+        exe.display(),
+        log.display()
+    )
+}
+
+/// Before the service starts: a transient daemon stops and leaves its background sessions
+/// running, so the service adopts them from their cards (`Jobs::recover`). A foreground daemon is
+/// the person's own and stays: the install is refused while it runs.
+pub async fn hand_over(
+    paths: &DaemonPaths,
+    wait: Duration,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let mut client = match Client::connect(paths.socket()).await {
+        Ok(client) => client,
+        Err(super::CallError::NotRunning) => return Ok(()),
+        Err(error) => return Err(format!("cannot reach the running daemon: {error}")),
+    };
+    let status = client.status().await.map_err(|error| error.to_string())?;
+    match status.origin {
+        protocol::Origin::Service => return Ok(()),
+        protocol::Origin::Foreground => {
+            return Err(format!(
+                "a foreground daemon is running (pid={}): stop it before installing the service",
+                status.pid
+            ));
+        }
+        protocol::Origin::Transient => {}
+    }
+    client
+        .stop(true, wait)
+        .await
+        .map_err(|error| format!("cannot stop the transient daemon: {error}"))?;
+    let deadline = tokio::time::Instant::now() + wait;
+    while paths.socket().exists() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _ = writeln!(
+        out,
+        "took over the transient daemon (pid={}): its background sessions go on under the service",
+        status.pid
+    );
+    Ok(())
+}
+
 fn systemctl(args: &[&str]) -> Result<(), String> {
     let status = Command::new("systemctl")
         .arg("--user")
@@ -241,4 +286,21 @@ fn probe(socket: &Path) -> io::Result<DaemonStatus> {
         .into_result()
         .map_err(|error| io::Error::other(error.message().to_owned()))?;
     serde_json::from_value(json!(result)).map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_unit_keeps_the_log_file() {
+        let text = unit_text(
+            Path::new("/home/u/.local/bin/tmrw"),
+            Path::new("/home/u/.local/state/tmrw/daemon.log"),
+        );
+        assert!(text.contains(
+            "ExecStart=/home/u/.local/bin/tmrw daemon --log-file /home/u/.local/state/tmrw/daemon.log run --origin service\n"
+        ));
+        assert!(text.contains("Restart=on-failure\n"));
+    }
 }

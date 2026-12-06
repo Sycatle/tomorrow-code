@@ -214,7 +214,6 @@ pub async fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> i32 {
-    let log_file = args.log_file.clone();
     if args.join {
         return match crate::join::JoinCode::new(dirs.state()).issue() {
             Ok(code) => {
@@ -247,9 +246,15 @@ pub async fn run(
     match command {
         DaemonCommand::Run { origin } => run_supervisor(paths, origin, err).await,
         DaemonCommand::Connect => connect_bridge(&paths, err).await,
-        DaemonCommand::Install => service_call(dirs, out, err, |service, out| {
-            service.install(log_file.as_deref(), out)
-        }),
+        DaemonCommand::Install => {
+            if let Err(error) = service::hand_over(&paths, STOP_WAIT, out).await {
+                let _ = writeln!(err, "{error}");
+                return 1;
+            }
+            service_call(dirs, out, err, |service, out| {
+                service.install(paths.log(), out)
+            })
+        }
         DaemonCommand::Uninstall => {
             service_call(dirs, out, err, |service, out| service.uninstall(out))
         }
