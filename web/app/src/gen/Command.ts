@@ -19,4 +19,4 @@ edited: string | null, } | { "cmd": "set_autopilot", objective: string, mode: Au
 /**
  * The depth the user picked (Meta+D): `None` lets the core choose from the text.
  */
-autonomous: boolean | null, } | { "cmd": "set_autopilot_global", enabled: boolean, } | { "cmd": "set_auto_switch", enabled: boolean, } | { "cmd": "answer_trust", folder: string, trust: boolean, };
+autonomous: boolean | null, } | { "cmd": "set_autopilot_global", enabled: boolean, } | { "cmd": "set_project_pilot", project: string, enabled: boolean, } | { "cmd": "pilot_next", project: string, } | { "cmd": "set_auto_switch", enabled: boolean, } | { "cmd": "answer_trust", folder: string, trust: boolean, };

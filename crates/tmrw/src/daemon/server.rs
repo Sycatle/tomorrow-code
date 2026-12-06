@@ -647,6 +647,13 @@ impl Connection {
                 .ok_or_else(|| "the daemon has no data folder".to_owned())
                 .and_then(|data| super::pr_set::choose_for(data, &state.work, params))
                 .map_err(|message| RpcError::new(REFUSED, message)),
+            protocol::PILOT_SWITCH | protocol::PILOT_NEXT => state
+                .journal
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .ok_or_else(|| "the daemon has no data folder".to_owned())
+                .and_then(|data| super::autopilot::drive(data, &request.method, params))
+                .map_err(|message| RpcError::new(REFUSED, message)),
             protocol::TRIGGER_FIRE => Self::fire(state, params),
             protocol::WORK_SYNC => {
                 state

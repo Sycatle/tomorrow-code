@@ -6,6 +6,7 @@ import { t } from "../../i18n";
 import { href, navigate, param, project } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
 import { toast } from "../../ui";
+import { ProjectPilot } from "../view/PilotSwitch";
 import { Center, ProgramIcon } from "./Center";
 import { Files, GitPane, SearchPane } from "./Tree";
 import { createWorkspace, type Program } from "./workspace";
@@ -154,6 +155,7 @@ export default function Code() {
             <span class="lbl">{t("code.my_copy")}</span>
           </span>
           <span class="sp" />
+          <ProjectPilot project={pid()} />
           <button class="qo" type="button" onClick={() => setQuick(true)}>
             <Icon name="search" />
             <span>{t("code.open_file")}</span>

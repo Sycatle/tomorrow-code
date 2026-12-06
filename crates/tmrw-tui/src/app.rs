@@ -150,6 +150,8 @@ pub enum Action {
     CycleMode,
     /// Meta+D: switches between direct and autonomous mode.
     ToggleDepth,
+    /// Meta+A: cuts or restarts the backlog pilot of the project.
+    TogglePilot,
     /// Ctrl+F: back from the summary of the last chapter to the full history.
     FullHistory,
     /// Tab: takes the suggestion under the cursor.
@@ -1248,6 +1250,32 @@ impl App {
     }
 
     /// `/depth`: switches between direct and autonomous, and says which one stands.
+    /// Meta+A: cuts the backlog pilot of the project, or restarts it.
+    fn toggle_pilot(&mut self) {
+        let Some(host) = self.host() else {
+            self.notice(Level::Warning, "The pilot is not available in this session.");
+            return;
+        };
+        match host.pilot_switch() {
+            Ok(pilot) => self.notice(Level::Info, pilot.line()),
+            Err(message) => self.notice(Level::Error, format!("Pilot: {message}")),
+        }
+    }
+
+    /// « go »: the next item of the backlog of the project starts.
+    fn go(&mut self) {
+        let Some(host) = self.host() else {
+            return;
+        };
+        match host.pilot_next() {
+            Ok(pilot) => self.notice(
+                Level::Info,
+                format!("Go: the next item of {} starts", pilot.project),
+            ),
+            Err(message) => self.notice(Level::Warning, format!("Go: {message}")),
+        }
+    }
+
     pub(crate) fn toggle_depth(&mut self) {
         let depth = self.depth.unwrap_or(tmrw_core::Depth::Direct).toggled();
         self.depth = Some(depth);
@@ -3760,6 +3788,13 @@ impl App {
                     return Some(self.open_agent(&task.id, &task.name, true));
                 }
             }
+            // Enter on an empty input, with no question to open, no agent running and no turn:
+            // « go », the next item of the project's backlog.
+            Action::Submit
+                if self.composer.is_empty() && !self.is_running() && self.host().is_some() =>
+            {
+                self.go();
+            }
             Action::Submit | Action::OpenQuestions | Action::SendNow => {
                 let queuing = match action {
                     Action::SendNow => Queuing::Now,
@@ -3845,6 +3880,7 @@ impl App {
             Action::Interrupt | Action::Complete => {}
             Action::CycleMode => self.cycle_mode(),
             Action::ToggleDepth => self.toggle_depth(),
+            Action::TogglePilot => self.toggle_pilot(),
             Action::FullHistory => return self.full_history(),
             // As in Claude Code: Ctrl+C clears what is typed, then quits on two presses.
             Action::Quit if !self.composer.is_empty() => {

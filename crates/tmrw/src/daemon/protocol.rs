@@ -30,6 +30,10 @@ pub(crate) const WORK_WATCH: &str = "work.watch";
 /// The repositories of a group ticket, chosen before its work starts.
 pub(crate) const TICKET_REPOS: &str = "ticket.repos";
 pub(crate) const WORK_SYNC: &str = "work.sync";
+/// Cuts or restarts the pilot of the project of `root`: `{on}` sets it, without it flips it.
+pub(crate) const PILOT_SWITCH: &str = "pilot.switch";
+/// The next item of the backlog of the project of `root`, now (« go »).
+pub(crate) const PILOT_NEXT: &str = "pilot.next";
 pub(crate) const TRIGGER_FIRE: &str = "trigger.fire";
 pub(crate) const ROUTINE: &str = "routine";
 pub(crate) const WORK_VISIT: &str = "work.visit";

@@ -385,6 +385,23 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Cuts or restarts the backlog pilot of the project of this session (Meta+A).
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn pilot_switch(&self) -> Result<Pilot, String> {
+        Err("the pilot is not available in this session".to_owned())
+    }
+
+    /// « go »: the next item of the backlog of the project of this session starts now (Enter on
+    /// an empty input).
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn pilot_next(&self) -> Result<Pilot, String> {
+        Err("the pilot is not available in this session".to_owned())
+    }
+
     /// Chooses the repositories of the group that the ticket `ticket` touches (`/ticket repos`);
     /// none forgets the choice. Returns the repositories kept.
     ///
@@ -411,4 +428,25 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
     /// # Errors
     /// A message for the user: the session is unknown, the model is not the provider's.
     fn open(&self, switch: Switch) -> BoxFuture<'static, Result<Opened, String>>;
+}
+
+/// The backlog pilot of a project, as the daemon tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pilot {
+    pub project: String,
+    /// Whether it goes on by itself.
+    pub on: bool,
+    /// Why it stopped, when it did.
+    pub stop: Option<String>,
+}
+
+impl Pilot {
+    /// The line the input shows after Meta+A.
+    pub fn line(&self) -> String {
+        match (self.on, &self.stop) {
+            (false, _) => format!("Pilot of {} cut: Meta+A restarts it", self.project),
+            (true, Some(stop)) => format!("Pilot of {} on, {stop}", self.project),
+            (true, None) => format!("Pilot of {} on", self.project),
+        }
+    }
 }

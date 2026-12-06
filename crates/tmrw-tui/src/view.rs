@@ -5458,4 +5458,57 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         assert!(!app.shows_transcript());
         assert!(app.dialog().form().is_some());
     }
+
+    /// A host that counts the « go » it is asked for.
+    #[derive(Debug, Default)]
+    struct GoHost(std::sync::atomic::AtomicUsize);
+
+    impl crate::host::SessionHost for GoHost {
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn sessions(&self) -> Result<Vec<crate::host::SessionEntry>, String> {
+            Ok(Vec::new())
+        }
+
+        fn open(
+            &self,
+            _switch: crate::host::Switch,
+        ) -> futures::future::BoxFuture<'static, Result<crate::host::Opened, String>> {
+            Box::pin(async { Err("not in this test".to_owned()) })
+        }
+
+        fn pilot_next(&self) -> Result<crate::host::Pilot, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(crate::host::Pilot {
+                project: "/work".into(),
+                on: true,
+                stop: None,
+            })
+        }
+    }
+
+    #[test]
+    fn enter_on_an_empty_input_opens_the_question_first_and_says_go_when_all_is_quiet() {
+        let host = Arc::new(GoHost::default());
+        let gone = || host.0.load(std::sync::atomic::Ordering::Relaxed);
+        let mut first = app().with_host(host.clone());
+        first.apply(Action::Submit);
+        assert_eq!(gone(), 1, "nothing waits, nothing runs: go");
+
+        let mut asked = app().with_host(host.clone());
+        team_at_work(&mut asked);
+        asked.apply(Action::Insert('x'));
+        asked.on_event(&inquiry("q", Some("tests"), &[("A?", "A", false)]));
+        asked.apply(Action::ClearInput);
+        asked.apply(Action::Submit);
+        assert!(asked.dialog().form().is_some(), "the question first");
+        assert_eq!(gone(), 1);
+
+        let mut busy = app().with_host(host.clone());
+        team_at_work(&mut busy);
+        busy.apply(Action::Submit);
+        assert_eq!(gone(), 1, "the team at work: no go");
+    }
 }

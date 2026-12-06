@@ -12,6 +12,7 @@ const CLEAR: Localized = Localized::new("vide la saisie", "clear input");
 const MODEL: Localized = Localized::new("modèle", "model");
 const EFFORT: Localized = Localized::new("effort", "effort");
 const MODE: Localized = Localized::new("mode", "mode");
+const PILOT: Localized = Localized::new("pilote", "pilot");
 const TRANSCRIPT: Localized = Localized::new("récit", "transcript");
 const DETAILS: Localized = Localized::new("équipe et plan", "team and plan");
 const KILL: Localized = Localized::new("arrête les agents", "stop agents");
@@ -113,6 +114,7 @@ pub(crate) fn name(lang: Lang, action: &Action) -> Option<&'static str> {
         Action::ModelPicker => MODEL,
         Action::Effort(_) => EFFORT,
         Action::CycleMode => MODE,
+        Action::TogglePilot => PILOT,
         Action::Transcript => TRANSCRIPT,
         Action::Details => DETAILS,
         Action::KillAgents => KILL,

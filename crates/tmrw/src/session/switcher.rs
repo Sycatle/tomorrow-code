@@ -831,6 +831,29 @@ impl Inner {
     }
 }
 
+impl Switcher {
+    /// Drives the backlog pilot of the project of this session through the daemon.
+    fn pilot(&self, method: &'static str) -> Result<tmrw_tui::Pilot, String> {
+        let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+        let paths = crate::daemon::DaemonPaths::from_dirs(&dirs, None);
+        let params = serde_json::json!({ "root": self.inner.cwd });
+        let answer = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?
+                .block_on(crate::daemon::sessions::call(&paths, method, params))
+        })
+        .join()
+        .map_err(|_| "the call panicked".to_owned())??;
+        Ok(tmrw_tui::Pilot {
+            project: answer["project"].as_str().unwrap_or_default().to_owned(),
+            on: answer["on"].as_bool().unwrap_or(false),
+            stop: answer["stop"].as_str().map(str::to_owned),
+        })
+    }
+}
+
 impl SessionHost for Switcher {
     fn accounts(&self) -> Vec<(String, String)> {
         let Ok(dirs) = tmrw_config::Dirs::from_env() else {
@@ -1128,6 +1151,14 @@ impl SessionHost for Switcher {
         })
         .join()
         .map_err(|_| "the fork panicked".to_owned())?
+    }
+
+    fn pilot_switch(&self) -> Result<tmrw_tui::Pilot, String> {
+        self.pilot(crate::daemon::protocol::PILOT_SWITCH)
+    }
+
+    fn pilot_next(&self) -> Result<tmrw_tui::Pilot, String> {
+        self.pilot(crate::daemon::protocol::PILOT_NEXT)
     }
 
     fn ticket_repos(&self, ticket: &str, repos: &[String]) -> Result<Vec<String>, String> {

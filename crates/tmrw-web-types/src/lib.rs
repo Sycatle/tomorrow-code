@@ -876,6 +876,15 @@ pub enum Command {
     SetAutopilotGlobal {
         enabled: bool,
     },
+    /// Cuts or restarts the pilot of one project.
+    SetProjectPilot {
+        project: String,
+        enabled: bool,
+    },
+    /// The next item of the project's backlog, now (« go »).
+    PilotNext {
+        project: String,
+    },
     SetAutoSwitch {
         enabled: bool,
     },
