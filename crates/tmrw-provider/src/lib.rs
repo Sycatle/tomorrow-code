@@ -85,7 +85,7 @@ pub use context_management::{
     ToolUseClearing,
 };
 pub use delegation::{
-    AccessToken, Delegation, Pushed, TokenHolder, issue_access, issue_access_with, receive,
+    AccessToken, Delegation, Pushed, TokenHolder, issue_access, issue_access_after, issue_access_with, receive,
 };
 pub use fallback::FallbackProvider;
 pub use gemini::{GeminiConfig, GeminiProvider};

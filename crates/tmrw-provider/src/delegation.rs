@@ -37,6 +37,9 @@ pub struct Delegation {
     pub token: AccessToken,
     /// The holder as the host reaches it over SSH.
     pub holder: String,
+    /// When the host received the token (Unix milliseconds; 0 when unknown): with `expires`, the
+    /// lifetime the holder renews the token against.
+    pub received: u64,
 }
 
 impl Delegation {
@@ -45,6 +48,17 @@ impl Delegation {
             provider: provider.into(),
             token,
             holder: holder.into(),
+            received: now_ms(),
+        }
+    }
+
+    /// Whether less than a quarter of the token's lifetime is left at `now` (Unix milliseconds):
+    /// its holder then pushes a fresh one. A token of unknown age is due within the margin.
+    pub fn due(&self, now: u64) -> bool {
+        let left = self.token.expires.saturating_sub(now);
+        match self.received {
+            0 => left <= REFRESH_MARGIN_MS,
+            received => left < self.token.expires.saturating_sub(received) / 4,
         }
     }
 
@@ -65,15 +79,18 @@ impl Delegation {
         else {
             return Ok(None);
         };
-        Ok(Some(Self::new(
-            provider.as_str(),
-            AccessToken {
-                access: Secret::new(access),
-                expires,
-                account_id: text("account_id").map(str::to_owned),
-            },
-            holder,
-        )))
+        Ok(Some(Self {
+            received: entry["received"].as_u64().unwrap_or_default(),
+            ..Self::new(
+                provider.as_str(),
+                AccessToken {
+                    access: Secret::new(access),
+                    expires,
+                    account_id: text("account_id").map(str::to_owned),
+                },
+                holder,
+            )
+        }))
     }
 
     /// The content of the file, as it travels to the host.
@@ -87,6 +104,7 @@ impl Delegation {
             "access": self.token.access,
             "expires": self.token.expires,
             "holder": self.holder,
+            "received": self.received,
         });
         if let Some(id) = &self.token.account_id {
             entry["account_id"] = json!(id);
@@ -134,17 +152,24 @@ impl TokenHolder for Pushed {
 /// The holder's side: the access token of a local subscription login of `account` (Claude,
 /// ChatGPT or Google), renewed under its lock when it nears its expiry. Never the refresh token.
 pub async fn issue_access(account: &Account) -> Result<AccessToken, ProviderError> {
+    issue_access_after(account, 0).await
+}
+
+/// [`issue_access`], renewed as well when the token would not outlive `after` (Unix
+/// milliseconds): the holder replaces a token a host has used most of.
+pub async fn issue_access_after(account: &Account, after: u64) -> Result<AccessToken, ProviderError> {
     if Delegation::read(&account.path)?.is_some() {
         return Err(no_refresh(account));
     }
     match account.provider.as_str() {
-        crate::OPENAI => crate::OpenAiProvider::new().issue(account).await,
-        crate::GEMINI => crate::GeminiProvider::new().issue(account).await,
+        crate::OPENAI => crate::OpenAiProvider::new().issue(account, after).await,
+        crate::GEMINI => crate::GeminiProvider::new().issue(account, after).await,
         _ => {
             issue_access_with(
                 &crate::network::plain(),
                 &OAuthEndpoints::default(),
                 account,
+                after,
             )
             .await
         }
@@ -171,6 +196,7 @@ pub async fn issue_access_with(
     http: &reqwest::Client,
     endpoints: &OAuthEndpoints,
     account: &Account,
+    after: u64,
 ) -> Result<AccessToken, ProviderError> {
     if account.method != Method::Oauth || Delegation::read(&account.path)?.is_some() {
         return Err(no_refresh(account));
@@ -179,7 +205,7 @@ pub async fn issue_access_with(
     let tokens = file
         .read()?
         .ok_or_else(|| auth_error(format!("account '{}' has no login", account.name)))?;
-    let tokens = auth::renew(http, endpoints, &file, tokens).await?;
+    let tokens = auth::renew(http, endpoints, &file, tokens, after).await?;
     Ok(AccessToken {
         access: tokens.access,
         expires: tokens.expires,
@@ -360,6 +386,32 @@ mod tests {
             "delegated account: the workstation poste is unreachable"
         );
         assert!(!error.message.contains("old"));
+    }
+
+    #[test]
+    fn a_token_is_due_with_a_quarter_of_its_lifetime_left_and_its_age_is_kept() {
+        let token = |expires| AccessToken {
+            access: Secret::new("a"),
+            expires,
+            account_id: None,
+        };
+        let delegation = Delegation {
+            received: 1_000_000,
+            ..Delegation::new("anthropic", token(5_000_000), "poste")
+        };
+        assert!(!delegation.due(3_000_000), "half its life is left");
+        assert!(!delegation.due(4_000_000), "a quarter is left");
+        assert!(delegation.due(4_100_000));
+        let dir = dir("received");
+        let path = dir.join("d.json");
+        delegation.write(&path).unwrap();
+        assert_eq!(Delegation::read(&path).unwrap().unwrap().received, 1_000_000);
+        let unknown = Delegation {
+            received: 0,
+            ..delegation
+        };
+        assert!(!unknown.due(4_100_000), "without its age, only the margin counts");
+        assert!(unknown.due(5_000_000 - REFRESH_MARGIN_MS));
     }
 
     #[tokio::test]

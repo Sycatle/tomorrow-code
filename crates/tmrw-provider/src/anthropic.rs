@@ -472,7 +472,7 @@ impl Inner {
         file: &TokenFile,
         tokens: OAuthTokens,
     ) -> Result<Credential, ProviderError> {
-        auth::renew(&self.http, &self.config.oauth, file, tokens)
+        auth::renew(&self.http, &self.config.oauth, file, tokens, 0)
             .await
             .map(|tokens| Credential::OAuth(tokens.access))
     }

@@ -620,7 +620,8 @@ pub(crate) async fn refresh(
     .await
 }
 
-/// The tokens of `file`, refreshed only when the access token expires within the margin. The
+/// The tokens of `file`, refreshed only when the access token expires within the margin or by
+/// `after`. The
 /// refresh token is shared with the fork or Claude Code and rotates, so the exchange runs under
 /// the file lock, after re-reading the file, and its result goes back to the file the login came
 /// from: one rotation however many callers ask at once.
@@ -629,20 +630,27 @@ pub(crate) async fn renew(
     endpoints: &OAuthEndpoints,
     file: &TokenFile,
     tokens: OAuthTokens,
+    after: u64,
 ) -> Result<OAuthTokens, ProviderError> {
-    if tokens.expires > now_ms() + REFRESH_MARGIN_MS {
+    if fresh_enough(tokens.expires, after) {
         return Ok(tokens);
     }
     let _lock = file.lock().await?;
     let current = file
         .read()?
         .ok_or_else(|| auth_error("the Claude login disappeared; run `tmrw login`"))?;
-    if current.expires > now_ms() + REFRESH_MARGIN_MS {
+    if fresh_enough(current.expires, after) {
         return Ok(current);
     }
     let renewed = refresh(http, endpoints, &current).await?;
     file.write(&renewed)?;
     Ok(renewed)
+}
+
+/// Whether a token that expires at `expires` is kept: it outlives the margin, and `after` (Unix
+/// milliseconds; 0 for no such floor).
+pub(crate) fn fresh_enough(expires: u64, after: u64) -> bool {
+    expires > (now_ms() + REFRESH_MARGIN_MS).max(after)
 }
 
 pub(crate) fn now_ms() -> u64 {

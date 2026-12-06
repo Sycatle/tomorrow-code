@@ -210,8 +210,9 @@ impl OpenAiProvider {
     pub(crate) async fn issue(
         &self,
         account: &Account,
+        after: u64,
     ) -> Result<crate::AccessToken, ProviderError> {
-        self.inner.issue(account).await
+        self.inner.issue(account, after).await
     }
 
     pub fn new() -> Self {
@@ -498,7 +499,7 @@ impl Inner {
         file: &TokenFile,
         tokens: OAuthTokens,
     ) -> Result<Credential, ProviderError> {
-        let tokens = self.fresh_tokens(file, tokens).await?;
+        let tokens = self.fresh_tokens(file, tokens, 0).await?;
         Ok(chatgpt(file, tokens.access))
     }
 
@@ -506,15 +507,16 @@ impl Inner {
         &self,
         file: &TokenFile,
         tokens: OAuthTokens,
+        after: u64,
     ) -> Result<OAuthTokens, ProviderError> {
-        if tokens.expires > auth::now_ms() + REFRESH_MARGIN_MS {
+        if tokens.expires > (auth::now_ms() + REFRESH_MARGIN_MS).max(after) {
             return Ok(tokens);
         }
         let _lock = file.lock().await?;
         let current = file
             .read()?
             .ok_or_else(|| auth::auth_error("the ChatGPT login disappeared"))?;
-        if current.expires > auth::now_ms() + REFRESH_MARGIN_MS {
+        if current.expires > (auth::now_ms() + REFRESH_MARGIN_MS).max(after) {
             return Ok(current);
         }
         let (renewed, id_token) = self.refresh(&current).await?;
@@ -527,12 +529,13 @@ impl Inner {
     pub(crate) async fn issue(
         &self,
         account: &Account,
+        after: u64,
     ) -> Result<crate::AccessToken, ProviderError> {
         let file = account.token_file();
         let tokens = file
             .read()?
             .ok_or_else(|| auth::auth_error(format!("account '{}' has no login", account.name)))?;
-        let tokens = self.fresh_tokens(&file, tokens).await?;
+        let tokens = self.fresh_tokens(&file, tokens, after).await?;
         Ok(crate::AccessToken {
             access: tokens.access,
             expires: tokens.expires,

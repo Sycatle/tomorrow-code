@@ -124,7 +124,8 @@ fn view(account: &tmrw_provider::Account) -> Account {
 }
 
 /// `account.delegated`: the accounts of this host whose holder is `params.holder`, with the
-/// expiry of the token in use; never the token.
+/// expiry of the token in use and whether less than a quarter of its lifetime is left; never the
+/// token.
 pub(super) fn delegated(path: &Path, params: &Value) -> Result<Value, RpcError> {
     let holder = params["holder"].as_str().unwrap_or_default();
     let registry = AccountRegistry::new(path)
@@ -140,6 +141,7 @@ pub(super) fn delegated(path: &Path, params: &Value) -> Result<Value, RpcError> 
                 "provider": account.provider,
                 "name": account.name,
                 "expires": delegation.token.expires,
+                "due": delegation.due(now_ms()),
             })
         })
         .collect();
@@ -177,12 +179,22 @@ pub(super) async fn receive(path: &Path, params: &Value) -> Result<Value, RpcErr
     Ok(Value::Null)
 }
 
+/// Unix time in milliseconds.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// The fresh access tokens of the logins held here; a double in the tests.
 pub(super) trait Issuer: Send + Sync {
+    /// The token in use here, renewed when it would not outlive `after` (Unix milliseconds; 0
+    /// for no such floor).
     fn issue<'a>(
         &'a self,
         provider: &'a str,
         name: &'a str,
+        after: u64,
     ) -> BoxFuture<'a, Result<tmrw_provider::AccessToken, String>>;
 }
 
@@ -194,6 +206,7 @@ impl Issuer for Registered {
         &'a self,
         provider: &'a str,
         name: &'a str,
+        after: u64,
     ) -> BoxFuture<'a, Result<tmrw_provider::AccessToken, String>> {
         Box::pin(async move {
             let registry = AccountRegistry::new(&self.0)
@@ -202,7 +215,7 @@ impl Issuer for Registered {
             let account = registry
                 .get(provider, name)
                 .ok_or_else(|| format!("no account {provider}/{name} here"))?;
-            tmrw_provider::issue_access(account)
+            tmrw_provider::issue_access_after(account, after)
                 .await
                 .map_err(|error| error.message)
         })
@@ -235,7 +248,13 @@ impl<'a> TokenPush<'a> {
         for entry in held.as_array().into_iter().flatten() {
             let field = |name: &str| entry[name].as_str().unwrap_or_default();
             let (provider, name) = (field("provider"), field("name"));
-            let token = match self.issuer.issue(provider, name).await {
+            // A token the host has used three quarters of is renewed here, even when this
+            // machine has not needed to: the host gets one with most of its life ahead.
+            let after = match entry["due"].as_bool() {
+                Some(true) => entry["expires"].as_u64().unwrap_or_default() + 1,
+                _ => 0,
+            };
+            let token = match self.issuer.issue(provider, name, after).await {
                 Ok(token) => token,
                 Err(reason) => {
                     tracing::warn!(account = %name, "no token to push: {reason}");
@@ -291,8 +310,13 @@ mod tests {
             &'a self,
             _: &'a str,
             _: &'a str,
+            after: u64,
         ) -> BoxFuture<'a, Result<tmrw_provider::AccessToken, String>> {
-            let expires = self.0;
+            // Renewed for an hour when the token in use would not outlive `after`.
+            let expires = match after > self.0 {
+                true => after + 3_600_000,
+                false => self.0,
+            };
             Box::pin(async move {
                 Ok(tmrw_provider::AccessToken {
                     access: tmrw_provider::Secret::new("fresh"),
@@ -332,7 +356,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = host_with_delegation(dir.path(), "openai", "poste");
         let mut host = Host(path.clone(), Vec::new());
-        let pushed = TokenPush::new(&Desk(2_000), "poste")
+        let hour = now_ms() + 3_600_000;
+        let pushed = TokenPush::new(&Desk(hour), "poste")
             .run(&mut host)
             .await
             .unwrap();
@@ -344,15 +369,49 @@ mod tests {
             .delegation()
             .unwrap();
         assert_eq!(delegation.token.access.expose(), "fresh");
-        assert_eq!(delegation.token.expires, 2_000);
+        assert_eq!(delegation.token.expires, hour);
         assert_eq!(delegation.token.account_id.as_deref(), Some("acct"));
         assert_eq!(delegation.holder, "poste");
 
         // Up to date: nothing more goes.
         host.1.clear();
-        let again = TokenPush::new(&Desk(2_000), "poste").run(&mut host).await;
+        let again = TokenPush::new(&Desk(hour), "poste").run(&mut host).await;
         assert_eq!(again, Ok(0));
         assert_eq!(host.1, [protocol::ACCOUNT_DELEGATED]);
+    }
+
+    #[tokio::test]
+    async fn a_token_with_a_quarter_of_its_life_left_is_renewed_and_pushed_before_it_expires() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = host_with_delegation(dir.path(), "anthropic", "poste");
+        let (now, hour) = (now_ms(), 3_600_000);
+        // Received three hours ago, valid for half an hour more: the same token as the desk's.
+        let worn = tmrw_provider::Delegation {
+            received: now - 3 * hour,
+            ..tmrw_provider::Delegation::new(
+                "anthropic",
+                tmrw_provider::AccessToken {
+                    access: tmrw_provider::Secret::new("old"),
+                    expires: now + hour / 2,
+                    account_id: None,
+                },
+                "poste",
+            )
+        };
+        std::fs::write(dir.path().join("sent.json"), worn.to_bytes()).unwrap();
+        let mut host = Host(path.clone(), Vec::new());
+        let pushed = TokenPush::new(&Desk(now + hour / 2), "poste")
+            .run(&mut host)
+            .await;
+        assert_eq!(pushed, Ok(1));
+        let registry = AccountRegistry::new(&path).load().unwrap();
+        let delegation = registry
+            .get("anthropic", "work")
+            .unwrap()
+            .delegation()
+            .unwrap();
+        assert!(delegation.token.expires > now + hour, "renewed for its full life");
+        assert!(!delegation.due(now_ms()));
     }
 
     #[tokio::test]
