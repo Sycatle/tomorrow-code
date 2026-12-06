@@ -99,7 +99,7 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 ### Charge cognitive et usage intensif (décision du 2026-12-06)
 
 - [ ] G1. Garde verte (fmt), mise à jour jamais à rebours, `doctor` sans panique, tests isolés du journal réel.
-- [ ] P1. État poussé (événements, 30 min, notification) et ligne fixe d'avancement au-dessus de la saisie.
+- [x] P1. État poussé (événements, 30 min, notification) et ligne fixe d'avancement au-dessus de la saisie.
 - [x] P2. Pilote actif par défaut, parallèle jusqu'aux places, arrêt sur exception ; Entrée sur saisie vide = « go ».
 - [x] P3. Quota géré : wrap-up à 85 %, bascule de compte, file « après réouverture » et reprise seule.
 - [ ] P4. Web Push chiffré (VAPID), réponses depuis la notification.
