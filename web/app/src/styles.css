@@ -727,6 +727,24 @@ svg.i {
   text-transform: uppercase;
   color: var(--faint);
 }
+.nav-sub {
+  margin: 8px 10px 2px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.nav .prop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  font-size: 13px;
+}
+.nav .prop .txt {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .nav-grp:first-child {
   margin-top: 0;
 }
