@@ -1,7 +1,7 @@
 //! The prompts the user sends while a turn runs: each waits in a queue the host shows, until it
-//! reaches the model. A prompt steers the turn that runs by default: it joins the next results of
-//! tools, the safe point between two calls (as Claude Code does). One the turn ends before is the
-//! prompt of the next turn. One sent to wait for the end of the turn (Ctrl+Q) never steers it.
+//! reaches the model. A prompt steers the turn that runs by default, at its next safe point: the end
+//! of any call, even within a batch of parallel ones (it then follows the results of the message),
+//! or the end of a streamed answer, which the turn carries on from. Nothing is cut short. One sent to wait for the end of the turn (Ctrl+Q) never steers it.
 //! The prompts still waiting when a turn ends open the next one together, merged into one.
 
 use std::sync::{Arc, Mutex, PoisonError};

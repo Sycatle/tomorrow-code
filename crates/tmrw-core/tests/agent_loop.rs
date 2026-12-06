@@ -2461,3 +2461,146 @@ async fn a_typed_skill_in_context_fork_without_an_agent_fails_as_claude_code_doe
         ]
     );
 }
+
+/// Answers after `ms` milliseconds, alongside the other calls of its message.
+struct Nap;
+
+impl Tool for Nap {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            defer_loading: false,
+            name: "Nap".into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        }
+    }
+
+    fn concurrent(&self) -> bool {
+        true
+    }
+
+    fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(input["ms"].as_u64().unwrap_or(0))).await;
+            Ok("slept".into())
+        })
+    }
+}
+
+/// The latency of a queued prompt: from its enqueueing to its delivery into the turn.
+#[tokio::test]
+async fn a_queued_prompt_steers_the_turn_once_the_first_call_of_a_batch_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let nap = |id: &str, ms: u64| ContentBlock::ToolUse {
+        id: id.into(),
+        name: "Nap".into(),
+        input: json!({ "ms": ms }),
+    };
+    let provider = ScriptedProvider::new(vec![
+        vec![Ok(StreamEvent::MessageDone {
+            message: Message {
+                role: Role::Assistant,
+                content: vec![nap("short", 100), nap("long", 1500)],
+            },
+            usage: usage(1, 1),
+            stop_reason: StopReason::ToolUse,
+        })],
+        text_reply("done", 1, 1),
+    ]);
+    let mut core = Harness::open(AgentConfig {
+        tools: Arc::new(|| {
+            let mut tools = ToolRegistry::new();
+            tools.register(Nap);
+            tools
+        }),
+        ..config(provider.clone(), dir.path())
+    });
+
+    core.prompt("go").await;
+    while !matches!(core.next().await, Event::ToolCall { id, .. } if id == "long") {}
+    let enqueued = std::time::Instant::now();
+    core.commands
+        .send(Command::Enqueue {
+            text: "also this".into(),
+            images: Vec::new(),
+            after_turn: false,
+            prepared: None,
+            now: false,
+        })
+        .await
+        .unwrap();
+    while !matches!(core.next().await, Event::Delivered { .. }) {}
+    let latency = enqueued.elapsed();
+    eprintln!("queued prompt latency: {latency:?}");
+    assert!(latency < Duration::from_millis(1000), "{latency:?}");
+
+    core.turn().await;
+    let history = sent(&provider.requests()[1]);
+    let results = &history[2].content;
+    assert!(
+        matches!(&results[..], [
+        ContentBlock::ToolResult { tool_use_id: a, .. },
+        ContentBlock::ToolResult { tool_use_id: b, .. },
+        ContentBlock::Text { text, .. },
+    ] if a == "short" && b == "long" && text.contains("also this")),
+        "{results:?}"
+    );
+}
+
+/// A prompt queued while the model writes its answer joins the turn once the text ends, without
+/// a turn of its own.
+#[tokio::test]
+async fn a_prompt_queued_during_a_streamed_answer_continues_the_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (gate, opened) = tokio::sync::oneshot::channel::<()>();
+    let opened = Arc::new(Mutex::new(Some(opened)));
+    let streamed = Arc::new(GatedProvider {
+        gate: opened,
+        then: ScriptedProvider::new(vec![text_reply("and this too", 1, 1)]),
+    });
+    let mut core = Harness::open(config(streamed.clone(), dir.path()));
+
+    core.prompt("go").await;
+    while !matches!(core.next().await, Event::TextDelta { .. }) {}
+    core.commands
+        .send(Command::Enqueue {
+            text: "also this".into(),
+            images: Vec::new(),
+            after_turn: false,
+            prepared: None,
+            now: false,
+        })
+        .await
+        .unwrap();
+    while !matches!(core.next().await, Event::Queue { prompts, .. } if !prompts.is_empty()) {}
+    gate.send(()).unwrap();
+    let events = core.turn().await;
+
+    assert!(
+        events.iter().any(|event| matches!(event,
+            Event::Delivered { delivery: Delivery::Steered, text, .. } if text == "also this")),
+        "{events:?}"
+    );
+    assert_eq!(streamed.then.requests().len(), 1, "one turn, two calls");
+}
+
+/// Streams a first answer that ends only once `gate` opens, then replays `then`.
+struct GatedProvider {
+    gate: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
+    then: Arc<ScriptedProvider>,
+}
+
+impl Provider for GatedProvider {
+    fn stream(&self, request: Request) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
+        let Some(gate) = self.gate.lock().unwrap().take() else {
+            return self.then.stream(request);
+        };
+        let [delta, done] = <[_; 2]>::try_from(text_reply("first", 1, 1)).ok().unwrap();
+        futures::stream::iter([delta])
+            .chain(futures::stream::once(async move {
+                gate.await.ok();
+                done
+            }))
+            .boxed()
+    }
+}

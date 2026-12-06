@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Instant;
 
 use futures::{StreamExt, stream};
@@ -2114,6 +2114,19 @@ impl Session {
                 });
             }
             if stop_reason != StopReason::ToolUse || tool_uses.is_empty() {
+                // What the user sent while the text streamed carries the turn on.
+                let steered = match stop_reason {
+                    StopReason::EndTurn => self.prompts.steer().await?,
+                    _ => Vec::new(),
+                };
+                if !steered.is_empty() {
+                    self.record(Message {
+                        role: Role::User,
+                        content: steered,
+                    })
+                    .await;
+                    continue;
+                }
                 match self
                     .end_turn(stop_reason, usage, &mut tools_since_stop)
                     .await?
@@ -2785,6 +2798,7 @@ impl Session {
         let mut results = Vec::with_capacity(calls.len());
         let mut stop: Option<String> = None;
         let mut held: Vec<(Arc<str>, String)> = Vec::new();
+        let steered = Mutex::new(Vec::new());
         // A name off by case becomes the registered one: the budgets and the events know that.
         let mut calls = calls
             .into_iter()
@@ -2819,9 +2833,18 @@ impl Session {
                 })
                 .await?;
             }
+            // What the user sent meanwhile leaves the queue as soon as a call of the group ends,
+            // and follows the results of the message.
+            let steered = &steered;
             let mut outcomes = stream::iter(group.into_iter().zip(limits))
                 .map(|((id, name, input), limit)| async move {
                     let result = self.run_tool(&id, &name, input).await;
+                    if let Ok(blocks) = self.prompts.steer().await {
+                        steered
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .extend(blocks);
+                    }
                     (id, name, limit, result)
                 })
                 .buffered(MAX_PARALLEL_TOOLS);
@@ -2900,6 +2923,7 @@ impl Session {
                 });
             }
         }
+        results.extend(steered.into_inner().unwrap_or_else(PoisonError::into_inner));
         let deferred = !held.is_empty();
         for (id, name) in &held {
             self.defer(id, name, &results).await?;
