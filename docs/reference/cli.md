@@ -100,6 +100,7 @@ Every command and subcommand of `tmrw`, with its options and arguments.
     - [`tmrw project clone`](#tmrw-project-clone)
     - [`tmrw project list`](#tmrw-project-list)
     - [`tmrw project remove`](#tmrw-project-remove)
+    - [`tmrw project host`](#tmrw-project-host)
   - [`tmrw group`](#tmrw-group)
     - [`tmrw group list`](#tmrw-group-list)
     - [`tmrw group rename`](#tmrw-group-rename)
@@ -197,6 +198,7 @@ tmrw [OPTIONS] [PROMPT] [COMMAND]
 | `--no-session-persistence` |  |  |  | Keep the session out of the journal on disk: it cannot be resumed once tmrw exits |
 | `-n`, `--name` | `<NAME>` |  |  | Name the session: shown in the /resume picker, and `-r <name>` resumes it |
 | `--bg` |  |  |  | Start the session in the background, under the daemon, and return at once; `attach`, `logs` and `stop` drive it. With `--resume <id>` it goes on under the same id |
+| `--host` | `<HOST>` |  |  | The host the background session starts on (`local` for this machine); by default the preferred host of the project, else the one with the most free places |
 | `--desktop` |  |  |  | Open the web client in the desktop window instead of the terminal |
 | `--allowedTools` | `<TOOLS>...` |  |  | Comma or space-separated tools to allow, e.g. "Bash(git log:*) Read" |
 | `--disallowedTools` | `<TOOLS>...` |  |  | Comma or space-separated tools to deny |
@@ -1327,7 +1329,7 @@ Create, add, clone, list and archive the projects of the registry
 tmrw project [OPTIONS] <COMMAND>
 ```
 
-Subcommands: [`new`](#tmrw-project-new), [`add`](#tmrw-project-add), [`clone`](#tmrw-project-clone), [`list`](#tmrw-project-list), [`remove`](#tmrw-project-remove).
+Subcommands: [`new`](#tmrw-project-new), [`add`](#tmrw-project-add), [`clone`](#tmrw-project-clone), [`list`](#tmrw-project-list), [`remove`](#tmrw-project-remove), [`host`](#tmrw-project-host).
 
 ## tmrw project new
 
@@ -1388,6 +1390,19 @@ tmrw project remove [OPTIONS] [PROJECT]
 | Argument | Value | Default | Possible values | Description |
 | --- | --- | --- | --- | --- |
 | `[PROJECT]` |  |  |  |  |
+
+## tmrw project host
+
+The host the new sessions of a project or group go to when it is online with room (`preferredHost`); without HOST, the router chooses again
+
+```text
+tmrw project host [OPTIONS] <TARGET> [HOST]
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<TARGET>` |  |  |  |  |
+| `[HOST]` |  |  |  |  |
 
 ## tmrw group
 
