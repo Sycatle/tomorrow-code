@@ -112,7 +112,7 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 
 - [x] W6b. Ensembles de PR : branches de chaque dépôt dans des worktrees de session, jamais `git switch` dans la copie
   de l'utilisateur ; livraison aussi quand la session est inactive ; choix des dépôts au TUI.
-- [ ] X1. TUI : ligne d'attente avec la commande quand il n'y a pas de `description` ; ambre immédiat d'un sous-agent
+- [x] X1. TUI : ligne d'attente avec la commande quand il n'y a pas de `description` ; ambre immédiat d'un sous-agent
   qui attend une permission (rattachée à l'agent par le core) ; version `TMRW_VERSION` dans l'en-tête et partout où
   `CARGO_PKG_VERSION` sert d'identité ; offre d'installation du service par une touche dans l'écran (U7).
 - [x] X2. Web : en-tête de session sans débordement sur mobile, panneau latéral sans recouvrir le fil, bouton Copier
