@@ -31,6 +31,11 @@ impl Share {
         Self { places, folders }
     }
 
+    /// How many sessions it holds at once.
+    pub fn places(&self) -> usize {
+        self.places
+    }
+
     /// Whether one more session fits, the sessions running in `cwds`.
     pub fn has_room<'a>(&self, cwds: impl IntoIterator<Item = &'a Path>) -> bool {
         let taken = cwds

@@ -698,6 +698,16 @@ impl DaemonBackend {
         super::projects::ProjectList::new(&self.data).paths()
     }
 
+    /// `project` when the daemon pilots it.
+    fn piloted_project(&self, project: &str) -> Result<(), Rejected> {
+        if self.piloted_roots().iter().any(|root| root == project) {
+            return Ok(());
+        }
+        Err(Rejected::new(format!(
+            "{project} is not a project of the daemon: add it to pilot its backlog"
+        )))
+    }
+
     fn modes(&self) -> super::autopilot::ModesFile {
         super::autopilot::ModesFile::new(&self.data)
     }
@@ -725,7 +735,12 @@ impl DaemonBackend {
                     .target(&objective.id)
                     .or_else(|| self.work.due(&objective.id));
                 let piloted = roots.contains(&objective.project);
-                super::objectives::aimed(objective, target, piloted)
+                let stop = modes.stop(&objective.project).map(str::to_owned);
+                let mut objective = super::objectives::aimed(objective, target, piloted);
+                if piloted && stop.is_some() {
+                    objective.reason = stop;
+                }
+                objective
             })
             .collect()
     }
@@ -1115,6 +1130,7 @@ impl Backend for DaemonBackend {
             jiff::Timestamp::now().as_second(),
         ));
         let vue = self.vue();
+        let modes = self.modes().load();
         Snapshot {
             seq: vue.seq,
             hosts: vec![Host {
@@ -1133,6 +1149,11 @@ impl Backend for DaemonBackend {
                 .map(|mut project| {
                     (project.ticket_source, project.repo) =
                         self.work.source(Path::new(&project.path));
+                    project.mode = Some(if modes.on(&project.path) {
+                        tmrw_web_types::Autopilot::Auto
+                    } else {
+                        tmrw_web_types::Autopilot::Manual
+                    });
                     project
                 })
                 .collect(),
@@ -1143,7 +1164,7 @@ impl Backend for DaemonBackend {
             objectives,
             settings: Settings {
                 auto_switch,
-                autopilot: self.modes().load().global,
+                autopilot: modes.global,
                 quiet_hours: quiet_hours(),
             },
             ..Snapshot::default()
@@ -1458,6 +1479,18 @@ impl Backend for DaemonBackend {
             }
             Command::SetAutopilotGlobal { enabled } => {
                 self.modes().set_global(enabled).map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::SetProjectPilot { project, enabled } => {
+                self.piloted_project(&project)?;
+                self.modes()
+                    .set_project(&project, enabled)
+                    .map_err(Rejected::new)?;
+                Ok(None)
+            }
+            Command::PilotNext { project } => {
+                self.piloted_project(&project)?;
+                self.modes().set_go(&project, true).map_err(Rejected::new)?;
                 Ok(None)
             }
             Command::JoinHost { code } => {
@@ -2266,7 +2299,7 @@ pub(super) fn session_cap() -> usize {
 
 /// The places a session in `project` shares, the nearest wins: `maxConcurrent` set by the
 /// project itself, else the places of its group; `None` leaves it to the ceiling of the daemon.
-fn share_of(data: &Path, project: &Path) -> Option<super::queue::Share> {
+pub(super) fn share_of(data: &Path, project: &Path) -> Option<super::queue::Share> {
     let own = tmrw_config::Dirs::from_env().ok().and_then(|dirs| {
         let effective = tmrw_config::SettingsStore::open(
             tmrw_config::Schema::builtin(),

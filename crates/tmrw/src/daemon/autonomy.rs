@@ -165,22 +165,52 @@ impl Executor {
                 .await
                 .unwrap_or_default();
             self.settle_merges();
-            let modes =
-                super::autopilot::ModesFile::new(self.journal.parent().unwrap_or(Path::new(".")))
-                    .load();
-            let data = self.journal.parent().unwrap_or(Path::new("."));
+            let data = self.journal.parent().unwrap_or(Path::new(".")).to_path_buf();
+            let file = super::autopilot::ModesFile::new(&data);
+            let modes = file.load();
             self.pilots
-                .refresh(&super::projects::ProjectList::new(data).paths());
+                .refresh(&super::projects::ProjectList::new(&data).paths());
             let minute = super::autopilot::minute_now();
-            let _ = self
-                .pilots
-                .advance(&mut self.graph, |root, name| {
-                    modes.runs(
-                        &super::objectives::id(&root.display().to_string(), name),
-                        minute,
+            let pending = Journal::open(&self.journal)
+                .and_then(|journal| journal.inbox_pending(0, 500))
+                .map(|page| page.entries)
+                .unwrap_or_default();
+            let quota = load
+                .windows
+                .iter()
+                .find(|pace| pace.limit_before_reset().is_some())
+                .map(|pace| {
+                    format!(
+                        "the {} window reaches its limit before the reset",
+                        pace.window().label()
                     )
-                })
-                .await;
+                });
+            let ceiling = self.admission.ceiling();
+            let key = |root: &Path| root.display().to_string();
+            let lane = super::pilot::Lane {
+                runs: &|root, name| modes.runs(&super::objectives::id(&key(root), name), minute),
+                places: &|root| {
+                    super::web::share_of(&data, root)
+                        .map_or(ceiling, |share| share.places().min(ceiling))
+                },
+                go: &|root| modes.asked(&key(root)),
+                pending: &pending,
+                quota: quota.as_deref(),
+            };
+            if let Ok(changed) = self.pilots.advance(&mut self.graph, &lane).await {
+                for (root, stop) in changed {
+                    let reason = stop.as_ref().map(super::pilot::Stop::reason);
+                    let _ = file.set_stop(&key(&root), reason.as_deref());
+                    if let Some(reason) = reason {
+                        self.notice_stop(&root, &reason);
+                    }
+                }
+            }
+            for root in self.pilots.roots() {
+                if modes.asked(&key(&root)) {
+                    let _ = file.set_go(&key(&root), false);
+                }
+            }
             self.start_ready(&load).await;
             tokio::time::sleep(BEAT).await;
         }
@@ -766,6 +796,30 @@ impl Executor {
                 updated_at: now,
             })
             .map(|_| ())
+    }
+
+    /// Tells the person through the inbox why the pilot of `root` stopped.
+    fn notice_stop(&self, root: &Path, reason: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as i64);
+        let _ = Journal::open(&self.journal).and_then(|journal| {
+            journal.record_inbox(&InboxEntry {
+                id: crate::session::uuid(),
+                session: SessionId(String::new()),
+                project: root.to_string_lossy().into_owned(),
+                kind: InboxKind::Notice,
+                question: json!({ "notice": reason }),
+                recommendation: None,
+                reversible: true,
+                due_at: None,
+                state: InboxState::Pending,
+                answer: None,
+                settled_by: None,
+                created_at: now,
+                updated_at: now,
+            })
+        });
     }
 
     /// Files the merge of `pr` as a decision of the inbox; the node waits for the answer.

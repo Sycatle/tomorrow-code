@@ -15,7 +15,7 @@ Autonomous work runs in the daemon, the background supervisor of `tmrw`. It read
 | Source of tickets | Where the tickets of a project live: a backlog file (`docs/backlog.md`) or the GitHub issues of the repository. tmrw reads the source; it never keeps a copy of its own to edit. |
 | Goal | A `##` section of the backlog file, or a GitHub milestone. The web client calls them goals and shows their progress and pace. |
 | Ticket | A `- [ ]` line of the backlog file, or a GitHub issue. A ticket with children is an epic. |
-| Autopilot | The loop that takes the next unchecked item of a goal, plans it and delivers it, one item at a time. |
+| Autopilot | The loop that takes the unchecked items of a goal, plans them and delivers them, the independent ones in parallel up to the free places. |
 | Autonomy level | How much each agent session may do without asking you. |
 | Waits for you | The queue of decisions, in the web client, that only a person settles. |
 
@@ -121,7 +121,7 @@ flowchart TD
 4. **Review.** With the `safe` guard profile, a cold reviewer, a fresh session that did not write the change, judges the diff against the scope and the criteria and ends with `VERDICT: ok` or `VERDICT: block`. With `fast`, the default, green proofs are enough.
 5. **Merge.** The daemon pushes the branch, opens its pull request with `gh pr create --fill` when it has none, and merges it with `gh pr merge --squash --delete-branch`, unless a rule asks you first (see below).
 6. **Escalate.** When an executor gets stuck, asks a question nobody answered, runs out of attempts or hits a merge conflict, a supervisor session reads a bounded brief and answers with one action: retry with an instruction, raise the model, split the work into a new plan, or park a question for you.
-7. **Next.** The autopilot starts the next item only when every node of the previous one is done. It stops on anything that is not done (failed, parked, waiting for a decision) and never creates a ticket of its own.
+7. **Next.** The autopilot chains the items and starts the independent ones together, up to the free places of the project, then of its group, then of the machine. An item waits for another when it names its key (`A2` names `A1`) or a file between backticks that an item in flight names too. The autopilot stops only on an exception: a question that waits, an item that failed twice in a row (one failure is tried again), an irreversible action submitted to you, or the quota. The reason shows on the goal and lands in **Waits for you**; it goes on by itself once the cause is gone. It never creates a ticket of its own.
 
 ### Plugins can change the method
 
@@ -251,11 +251,13 @@ The autopilot mode of a goal:
 
 | Mode | The autopilot starts the next item |
 | --- | --- |
-| `auto` (default) | At any time. |
+| `auto` (default, `autopilot.default: on`) | At any time. |
 | `night` | Between 22:00 and 07:00, local time of the machine. |
-| `manual` | Never. You hand tickets over yourself. |
+| `manual` (`autopilot.default: off`) | Never by itself: **Next** or Enter starts the next item. |
 
-Turning the autopilot off everywhere lets running sessions finish their step and starts nothing new.
+A goal you never set follows `autopilot.default` of its project; a mode you chose on the goal wins.
+
+Turning the autopilot off everywhere lets running sessions finish their step and starts nothing new. The project page has its own switch, and **Next** starts the next item of its backlog now. In the terminal, Meta+A cuts or restarts the autopilot of the project of the session (`chat:togglePilot` in `keybindings.json`), and Enter on an empty input says « go »: the next item starts, unless a question waits (Enter opens it) or an agent runs (Enter opens it).
 
 When a stuck session escalates to you and you accept the escalation, you can add a note: the next session of that ticket runs on the strong model and reads the brief with your note.
 
