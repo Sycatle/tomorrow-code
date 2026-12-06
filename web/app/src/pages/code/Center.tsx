@@ -8,6 +8,7 @@ import { t } from "../../i18n";
 import { href } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
 import { toast } from "../../ui";
+import { Unverified, unverifiedTodo } from "../session/Feed";
 import { sessionOf } from "./Tree";
 import type { Program, Tab, Workspace } from "./workspace";
 
@@ -236,6 +237,9 @@ function SessionView(props: {
                 <span class="num" />
                 <span class={`st ${ST[todo.state]}`} />
                 <span>{todo.text}</span>
+                <Show when={unverifiedTodo(todo)}>
+                  <Unverified />
+                </Show>
               </div>
             )}
           </For>

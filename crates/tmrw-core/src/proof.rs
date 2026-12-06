@@ -11,6 +11,7 @@ use crate::narrative::Activity;
 const EXCERPT_CHARS: usize = 800;
 
 /// One proof of work done.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "WorkProof"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Proof {
@@ -19,6 +20,7 @@ pub enum Proof {
     Commit {
         sha: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         repo: Option<String>,
     },
     /// A verification command (tests, check, build, lint) with its exit code and the end of

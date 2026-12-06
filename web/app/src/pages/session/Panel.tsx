@@ -11,6 +11,7 @@ import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
 import { href } from "../../router";
 import { Icon } from "../../shell/Icon";
+import { Unverified, unverifiedTodo } from "./Feed";
 import { setPreviewPath } from "./previewState";
 
 const ST: Record<SessionState, string> = {
@@ -321,6 +322,10 @@ export function Panel(props: { d: SessionDetail; open: boolean; onClose: () => v
               <div class={`todo ${todoClass(todo.state)}`}>
                 <span class={`st ${ST[todo.state]}`} />
                 {todo.text}
+                <Show when={unverifiedTodo(todo)}>
+                  {" "}
+                  <Unverified />
+                </Show>
               </div>
             )}
           </For>

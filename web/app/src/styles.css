@@ -3477,3 +3477,9 @@ body.compact-rail .rail-foot .btn {
 .tk-repos .st {
   transform: scale(0.8);
 }
+
+/* Claimed done with nothing to prove it (P5). */
+.unverified {
+  color: var(--warn);
+  font-weight: 500;
+}

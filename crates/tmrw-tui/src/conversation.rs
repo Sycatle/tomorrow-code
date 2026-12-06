@@ -1295,8 +1295,12 @@ impl Conversation {
             | Event::Cost { .. }
             | Event::Checkout { .. }
             | Event::Waiting { .. }
-            | Event::Plan { .. }
-            | Event::Proof { .. } => {}
+            | Event::Plan { .. } => {}
+            Event::Proof { proof, .. } => {
+                if let Some(turn) = self.turns.last_mut() {
+                    turn.recap.proved(proof);
+                }
+            }
             // The dialog shows it, not the conversation.
             Event::PermissionRequest { .. }
             | Event::PermissionWithdrawn { .. }

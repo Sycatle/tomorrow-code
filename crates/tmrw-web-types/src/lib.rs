@@ -1279,6 +1279,9 @@ pub struct Recap {
     pub tests: Option<String>,
     pub secs: u32,
     pub cost: String,
+    /// What the turn proved; none while it changed files means "not verified".
+    #[serde(default)]
+    pub proofs: Vec<tmrw_core::Proof>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1317,6 +1320,9 @@ pub struct Mate {
 pub struct Todo {
     pub text: String,
     pub state: SessionState,
+    /// What proves a done todo; a done todo without any shows "not verified".
+    #[serde(default)]
+    pub proofs: Vec<tmrw_core::Proof>,
 }
 
 /// A node of the mission as the task graph stands: its state, what it waits for, its cost.

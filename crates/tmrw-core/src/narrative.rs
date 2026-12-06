@@ -992,6 +992,8 @@ pub struct TurnRecap {
     files: BTreeMap<String, FileChange>,
     /// Passed and failed, of the last run: an earlier run the turn fixed proves nothing.
     tests: Option<(u32, u32)>,
+    /// What the turn proved: commits, green verifications, pull requests, captures.
+    proofs: Vec<Proof>,
 }
 
 impl TurnRecap {
@@ -1021,6 +1023,20 @@ impl TurnRecap {
     /// Passed and failed, of the last test run of the turn.
     pub fn tests(&self) -> Option<(u32, u32)> {
         self.tests
+    }
+
+    /// A call of the turn proved work done.
+    pub fn proved(&mut self, proof: &Proof) {
+        self.proofs.push(proof.clone());
+    }
+
+    pub fn proofs(&self) -> &[Proof] {
+        &self.proofs
+    }
+
+    /// The turn changed files and proved nothing: its recap says "not verified", not done.
+    pub fn unverified(&self) -> bool {
+        !self.files.is_empty() && self.proofs.is_empty()
     }
 }
 

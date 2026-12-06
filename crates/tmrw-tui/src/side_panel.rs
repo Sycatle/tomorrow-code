@@ -55,14 +55,20 @@ pub(crate) fn rows(app: &App, width: usize) -> Vec<Line<'static>> {
     }
     for step in app.steps() {
         let (mark, style) = match step.state() {
+            StepState::Done if step.unverified() => ("? ", Style::new().fg(theme.warn)),
             StepState::Done => ("✓ ", dim),
             StepState::Running => ("◒ ", bold),
             StepState::Pending => ("☐ ", Style::new()),
         };
-        rows.push(Line::styled(
-            fit(&format!("{mark}{}", clean(step.text()))),
-            style,
-        ));
+        let text = match step.unverified() {
+            true => format!(
+                "{mark}{} · {}",
+                clean(step.text()),
+                crate::narration::unverified(lang)
+            ),
+            false => format!("{mark}{}", clean(step.text())),
+        };
+        rows.push(Line::styled(fit(&text), style));
     }
 
     let team: Vec<(&str, &str)> = app.conversation().team().collect();

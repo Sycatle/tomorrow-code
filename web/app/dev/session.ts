@@ -59,11 +59,26 @@ const mates = (state: "waiting" | "working" | "done", wire: string): Mate[] => [
 ];
 
 const todos = (stage: number): Todo[] => [
-  { text: "Trouver où les blocs sont perdus", state: "done" },
-  { text: "Garder le reste du tampon", state: "done" },
-  { text: "Test des blocs coupés", state: "done" },
-  { text: "Cas UTF-8 coupé", state: stage === 0 ? "working" : "done" },
-  { text: "clippy sur le workspace", state: stage === 0 ? "queued" : stage === 1 ? "working" : "done" },
+  { text: "Trouver où les blocs sont perdus", state: "done", proofs: [] },
+  { text: "Garder le reste du tampon", state: "done", proofs: [{ kind: "commit", sha: "4f67f8b2" }] },
+  {
+    text: "Test des blocs coupés",
+    state: "done",
+    proofs: [
+      {
+        kind: "check",
+        command: "cargo test -p tmrw-provider",
+        exit_code: 0,
+        excerpt: "test result: ok. 41 passed",
+      },
+    ],
+  },
+  { text: "Cas UTF-8 coupé", state: stage === 0 ? "working" : "done", proofs: [] },
+  {
+    text: "clippy sur le workspace",
+    state: stage === 0 ? "queued" : stage === 1 ? "working" : "done",
+    proofs: [],
+  },
 ];
 
 const wireDiff: Step = {
@@ -206,7 +221,20 @@ const turn1 = (t0: number): Turn => ({
       text: "## Bilan\n\nLe décodeur garde le reste du tampon (`gemini/wire.rs:88`) :\n\n| Élément | Valeur | Note |\n|---|---:|---|\n| Tests | **41** | tous verts |\n| Couverture | **93 %** | ~~88 %~~ avant |\n\n- un bloc `thought` coupé est recollé ;\n- le test `thought_split_across_chunks` le couvre.\n\n```rust\nfn keep_tail(buf: &mut String) -> usize {\n    // garde la fin incomplète\n    buf.len()\n}\n```",
     },
   ],
-  recap: { files: 2, tests: "41 tests verts", secs: 192, cost: "1 % de 5 h" },
+  recap: {
+    files: 2,
+    tests: "41 tests verts",
+    secs: 192,
+    cost: "1 % de 5 h",
+    proofs: [
+      {
+        kind: "check",
+        command: "cargo test -p tmrw-provider",
+        exit_code: 0,
+        excerpt: "test result: ok. 41 passed",
+      },
+    ],
+  },
 });
 
 const turn2 = (t0: number): Turn => ({
@@ -461,7 +489,7 @@ export function liveScript(): { at: number; change: DetailChange }[] {
       change: {
         op: "recap_set",
         turn: "t2",
-        recap: { files: 1, tests: "clippy sans avertissement", secs: 41, cost: "1 % de 5 h" },
+        recap: { files: 1, tests: "clippy sans avertissement", secs: 41, cost: "1 % de 5 h", proofs: [] },
       },
     },
     { at: 11600, change: { op: "waiting_set", waiting: null } },

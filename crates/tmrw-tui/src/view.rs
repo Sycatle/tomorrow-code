@@ -343,6 +343,11 @@ fn draw_details(app: &App, frame: &mut Frame, area: Rect) {
     for step in app.steps() {
         let text = clean(step.text());
         let (mark, line, right) = match step.state() {
+            StepState::Done if step.unverified() => (
+                Span::styled("?", Style::new().fg(theme.warn)),
+                Span::styled(text, Style::new().fg(theme.warn)),
+                Some(narration::unverified(lang).to_owned()),
+            ),
             StepState::Done => (
                 Span::styled("✓", Style::new().fg(theme.ok)),
                 Span::styled(text, dim),
@@ -979,11 +984,18 @@ fn recap_spans(turn: &Turn, theme: Theme, lang: Lang) -> Vec<Span<'static>> {
     let mut spans = match turn.outcome() {
         Outcome::Interrupted => vec![Span::styled(words::interruption::interrupted(lang), dim)],
         _ if failed => vec![Span::styled("✕", Style::new().fg(theme.error))],
+        _ if turn.recap().unverified() => vec![Span::styled("?", Style::new().fg(theme.warn))],
         _ => vec![Span::styled("✓", Style::new().fg(theme.ok))],
     };
     for part in parts {
         let lead = if spans.len() == 1 { " " } else { " · " };
         spans.push(Span::styled(format!("{lead}{part}"), dim));
+    }
+    if turn.outcome() != Outcome::Interrupted && turn.recap().unverified() {
+        spans.push(Span::styled(
+            format!(" · {}", narration::unverified(lang)),
+            Style::new().fg(theme.warn),
+        ));
     }
     spans
 }
@@ -3470,8 +3482,39 @@ mod tests {
             "test result: ok. 112 passed; 0 failed; 0 ignored",
             false,
         ));
+        app.on_event(&Event::Proof {
+            session_id: session(),
+            proof: tmrw_core::Proof::Check {
+                command: "cargo test".into(),
+                exit_code: 0,
+                excerpt: "test result: ok. 112 passed".into(),
+            },
+        });
         app.on_event(&text("Done."));
         app.on_event(&ended());
+    }
+
+    #[test]
+    fn a_turn_that_changed_files_and_proved_nothing_is_not_verified() {
+        let mut app = app();
+        app.send("edit".into());
+        app.on_event(&started(1_000));
+        app.on_event(&tool_call(
+            "e",
+            "Edit",
+            serde_json::json!({
+                "file_path": "/src/date.rs",
+                "old_string": "a\n",
+                "new_string": "b\n",
+            }),
+        ));
+        app.on_event(&tool_result("e", "The file was updated.", false));
+        app.on_event(&text("Done."));
+        app.on_event(&ended());
+
+        let screen = screen(&mut app, 100, 20);
+
+        assert!(screen.contains("  ? 1 file · not verified"), "{screen}");
     }
 
     #[test]
@@ -5310,7 +5353,8 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         let mut app = app();
         team_at_work(&mut app);
         let steps = serde_json::json!([
-            {"text": "Find the crash", "state": "done", "took": 180},
+            {"text": "Find the crash", "state": "done", "took": 180, "proofs": [{"kind": "commit", "sha": "1a2b3c4"}]},
+            {"text": "Read the logs", "state": "done", "took": 20},
             {"text": "Fixing half-hour offsets", "state": "running", "agent": "tests"},
             {"text": "Check the callers", "state": "pending"},
         ]);
@@ -5332,6 +5376,10 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         };
         row("Plan · ctrl+t closes");
         assert!(row("✓ Find the crash").ends_with("3m"), "{screen}");
+        assert!(
+            row("? Read the logs").ends_with("not verified"),
+            "a step done with no proof: {screen}"
+        );
         assert!(
             row("◒ Fixing half-hour offsets").ends_with("tests"),
             "{screen}"

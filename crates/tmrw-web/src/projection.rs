@@ -650,6 +650,7 @@ impl SessionProjection {
                 };
                 self.add_block(block, out);
             }
+            Event::Proof { proof, .. } => self.recap.proved(proof),
             Event::Findings { findings, .. } => {
                 let findings = findings
                     .findings()
@@ -1164,6 +1165,7 @@ impl SessionProjection {
             }),
             secs: now.saturating_sub(self.turn_started) as u32,
             cost: money(cost),
+            proofs: self.recap.proofs().to_vec(),
         };
         if let Some(turn) = self.turns.back_mut() {
             turn.recap = Some(recap.clone());
@@ -1316,6 +1318,7 @@ impl SessionProjection {
                     StepState::Running => SessionState::Working,
                     StepState::Pending => SessionState::Queued,
                 },
+                proofs: step.proofs().to_vec(),
             })
             .collect()
     }

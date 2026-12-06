@@ -842,6 +842,7 @@ impl DaemonBackend {
                 &ticket.source,
                 &ticket.reference,
                 tmrw_work::TicketState::Working,
+                Vec::new(),
             );
         }
         if let (Reply::Started { session }, Ok(journal)) = (

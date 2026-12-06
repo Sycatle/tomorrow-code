@@ -45,6 +45,19 @@ struct Write {
     source: String,
     reference: TicketRef,
     state: TicketState,
+    /// What proves the work of a ticket written delivered.
+    proofs: Vec<tmrw_core::Proof>,
+}
+
+/// Why a box of the backlog is not checked when the write has nothing to prove the work.
+const UNPROVED: &str =
+    "not checked: no proof attached (commit, green verification, pull request or capture)";
+
+impl Write {
+    /// Why tmrw does not write it: a ticket delivered with no proof stays where it is.
+    fn refusal(&self) -> Option<&'static str> {
+        (self.state == TicketState::Delivered && self.proofs.is_empty()).then_some(UNPROVED)
+    }
 }
 
 #[derive(Debug)]
@@ -151,6 +164,7 @@ impl Work {
         source: &str,
         reference: &str,
         state: TicketState,
+        proofs: Vec<tmrw_core::Proof>,
     ) -> bool {
         let Some(reference) = TicketRef::parse(reference) else {
             return false;
@@ -162,6 +176,7 @@ impl Work {
                     source: source.to_owned(),
                     reference,
                     state,
+                    proofs,
                 })
                 .is_ok()
         })
@@ -419,6 +434,16 @@ impl Synchroniser {
         memories: &mut HashMap<String, Memory>,
         asked: &mut HashMap<String, Write>,
     ) {
+        // A box checked with nothing to prove the work stays unchecked, with the reason.
+        if let Some(reason) = write.refusal() {
+            let event = WorkEvent::SyncFailed {
+                source: write.source,
+                message: format!("{}: {reason}", write.reference),
+            };
+            let line = json!({ "jsonrpc": "2.0", "method": "work", "params": event });
+            let _ = self.events.send(line.to_string());
+            return;
+        }
         let done = match (backlog, github) {
             (Some(file), _) if TicketSource::id(file) == write.source => {
                 file.set_state(&write.reference, write.state).await
@@ -707,6 +732,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_ticket_delivered_without_proof_is_not_checked() {
+        let write = |state, proofs| Write {
+            source: "backlog:/p/docs/backlog.md".to_owned(),
+            reference: TicketRef::issue(1),
+            state,
+            proofs,
+        };
+        assert_eq!(
+            write(TicketState::Delivered, vec![]).refusal(),
+            Some(UNPROVED)
+        );
+        let commit = tmrw_core::Proof::Commit {
+            sha: "1a2b3c4".into(),
+            repo: None,
+        };
+        assert_eq!(write(TicketState::Delivered, vec![commit]).refusal(), None);
+        assert_eq!(write(TicketState::Working, vec![]).refusal(), None);
+    }
+
+    #[test]
     fn an_issue_write_the_policy_asks_about_waits_for_a_person_in_the_inbox() {
         let dir = tempfile::tempdir().unwrap();
         let journal = Journal::open(dir.path().join("journal.db")).unwrap();
@@ -714,6 +759,10 @@ mod tests {
             source: "github:me/project".to_owned(),
             reference: TicketRef::issue(12),
             state: TicketState::Delivered,
+            proofs: vec![tmrw_core::Proof::PullRequest {
+                url: "https://github.com/me/project/pull/3".into(),
+                state: "merged".into(),
+            }],
         };
         let entry = approval_question(dir.path(), &write, "public repository");
         journal.record_inbox(&entry).unwrap();

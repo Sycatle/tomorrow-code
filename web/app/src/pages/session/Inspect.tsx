@@ -8,6 +8,7 @@ import { t } from "../../i18n";
 import { navigate } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { ask, toast } from "../../ui";
+import { Unverified, unverifiedTodo } from "./Feed";
 import { Rich } from "./Rich";
 import { Part, splitSides } from "./Step";
 
@@ -339,6 +340,10 @@ function Plan(props: { d: SessionDetail; onClose: () => void }) {
                 <div class="insp-row">
                   <span class={`st ${x.state === "done" ? "ok" : x.state === "working" ? "run" : "wait"}`} />{" "}
                   {x.text}
+                  <Show when={unverifiedTodo(x)}>
+                    {" "}
+                    <Unverified />
+                  </Show>
                 </div>
               )}
             </For>

@@ -25,6 +25,7 @@ const PASSED: Localized = Localized::new("{} réussis", "{} passed");
 const FAILED: Localized = Localized::new("{} en échec", "{} failed");
 const CHANGED_LINES: Localized = Localized::new("{} lignes modifiées", "{} changed lines");
 const PLAN: Localized = Localized::new("Plan", "Plan");
+const UNVERIFIED: Localized = Localized::new("non vérifié", "not verified");
 const AT_WORK: Localized = Localized::new("au travail", "working");
 const WAITS: Localized = Localized::new("t'attend", "waits for you");
 const AGENTS: Localized = Localized::new("{} agents", "{} agents");
@@ -161,6 +162,11 @@ pub fn recap(
         parts.push(money(cost));
     }
     parts
+}
+
+/// What a step, a recap or a ticket claimed done shows when nothing proves it.
+pub fn unverified(lang: Lang) -> &'static str {
+    UNVERIFIED.get(lang)
 }
 
 /// `46 passed` and `2 failed`, the failed part only when some failed.

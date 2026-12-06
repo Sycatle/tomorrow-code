@@ -4,6 +4,7 @@ import { clock, exact, nowSecs } from "../../format";
 import type { Block } from "../../gen/Block";
 import type { Recap } from "../../gen/Recap";
 import type { SessionDetail } from "../../gen/SessionDetail";
+import type { Todo } from "../../gen/Todo";
 import type { Turn } from "../../gen/Turn";
 import type { Waiting } from "../../gen/Waiting";
 import { t } from "../../i18n";
@@ -123,12 +124,25 @@ function BlockView(props: { b: Block; session: string; folded: boolean }) {
   );
 }
 
+/** A todo claimed done with nothing to prove it. */
+export function unverifiedTodo(todo: Todo): boolean {
+  return todo.state === "done" && todo.proofs.length === 0;
+}
+
+/** What a done thing shows when nothing proves it, in amber. */
+export function Unverified() {
+  return <span class="unverified">{t("session.unverified")}</span>;
+}
+
 function RecapView(props: { r: Recap }) {
   return (
     <div class="recap">
       <span>{t("session.recap_files", { n: props.r.files })}</span>
       <Show when={props.r.tests}>
         <span>{props.r.tests}</span>
+      </Show>
+      <Show when={props.r.files > 0 && props.r.proofs.length === 0}>
+        <Unverified />
       </Show>
       <span class="num">{exact(props.r.secs)}</span>
       <span class="num">{props.r.cost}</span>
