@@ -194,7 +194,12 @@ impl Releases {
 
     /// The binary of `release` for this machine, once its signature is checked.
     async fn verified(&self, release: &Release) -> Result<Vec<u8>, String> {
-        let name = asset_name();
+        self.verified_for(release, std::env::consts::ARCH).await
+    }
+
+    /// The binary of `release` for a machine of `arch`, once its signature is checked.
+    async fn verified_for(&self, release: &Release, arch: &str) -> Result<Vec<u8>, String> {
+        let name = asset_name(arch);
         let bytes = self.bytes(release.asset(&name)?).await?;
         let signature = self
             .bytes(release.asset(&format!("{name}.minisig"))?)
@@ -228,8 +233,8 @@ fn token() -> Option<String> {
 }
 
 /// `tmrw-<arch>-unknown-linux-musl`, the name of the binary asset of a release.
-fn asset_name() -> String {
-    format!("tmrw-{}-unknown-linux-musl", std::env::consts::ARCH)
+fn asset_name(arch: &str) -> String {
+    format!("tmrw-{arch}-unknown-linux-musl")
 }
 
 /// Checks `signature` (the text of a `.minisig`) over `bytes` against the embedded key.
@@ -255,13 +260,45 @@ pub(crate) fn replace(target: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn channel(dirs: &Dirs) -> Wanted {
+    Wanted::parse(&channel_name(dirs))
+}
+
+/// The `autoUpdatesChannel` setting of this machine: `latest`, `stable` or a version.
+pub(crate) fn channel_name(dirs: &Dirs) -> String {
     let cwd = std::env::current_dir().unwrap_or_default();
     let store = SettingsStore::open(Schema::builtin(), &cwd, dirs.config());
     let effective = store.get("autoUpdatesChannel", None).ok();
-    let text = effective
+    effective
         .as_ref()
-        .and_then(|effective| effective.value()?.as_str());
-    Wanted::parse(text.unwrap_or("latest"))
+        .and_then(|effective| effective.value()?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "latest".to_owned())
+}
+
+/// Whether `version` is a local `-dev+<sha>` build.
+pub(crate) fn is_dev(version: &str) -> bool {
+    Version::parse(version).dev()
+}
+
+/// Whether the release `release` should replace a binary of version `current`.
+pub(crate) fn replaces(release: &str, current: &str) -> bool {
+    Version::parse(release).replaces(current)
+}
+
+/// The signed releases of the repository, for a machine of any architecture (`tmrw remote add`).
+pub(crate) struct SignedReleases;
+
+impl crate::bootstrap::Releases for SignedReleases {
+    async fn version(&self, channel: &str) -> Result<String, String> {
+        let release = Releases::new()?.release(&Wanted::parse(channel)).await?;
+        Ok(release.version().to_owned())
+    }
+
+    async fn binary(&self, channel: &str, arch: &str) -> Result<(String, Vec<u8>), String> {
+        let releases = Releases::new()?;
+        let release = releases.release(&Wanted::parse(channel)).await?;
+        let bytes = releases.verified_for(&release, arch).await?;
+        Ok((release.version().to_owned(), bytes))
+    }
 }
 
 /// Whether the installed daemon takes the releases by itself: `autoUpdates` (on by default), and
@@ -414,6 +451,9 @@ mod tests {
         assert!(replaces("0.1.0-nightly.1", "0.1.0-nightly.202612051837"));
         assert!(replaces("0.2.0-nightly.1", "0.1.0-nightly.202612051837"));
         assert!(!replaces("0.1.0-nightly.202612051837", "0.1.0-nightly.2"));
-        assert!(replaces("v0.1.0-nightly.202612051837", "0.1.0-nightly.202612051353"));
+        assert!(replaces(
+            "v0.1.0-nightly.202612051837",
+            "0.1.0-nightly.202612051353"
+        ));
     }
 }

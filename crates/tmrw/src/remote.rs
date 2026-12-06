@@ -2,7 +2,7 @@
 //! D6). The transport is `ssh <host> tmrw daemon connect`, a stdio bridge to the socket of the
 //! remote daemon: SSH and the uid are the whole authentication, no token and no TCP port.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -36,10 +36,21 @@ pub struct RemoteArgs {
 
 #[derive(Debug, Subcommand)]
 enum RemoteCommand {
-    /// Install tmrw on a host over SSH, sign it in, and remember it
+    /// Set up a host over SSH (signed binary of its architecture, service, automatic updates,
+    /// accounts chosen here) and remember it; run again, it updates what is out of date
     Add {
         /// The host as `ssh` names it (`user@host`, or an alias of ~/.ssh/config)
         host: String,
+        /// The release channel of the binary and of the host's updates; this machine's by default
+        #[arg(long)]
+        channel: Option<String>,
+        /// Copy this machine's `-dev+…` build (same architecture) instead of a release
+        #[arg(long)]
+        dev: bool,
+        /// An account of this machine to send, as `provider/name` (repeatable); asked when absent
+        /// and the terminal is interactive, none otherwise
+        #[arg(long, value_name = "PROVIDER/NAME")]
+        account: Vec<String>,
     },
     /// Refresh the extensions of ~/.claude copied to a host
     Sync { host: String },
@@ -179,12 +190,6 @@ impl Ssh {
             .ok()?;
         output.status.success().then_some(output.stdout)
     }
-
-    /// Runs a remote command with this terminal (`-t` for a login).
-    async fn interactive(&self, host: &str, remote: &[&str]) -> bool {
-        let mut command = self.command_with(&["-t"], host, remote);
-        command.status().await.is_ok_and(|status| status.success())
-    }
 }
 
 impl RemoteArgs {
@@ -193,7 +198,28 @@ impl RemoteArgs {
         let store = RemoteStore(dirs.config().join("remotes.json"));
         let ssh = Ssh::from_config(dirs);
         match self.command {
-            RemoteCommand::Add { host } => add(&ssh, &store, &host, out, err).await,
+            RemoteCommand::Add {
+                host,
+                channel,
+                dev,
+                account,
+            } => {
+                let channel = channel.unwrap_or_else(|| crate::update::channel_name(dirs));
+                let accounts = match account.is_empty() && std::io::stdin().is_terminal() {
+                    true => choose_accounts(dirs, out),
+                    false => account,
+                };
+                match add(dirs, &host, &channel, dev, &accounts, out).await {
+                    Ok(line) => {
+                        let _ = writeln!(out, "{line}");
+                        0
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "Error: {error}");
+                        1
+                    }
+                }
+            }
             RemoteCommand::Sync { host } => match copy_extensions(&ssh, &host).await {
                 Ok(()) => {
                     let _ = writeln!(out, "synced {host}");
@@ -223,95 +249,155 @@ impl RemoteArgs {
     }
 }
 
-fn local_arch() -> &'static str {
-    std::env::consts::ARCH
+/// The shell of a host over the `ssh` of tmrw; the script and its input go through stdin and
+/// one quoted `sh -c`, so no secret lands in a command line.
+struct HostShell<'a> {
+    ssh: &'a Ssh,
+    host: &'a str,
 }
 
-async fn sha256(path: &Path) -> Option<String> {
-    let output = Command::new("sha256sum").arg(path).output().await.ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.split_whitespace().next().map(str::to_owned)
+impl crate::bootstrap::Shell for HostShell<'_> {
+    async fn run(&self, script: &str, input: &[u8]) -> Result<String, String> {
+        use tokio::io::AsyncWriteExt;
+        let quoted = format!("sh -c '{}'", script.replace('\'', "'\\''"));
+        let mut child = self
+            .ssh
+            .command(self.host, &[&quoted])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("cannot run ssh: {error}"))?;
+        let mut stdin = child.stdin.take().ok_or("no stdin for ssh")?;
+        let write = async {
+            let written = stdin.write_all(input).await;
+            drop(stdin);
+            written
+        };
+        let (written, output) = tokio::join!(write, child.wait_with_output());
+        let output = output.map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            let error = error.lines().last().unwrap_or("").trim();
+            return Err(match error.is_empty() {
+                true => format!(
+                    "{} failed on {}",
+                    script.split_whitespace().next().unwrap_or("sh"),
+                    self.host
+                ),
+                false => error.to_owned(),
+            });
+        }
+        written.map_err(|error| error.to_string())?;
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
 }
 
-async fn add(
-    ssh: &Ssh,
-    store: &RemoteStore,
-    host: &str,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> i32 {
-    let Some(arch) = ssh.output(host, &["uname", "-m"]).await else {
-        let _ = writeln!(err, "cannot reach {host} over ssh");
-        return 1;
-    };
-    if arch != local_arch() {
+/// The accounts of this machine, as `provider/name`.
+fn local_accounts(dirs: &Dirs) -> Vec<tmrw_provider::Account> {
+    tmrw_provider::AccountRegistry::new(dirs.accounts_registry())
+        .load()
+        .map(|registry| registry.accounts)
+        .unwrap_or_default()
+}
+
+/// Asks which accounts to send, none by default.
+fn choose_accounts(dirs: &Dirs, out: &mut impl Write) -> Vec<String> {
+    let accounts = local_accounts(dirs);
+    if accounts.is_empty() {
+        return Vec::new();
+    }
+    let _ = writeln!(
+        out,
+        "Accounts of this machine to send (sent over SSH, encrypted):"
+    );
+    for (index, account) in accounts.iter().enumerate() {
         let _ = writeln!(
-            err,
-            "{host} is {arch}, this machine is {}: the binary cannot be copied",
-            local_arch()
+            out,
+            "  {}. {}/{}",
+            index + 1,
+            account.provider,
+            account.name
         );
-        return 1;
     }
-    match install_binary(ssh, host).await {
-        Ok(()) => {
-            let _ = writeln!(out, "binary installed on {host}");
-        }
-        Err(error) => {
-            let _ = writeln!(err, "{error}");
-            return 1;
-        }
-    }
-    if ssh
-        .output(host, &[REMOTE_BIN, "daemon", "install"])
+    let _ = write!(out, "Numbers separated by spaces, empty for none: ");
+    let _ = out.flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+    line.split(|c: char| c.is_whitespace() || c == ',')
+        .filter_map(|word| word.parse::<usize>().ok())
+        .filter_map(|number| accounts.get(number.checked_sub(1)?))
+        .map(|account| format!("{}/{}", account.provider, account.name))
+        .collect()
+}
+
+/// Bootstraps `host` (`crate::bootstrap`), copies the extensions, remembers it and checks that
+/// its daemon answers; the line that says so.
+pub(crate) async fn add(
+    dirs: &Dirs,
+    host: &str,
+    channel: &str,
+    dev: bool,
+    accounts: &[String],
+    out: &mut dyn Write,
+) -> Result<String, String> {
+    let known = local_accounts(dirs);
+    let transfers = accounts
+        .iter()
+        .map(|id| {
+            let account = known
+                .iter()
+                .find(|account| format!("{}/{}", account.provider, account.name) == *id)
+                .ok_or_else(|| format!("no account {id} here"))?;
+            crate::bootstrap::Transfer::of(account)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let ssh = Ssh::from_config(dirs);
+    let shell = HostShell { ssh: &ssh, host };
+    let local = crate::bootstrap::LocalBuild::current()?;
+    let plan = crate::bootstrap::Plan {
+        channel: channel.to_owned(),
+        dev,
+        accounts: transfers,
+    };
+    let report = crate::bootstrap::Bootstrap::new(&shell, &crate::update::SignedReleases, &local)
+        .run(&plan, out)
         .await
-        .is_none()
-    {
-        let _ = writeln!(err, "`tmrw daemon install` failed on {host}");
-        return 1;
+        .map_err(|error| format!("{host}: {error}"))?;
+    for (id, error) in &report.failed_accounts {
+        let _ = writeln!(out, "warning: account {id} not registered: {error}");
     }
-    if !ssh.interactive(host, &[REMOTE_BIN, "login"]).await {
-        let _ = writeln!(err, "`tmrw login` did not complete on {host}");
-        return 1;
+    if plan.accounts.is_empty() {
+        let _ = writeln!(
+            out,
+            "no account sent: `ssh {host} {REMOTE_BIN} login` signs it in"
+        );
     }
-    if let Err(error) = copy_extensions(ssh, host).await {
-        let _ = writeln!(err, "warning: extensions not copied: {error}");
+    if let Err(error) = copy_extensions(&ssh, host).await {
+        let _ = writeln!(out, "warning: extensions not copied: {error}");
     }
+    let store = RemoteStore(dirs.config().join("remotes.json"));
     let mut remotes = store.load();
     if !remotes.hosts.iter().any(|known| known == host) {
         remotes.hosts.push(host.to_owned());
     }
-    if let Err(error) = store.save(&remotes) {
-        let _ = writeln!(err, "cannot write {}: {error}", store.0.display());
-        return 1;
-    }
-    let _ = writeln!(out, "added {host}");
-    0
-}
-
-/// Copies this binary to the host through ssh and checks its sha256 there.
-async fn install_binary(ssh: &Ssh, host: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let local = sha256(&exe).await.ok_or("sha256sum is missing here")?;
-    let staged = format!("{REMOTE_BIN}.new");
-    let script = format!(
-        "mkdir -p .local/bin && cat > {staged} && chmod 755 {staged} && sha256sum {staged}"
-    );
-    let file = std::fs::File::open(&exe).map_err(|error| error.to_string())?;
-    let output = ssh
-        .command(host, &["sh", "-c", &format!("'{script}'")])
-        .stdin(file)
-        .stderr(Stdio::inherit())
-        .output()
-        .await
-        .map_err(|error| error.to_string())?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    if text.split_whitespace().next() != Some(local.as_str()) {
-        return Err(format!("the copy on {host} does not match: sha256 differs"));
-    }
-    ssh.output(host, &["mv", "-f", &staged, REMOTE_BIN])
-        .await
-        .map(|_| ())
-        .ok_or_else(|| format!("cannot put the binary in place on {host}"))
+    store
+        .save(&remotes)
+        .map_err(|error| format!("cannot write {}: {error}", store.0.display()))?;
+    let online = tokio::time::timeout(PROBE, async {
+        let mut client = ssh.client(host).ok()?;
+        client.status().await.ok().map(|status| status.version)
+    })
+    .await
+    .ok()
+    .flatten();
+    Ok(match online {
+        Some(version) => format!("added {host}: online, v{version}"),
+        None => format!(
+            "added {host} (tmrw {}), its daemon does not answer yet",
+            report.version
+        ),
+    })
 }
 
 /// The host of `~/.ssh/config` that holds `code` from `tmrw daemon --join`, added to the fleet

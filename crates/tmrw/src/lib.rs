@@ -6,6 +6,7 @@ pub mod acp;
 pub mod agent_cli;
 pub mod app_server;
 pub mod apply;
+mod bootstrap;
 mod artifacts;
 pub mod audit;
 pub mod auto_cli;
