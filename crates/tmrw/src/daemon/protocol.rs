@@ -27,6 +27,8 @@ pub(crate) const JOB_NEWS: &str = "job.news";
 pub(crate) const BATCH_START: &str = "batch.start";
 pub(crate) const INTENT_LAUNCH: &str = "intent.launch";
 pub(crate) const WORK_WATCH: &str = "work.watch";
+/// The repositories of a group ticket, chosen before its work starts.
+pub(crate) const TICKET_REPOS: &str = "ticket.repos";
 pub(crate) const WORK_SYNC: &str = "work.sync";
 pub(crate) const TRIGGER_FIRE: &str = "trigger.fire";
 pub(crate) const ROUTINE: &str = "routine";

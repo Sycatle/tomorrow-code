@@ -737,22 +737,11 @@ impl DaemonBackend {
             .into_iter()
             .find(|ticket| ticket.id == id)
             .ok_or_else(|| Rejected::new(format!("no ticket {id}")))?;
-        let sets = super::pr_set::PrSets::new(&self.data);
-        if sets.get(id).is_some_and(|set| set.session().is_some()) {
-            return Err(Rejected::new("the work on this ticket has started"));
-        }
-        if let Some(stray) = repos.iter().find(|repo| !ticket.group_repos.contains(repo)) {
-            return Err(Rejected::new(format!(
-                "{stray} is not a repository of the group"
-            )));
-        }
-        if repos.is_empty() {
-            sets.remove(id);
-        } else {
-            let repos = repos.into_iter().map(PathBuf::from).collect();
-            sets.put(&super::pr_set::PrSet::new(id, &ticket.title, repos));
-        }
-        Ok(())
+        let group: Vec<PathBuf> = ticket.group_repos.iter().map(PathBuf::from).collect();
+        let repos = repos.into_iter().map(PathBuf::from).collect();
+        super::pr_set::PrSets::new(&self.data)
+            .choose(id, &ticket.title, &group, repos)
+            .map_err(Rejected::new)
     }
 
     /// `GiveToAgent`: a session starts on the ticket, in its project, linked to it in the journal.

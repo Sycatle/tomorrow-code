@@ -361,6 +361,15 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Chooses the repositories of the group that the ticket `ticket` touches (`/ticket repos`);
+    /// none forgets the choice. Returns the repositories kept.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn ticket_repos(&self, _ticket: &str, _repos: &[String]) -> Result<Vec<String>, String> {
+        Err("/ticket is not available in this session.".to_owned())
+    }
+
     /// Files `intention` as autonomous work: the planner frames it, then the PRs run on their own.
     ///
     /// # Errors

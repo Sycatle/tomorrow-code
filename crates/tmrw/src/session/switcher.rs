@@ -1130,6 +1130,35 @@ impl SessionHost for Switcher {
         .map_err(|_| "the fork panicked".to_owned())?
     }
 
+    fn ticket_repos(&self, ticket: &str, repos: &[String]) -> Result<Vec<String>, String> {
+        let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+        let paths = crate::daemon::DaemonPaths::from_dirs(&dirs, None);
+        let params = serde_json::json!({
+            "root": self.inner.cwd,
+            "ticket": ticket,
+            "repos": repos,
+        });
+        let answer = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?
+                .block_on(crate::daemon::sessions::call(
+                    &paths,
+                    crate::daemon::protocol::TICKET_REPOS,
+                    params,
+                ))
+        })
+        .join()
+        .map_err(|_| "the call panicked".to_owned())??;
+        Ok(answer["repos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|repo| repo.as_str().map(str::to_owned))
+            .collect())
+    }
+
     fn launch_autonomous(&self, intention: &str) -> Result<(), String> {
         let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
         let paths = crate::daemon::DaemonPaths::from_dirs(&dirs, None);

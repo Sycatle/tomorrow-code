@@ -49,6 +49,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &Rename,
     &Archive,
     &Delete,
+    &Ticket,
     &Branch,
     &Fork,
     &Cost,
@@ -1742,6 +1743,44 @@ impl SlashCommand for Archive {
         match host.archive(&id) {
             Ok(()) => app.leave(),
             Err(message) => app.notice(Level::Error, format!("/archive failed: {message}")),
+        }
+    }
+}
+
+/// `/ticket repos <ticket> <repository…>`: the repositories of the group a ticket touches, chosen
+/// before an agent takes it; without a repository, the choice is forgotten and deduced again.
+struct Ticket;
+
+impl SlashCommand for Ticket {
+    fn name(&self) -> &'static str {
+        "ticket"
+    }
+
+    fn summary(&self) -> &'static str {
+        "repos <ticket> <repository…>: choose the repositories of the group a ticket touches"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let mut words = args.split_whitespace();
+        let (Some("repos"), Some(ticket)) = (words.next(), words.next()) else {
+            app.notice(Level::Error, "Usage: /ticket repos <ticket> <repository…>");
+            return;
+        };
+        let repos: Vec<String> = words.map(str::to_owned).collect();
+        let Some(host) = app.host() else {
+            app.notice(Level::Warning, "/ticket is not available in this session.");
+            return;
+        };
+        match host.ticket_repos(ticket, &repos) {
+            Ok(kept) if kept.is_empty() => app.notice(
+                Level::Info,
+                format!("Ticket {ticket}: the repositories will be deduced"),
+            ),
+            Ok(kept) => app.notice(
+                Level::Info,
+                format!("Ticket {ticket} touches {}", kept.join(", ")),
+            ),
+            Err(message) => app.notice(Level::Error, format!("/ticket failed: {message}")),
         }
     }
 }

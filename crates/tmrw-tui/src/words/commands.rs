@@ -237,6 +237,10 @@ const FRENCH: &[(&str, &str)] = &[
         "Installe le raccourci Maj+Entrée pour les retours à la ligne",
     ),
     ("theme", "Change le thème"),
+    (
+        "ticket",
+        "repos <ticket> <dépôt…> : choisit les dépôts du groupe que touche un ticket",
+    ),
     ("tui", "affiche le rendu du terminal (plein écran)"),
     ("update", "Installe la dernière version signée du canal"),
     ("usage", "les fenêtres de l'abonnement et leur rythme"),

@@ -521,6 +521,35 @@ impl PrSets {
         self.write(&all);
     }
 
+    /// The repositories of `group` the ticket touches, chosen before its work starts; none
+    /// forgets the choice.
+    ///
+    /// # Errors
+    /// The work started, or a repository is not of the group.
+    pub(super) fn choose(
+        &self,
+        ticket: &str,
+        title: &str,
+        group: &[PathBuf],
+        repos: Vec<PathBuf>,
+    ) -> Result<(), String> {
+        if self.get(ticket).is_some_and(|set| set.session().is_some()) {
+            return Err("the work on this ticket has started".to_owned());
+        }
+        if let Some(stray) = repos.iter().find(|repo| !group.contains(repo)) {
+            return Err(format!(
+                "{} is not a repository of the group",
+                stray.display()
+            ));
+        }
+        if repos.is_empty() {
+            self.remove(ticket);
+        } else {
+            self.put(&PrSet::new(ticket, title, repos));
+        }
+        Ok(())
+    }
+
     /// Forgets the set of `ticket`.
     pub(super) fn remove(&self, ticket: &str) {
         let mut all = self.all();
@@ -537,6 +566,48 @@ impl PrSets {
             }
         }
     }
+}
+
+/// `ticket.repos` from a screen: `ticket` (its reference, or its source and reference) among the
+/// tickets of `root`, and `repos` named by their folder name or path; returns the ones kept.
+pub(super) fn choose_for(
+    data: &Path,
+    work: &super::work::Work,
+    params: &Value,
+) -> Result<Value, String> {
+    let root = PathBuf::from(params["root"].as_str().unwrap_or_default());
+    let wanted = params["ticket"].as_str().unwrap_or_default().trim();
+    let wanted = wanted.trim_start_matches('#');
+    let watched = work
+        .tickets(std::slice::from_ref(&root))
+        .into_iter()
+        .find(|watched| {
+            let ticket = &watched.row.ticket;
+            ticket.reference.trim_start_matches('#') == wanted
+                || format!("{} {}", ticket.source, ticket.reference) == wanted
+        })
+        .ok_or_else(|| format!("no ticket {wanted} in {}", root.display()))?;
+    let group = crate::projects::SessionGroup::of(data, &watched.root)
+        .ok_or("this ticket is not in a group of repositories")?;
+    let repos = params["repos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|repo| {
+            group
+                .paths()
+                .iter()
+                .find(|path| name_of(path) == repo || path.as_path() == Path::new(repo))
+                .cloned()
+                .ok_or_else(|| format!("{repo} is not a repository of the group"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let ticket = &watched.row.ticket;
+    let id = format!("{} {}", ticket.source, ticket.reference);
+    let names: Vec<String> = repos.iter().map(|repo| name_of(repo)).collect();
+    PrSets::new(data).choose(&id, &ticket.title, group.paths(), repos)?;
+    Ok(serde_json::json!({ "ticket": id, "repos": names }))
 }
 
 /// How often the daemon reads the sets.
@@ -924,6 +995,24 @@ mod tests {
         assert!(!busy(JobState::Exited));
         assert!(busy(JobState::Working));
         assert!(busy(JobState::Waiting));
+    }
+
+    #[test]
+    fn the_repositories_are_chosen_among_the_group_until_the_work_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let sets = PrSets::new(dir.path());
+        let group: Vec<PathBuf> = ["api", "web"].map(|n| PathBuf::from("/w").join(n)).to_vec();
+        let ticket = "github:acme/api #42";
+        let stray = vec![PathBuf::from("/elsewhere")];
+        assert!(sets.choose(ticket, "t", &group, stray).is_err());
+        sets.choose(ticket, "t", &group, vec![group[1].clone()]).unwrap();
+        assert_eq!(sets.get(ticket).unwrap().members().len(), 1);
+        sets.choose(ticket, "t", &group, Vec::new()).unwrap();
+        assert!(sets.get(ticket).is_none());
+        let mut set = PrSet::new(ticket, "t", group.clone());
+        set.worked_by("s1");
+        sets.put(&set);
+        assert!(sets.choose(ticket, "t", &group, Vec::new()).is_err());
     }
 
     #[test]
