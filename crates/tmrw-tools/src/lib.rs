@@ -364,6 +364,29 @@ pub enum OutputLimit {
 }
 
 /// `Ok` is the content of a successful `tool_result`, `Err` the content of one with `is_error`.
+/// What the `description` of a call asks the model: the title the story shows for the call.
+const CALL_DESCRIPTION: &str =
+    "5-10 words, in the language of the conversation: what this call does";
+
+/// A built-in tool takes a short `description` of each call, as Bash does in Claude Code, which
+/// the story shows as its title. A tool that has one keeps it; an MCP tool, a server tool and
+/// `StructuredOutput`, whose schema is the answer itself, take none.
+fn with_description(mut spec: ToolSpec) -> ToolSpec {
+    if spec.name.starts_with("mcp__") || spec.name == StructuredOutput::NAME {
+        return spec;
+    }
+    if let Some(properties) = spec
+        .input_schema
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+    {
+        properties.entry("description").or_insert_with(
+            || serde_json::json!({"type": "string", "description": CALL_DESCRIPTION}),
+        );
+    }
+    spec
+}
+
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
     fn call(&self, input: Value) -> BoxFuture<'_, Result<String, String>>;
@@ -631,7 +654,7 @@ impl ToolRegistry {
         };
         self.tools
             .iter()
-            .map(|entry| entry.tool.spec())
+            .map(|entry| with_description(entry.tool.spec()))
             .chain(deferred)
             .collect()
     }
