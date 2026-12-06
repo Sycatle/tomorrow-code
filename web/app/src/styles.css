@@ -1630,7 +1630,10 @@ button.item:hover {
   color: var(--strong);
 }
 .z > summary .what .detail {
-  margin-left: 8px;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .z > summary .what .detail code {
