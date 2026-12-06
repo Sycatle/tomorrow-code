@@ -1,0 +1,208 @@
+//! The projects tmrw knows (decision « Projets, groupes et hôtes », 2026-12-06): an explicit
+//! registry of repositories with a copy per host, their groups, and the proposals made once.
+//! It lives in `registry.json` beside the journal; the first start builds it from what tmrw knew.
+
+mod folders;
+mod identity;
+mod registry;
+
+use std::path::{Path, PathBuf};
+
+pub use folders::{Folders, Kind};
+pub use identity::{Checkout, ProjectId};
+pub use registry::{Answer, Copy, Group, LOCAL, Project, Proposal, Registry};
+
+/// The file of the registry, in the data folder of tmrw.
+pub struct RegistryFile {
+    data: PathBuf,
+    folders: Folders,
+}
+
+impl RegistryFile {
+    pub fn new(data: &Path, folders: Folders) -> Self {
+        Self {
+            data: data.to_path_buf(),
+            folders,
+        }
+    }
+
+    /// The registry of this machine's data folder.
+    pub fn of_machine(data: &Path) -> Self {
+        Self::new(data, Folders::of_machine())
+    }
+
+    pub fn folders(&self) -> &Folders {
+        &self.folders
+    }
+
+    fn file(&self) -> PathBuf {
+        self.data.join("registry.json")
+    }
+
+    /// The registry; on the first start, the one [`Migration`] builds, written at once.
+    pub fn load(&self) -> Result<Registry, String> {
+        match std::fs::read_to_string(self.file()) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|error| format!("{}: {error}", self.file().display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let registry = Migration::from_data(&self.data).registry(&self.folders);
+                self.save(&registry)?;
+                Ok(registry)
+            }
+            Err(error) => Err(format!("{}: {error}", self.file().display())),
+        }
+    }
+
+    /// Changes the registry with `change` and writes it back.
+    pub fn update<T>(
+        &self,
+        change: impl FnOnce(&mut Registry, &Folders) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut registry = self.load()?;
+        let done = change(&mut registry, &self.folders)?;
+        self.save(&registry)?;
+        Ok(done)
+    }
+
+    /// Adds the repository holding `cwd`, where tmrw is launched; nothing outside a repository.
+    pub fn add_launched(&self, cwd: &Path) -> Result<(), String> {
+        let Some(root) = Checkout::root_of(cwd) else {
+            return Ok(());
+        };
+        if self.folders.kind(&root) != Kind::Repo {
+            return Ok(());
+        }
+        self.update(|registry, folders| registry.add_local(&root, folders).map(drop))
+    }
+
+    fn save(&self, registry: &Registry) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(registry).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&self.data).map_err(|error| error.to_string())?;
+        let temporary = self.data.join("registry.json.tmp");
+        std::fs::write(&temporary, text)
+            .and_then(|()| std::fs::rename(&temporary, self.file()))
+            .map_err(|error| format!("{}: {error}", self.file().display()))
+    }
+}
+
+/// What tmrw knew of the projects before the registry: the folders added by hand
+/// (`projects.json`) and those the journal saw sessions in.
+pub struct Migration {
+    added: Vec<String>,
+    journal: Vec<String>,
+}
+
+impl Migration {
+    pub fn new(added: Vec<String>, journal: Vec<String>) -> Self {
+        Self { added, journal }
+    }
+
+    fn from_data(data: &Path) -> Self {
+        let added = std::fs::read_to_string(data.join("projects.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let journal = tmrw_store::Journal::open(data.join("journal.db"))
+            .ok()
+            .and_then(|journal| journal.session_folders().ok())
+            .unwrap_or_default();
+        Self::new(added, journal)
+    }
+
+    /// The registry: the folders added and the repositories sessions ran in are projects, the
+    /// other folders of the journal proposals; the folders that hold projects give the groups.
+    pub fn registry(self, folders: &Folders) -> Registry {
+        let mut registry = Registry::new();
+        for path in &self.added {
+            let _ = registry.add_local(Path::new(path), folders);
+        }
+        let mut containers = Vec::new();
+        for path in self.journal {
+            let folder = PathBuf::from(&path);
+            match folders.kind(&folder) {
+                Kind::Repo => {
+                    let _ = registry.add_local(&folder, folders);
+                }
+                Kind::Plain => registry.propose(Proposal::Project { path }),
+                Kind::Container => containers.push(folder),
+                Kind::LeftOut => {}
+            }
+        }
+        registry.propose_groups(containers, folders);
+        registry
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folders::tests::repo;
+    use super::*;
+
+    #[test]
+    fn the_first_start_imports_the_known_projects_and_proposes_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let workspace = home.join("Workspace");
+        let cache = home.join(".cache");
+        repo(&workspace.join("dev/code"), Some("https://github.com/dev/code.git"));
+        repo(&workspace.join("dev/labs"), Some("https://github.com/dev/labs.git"));
+        repo(&workspace.join("dev/skills"), Some("https://github.com/dev/skills.git"));
+        repo(&workspace.join("app"), Some("git@github.com:me/app.git"));
+        repo(&workspace.join("app/target/tmp/t"), None);
+        repo(&cache.join("work/slot"), None);
+        std::fs::create_dir_all(workspace.join("notes")).unwrap();
+        std::fs::create_dir_all(workspace.join("plain")).unwrap();
+        let folders = Folders::new(workspace.clone(), Some(home.clone()), vec![cache.clone()]);
+        let path = |p: &Path| p.display().to_string();
+
+        let registry = Migration::new(
+            vec![path(&workspace.join("plain"))],
+            vec![
+                path(&workspace),
+                path(&workspace.join("dev")),
+                path(&workspace.join("app")),
+                path(&workspace.join("app/target/tmp/t")),
+                path(&cache.join("work/slot")),
+                path(&workspace.join("notes")),
+                path(&workspace.join("gone")),
+            ],
+        )
+        .registry(&folders);
+
+        let mut paths = registry.local_paths();
+        paths.sort();
+        assert_eq!(paths, [path(&workspace.join("app")), path(&workspace.join("plain"))]);
+        let keys: Vec<String> = registry.proposals().iter().map(Proposal::key).collect();
+        assert_eq!(
+            keys,
+            [
+                format!("project:{}", path(&workspace.join("notes"))),
+                format!("group:folder:{}", path(&workspace.join("dev"))),
+            ]
+        );
+        let Proposal::Group { members, org, .. } = &registry.proposals()[1] else {
+            panic!("a group");
+        };
+        assert_eq!(org.as_deref(), Some("dev"));
+        assert_eq!(members.len(), 3);
+    }
+
+    #[test]
+    fn the_registry_is_written_once_and_the_launched_repository_joins_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("Workspace");
+        repo(&workspace.join("app"), None);
+        std::fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string(&[workspace.join("app")]).unwrap(),
+        )
+        .unwrap();
+        let file = RegistryFile::new(dir.path(), Folders::new(workspace.clone(), None, vec![]));
+        assert_eq!(file.load().unwrap().projects().len(), 1);
+        std::fs::remove_file(dir.path().join("projects.json")).unwrap();
+        repo(&workspace.join("other"), None);
+        file.add_launched(&workspace.join("other/src")).unwrap();
+        file.add_launched(&workspace).unwrap();
+        assert_eq!(file.load().unwrap().projects().len(), 2);
+    }
+}

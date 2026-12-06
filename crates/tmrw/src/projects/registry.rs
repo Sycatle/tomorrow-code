@@ -1,0 +1,533 @@
+//! The registry of the projects: the explicit list (a repository, or a folder added on purpose,
+//! with a copy per host), the groups they form, and what is proposed once to the person.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::folders::{Folders, Kind};
+use super::identity::{Checkout, ProjectId};
+
+/// The host of the copies on this machine.
+pub const LOCAL: &str = "local";
+/// The version of the file the registry writes.
+const VERSION: u32 = 1;
+
+/// Where a project is checked out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Copy {
+    host: String,
+    path: String,
+}
+
+impl Copy {
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+/// A project: a repository, or a folder without git added on purpose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    id: ProjectId,
+    name: String,
+    repo: bool,
+    copies: Vec<Copy>,
+    #[serde(default)]
+    archived: bool,
+}
+
+impl Project {
+    pub fn id(&self) -> &ProjectId {
+        &self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn is_repo(&self) -> bool {
+        self.repo
+    }
+
+    pub fn copies(&self) -> &[Copy] {
+        &self.copies
+    }
+
+    pub fn archived(&self) -> bool {
+        self.archived
+    }
+
+    /// The folder of the copy on this machine.
+    pub fn local_path(&self) -> Option<&str> {
+        self.copies
+            .iter()
+            .find(|copy| copy.host == LOCAL)
+            .map(|copy| copy.path.as_str())
+    }
+}
+
+/// Projects shown and handled together: those of a folder of the workspace, or of a GitHub org.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    id: String,
+    name: String,
+    folder: Option<String>,
+    org: Option<String>,
+    projects: Vec<ProjectId>,
+}
+
+impl Group {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn folder(&self) -> Option<&str> {
+        self.folder.as_deref()
+    }
+
+    pub fn org(&self) -> Option<&str> {
+        self.org.as_deref()
+    }
+
+    pub fn projects(&self) -> &[ProjectId] {
+        &self.projects
+    }
+}
+
+/// What the registry offers once: a folder of the journal as a project, or projects as a group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Proposal {
+    Project {
+        path: String,
+    },
+    Group {
+        name: String,
+        folder: Option<String>,
+        org: Option<String>,
+        /// The folders of the projects it would hold.
+        members: Vec<String>,
+    },
+}
+
+impl Proposal {
+    /// What the answer is kept under: the same proposal is never made twice.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Project { path } => format!("project:{path}"),
+            Self::Group {
+                folder: Some(folder),
+                ..
+            } => format!("group:folder:{folder}"),
+            Self::Group { org, .. } => format!("group:org:{}", org.as_deref().unwrap_or("")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Accepted,
+    Refused,
+}
+
+/// The projects, their groups and the open proposals, with the answers already given.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registry {
+    version: u32,
+    projects: Vec<Project>,
+    groups: Vec<Group>,
+    proposals: Vec<Proposal>,
+    answers: BTreeMap<String, Answer>,
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self {
+            version: VERSION,
+            ..Self::default()
+        }
+    }
+
+    pub fn projects(&self) -> &[Project] {
+        &self.projects
+    }
+
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    pub fn proposals(&self) -> &[Proposal] {
+        &self.proposals
+    }
+
+    /// The folders of the projects on this machine, archived ones left out.
+    pub fn local_paths(&self) -> Vec<String> {
+        self.projects
+            .iter()
+            .filter(|project| !project.archived)
+            .filter_map(Project::local_path)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn group_of(&self, project: &ProjectId) -> Option<&Group> {
+        self.groups
+            .iter()
+            .find(|group| group.projects.contains(project))
+    }
+
+    /// Adds the project at `folder` on this machine, or its copy to the project of the same
+    /// repository; a folder that only holds projects, or one left out, is refused.
+    pub fn add_local(&mut self, folder: &Path, folders: &Folders) -> Result<ProjectId, String> {
+        let (id, repo) = match folders.kind(folder) {
+            Kind::Repo => match Checkout::at(folder) {
+                Some(checkout) => (checkout.identity(folder), true),
+                None => return Err(format!("{} is not a repository", folder.display())),
+            },
+            Kind::Plain => (ProjectId::of_folder(folder), false),
+            Kind::Container => {
+                return Err(format!(
+                    "{} only holds projects: it is not one",
+                    folder.display()
+                ));
+            }
+            Kind::LeftOut => {
+                return Err(format!(
+                    "{} is gone, temporary or a build tree",
+                    folder.display()
+                ));
+            }
+        };
+        let path = folder.display().to_string();
+        let copy = Copy {
+            host: LOCAL.to_owned(),
+            path: path.clone(),
+        };
+        match self.projects.iter_mut().find(|project| project.id == id) {
+            Some(project) => {
+                project.copies.retain(|known| known.host != LOCAL);
+                project.copies.push(copy);
+            }
+            None => self.projects.push(Project {
+                id: id.clone(),
+                name: folder
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone()),
+                repo,
+                copies: vec![copy],
+                archived: false,
+            }),
+        }
+        let key = Proposal::Project { path }.key();
+        self.proposals.retain(|proposal| proposal.key() != key);
+        Ok(id)
+    }
+
+    pub fn archive(&mut self, id: &str, archived: bool) -> Result<(), String> {
+        let project = self
+            .projects
+            .iter_mut()
+            .find(|project| project.id.as_str() == id)
+            .ok_or_else(|| format!("no project {id}"))?;
+        project.archived = archived;
+        Ok(())
+    }
+
+    /// Offers `proposal`, unless it was answered, is open already or no longer applies.
+    pub fn propose(&mut self, proposal: Proposal) {
+        let key = proposal.key();
+        let settled = self.answers.contains_key(&key)
+            || self.proposals.iter().any(|open| open.key() == key)
+            || match &proposal {
+                Proposal::Project { path } => self.at_path(path).is_some(),
+                Proposal::Group { folder, org, .. } => self
+                    .groups
+                    .iter()
+                    .any(|group| group.folder.is_some() && group.folder == *folder
+                        || folder.is_none() && group.org.is_some() && group.org == *org),
+            };
+        if !settled {
+            self.proposals.push(proposal);
+        }
+    }
+
+    /// Accepts or refuses the proposal `key`; the answer is kept and it is not made again.
+    pub fn answer(&mut self, key: &str, accept: bool, folders: &Folders) -> Result<(), String> {
+        let index = self
+            .proposals
+            .iter()
+            .position(|proposal| proposal.key() == key)
+            .ok_or_else(|| format!("no proposal {key}"))?;
+        let proposal = self.proposals.remove(index);
+        let answer = if accept {
+            Answer::Accepted
+        } else {
+            Answer::Refused
+        };
+        self.answers.insert(key.to_owned(), answer);
+        if let Proposal::Group { org: Some(org), .. } = &proposal {
+            self.answers.insert(format!("group:org:{org}"), answer);
+        }
+        if !accept {
+            return Ok(());
+        }
+        match proposal {
+            Proposal::Project { path } => self.add_local(Path::new(&path), folders).map(drop),
+            Proposal::Group {
+                name,
+                folder,
+                org,
+                members,
+            } => {
+                let ids: Vec<ProjectId> = members
+                    .iter()
+                    .filter_map(|path| self.add_local(Path::new(path), folders).ok())
+                    .collect();
+                let id = key.strip_prefix("group:").unwrap_or(key).to_owned();
+                for group in &mut self.groups {
+                    group.projects.retain(|project| !ids.contains(project));
+                }
+                self.groups.push(Group {
+                    id,
+                    name,
+                    folder,
+                    org,
+                    projects: ids,
+                });
+                Ok(())
+            }
+        }
+    }
+
+    pub fn rename_group(&mut self, id: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a group needs a name".to_owned());
+        }
+        self.group_mut(id)?.name = name.to_owned();
+        Ok(())
+    }
+
+    /// Moves the projects of `from` into `into`; `from` is gone.
+    pub fn merge_groups(&mut self, into: &str, from: &str) -> Result<(), String> {
+        if into == from {
+            return Err("a group cannot merge into itself".to_owned());
+        }
+        self.group_mut(into)?;
+        let index = self
+            .groups
+            .iter()
+            .position(|group| group.id == from)
+            .ok_or_else(|| format!("no group {from}"))?;
+        let gone = self.groups.remove(index);
+        let target = self.group_mut(into)?;
+        for project in gone.projects {
+            if !target.projects.contains(&project) {
+                target.projects.push(project);
+            }
+        }
+        if target.org.is_none() {
+            target.org = gone.org;
+        }
+        Ok(())
+    }
+
+    /// Takes `project` out of the group `id`; it stays a project, alone.
+    pub fn detach(&mut self, id: &str, project: &str) -> Result<(), String> {
+        let group = self.group_mut(id)?;
+        let before = group.projects.len();
+        group.projects.retain(|member| member.as_str() != project);
+        if group.projects.len() == before {
+            return Err(format!("{project} is not in the group {id}"));
+        }
+        Ok(())
+    }
+
+    /// Proposes as groups the folders of the workspace that hold at least two projects, among
+    /// `candidates` and the parents of the projects, then the GitHub orgs of at least two
+    /// projects that no folder covers.
+    pub fn propose_groups(&mut self, candidates: Vec<PathBuf>, folders: &Folders) {
+        let parents = self
+            .local_paths()
+            .into_iter()
+            .filter_map(|path| Path::new(&path).parent().map(Path::to_path_buf));
+        let candidates: BTreeSet<PathBuf> = candidates.into_iter().chain(parents).collect();
+        for folder in candidates {
+            if !folders.may_group(&folder) {
+                continue;
+            }
+            let members = folders.repos_in(&folder);
+            if members.len() < 2 {
+                continue;
+            }
+            let orgs: BTreeSet<Option<String>> = members
+                .iter()
+                .map(|member| {
+                    Checkout::at(member)
+                        .and_then(|checkout| checkout.identity(member).org().map(str::to_owned))
+                })
+                .collect();
+            let org = match orgs.into_iter().collect::<Vec<_>>().as_slice() {
+                [Some(org)] => Some(org.clone()),
+                _ => None,
+            };
+            self.propose(Proposal::Group {
+                name: folder
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                folder: Some(folder.display().to_string()),
+                org,
+                members: members
+                    .iter()
+                    .map(|member| member.display().to_string())
+                    .collect(),
+            });
+        }
+        let mut by_org: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for project in self.projects.iter().filter(|project| !project.archived) {
+            if let (Some(org), Some(path)) = (project.id.org(), project.local_path()) {
+                by_org
+                    .entry(org.to_owned())
+                    .or_default()
+                    .push(path.to_owned());
+            }
+        }
+        for (org, members) in by_org {
+            let covered = self.groups.iter().any(|group| group.org.as_deref() == Some(&org))
+                || self.proposals.iter().any(|proposal| {
+                    matches!(proposal, Proposal::Group { org: Some(known), .. } if *known == org)
+                });
+            if members.len() >= 2 && !covered {
+                self.propose(Proposal::Group {
+                    name: org.clone(),
+                    folder: None,
+                    org: Some(org),
+                    members,
+                });
+            }
+        }
+    }
+
+    fn at_path(&self, path: &str) -> Option<&Project> {
+        self.projects
+            .iter()
+            .find(|project| project.copies.iter().any(|copy| copy.path == path))
+    }
+
+    fn group_mut(&mut self, id: &str) -> Result<&mut Group, String> {
+        self.groups
+            .iter_mut()
+            .find(|group| group.id == id)
+            .ok_or_else(|| format!("no group {id}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::folders::tests::repo;
+    use super::*;
+
+    fn setup() -> (tempfile::TempDir, PathBuf, Folders) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("Workspace");
+        repo(&workspace.join("dev/code"), Some("git@github.com:dev/code.git"));
+        repo(&workspace.join("dev/labs"), Some("https://github.com/dev/labs"));
+        repo(&workspace.join("mine"), Some("git@github.com:me/mine.git"));
+        let folders = Folders::new(workspace.clone(), Some(dir.path().to_path_buf()), vec![]);
+        (dir, workspace, folders)
+    }
+
+    #[test]
+    fn copies_of_one_repository_are_one_project_and_containers_are_refused() {
+        let (dir, workspace, folders) = setup();
+        let mut registry = Registry::new();
+        let id = registry
+            .add_local(&workspace.join("dev/code"), &folders)
+            .unwrap();
+        assert_eq!(id.as_str(), "github.com/dev/code");
+        repo(&dir.path().join("elsewhere/code"), Some("https://github.com/Dev/code.git"));
+        registry
+            .add_local(&dir.path().join("elsewhere/code"), &folders)
+            .unwrap();
+        assert_eq!(registry.projects().len(), 1);
+        assert_eq!(registry.projects()[0].copies().len(), 1, "one copy per host");
+        assert!(registry.add_local(&workspace, &folders).is_err());
+        assert!(registry.add_local(&workspace.join("dev"), &folders).is_err());
+        registry.archive("github.com/dev/code", true).unwrap();
+        assert!(registry.local_paths().is_empty());
+    }
+
+    #[test]
+    fn a_group_is_proposed_once_then_renamed_merged_and_detached() {
+        let (_dir, workspace, folders) = setup();
+        let mut registry = Registry::new();
+        registry.propose_groups(vec![workspace.join("dev"), workspace.clone()], &folders);
+        assert_eq!(registry.proposals().len(), 1, "the workspace is no group");
+        let Proposal::Group { name, org, members, .. } = &registry.proposals()[0] else {
+            panic!("a group");
+        };
+        assert_eq!((name.as_str(), org.as_deref()), ("dev", Some("dev")));
+        assert_eq!(members.len(), 2);
+        let key = registry.proposals()[0].key();
+
+        registry.answer(&key, false, &folders).unwrap();
+        registry.propose_groups(vec![workspace.join("dev")], &folders);
+        assert!(registry.proposals().is_empty(), "a refusal is kept");
+
+        let mut registry = Registry::new();
+        registry.propose_groups(vec![workspace.join("dev")], &folders);
+        registry.answer(&key, true, &folders).unwrap();
+        assert_eq!(registry.projects().len(), 2);
+        let group = registry.groups()[0].id().to_owned();
+        assert_eq!(registry.groups()[0].projects().len(), 2);
+        registry.propose_groups(vec![workspace.join("dev")], &folders);
+        assert!(registry.proposals().is_empty(), "the org is covered by the folder");
+
+        registry.rename_group(&group, "Tomorrow").unwrap();
+        assert_eq!(registry.groups()[0].name(), "Tomorrow");
+        registry.add_local(&workspace.join("mine"), &folders).unwrap();
+        registry.groups.push(Group {
+            id: "other".into(),
+            name: "Other".into(),
+            folder: None,
+            org: None,
+            projects: vec![ProjectId::of_remote("git@github.com:me/mine.git").unwrap()],
+        });
+        registry.merge_groups(&group, "other").unwrap();
+        assert_eq!(registry.groups().len(), 1);
+        assert_eq!(registry.groups()[0].projects().len(), 3);
+        registry.detach(&group, "github.com/me/mine").unwrap();
+        assert!(registry
+            .group_of(&ProjectId::of_remote("git@github.com:me/mine.git").unwrap())
+            .is_none());
+        assert!(registry.detach(&group, "github.com/me/mine").is_err());
+    }
+
+    #[test]
+    fn repositories_of_one_org_out_of_a_shared_folder_are_proposed_by_org() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("Workspace");
+        repo(&workspace.join("a"), Some("git@github.com:org/a.git"));
+        repo(&workspace.join("x/b"), Some("git@github.com:org/b.git"));
+        let folders = Folders::new(workspace.clone(), None, vec![]);
+        let mut registry = Registry::new();
+        registry.add_local(&workspace.join("a"), &folders).unwrap();
+        registry.add_local(&workspace.join("x/b"), &folders).unwrap();
+        registry.propose_groups(Vec::new(), &folders);
+        assert_eq!(registry.proposals().len(), 1);
+        assert_eq!(registry.proposals()[0].key(), "group:org:org");
+    }
+}

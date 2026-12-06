@@ -32,6 +32,7 @@ pub mod otel;
 pub mod peers;
 pub mod policy_check;
 pub mod presence;
+pub mod projects;
 pub mod prompt_audit;
 pub mod queue;
 pub mod reference;
