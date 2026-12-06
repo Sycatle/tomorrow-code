@@ -15,12 +15,15 @@ import type { ProjectRegistry } from "../gen/ProjectRegistry";
 import { t } from "../i18n";
 import { setNewProjectOpen, toast } from "../ui";
 import { Icon, Logo } from "./Icon";
+import { currentGroup } from "./scope";
 
 type Tab = "new" | "open" | "clone";
 const TABS: Tab[] = ["new", "open", "clone"];
 
-async function discover(host: string): Promise<Discovery | null> {
-  const res = await fetch(`/api/discover?host=${encodeURIComponent(host)}`);
+/** The folders of the workspace and the repositories to clone: those of the org of `group` when it has one. */
+async function discover([host, group]: [string, string]): Promise<Discovery | null> {
+  const linked = group ? `&group=${encodeURIComponent(group)}` : "";
+  const res = await fetch(`/api/discover?host=${encodeURIComponent(host)}${linked}`);
   return res.ok ? ((await res.json()) as Discovery) : null;
 }
 
@@ -33,14 +36,17 @@ async function groups(): Promise<ProjectRegistry["groups"]> {
 export default function NewProject() {
   const online = () => state.hosts.filter((h) => h.online);
   const [host, setHost] = createSignal(online()[0]?.id ?? state.hosts[0]?.id ?? "");
-  const [found] = createResource(host, discover);
   const [known] = createResource(groups);
-  const [group, setGroup] = createSignal("");
+  // The group in scope by default: its folder, its org.
+  const [group, setGroup] = createSignal(currentGroup()?.id ?? "");
+  const linked = () => (known()?.find((g) => g.id === group())?.org ? group() : "");
+  const [found] = createResource((): [string, string] => [host(), linked()], discover);
   const [tab, setTab] = createSignal<Tab>("new");
   const [pick, setPick] = createSignal(0);
   const [name, setName] = createSignal("mon-projet");
   const [git, setGit] = createSignal(true);
-  const [github, setGithub] = createSignal(false);
+  // In a group linked to an org, the new project gets its private repository there.
+  const [github, setGithub] = createSignal(!!currentGroup()?.org);
   const [claudeMd, setClaudeMd] = createSignal(true);
   const [folder, setFolder] = createSignal<string | null>(null);
   const [repo, setRepo] = createSignal<string | null>(null);
@@ -209,9 +215,12 @@ export default function NewProject() {
                     <button
                       type="button"
                       class={i() === pick() && repo() === null ? "on" : ""}
+                      title={linked() ? t("np.clone_now") : r}
                       onClick={() => {
                         setPick(i());
                         setRepo(null);
+                        // A repository of the org of the group is cloned in one click.
+                        if (linked()) void go();
                       }}
                     >
                       <Logo name="github" />
@@ -236,7 +245,15 @@ export default function NewProject() {
           <Show when={(known()?.length ?? 0) > 0}>
             <label class="np-host">
               {t("np.group")}{" "}
-              <select value={group()} onChange={(e) => setGroup(e.currentTarget.value)}>
+              <select
+                value={group()}
+                onChange={(e) => {
+                  setGroup(e.currentTarget.value);
+                  setGithub(!!known()?.find((g) => g.id === e.currentTarget.value)?.org);
+                  setPick(0);
+                  setRepo(null);
+                }}
+              >
                 <option value="">{t("np.no_group")}</option>
                 <For each={known()}>{(g) => <option value={g.id}>{g.name}</option>}</For>
               </select>

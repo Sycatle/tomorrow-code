@@ -1,4 +1,4 @@
-//! `tmrw project new|add|clone|list|remove` and `tmrw group list|rename|merge|detach`: the
+//! `tmrw project new|add|clone|list|remove` and `tmrw group list|rename|merge|detach|clone`: the
 //! projects of the registry and their groups from the shell.
 
 use std::io::Write;
@@ -135,13 +135,20 @@ enum GroupCommand {
     Merge { into: String, from: String },
     /// Take a project (by id, folder or name) out of its group
     Detach { project: String },
+    /// Clone a repository of the GitHub org of a group (NAME or ORG/NAME) in its folder
+    Clone {
+        repo: String,
+        /// The group, by id or name; by default the group of the org of ORG/NAME
+        #[arg(long)]
+        group: Option<String>,
+    },
 }
 
 impl GroupArgs {
     /// Returns the exit code.
     pub fn run(self, dirs: &Dirs, out: &mut impl Write, err: &mut impl Write) -> i32 {
         let file = RegistryFile::of_machine(dirs.data());
-        match self.command.run(&file, out) {
+        match self.command.run(&file, &System, out) {
             Ok(()) => 0,
             Err(error) => {
                 let _ = writeln!(err, "Error: {error}");
@@ -152,7 +159,12 @@ impl GroupArgs {
 }
 
 impl GroupCommand {
-    fn run(self, file: &RegistryFile, out: &mut impl Write) -> Result<(), String> {
+    fn run(
+        self,
+        file: &RegistryFile,
+        runner: &dyn Runner,
+        out: &mut impl Write,
+    ) -> Result<(), String> {
         let id = |registry: &crate::projects::Registry, key: &str| {
             registry
                 .group(key)
@@ -200,6 +212,14 @@ impl GroupCommand {
                     Ok(group)
                 })?;
                 let _ = writeln!(out, "detached {project} from {group}");
+            }
+            Self::Clone { repo, group } => {
+                let creator = Creator::new(file, runner);
+                let (id, folder) = match group {
+                    Some(group) => creator.clone_in_group(&repo, &group)?,
+                    None => creator.clone(&repo, None)?,
+                };
+                let _ = writeln!(out, "added {} ({})", id.as_str(), folder.display());
             }
         }
         Ok(())
@@ -340,7 +360,7 @@ mod tests {
         let cli = GroupCli::try_parse_from(std::iter::once("group").chain(args.iter().copied()))
             .map_err(|error| error.to_string())?;
         let mut out = Vec::new();
-        cli.command.run(file, &mut out)?;
+        cli.command.run(file, &Fake::default(), &mut out)?;
         Ok(String::from_utf8(out).unwrap())
     }
 
@@ -373,5 +393,8 @@ mod tests {
         let listed = group(&file, &["list"]).unwrap();
         assert_eq!(listed.lines().count(), 4, "{listed}");
         assert!(group(&file, &["rename", "nope", "x"]).is_err());
+        let cloned = group(&file, &["clone", "v", "--group", "Alpha"]).unwrap();
+        assert!(cloned.contains("github.com/a/v"), "{cloned}");
+        assert!(workspace.join("a/v").is_dir());
     }
 }

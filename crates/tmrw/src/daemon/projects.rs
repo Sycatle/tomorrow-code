@@ -190,6 +190,20 @@ pub(super) async fn repos() -> Vec<String> {
         .collect()
 }
 
+/// The repositories of the GitHub org of `group` not cloned yet; none when it has no org or
+/// without `gh`.
+pub(super) async fn org_repos(list: &ProjectList, group: &str) -> Vec<String> {
+    let file = list.file.clone();
+    let group = group.to_owned();
+    tokio::task::spawn_blocking(move || {
+        crate::projects::Creator::new(&file, &crate::projects::System)
+            .org_repos(&group)
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// `AddProject`: registers a folder, creates one in the workspace or the folder of its group, or
 /// clones a repository there, through the registry; the folder of the project.
 pub(super) async fn add(list: &ProjectList, source: NewProject) -> Result<PathBuf, String> {

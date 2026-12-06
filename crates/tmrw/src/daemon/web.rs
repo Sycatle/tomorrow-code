@@ -1550,10 +1550,17 @@ impl Backend for DaemonBackend {
         Some(super::journal_page::JournalPage::new(&journal, &projects, &rows).bilan(period, now))
     }
 
-    async fn discover(&self, _host: &str) -> Option<tmrw_web_types::Discovery> {
+    async fn discover(
+        &self,
+        _host: &str,
+        group: Option<&str>,
+    ) -> Option<tmrw_web_types::Discovery> {
         let known: Vec<String> = self.vue().projects.keys().cloned().collect();
-        let repos = super::projects::repos().await;
         let list = super::projects::ProjectList::new(&self.data);
+        let repos = match group {
+            Some(group) => super::projects::org_repos(&list, group).await,
+            None => super::projects::repos().await,
+        };
         Some(super::projects::discover(
             list.registry().folders().workspace(),
             &known,

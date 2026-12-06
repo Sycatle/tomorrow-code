@@ -57,6 +57,7 @@ export const fr = {
   "np.go_new": "Créer le projet",
   "np.go_open": "Ajouter le projet",
   "np.go_clone": "Cloner et ajouter",
+  "np.clone_now": "Cloner dans le dossier du groupe",
   "np.cloning": "Clone en cours · le projet apparaît dans le sélecteur",
   "np.added": "Projet ajouté · skills, agents et objectifs détectés",
 };
@@ -118,6 +119,7 @@ export const en: Record<keyof typeof fr, string> = {
   "np.go_new": "Create the project",
   "np.go_open": "Add the project",
   "np.go_clone": "Clone and add",
+  "np.clone_now": "Clone in the group's folder",
   "np.cloning": "Cloning · the project appears in the picker",
   "np.added": "Project added · skills, agents and goals detected",
 };

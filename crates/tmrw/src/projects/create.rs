@@ -9,14 +9,19 @@ use super::identity::{Checkout, ProjectId};
 
 /// Runs the programs a project needs (`git`, `gh`); tests put their own in its place.
 pub trait Runner: Send + Sync {
-    fn run(&self, dir: &Path, program: &str, args: &[&str]) -> Result<(), String>;
+    fn run(&self, dir: &Path, program: &str, args: &[&str]) -> Result<(), String> {
+        self.output(dir, program, args).map(drop)
+    }
+
+    /// What the program prints.
+    fn output(&self, dir: &Path, program: &str, args: &[&str]) -> Result<String, String>;
 }
 
 /// The programs of the machine. Blocking.
 pub struct System;
 
 impl Runner for System {
-    fn run(&self, dir: &Path, program: &str, args: &[&str]) -> Result<(), String> {
+    fn output(&self, dir: &Path, program: &str, args: &[&str]) -> Result<String, String> {
         let output = Command::new(program)
             .args(args)
             .current_dir(dir)
@@ -24,7 +29,7 @@ impl Runner for System {
             .output()
             .map_err(|error| format!("{program}: {error}"))?;
         if output.status.success() {
-            Ok(())
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         } else {
             Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
         }
@@ -147,6 +152,53 @@ impl<'a> Creator<'a> {
         self.register(&folder, group)
     }
 
+    /// The repositories (`org/name`) of the GitHub org of `group` that are not projects yet.
+    pub fn org_repos(&self, group: &str) -> Result<Vec<String>, String> {
+        let registry = self.file.load()?;
+        let found = registry.group(group).ok_or_else(|| format!("no group {group}"))?;
+        let org = found
+            .org()
+            .ok_or_else(|| format!("{} is linked to no GitHub org", found.name()))?
+            .to_owned();
+        let listed = self.runner.output(
+            self.file.folders().workspace(),
+            "gh",
+            &["repo", "list", &org, "--limit", "200", "--json", "nameWithOwner"],
+        )?;
+        let repos: Vec<serde_json::Value> =
+            serde_json::from_str(&listed).map_err(|error| format!("gh repo list: {error}"))?;
+        let mut names: Vec<String> = repos
+            .iter()
+            .filter_map(|repo| repo["nameWithOwner"].as_str().map(str::to_owned))
+            .filter(|name| {
+                let id = format!("github.com/{}", name.to_lowercase());
+                !registry
+                    .projects()
+                    .iter()
+                    .any(|project| project.id().as_str().to_lowercase() == id)
+            })
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    /// Clones `repo` of the org of `group` (`name`, or `org/name`) in the folder of the group.
+    pub fn clone_in_group(&self, repo: &str, group: &str) -> Result<(ProjectId, PathBuf), String> {
+        let repo = repo.trim();
+        let repo = match repo.contains('/') || repo.contains(':') {
+            true => repo.to_owned(),
+            false => {
+                let registry = self.file.load()?;
+                let found = registry.group(group).ok_or_else(|| format!("no group {group}"))?;
+                let org = found
+                    .org()
+                    .ok_or_else(|| format!("{} is linked to no GitHub org", found.name()))?;
+                format!("{org}/{repo}")
+            }
+        };
+        self.clone(&repo, Some(group))
+    }
+
     /// The id of `group`, the folder its projects go in (the workspace without one) and its org.
     fn place(&self, group: Option<&str>) -> Result<(Option<String>, PathBuf, Option<String>), String> {
         let workspace = self.file.folders().workspace().to_path_buf();
@@ -251,10 +303,12 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Fake {
         pub(crate) calls: Mutex<Vec<String>>,
+        /// What `gh repo list` prints.
+        pub(crate) listing: String,
     }
 
     impl Runner for Fake {
-        fn run(&self, dir: &Path, program: &str, args: &[&str]) -> Result<(), String> {
+        fn output(&self, dir: &Path, program: &str, args: &[&str]) -> Result<String, String> {
             self.calls
                 .lock()
                 .unwrap()
@@ -265,9 +319,10 @@ pub(crate) mod tests {
                 ("gh", ["repo", "clone", name, target]) => {
                     repo(Path::new(target), Some(&format!("git@github.com:{name}.git")));
                 }
+                ("gh", ["repo", "list", ..]) => return Ok(self.listing.clone()),
                 _ => {}
             }
-            Ok(())
+            Ok(String::new())
         }
     }
 
@@ -332,5 +387,36 @@ pub(crate) mod tests {
         assert_eq!(registry.projects().len(), 7);
         assert_eq!(registry.groups()[0].projects().len(), 4);
         assert_eq!(github_remote(&cloned).as_deref(), Some("dev/c"));
+    }
+
+    #[test]
+    fn a_group_linked_to_an_org_lists_its_repositories_not_cloned_and_clones_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = file(dir.path());
+        let workspace = dir.path().join("Workspace");
+        repo(&workspace.join("dev/a"), Some("git@github.com:dev/a.git"));
+        repo(&workspace.join("dev/b"), Some("git@github.com:dev/b.git"));
+        repo(&workspace.join("x/y"), None);
+        repo(&workspace.join("x/z"), None);
+        file.update(|registry, folders| {
+            registry.propose_groups(vec![workspace.join("dev"), workspace.join("x")], folders);
+            for key in registry.proposals().iter().map(|p| p.key()).collect::<Vec<_>>() {
+                registry.answer(&key, true, folders)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let fake = Fake {
+            listing: r#"[{"nameWithOwner":"dev/c"},{"nameWithOwner":"dev/A"},{"nameWithOwner":"dev/b"}]"#
+                .to_owned(),
+            ..Fake::default()
+        };
+        let creator = Creator::new(&file, &fake);
+        assert_eq!(creator.org_repos("dev").unwrap(), ["dev/c"]);
+        assert!(creator.org_repos("x").is_err(), "no org");
+        let (_, cloned) = creator.clone_in_group("c", "dev").unwrap();
+        assert_eq!(cloned, workspace.join("dev/c"));
+        assert!(creator.clone_in_group("w", "x").is_err());
+        assert!(fake.calls.lock().unwrap()[0].starts_with("gh repo list dev "));
     }
 }

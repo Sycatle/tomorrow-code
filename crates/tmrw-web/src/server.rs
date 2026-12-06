@@ -482,11 +482,14 @@ async fn bilan(State(app): State<Arc<App>>, Query(query): Query<BilanQuery>) -> 
 struct HostQuery {
     #[serde(default)]
     host: String,
+    /// The group whose GitHub org the repositories come from.
+    #[serde(default)]
+    group: Option<String>,
 }
 
 /// The folders and repositories the New project dialog offers.
 async fn discover(State(app): State<Arc<App>>, Query(query): Query<HostQuery>) -> Response {
-    match app.backend.discover(&query.host).await {
+    match app.backend.discover(&query.host, query.group.as_deref()).await {
         Some(found) => Json(found).into_response(),
         None => StatusCode::NOT_IMPLEMENTED.into_response(),
     }
