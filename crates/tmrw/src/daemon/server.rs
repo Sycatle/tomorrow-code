@@ -624,9 +624,10 @@ impl Connection {
             protocol::TELEPORT_CODE_IMPORT => {
                 super::teleport::code_import(state.journal.as_deref(), params).await
             }
-            protocol::SESSION_ROUTE | protocol::SESSION_PLACE => {
-                Self::routing(state, &request.method, params).await
-            }
+            protocol::SESSION_ROUTE
+            | protocol::SESSION_PLACE
+            | protocol::SESSION_DIFF
+            | protocol::SESSION_RETURN => Self::routing(state, &request.method, params).await,
             protocol::ACCOUNT_DELEGATED => match tmrw_config::Dirs::from_env() {
                 Ok(dirs) => super::accounts::delegated(&dirs.accounts_registry(), params),
                 Err(error) => Err(RpcError::new(protocol::REFUSED, error.to_string())),
@@ -727,6 +728,31 @@ impl Connection {
         let hosts = super::routing::SshHosts::of(&dirs);
         let dispatch = super::routing::Dispatch::new(&registry, &hosts);
         let host = params["host"].as_str().filter(|host| !host.is_empty());
+        let field = |name: &str| params[name].as_str().unwrap_or_default().to_owned();
+        match (method, host) {
+            (protocol::SESSION_DIFF, Some(host)) => {
+                return dispatch.diff(host, &field("id")).await.map_err(refused);
+            }
+            (protocol::SESSION_DIFF, None) => {
+                let id = Self::target(state, params)?;
+                let card = state.jobs.list().into_iter().find(|card| card.id == id);
+                let cwd = card.ok_or_else(|| refused(format!("no session {id}")))?.cwd;
+                let diff = super::routing::diff_of(&cwd).await.map_err(refused)?;
+                return Ok(json!({ "id": id, "diff": diff }));
+            }
+            (protocol::SESSION_RETURN, Some(host)) => {
+                let cwd = std::path::PathBuf::from(field("cwd"));
+                return dispatch
+                    .bring_back(host, &cwd, &field("branch"))
+                    .await
+                    .map(|()| Value::Null)
+                    .map_err(refused);
+            }
+            (protocol::SESSION_RETURN, None) => {
+                return Err(refused("no host to bring the branch back from".to_owned()));
+            }
+            _ => {}
+        }
         if method == protocol::SESSION_PLACE {
             let launch: Launch = serde_json::from_value(params["launch"].clone())
                 .map_err(|error| RpcError::new(INVALID_REQUEST, error.to_string()))?;

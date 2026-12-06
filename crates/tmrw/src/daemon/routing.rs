@@ -42,6 +42,15 @@ pub(super) trait LocalGit: Send + Sync {
 
     /// A `git bundle` of every branch of the repository at `folder`.
     fn bundle<'a>(&'a self, folder: &'a Path) -> BoxFuture<'a, Result<Vec<u8>, String>>;
+
+    /// Fetches `branch` of the copy at `path` on `host` into the repository at `folder`.
+    fn fetch<'a>(
+        &'a self,
+        folder: &'a Path,
+        host: &'a str,
+        path: &'a str,
+        branch: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
 }
 
 /// `git` on this machine.
@@ -65,6 +74,44 @@ impl LocalGit for Git {
                 false => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
             }
         })
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        folder: &'a Path,
+        host: &'a str,
+        path: &'a str,
+        branch: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let output = tokio::process::Command::new("git")
+                .args(["fetch", "-q", &format!("{host}:{path}")])
+                .arg(format!("+refs/heads/{branch}:refs/heads/{branch}"))
+                .current_dir(folder)
+                .output()
+                .await
+                .map_err(|error| error.to_string())?;
+            match output.status.success() {
+                true => Ok(()),
+                false => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
+            }
+        })
+    }
+}
+
+/// The host's side of `session.diff`: the change of the checkout at `cwd` against the base of
+/// its branch, uncommitted work included.
+pub(super) async fn diff_of(cwd: &Path) -> Result<String, String> {
+    let base = super::review::merge_base(cwd).unwrap_or_else(|| "HEAD".to_owned());
+    let output = tokio::process::Command::new("git")
+        .args(["diff", &base])
+        .current_dir(cwd)
+        .output()
+        .await
+        .map_err(|error| error.to_string())?;
+    match output.status.success() {
+        true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
+        false => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
     }
 }
 
@@ -238,6 +285,43 @@ impl<'a> Dispatch<'a> {
 }
 
 impl Dispatch<'_> {
+    /// The diff of session `id` on `host`, from the daemon of the host over the bridge: nothing
+    /// comes back here, the review reads it as it is there.
+    pub(super) async fn diff(&self, host: &str, id: &str) -> Result<Value, String> {
+        let mut bridge = self.hosts.bridge(host).await?;
+        bridge
+            .call(protocol::SESSION_DIFF, json!({ "id": id }))
+            .await
+    }
+
+    /// The work of a session on `host` in the copy of the project at `local`, on `branch`, comes
+    /// back: the host pushes the branch to the GitHub remote, and the delivery goes on as for a
+    /// local session; without GitHub, this machine fetches the branch over SSH.
+    pub(super) async fn bring_back(
+        &self,
+        host: &str,
+        local: &Path,
+        branch: &str,
+    ) -> Result<(), String> {
+        let registry = self.registry.load()?;
+        let project = registry
+            .find(&local.display().to_string())
+            .ok_or_else(|| format!("{} is not a project of the registry", local.display()))?;
+        let copy = project
+            .copy_on(host)
+            .ok_or_else(|| format!("{} has no copy on {host}", project.name()))?;
+        let local = PathBuf::from(project.local_path().unwrap_or(copy));
+        if self.git.github(&local).is_some() {
+            let script = format!(
+                "cd {} && git push -q origin {}",
+                quoted(copy),
+                quoted(&format!("refs/heads/{branch}:refs/heads/{branch}"))
+            );
+            return self.hosts.run(host, &script, &[]).await.map(drop);
+        }
+        self.git.fetch(&local, host, copy, branch).await
+    }
+
     /// Makes the copy of the repository at `local` on `host`, at the same path relative to the
     /// workspace: a clone of its GitHub remote, else of a bundle this machine sends over SSH.
     /// The folder of the copy on the host.
@@ -289,6 +373,9 @@ pub(super) mod tests {
 
     struct FakeGit(Option<&'static str>);
 
+    /// The fetches FakeGit was asked for.
+    static FETCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
     impl LocalGit for FakeGit {
         fn github(&self, _: &Path) -> Option<String> {
             self.0.map(str::to_owned)
@@ -296,6 +383,20 @@ pub(super) mod tests {
 
         fn bundle<'a>(&'a self, _: &'a Path) -> BoxFuture<'a, Result<Vec<u8>, String>> {
             Box::pin(async { Ok(b"BUNDLE".to_vec()) })
+        }
+
+        fn fetch<'a>(
+            &'a self,
+            _: &'a Path,
+            host: &'a str,
+            path: &'a str,
+            branch: &'a str,
+        ) -> BoxFuture<'a, Result<(), String>> {
+            FETCHED
+                .lock()
+                .unwrap()
+                .push(format!("{host}:{path} {branch}"));
+            Box::pin(async { Ok(()) })
         }
     }
 
@@ -453,5 +554,76 @@ pub(super) mod tests {
         let (_, script, input) = &scripts[0];
         assert_eq!(*input, b"BUNDLE".len());
         assert!(script.contains("cat > \"$b\" && git clone -q \"$b\""));
+    }
+
+    fn with_copy(file: &RegistryFile) {
+        file.update(|registry, _| {
+            let id = registry.find("code").unwrap().id().clone();
+            registry.add_copy(&id, "big", "/srv/Workspace/dev/code")
+        })
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_branch_of_a_remote_session_goes_to_github_else_comes_back_over_ssh() {
+        let (_dir, file, code) = registry();
+        with_copy(&file);
+        let hosts = FakeHosts::default();
+        Dispatch::with_git(&file, &hosts, &FakeGit(Some("dev/code")))
+            .bring_back("big", &code, "tmrw/s1")
+            .await
+            .unwrap();
+        let script = hosts.scripts.lock().unwrap()[0].1.clone();
+        assert!(script.contains("cd '/srv/Workspace/dev/code' && git push -q origin"));
+        assert!(script.contains("'refs/heads/tmrw/s1:refs/heads/tmrw/s1'"));
+
+        Dispatch::with_git(&file, &hosts, &FakeGit(None))
+            .bring_back("big", &code, "tmrw/s1")
+            .await
+            .unwrap();
+        assert!(
+            FETCHED
+                .lock()
+                .unwrap()
+                .contains(&"big:/srv/Workspace/dev/code tmrw/s1".to_owned())
+        );
+        assert_eq!(
+            hosts.scripts.lock().unwrap().len(),
+            1,
+            "no push without GitHub"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_diff_of_a_remote_session_is_asked_of_its_host() {
+        let (_dir, file, _) = registry();
+        let hosts = FakeHosts::default();
+        Dispatch::new(&file, &hosts)
+            .diff("big", "s1")
+            .await
+            .unwrap();
+        let calls = hosts.calls.lock().unwrap();
+        assert_eq!(calls[0].1, protocol::SESSION_DIFF);
+        assert_eq!(calls[0].2["id"], "s1");
+    }
+
+    #[tokio::test]
+    async fn the_diff_of_a_checkout_starts_at_its_base_and_holds_uncommitted_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        std::fs::write(dir.path().join("a.txt"), "two\n").unwrap();
+        let diff = diff_of(dir.path()).await.unwrap();
+        assert!(diff.contains("+two"));
     }
 }
