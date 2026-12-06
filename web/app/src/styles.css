@@ -3443,3 +3443,28 @@ body.compact-rail .rail-foot .btn {
   font-family: var(--mono, monospace);
   color: var(--strong);
 }
+
+/* The repositories of a group ticket and the pull requests of its set. */
+.tk-repos {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tk-repos .lb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10.5px;
+  background: none;
+  color: inherit;
+}
+.tk-repos button.lb[aria-pressed="false"] {
+  opacity: 0.5;
+  border-style: dashed;
+}
+.tk-repos .st {
+  transform: scale(0.8);
+}

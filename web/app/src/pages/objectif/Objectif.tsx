@@ -11,6 +11,7 @@ import { href, param } from "../../router";
 import { Icon, Logo } from "../../shell/Icon";
 import { tip } from "../../tip";
 import { toast } from "../../ui";
+import { TicketRepos } from "../shared/TicketRepos";
 import "./objectif.css";
 
 const CLASS = { on_track: "ok", at_risk: "risk", blocked: "blocked" } as const;
@@ -286,6 +287,7 @@ export default function Objectif() {
                                   <Show when={sub()}>
                                     <small>{sub()}</small>
                                   </Show>
+                                  <TicketRepos tk={tk} />
                                 </span>
                                 <span class="tag mono">
                                   <Logo name="github" />

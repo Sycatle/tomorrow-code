@@ -278,6 +278,37 @@ pub struct Ticket {
     /// Assigned to the human rather than to an agent.
     pub mine: bool,
     pub labels: Vec<String>,
+    /// In a group: the repositories the ticket touches, in the order their pull requests merge.
+    pub repos: Vec<String>,
+    /// In a group: all its repositories, to choose from.
+    pub group_repos: Vec<String>,
+    /// The pull requests of the set of the ticket, one per repository touched.
+    pub prs: Vec<SetPr>,
+}
+
+/// One pull request of the set of a group ticket.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetPr {
+    pub repo: String,
+    pub number: Option<u32>,
+    pub url: Option<String>,
+    pub state: SetPrState,
+    /// Why it failed.
+    pub reason: Option<String>,
+}
+
+/// Where a pull request of a set stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SetPrState {
+    /// The branch is open, no pull request yet.
+    Branch,
+    Pending,
+    Ready,
+    Failed,
+    Merged,
 }
 
 /// One day of the account capacity, past (consumed) or planned.
@@ -765,6 +796,12 @@ pub enum Command {
     /// Hands a ticket to an agent: it is queued and starts when a slot frees up.
     GiveToAgent {
         ticket: String,
+    },
+    /// Chooses the repositories of the group a ticket touches, in the order their pull requests
+    /// merge; an empty list goes back to those tmrw deduces.
+    SetTicketRepos {
+        ticket: String,
+        repos: Vec<String>,
     },
     SwitchAccount {
         from: String,

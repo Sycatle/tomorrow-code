@@ -307,6 +307,16 @@ impl Supervisor {
         let executor = self.executor();
         let channels = self.channels();
         let updater = self.updater();
+        let pr_sets = self
+            .paths
+            .journal
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(|data| {
+                let coordinator =
+                    super::pr_set::Coordinator::new(data.to_path_buf(), self.state.jobs.clone());
+                tokio::spawn(coordinator.run())
+            });
         let log = self.state.clone();
         let web = super::web::start(
             self.state.jobs.clone(),
@@ -348,6 +358,9 @@ impl Supervisor {
         }
         if let Some(updater) = updater {
             updater.abort();
+        }
+        if let Some(pr_sets) = pr_sets {
+            pr_sets.abort();
         }
         for task in web.into_iter().flatten() {
             task.abort();

@@ -224,9 +224,8 @@ impl DaemonBackend {
 
     /// Whether the project or the group of `project` has a place left for one more session.
     fn share_has_room(&self, project: &Path) -> bool {
-        share_of(&self.data, project).is_none_or(|share| {
-            share.has_room(self.running_cwds().iter().map(PathBuf::as_path))
-        })
+        share_of(&self.data, project)
+            .is_none_or(|share| share.has_room(self.running_cwds().iter().map(PathBuf::as_path)))
     }
 
     /// Starts the sessions of the queue while places are free.
@@ -394,6 +393,14 @@ impl DaemonBackend {
         }
         if entry.kind == tmrw_core::InboxKind::PlanB {
             return self.plan_b(inbox, &entry, choice.as_deref()).await;
+        }
+        // A failed pull request of a set: once answered, the set reads it again and merges.
+        if let Some(ticket) = entry.question["pr_set"].as_str() {
+            let sets = super::pr_set::PrSets::new(&self.data);
+            if let Some(mut set) = sets.get(ticket) {
+                set.retry();
+                sets.put(&set);
+            }
         }
         let answer = inbox_answer(&entry, choice, note);
         // A session that runs here settles it itself and gets the answer back.
@@ -719,7 +726,33 @@ impl DaemonBackend {
             .tickets(&roots)
             .into_iter()
             .filter_map(web_ticket)
+            .map(|ticket| with_set(ticket, &self.data, &super::pr_set::PrSets::new(&self.data)))
             .collect()
+    }
+
+    /// `SetTicketRepos`: the repositories of the group the ticket touches, before its work starts.
+    fn set_ticket_repos(&self, id: &str, repos: Vec<String>) -> Result<(), Rejected> {
+        let ticket = self
+            .web_tickets()
+            .into_iter()
+            .find(|ticket| ticket.id == id)
+            .ok_or_else(|| Rejected::new(format!("no ticket {id}")))?;
+        let sets = super::pr_set::PrSets::new(&self.data);
+        if sets.get(id).is_some_and(|set| set.session().is_some()) {
+            return Err(Rejected::new("the work on this ticket has started"));
+        }
+        if let Some(stray) = repos.iter().find(|repo| !ticket.group_repos.contains(repo)) {
+            return Err(Rejected::new(format!(
+                "{stray} is not a repository of the group"
+            )));
+        }
+        if repos.is_empty() {
+            sets.remove(id);
+        } else {
+            let repos = repos.into_iter().map(PathBuf::from).collect();
+            sets.put(&super::pr_set::PrSet::new(id, &ticket.title, repos));
+        }
+        Ok(())
     }
 
     /// `GiveToAgent`: a session starts on the ticket, in its project, linked to it in the journal.
@@ -741,7 +774,42 @@ impl DaemonBackend {
         if let Some(url) = &ticket.url {
             text.push_str(&format!("\n{url}"));
         }
-        let reply = self.spawn(&watched.root.display().to_string(), text, Vec::new())?;
+        // A ticket of a group works in the group's folder, on one branch per repository it
+        // touches; the delivery opens one pull request per repository, followed as a set.
+        let id = format!("{} {}", ticket.source, ticket.reference);
+        let set = crate::projects::SessionGroup::of(&self.data, &watched.root).map(|group| {
+            let sets = super::pr_set::PrSets::new(&self.data);
+            let set = sets.get(&id).unwrap_or_else(|| {
+                let repos = super::pr_set::deduce(&ticket.title, &ticket.labels, group.paths());
+                super::pr_set::PrSet::new(&id, &ticket.title, repos)
+            });
+            let folder = group
+                .folder()
+                .map_or_else(|| watched.root.clone(), Path::to_path_buf);
+            (sets, set, folder)
+        });
+        let cwd = match &set {
+            Some((_, set, folder)) => {
+                set.start(&super::pr_set::System).map_err(Rejected::new)?;
+                let repos: Vec<String> = set
+                    .members()
+                    .iter()
+                    .map(|member| format!("- {}", member.repo().display()))
+                    .collect();
+                text.push_str(&format!(
+                    "\n\nThis ticket spans these repositories of the group, each on the branch `{}`; commit in each one you change, tmrw opens their pull requests:\n{}",
+                    set.branch(),
+                    repos.join("\n")
+                ));
+                folder.clone()
+            }
+            None => watched.root.clone(),
+        };
+        let reply = self.spawn(&cwd.display().to_string(), text, Vec::new())?;
+        if let (Some((sets, mut set, _)), Reply::Started { session }) = (set, &reply) {
+            set.worked_by(session);
+            sets.put(&set);
+        }
         // The tracker shows it taken; it moving elsewhere afterwards is a conflict in the inbox.
         // A backlog line has no such state: its box is checked by the delivering PR.
         if ticket.source.starts_with("github:") {
@@ -952,7 +1020,57 @@ fn web_ticket(watched: super::work::WatchedTicket) -> Option<tmrw_web_types::Tic
         mine: false,
         assignee: observed.assignee,
         labels: observed.labels,
+        repos: Vec::new(),
+        group_repos: Vec::new(),
+        prs: Vec::new(),
     })
+}
+
+/// Fills the repositories of a group ticket and the pull requests of its set.
+fn with_set(
+    mut ticket: tmrw_web_types::Ticket,
+    data: &Path,
+    sets: &super::pr_set::PrSets,
+) -> tmrw_web_types::Ticket {
+    use super::pr_set::PrState;
+    use tmrw_web_types::{SetPr, SetPrState};
+    let Some(group) = crate::projects::SessionGroup::of(data, Path::new(&ticket.project)) else {
+        return ticket;
+    };
+    let shown = |path: &Path| path.display().to_string();
+    ticket.group_repos = group.paths().iter().map(|path| shown(path)).collect();
+    match sets.get(&ticket.id) {
+        Some(set) => {
+            ticket.repos = set.members().iter().map(|m| shown(m.repo())).collect();
+            ticket.prs = set
+                .members()
+                .iter()
+                .map(|member| {
+                    let (state, reason) = match member.state() {
+                        PrState::Branch => (SetPrState::Branch, None),
+                        PrState::Pending => (SetPrState::Pending, None),
+                        PrState::Ready => (SetPrState::Ready, None),
+                        PrState::Failed(why) => (SetPrState::Failed, Some(why.clone())),
+                        PrState::Merged => (SetPrState::Merged, None),
+                    };
+                    SetPr {
+                        repo: shown(member.repo()),
+                        number: member.number(),
+                        url: member.url().map(str::to_owned),
+                        state,
+                        reason,
+                    }
+                })
+                .collect();
+        }
+        None => {
+            ticket.repos = super::pr_set::deduce(&ticket.title, &ticket.labels, group.paths())
+                .iter()
+                .map(|path| shown(path))
+                .collect();
+        }
+    }
+    ticket
 }
 
 fn refused(error: RpcError) -> Rejected {
@@ -1463,6 +1581,9 @@ impl Backend for DaemonBackend {
                 None => self.give_to_agent(&id).map(Some),
             },
             Command::GiveToAgent { ticket } => self.give_to_agent(&ticket).map(Some),
+            Command::SetTicketRepos { ticket, repos } => {
+                self.set_ticket_repos(&ticket, repos).map(|()| None)
+            }
             Command::RetryPr { number } => {
                 let pr = self.open_pr(number).await?;
                 super::prs::retry(Path::new(&pr.project), &pr.branch)
@@ -2071,7 +2192,10 @@ fn share_of(data: &Path, project: &Path) -> Option<super::queue::Share> {
     });
     if let Some(places) = own {
         let places = usize::try_from(places).unwrap_or(usize::MAX);
-        return Some(super::queue::Share::new(places, vec![project.to_path_buf()]));
+        return Some(super::queue::Share::new(
+            places,
+            vec![project.to_path_buf()],
+        ));
     }
     let group = crate::projects::SessionGroup::of(data, project)?;
     // The places set on the group, else the `maxConcurrent` of its folder's `tmrw.jsonc`.

@@ -25,6 +25,7 @@ mod plan_b;
 mod planning;
 mod projects;
 pub(crate) mod protocol;
+mod pr_set;
 mod prs;
 mod pty;
 mod queue;

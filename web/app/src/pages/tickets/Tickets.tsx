@@ -12,6 +12,7 @@ import { Icon, Logo } from "../../shell/Icon";
 import { inScope } from "../../shell/scope";
 import { toast } from "../../ui";
 import { NoSource } from "../shared/NoSource";
+import { TicketRepos } from "../shared/TicketRepos";
 import "./tickets.css";
 
 const PAGE = 25;
@@ -37,7 +38,7 @@ async function load(): Promise<Ticket[]> {
   return res.ok ? ((await res.json()) as Ticket[]) : [];
 }
 
-function Row(props: { tk: Ticket }) {
+function Row(props: { tk: Ticket; onChange: () => void }) {
   const tk = () => props.tk;
   const p = () => state.projects.find((x) => x.id === tk().project);
   const goal = () => state.objectives.find((o) => o.id === tk().objective);
@@ -75,6 +76,7 @@ function Row(props: { tk: Ticket }) {
             {projectName(tk().project)}
           </Show>
           <For each={tk().labels}>{(l) => <span class="lb">{l}</span>}</For>
+          <TicketRepos tk={tk()} choose onChange={props.onChange} />
           <Show when={tk().source}>
             <span>
               <Show when={/^(issue|PR) /.test(tk().source)} fallback={<Icon name="file" />}>
@@ -119,7 +121,7 @@ function Row(props: { tk: Ticket }) {
   );
 }
 
-function Group(props: { label: Key; items: Ticket[] }) {
+function Group(props: { label: Key; items: Ticket[]; onChange: () => void }) {
   const [shown, setShown] = createSignal(PAGE);
   return (
     <>
@@ -128,7 +130,7 @@ function Group(props: { label: Key; items: Ticket[] }) {
         <span class="muted">{props.items.length}</span>
       </div>
       <div class="list">
-        <For each={props.items.slice(0, shown())}>{(tk) => <Row tk={tk} />}</For>
+        <For each={props.items.slice(0, shown())}>{(tk) => <Row tk={tk} onChange={props.onChange} />}</For>
         <Show when={props.items.length > shown()}>
           <button class="more-rows" type="button" onClick={() => setShown(shown() + PAGE)}>
             {t("tickets.more", { n: props.items.length - shown() })}
@@ -140,7 +142,7 @@ function Group(props: { label: Key; items: Ticket[] }) {
 }
 
 export default function Tickets() {
-  const [all] = createResource(load);
+  const [all, { refetch }] = createResource(load);
   const [q, setQ] = createSignal("");
   const [goal, setGoal] = createSignal("");
   const [who, setWho] = createSignal<"all" | "agent" | "me">("all");
@@ -259,9 +261,12 @@ export default function Tickets() {
               const items = () => visible().filter((tk) => tk.state === g.state);
               return (
                 <Show when={items().length > 0}>
-                  <Show when={gi() >= 2} fallback={<Group label={g.label} items={items()} />}>
+                  <Show
+                    when={gi() >= 2}
+                    fallback={<Group label={g.label} items={items()} onChange={refetch} />}
+                  >
                     <Lazy height={Math.min(items().length, PAGE) * 56 + 60}>
-                      <Group label={g.label} items={items()} />
+                      <Group label={g.label} items={items()} onChange={refetch} />
                     </Lazy>
                   </Show>
                 </Show>
