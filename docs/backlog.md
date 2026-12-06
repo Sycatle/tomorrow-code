@@ -84,7 +84,7 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 
 ### Mode auto dans Shift+Tab (décision du 2026-12-06)
 
-- [ ] M1. `auto` dans le cycle après `plan`, accord unique retenu, saut motivé quand le classifieur manque ; web.
+- [x] M1. `auto` dans le cycle après `plan`, accord unique retenu, saut motivé quand le classifieur manque ; web.
 
 ### Rendu du fil dans le web (décision du 2026-12-06)
 
