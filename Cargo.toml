@@ -40,6 +40,8 @@ jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-sys
 # The schema of `--json-schema`: no default features, so no remote `$ref` is ever fetched.
 jsonschema = { version = "0.64.0", default-features = false }
 libc = "0.2.191"
+# The web port systemd hands over (`tmrw.socket`), taken without `unsafe`.
+listenfd = { version = "1.0.2", default-features = false }
 # Without `no_thp`, transparent huge pages commit 6 MB at startup (7 MB private at the first input
 # instead of 1.4 MB).
 mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"] }

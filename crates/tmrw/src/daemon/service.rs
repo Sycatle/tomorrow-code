@@ -13,6 +13,8 @@ use super::protocol::{self, DaemonStatus, Request, Response};
 use super::{Client, DaemonPaths};
 
 const UNIT: &str = "tmrw.service";
+/// The web port, held by systemd: the first connection starts the service.
+const SOCKET: &str = "tmrw.socket";
 /// Marks the linger that the install itself turned on.
 const LINGER_MARK: &str = "tmrw-linger";
 /// How long an on-demand daemon has to open its socket.
@@ -24,6 +26,7 @@ pub const TRANSIENT_STOP: &str = "Background sessions still running will stop in
 /// The unit file and the systemd calls around it.
 pub struct Service {
     unit: PathBuf,
+    socket: PathBuf,
     mark: PathBuf,
 }
 
@@ -34,8 +37,10 @@ impl Service {
             .filter(|path| path.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
             .unwrap_or_else(|| dirs.config().to_path_buf());
+        let units = home.join("systemd").join("user");
         Self {
-            unit: home.join("systemd").join("user").join(UNIT),
+            unit: units.join(UNIT),
+            socket: units.join(SOCKET),
             mark: dirs.state().join(LINGER_MARK),
         }
     }
@@ -44,9 +49,9 @@ impl Service {
         self.unit.exists()
     }
 
-    /// Writes the unit, its daemon logging to `log` (the transient daemon's file by default), and
-    /// starts it.
-    pub fn install(&self, log: &Path, out: &mut dyn Write) -> Result<(), String> {
+    /// Writes the units, the daemon logging to `log` (the transient daemon's file by default) and
+    /// its web server on the socket of `port`, and starts them.
+    pub fn install(&self, log: &Path, port: u16, out: &mut dyn Write) -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|error| format!("cannot find tmrw: {error}"))?;
         let text = unit_text(&exe, log);
         if let Some(dir) = self.unit.parent() {
@@ -55,9 +60,13 @@ impl Service {
         }
         std::fs::write(&self.unit, text)
             .map_err(|error| format!("cannot write {}: {error}", self.unit.display()))?;
+        std::fs::write(&self.socket, socket_text(port))
+            .map_err(|error| format!("cannot write {}: {error}", self.socket.display()))?;
         systemctl(&["daemon-reload"])?;
+        systemctl(&["enable", "--now", SOCKET])?;
         systemctl(&["enable", "--now", UNIT])?;
         let _ = writeln!(out, "installed {}", self.unit.display());
+        let _ = writeln!(out, "installed {}", self.socket.display());
         self.enable_linger(out);
         let _ = writeln!(out, "Run 'tmrw daemon uninstall' to undo.");
         Ok(())
@@ -68,9 +77,17 @@ impl Service {
             let _ = writeln!(out, "no background service installed");
             return Ok(());
         }
+        let _ = systemctl(&["disable", "--now", SOCKET]);
         let _ = systemctl(&["disable", "--now", UNIT]);
         std::fs::remove_file(&self.unit)
             .map_err(|error| format!("cannot remove {}: {error}", self.unit.display()))?;
+        match std::fs::remove_file(&self.socket) {
+            Ok(()) => {
+                let _ = writeln!(out, "removed {}", self.socket.display());
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("cannot remove {}: {error}", self.socket.display())),
+        }
         let _ = systemctl(&["daemon-reload"]);
         if self.mark.exists() {
             if let Some(user) = std::env::var_os("USER") {
@@ -151,6 +168,15 @@ fn unit_text(exe: &Path, log: &Path) -> String {
          Restart=on-failure\nKillMode=process\n\n[Install]\nWantedBy=default.target\n",
         exe.display(),
         log.display()
+    )
+}
+
+/// The text of `tmrw.socket`: systemd listens on the web port of 127.0.0.1 and starts
+/// `tmrw.service` at the first connection, handing it the socket (`LISTEN_FDS`).
+fn socket_text(port: u16) -> String {
+    format!(
+        "[Unit]\nDescription=Tomorrow Code web port\n\n[Socket]\nListenStream=127.0.0.1:{port}\n\n\
+         [Install]\nWantedBy=sockets.target\n"
     )
 }
 
@@ -302,5 +328,12 @@ mod tests {
             "ExecStart=/home/u/.local/bin/tmrw daemon --log-file /home/u/.local/state/tmrw/daemon.log run --origin service\n"
         ));
         assert!(text.contains("Restart=on-failure\n"));
+    }
+
+    #[test]
+    fn the_socket_listens_on_the_web_port_of_loopback() {
+        let text = socket_text(7420);
+        assert!(text.contains("[Socket]\nListenStream=127.0.0.1:7420\n"));
+        assert!(text.contains("WantedBy=sockets.target\n"));
     }
 }

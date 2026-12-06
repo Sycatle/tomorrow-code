@@ -252,7 +252,8 @@ pub async fn run(
                 return 1;
             }
             service_call(dirs, out, err, |service, out| {
-                service.install(paths.log(), out)
+                let port = crate::web_pair::port(&std::env::current_dir().unwrap_or_default());
+                service.install(paths.log(), port, out)
             })
         }
         DaemonCommand::Uninstall => {

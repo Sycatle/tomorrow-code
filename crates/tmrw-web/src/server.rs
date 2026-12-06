@@ -68,7 +68,10 @@ impl WebServer {
         backend: Arc<dyn Backend>,
         devices: Devices,
     ) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, settings.port)).await?;
+        let listener = match inherited()? {
+            Some(listener) => listener,
+            None => TcpListener::bind((Ipv4Addr::LOCALHOST, settings.port)).await?,
+        };
         let app = Arc::new(App {
             backend,
             front: Front::embedded(),
@@ -99,6 +102,19 @@ impl WebServer {
             .with_graceful_shutdown(shutdown)
             .await
     }
+}
+
+/// The port systemd listened on for the daemon (`tmrw.socket`, `LISTEN_FDS`): the connection
+/// that started the daemon waits in its queue. `None` when the daemon was not socket-activated.
+fn inherited() -> io::Result<Option<TcpListener>> {
+    let Some(listener) = listenfd::ListenFd::from_env().take_tcp_listener(0)? else {
+        return Ok(None);
+    };
+    // systemd hands the socket over without close-on-exec: the copy has it, so the workers the
+    // daemon starts do not hold the port.
+    let listener = listener.try_clone()?;
+    listener.set_nonblocking(true)?;
+    TcpListener::from_std(listener).map(Some)
 }
 
 pub(crate) struct App {
