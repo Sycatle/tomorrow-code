@@ -272,6 +272,10 @@ pub struct App {
     steps: Vec<PlanStep>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
     details: bool,
+    /// The agent of the pile that Ctrl+T has under the cursor.
+    agent_cursor: usize,
+    /// The story of the agent the view shows is behind its events: asked again after them.
+    agent_behind: bool,
     /// The nodes of the mission, as the last [`Event::MissionView`] told them.
     mission: Vec<MissionNode>,
     /// The cursor of Ctrl+O, while the whole story shows.
@@ -470,9 +474,13 @@ struct AgentPage {
 
 impl AgentPage {
     fn title(&self) -> String {
-        let state = if self.running { "esc to stop" } else { "ended" };
+        let state = if self.running {
+            "live · ctrl+x ctrl+k stops"
+        } else {
+            "ended"
+        };
         format!(
-            "{} · {state} · ← back · enter refreshes · write to it: {}",
+            "{} · {state} · esc back · enter refreshes · write to it: {}",
             self.name, self.draft
         )
     }
@@ -527,6 +535,8 @@ impl App {
             interrupted: None,
             steps: Vec::new(),
             details: false,
+            agent_cursor: 0,
+            agent_behind: false,
             mission: Vec::new(),
             transcript: None,
             clipboard: None,
@@ -2560,6 +2570,45 @@ impl App {
         self.details
     }
 
+    /// The agent of the pile under the cursor of Ctrl+T.
+    pub fn agent_cursor(&self) -> usize {
+        self.agent_cursor
+    }
+
+    /// Ctrl+T lists the agents of the pile: ↑↓ move among them, Enter opens the one chosen.
+    fn read_details(&mut self, action: &Action) -> Option<Option<Command>> {
+        let count = self.tasks.agents_in_pile().count();
+        if !self.details || count == 0 {
+            return None;
+        }
+        match action {
+            Action::Up => self.agent_cursor = self.agent_cursor.saturating_sub(1),
+            Action::Down => self.agent_cursor = (self.agent_cursor + 1).min(count - 1),
+            Action::Submit if self.composer.is_empty() => {
+                let task = self
+                    .tasks
+                    .agents_in_pile()
+                    .nth(self.agent_cursor.min(count - 1))
+                    .cloned()?;
+                return Some(Some(self.open_agent(
+                    &task.id,
+                    &task.name,
+                    task.ending().is_none(),
+                )));
+            }
+            _ => return None,
+        }
+        Some(None)
+    }
+
+    /// The story of the agent the view shows, asked again once its events moved it on.
+    pub(crate) fn take_agent_refresh(&mut self) -> Option<Command> {
+        if !std::mem::take(&mut self.agent_behind) {
+            return None;
+        }
+        self.refresh_agent_page()
+    }
+
     /// The worktree and the branch the session works in, out of a repository `None`.
     pub fn checkout(&self) -> Option<&Checkout> {
         self.checkout.as_ref()
@@ -3152,6 +3201,12 @@ impl App {
             Event::AgentTranscript {
                 id, lines, running, ..
             } => self.fill_agent_page(id, lines, *running),
+            Event::SubagentActivity { id, .. } => {
+                if self.shows_agent() && self.agent_page.as_ref().is_some_and(|page| page.id == *id)
+                {
+                    self.agent_behind = true;
+                }
+            }
             Event::AgentWritten {
                 error: Some(error), ..
             } => self.notice(Level::Warning, error.clone()),
@@ -3303,6 +3358,9 @@ impl App {
     /// Does what the user asked outside the form of the questions. Returns the command for the
     /// core, if the action needs one.
     fn step(&mut self, action: Action) -> Option<Command> {
+        if let Some(command) = self.read_details(&action) {
+            return command;
+        }
         let hint = self.hint.take();
         let help = std::mem::take(&mut self.help);
         if action == Action::Complete
@@ -3549,6 +3607,15 @@ impl App {
                 if self.composer.is_empty() && self.is_running() && !self.queue.is_empty() =>
             {
                 return Some(Command::Interrupt);
+            }
+            // Enter on an empty input opens the first agent of the pile that runs.
+            Action::Submit
+                if self.composer.is_empty() && self.tasks.first_running_agent().is_some() =>
+            {
+                let task = self.tasks.first_running_agent().cloned();
+                if let Some(task) = task {
+                    return Some(self.open_agent(&task.id, &task.name, true));
+                }
             }
             Action::Submit | Action::OpenQuestions | Action::SendNow => {
                 let queuing = match action {
@@ -3904,8 +3971,8 @@ impl App {
         self.agent_page.is_some() && self.pager.is_some()
     }
 
-    /// The keys of the view of a subagent: typing writes to it, Enter sends or refreshes, Esc
-    /// stops it, ← or Ctrl+C go back. Quitting stays the screen's.
+    /// The keys of the view of a subagent: typing writes to it, Enter sends or refreshes, Ctrl+X
+    /// Ctrl+K stops it, Esc, ← or Ctrl+C go back to the conversation. Quitting stays the screen's.
     fn read_agent_page(&mut self, action: &Action) -> Read {
         if self.pager.is_none() {
             self.agent_page = None;
@@ -3937,7 +4004,7 @@ impl App {
                     }
                 });
             }
-            Action::Interrupt if page.running => {
+            Action::KillAgents if page.running => {
                 command = Some(Command::AgentStop {
                     id: page.id.clone(),
                 });

@@ -320,6 +320,17 @@ fn draw_details(app: &App, frame: &mut Frame, area: Rect) {
         }
         rows.push(Line::default());
     }
+    let agents: Vec<_> = app.tasks().agents_in_pile().collect();
+    if !agents.is_empty() {
+        rows.push(Line::from(vec![
+            Span::styled(narration::pile_agents(lang), bold),
+            Span::styled(format!(" · {}", narration::agents_keys(lang)), dim),
+        ]));
+        for (index, task) in agents.into_iter().enumerate() {
+            rows.push(task_line(&theme, task, width, index == app.agent_cursor()));
+        }
+        rows.push(Line::default());
+    }
     if app.steps().is_empty() {
         rows.push(Line::styled(narration::no_plan(lang), dim));
     }

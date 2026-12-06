@@ -154,6 +154,7 @@ async fn drive<W: Write>(
                     while let Ok(event) = events.try_recv() {
                         app.on_event(&event);
                     }
+                    commands.extend(app.take_agent_refresh());
                 }
                 None => {
                     agent_open = false;

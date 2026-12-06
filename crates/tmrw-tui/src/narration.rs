@@ -81,6 +81,8 @@ const MISSION_GROUPS: [Localized; 4] = [
     Localized::new("Livrées", "Delivered"),
 ];
 const TEAM: Localized = Localized::new("Équipe", "Team");
+const PILE_AGENTS: Localized = Localized::new("Agents", "Agents");
+const AGENTS_KEYS: Localized = Localized::new("↑↓ choisit · entrée ouvre", "↑↓ choose · enter opens");
 const DETAILS_CLOSE: Localized = Localized::new("ctrl+t ferme", "ctrl+t closes");
 const NO_PLAN: Localized = Localized::new("Pas de plan pour l'instant.", "No plan yet.");
 const EXPECTED: Localized = Localized::new("attendu {}", "expected {}");
@@ -338,6 +340,14 @@ pub fn mission_group(lang: Lang, group: usize) -> &'static str {
 /// The title of the detailed plan.
 pub fn team(lang: Lang) -> &'static str {
     TEAM.get(lang)
+}
+
+pub fn pile_agents(lang: Lang) -> &'static str {
+    PILE_AGENTS.get(lang)
+}
+
+pub fn agents_keys(lang: Lang) -> &'static str {
+    AGENTS_KEYS.get(lang)
 }
 
 /// The agent of the session, beside the step it carries.
