@@ -1505,3 +1505,32 @@ cadres à double barre de défilement.
 - **Livrable :** `docs/internal/audit-web-2026-12.md`, un problème par entrée (identifiant, P0 bloquant, P1 gênant au
   quotidien, P2 défaut visible, P3 finition ; page, reproduction, capture), groupé par priorité puis par zone ; base
   d'un cadrage avant correction.
+
+## Charge cognitive et usage intensif (2026-12-06)
+
+Analyse de l'usage réel (30 jours, Claude Code, opencode/syacode, tmrw) : environ 17 % des prompts servent à piloter
+(« go » ×40, « Alors ? » ×24, « on en est où » ×43, « Enchaines. » ×18) ; quota et compte opaques (`/usage` ×22,
+56 prompts sur le compte) ; doute sur les affirmations de l'agent (« t'es sûr ? ») ; sessions éparpillées entre outils ;
+parallélisme géré à la main. État de tmrw : pas prêt comme outil unique (garde rouge sur fmt, mise à jour à rebours,
+`doctor` qui panique, tests qui écrivent dans le journal réel, usage réel trop mince).
+
+- **État poussé :** à chaque fin de lot, blocage, question ou échec, et au plus toutes les 30 min de travail autonome,
+  un état en trois lignes (fait, en cours, suivant, ETA) dans le récit et en notification ; une ligne fixe au-dessus de
+  la saisie (« 3 agents · 2/5 lots · ETA 25 min · rien n'attend »).
+- **Pilote actif par défaut :** un lot cadré, le pilote enchaîne le backlog et lance en parallèle les items
+  indépendants jusqu'aux places libres ; arrêt seulement sur question, échec répété, irréversible ou quota ; coupable
+  d'une touche. Entrée sur une saisie vide = « go ».
+- **Quota géré :** à 85 % wrap-up ; le reste passe sur un compte qui a de la marge, sinon en file « après réouverture »
+  et reprise seule à la réouverture de la fenêtre ; le pied montre compte actif, reste et heure de réouverture. Rouvre
+  les « créneaux de quota » élagués le 2026-12-02.
+- **Web Push :** remplace « aucun service push tiers » (2026-11-30). Web Push standard, clés VAPID du daemon, contenu
+  chiffré et minimal ; réponse depuis la notification (approuver, recommandation).
+- **Preuve obligatoire :** rien n'est « fait » (bilan, état poussé, coche du backlog) sans preuve attachée (commit,
+  commande de vérification et résultat, PR ou capture) ; sinon « non vérifié » en ambre.
+- **Flotte multi-outils :** la Vue et la recherche listent aussi, en lecture seule, les sessions de Claude Code
+  (`~/.claude/projects`) et d'opencode/syacode (`opencode-v1.db`) ; « Reprendre dans tmrw » importe le contexte utile.
+- **Serveurs MCP :** le navigateur relève du serveur MCP et du skill, pas de tmrw ; tmrw relance un serveur MCP tombé
+  (« Transport channel closed ») et montre son état.
+- **Bascule depuis Claude Code :** garde nocturne verte trois jours d'affilée, audit A1 sans P0 ni P1, puis une semaine
+  d'usage exclusif (≥ 200 sessions, au moins une bascule de compte sous quota, aucune session perdue) ; Claude Code reste
+  en secours, chaque retour à Claude Code est consigné avec sa raison et devient un item.
