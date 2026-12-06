@@ -91,7 +91,7 @@ impl WaitForMcpServers {
 }
 
 fn is_pending(status: &Status) -> bool {
-    matches!(status, Status::Connecting | Status::Reconnecting)
+    matches!(status, Status::Connecting | Status::Reconnecting { .. })
 }
 
 /// Where the servers waited for stand.
@@ -113,7 +113,7 @@ impl Report {
             match server.status {
                 Status::Connected | Status::Cached => report.connected.push(name),
                 Status::Failed(_) | Status::NeedsAuth => report.failed.push(name),
-                Status::Connecting | Status::Reconnecting => report.pending.push(name),
+                Status::Connecting | Status::Reconnecting { .. } => report.pending.push(name),
                 Status::Disabled => report.disabled.push(name),
             }
         }

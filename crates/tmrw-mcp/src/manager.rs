@@ -37,7 +37,8 @@ pub struct Settings {
     pub plugins: serde_json::Map<String, serde_json::Value>,
     /// The environment: `${VAR}` in configs, `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS`.
     pub env: HashMap<String, String>,
-    /// How long to wait before each attempt to bring back a stdio server that died.
+    /// How long to wait before each attempt to bring back a server that went down: 1 s, 2 s,
+    /// 5 s, 10 s, then 30 s, ten attempts, each at most `TMRW_MCP_RESTART_MAX_DELAY_MS`.
     pub reconnect_delays: Vec<Duration>,
     /// Where a sign-in sends the user to authorize.
     pub browser: Arc<dyn Browser>,
@@ -62,17 +63,21 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(cwd: PathBuf, env: HashMap<String, String>) -> Self {
+        let ceiling = env
+            .get("TMRW_MCP_RESTART_MAX_DELAY_MS")
+            .and_then(|ms| ms.parse().ok())
+            .map_or(Duration::MAX, Duration::from_millis);
+        let reconnect_delays = [1, 2, 5, 10, 30, 30, 30, 30, 30, 30]
+            .into_iter()
+            .map(|secs| Duration::from_secs(secs).min(ceiling))
+            .collect();
         Self {
             paths: Paths::from_env(cwd.clone(), &env),
             config: Vec::new(),
             strict: false,
             plugins: serde_json::Map::new(),
             env,
-            reconnect_delays: vec![
-                Duration::from_secs(2),
-                Duration::from_secs(10),
-                Duration::from_secs(30),
-            ],
+            reconnect_delays,
             roots: Roots::new(vec![cwd.clone()]),
             connect_on_use: false,
             browser: Arc::new(SystemBrowser),
@@ -807,7 +812,7 @@ impl Roster {
         if known.is_none()
             && matches!(
                 found.status(),
-                Status::Connecting | Status::Reconnecting | Status::Cached
+                Status::Connecting | Status::Reconnecting { .. } | Status::Cached
             )
         {
             self.settled().await;
@@ -931,7 +936,7 @@ impl Roster {
     /// Whether a server is connecting, for the first time or again.
     pub fn connecting(&self) -> bool {
         self.each()
-            .any(|server| matches!(server.status(), Status::Connecting | Status::Reconnecting))
+            .any(|server| matches!(server.status(), Status::Connecting | Status::Reconnecting { .. }))
     }
 
     /// How many servers have not answered yet. Only goes down.

@@ -1231,13 +1231,19 @@ fn wire(
 /// tells whether the endpoint of `model` is a local server.
 /// Sends `tracing` to `tmrw.log` in the state directory, never to the terminal, whose streams
 /// belong to the output. `TMRW_LOG` takes a target filter (`warn`, `tmrw_provider=debug`), `info`
-/// otherwise. A log that cannot be opened is skipped: it must never stop a run. Beside it, the
+/// without rmcp otherwise. A log that cannot be opened is skipped: it must never stop a run. Beside it, the
 /// debug log of `--debug`, `--debug-file` and `/debug`, off until one turns it on.
 fn init_logging() {
     let filter = std::env::var("TMRW_LOG")
         .ok()
         .and_then(|spec| spec.parse::<Targets>().ok())
-        .unwrap_or_else(|| Targets::new().with_default(LevelFilter::INFO));
+        // The MCP client logs each change of a server once; rmcp would repeat every closed
+        // transport.
+        .unwrap_or_else(|| {
+            Targets::new()
+                .with_default(LevelFilter::INFO)
+                .with_target("rmcp", LevelFilter::OFF)
+        });
     let dirs = tmrw_config::Dirs::from_env().ok();
     let file = dirs.as_ref().and_then(|dirs| {
         let dir = dirs.state();

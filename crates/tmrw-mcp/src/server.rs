@@ -1,7 +1,8 @@
 //! One declared server: the state of its connection, and the supervisor that brings it back.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rmcp::RoleClient;
 use rmcp::model::Prompt;
@@ -22,8 +23,12 @@ pub enum Status {
     /// Not answered yet: the first connection is under way.
     Connecting,
     Connected,
-    /// The server died and is being brought back.
-    Reconnecting,
+    /// The server died and is being brought back: the attempt under way or next (from 1), and
+    /// how long until it starts, `None` while it runs.
+    Reconnecting {
+        attempt: usize,
+        next_in: Option<Duration>,
+    },
     /// Holds why: it never started, or could not be brought back.
     Failed(String),
     /// The server wants a sign-in: `tmrw mcp login`, then `/mcp reconnect`.
@@ -38,7 +43,7 @@ impl Status {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Connected => "connected",
-            Self::Cached | Self::Connecting | Self::Reconnecting => "pending",
+            Self::Cached | Self::Connecting | Self::Reconnecting { .. } => "pending",
             Self::Failed(_) => "failed",
             Self::NeedsAuth => "needs-auth",
             Self::Disabled => "disabled",
@@ -77,7 +82,11 @@ enum Link {
         peer: Peer<RoleClient>,
         cancel: RunningServiceCancellationToken,
     },
-    Reconnecting,
+    /// `next`: when the attempt starts, `None` once it runs.
+    Reconnecting {
+        attempt: usize,
+        next: Option<Instant>,
+    },
     Failed(String),
     NeedsAuth,
     Disabled,
@@ -96,7 +105,10 @@ impl Link {
             Self::Cached { .. } => Status::Cached,
             Self::Connecting => Status::Connecting,
             Self::Connected { .. } => Status::Connected,
-            Self::Reconnecting => Status::Reconnecting,
+            Self::Reconnecting { attempt, next } => Status::Reconnecting {
+                attempt: *attempt,
+                next_in: next.map(|at| at.saturating_duration_since(Instant::now())),
+            },
             Self::Failed(why) => Status::Failed(why.clone()),
             Self::NeedsAuth => Status::NeedsAuth,
             Self::Disabled => Status::Disabled,
@@ -119,8 +131,16 @@ pub(crate) struct Server {
     /// request cannot say which call it belongs to, so with two calls at once (two subagents), it
     /// goes to the person of the latest.
     askers: Mutex<Vec<Arc<dyn Approver>>>,
+    /// The calls in a row that the transport failed: past `LOST_AFTER`, the server is down.
+    transport_errors: AtomicUsize,
     options: Options,
 }
+
+/// How many calls in a row a transport may fail before its server is taken for down.
+const LOST_AFTER: usize = 3;
+
+/// How long a call waits for a server being restarted before it gives up.
+const RESTART_WAIT: Duration = Duration::from_secs(10);
 
 impl Server {
     /// A server whose first attempt to connect is yet to come, or under way.
@@ -158,6 +178,7 @@ impl Server {
             changes,
             prompts: Mutex::default(),
             askers: Mutex::default(),
+            transport_errors: AtomicUsize::new(0),
             options: Options::default(),
         }
     }
@@ -196,8 +217,8 @@ impl Server {
                 "MCP server {} is still connecting. Try again in a few seconds.",
                 self.name
             )),
-            Link::Reconnecting => Err(format!(
-                "MCP server {} died and is being reconnected. Try again in a few seconds.",
+            Link::Reconnecting { .. } => Err(format!(
+                "MCP server {} is being restarted after it went down. Try again.",
                 self.name
             )),
             Link::Failed(why) => Err(format!("MCP server {} is not connected: {why}", self.name)),
@@ -242,7 +263,8 @@ impl Server {
     }
 
     /// The peer to call, once the server has started if it was waiting for its first use: what a
-    /// call goes through. The wait ends with the attempt, which `MCP_TIMEOUT` bounds.
+    /// call goes through. The wait ends with the attempt, which `MCP_TIMEOUT` bounds. A server
+    /// being restarted is waited for up to `RESTART_WAIT`.
     pub(crate) async fn peer_on_use(&self) -> Result<Peer<RoleClient>, String> {
         let mut changes = self.changes.subscribe();
         if self.want() {
@@ -252,7 +274,53 @@ impl Server {
                 }
             }
         }
+        if matches!(*self.link(), Link::Reconnecting { .. }) {
+            let back = async {
+                while matches!(*self.link(), Link::Reconnecting { .. }) {
+                    if changes.changed().await.is_err() {
+                        break;
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(RESTART_WAIT, back).await;
+        }
         self.peer()
+    }
+
+    /// How a call through the transport went. A closed transport, or `LOST_AFTER` failures in a
+    /// row, close the connection: the supervisor sees it end and brings the server back.
+    pub(crate) fn transport_result(&self, error: Option<&rmcp::ServiceError>) {
+        let lost = match error {
+            None => {
+                self.transport_errors.store(0, Ordering::Relaxed);
+                return;
+            }
+            Some(rmcp::ServiceError::TransportClosed) => true,
+            Some(rmcp::ServiceError::TransportSend(_)) => {
+                self.transport_errors.fetch_add(1, Ordering::Relaxed) + 1 >= LOST_AFTER
+            }
+            Some(_) => return,
+        };
+        if !lost {
+            return;
+        }
+        let mut link = self.link();
+        if !matches!(*link, Link::Connected { .. }) {
+            return;
+        }
+        let down = Link::Reconnecting {
+            attempt: 1,
+            next: None,
+        };
+        let before = std::mem::replace(&mut *link, down);
+        let after = link.status();
+        drop(link);
+        self.transport_errors.store(0, Ordering::Relaxed);
+        self.log_change(&Status::Connected, &after);
+        self.changes.notify();
+        if let Link::Connected { cancel, .. } = before {
+            cancel.cancel();
+        }
     }
 
     /// A cached server is wanted: its attempt starts. Returns whether it is connecting.
@@ -370,15 +438,32 @@ impl Server {
             client.cancellation_token().cancel();
             return false;
         }
+        let before = link.status();
         *link = Link::live(client);
         drop(link);
+        self.transport_errors.store(0, Ordering::Relaxed);
+        self.log_change(&before, &Status::Connected);
         self.changes.notify();
         true
     }
 
-    /// Returns `false`, and changes nothing, when the server was stopped.
-    fn reconnecting(&self) -> bool {
-        self.leave(Link::Reconnecting)
+    /// Attempt `attempt` starts after `delay`. Returns `false`, and changes nothing, when the
+    /// server was stopped.
+    fn reconnecting(&self, attempt: usize, delay: Duration) -> bool {
+        self.leave(Link::Reconnecting {
+            attempt,
+            next: Some(Instant::now() + delay),
+        })
+    }
+
+    /// The attempt that was waiting starts.
+    fn attempting(&self) {
+        let mut link = self.link();
+        if let Link::Reconnecting { next, .. } = &mut *link {
+            *next = None;
+        }
+        drop(link);
+        self.changes.notify();
     }
 
     pub(crate) fn failed(&self, why: impl Into<String>) {
@@ -399,10 +484,30 @@ impl Server {
         if matches!(*link, Link::Disabled) {
             return false;
         }
+        let before = link.status();
         *link = next;
+        let after = link.status();
         drop(link);
+        self.log_change(&before, &after);
         self.changes.notify();
         true
+    }
+
+    /// One log line when the server goes down, comes back, or is given up: not one per attempt.
+    fn log_change(&self, before: &Status, after: &Status) {
+        let name = &self.name;
+        match (before, after) {
+            (Status::Connected, Status::Reconnecting { .. }) => {
+                tracing::warn!(server = %name, "MCP server went down, restarting it");
+            }
+            (Status::Reconnecting { attempt, .. }, Status::Connected) => {
+                tracing::info!(server = %name, attempt, "MCP server is back");
+            }
+            (Status::Reconnecting { .. } | Status::Connected, Status::Failed(why)) => {
+                tracing::warn!(server = %name, %why, "MCP server is down");
+            }
+            _ => {}
+        }
     }
 
     fn link(&self) -> MutexGuard<'_, Link> {
@@ -428,8 +533,9 @@ impl Drop for Asking {
     }
 }
 
-/// Waits for the connection of a server to end. A stdio server that dies is brought back after
-/// each of the configured delays (2 s, 10 s, 30 s); one that was cut on purpose is not.
+/// Waits for the connection of a server to end. A server that goes down is brought back after
+/// each of the configured delays (1 s, 2 s, 5 s, 10 s, then 30 s, ten attempts); one that was cut
+/// on purpose is not.
 pub(crate) struct Supervisor {
     server: Arc<Server>,
     transport: Arc<dyn ServerTransport>,
@@ -467,12 +573,12 @@ impl Supervisor {
                 server.failed("the connection closed");
                 return;
             }
-            if !server.reconnecting() {
-                return;
-            }
             let mut last = String::new();
             let mut revived = None;
-            for delay in self.delays.iter() {
+            for (attempt, delay) in self.delays.iter().enumerate() {
+                if !server.reconnecting(attempt + 1, *delay) {
+                    return;
+                }
                 tokio::select! {
                     () = tokio::time::sleep(*delay) => {}
                     () = server.wake.notified() => {}
@@ -480,6 +586,7 @@ impl Supervisor {
                 if server.is_stopped() {
                     return;
                 }
+                server.attempting();
                 let handler = Handler::session(self.roots.clone(), self.tools.clone());
                 match connect(
                     server.name(),
@@ -494,12 +601,16 @@ impl Supervisor {
                         revived = Some(connected.client);
                         break;
                     }
+                    Err(Failure::NeedsAuth) => {
+                        server.refused(Failure::NeedsAuth);
+                        return;
+                    }
                     Err(error) => last = error.to_string(),
                 }
             }
             let Some(next) = revived else {
                 server.failed(format!(
-                    "the server died and {} attempts to reconnect failed: {last}",
+                    "the server went down and {} attempts to restart it failed: {last}",
                     self.delays.len()
                 ));
                 return;
@@ -531,7 +642,7 @@ mod tests {
         );
 
         server.stop();
-        assert!(!server.reconnecting());
+        assert!(!server.reconnecting(1, Duration::ZERO));
         server.failed("late failure");
         assert_eq!(server.status(), Status::Disabled);
         assert_eq!(server.peer().unwrap_err(), "MCP server fake is disabled.");

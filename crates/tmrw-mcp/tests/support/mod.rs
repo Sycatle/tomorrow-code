@@ -25,6 +25,7 @@ pub struct Recorded {
 pub struct HttpServer {
     pub url: String,
     recorded: Arc<Mutex<Vec<Recorded>>>,
+    stream: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
 }
 
 /// The token the fake authorization server hands out, and the MCP endpoints want with OAuth.
@@ -45,6 +46,7 @@ impl HttpServer {
         let recorded = Arc::new(Mutex::new(Vec::new()));
         let stream = Arc::new(Mutex::new(None::<mpsc::UnboundedSender<String>>));
         let seen = recorded.clone();
+        let open = stream.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((socket, _)) = listener.accept().await else {
@@ -54,13 +56,22 @@ impl HttpServer {
                 tokio::spawn(serve(
                     socket,
                     seen.clone(),
-                    stream.clone(),
+                    open.clone(),
                     extra_tools,
                     oauth.then_some(base),
                 ));
             }
         });
-        Self { url, recorded }
+        Self {
+            url,
+            recorded,
+            stream,
+        }
+    }
+
+    /// Ends the open SSE stream: the client sees its transport close.
+    pub fn close_stream(&self) {
+        self.stream.lock().unwrap().take();
     }
 
     pub fn requests(&self) -> Vec<Recorded> {

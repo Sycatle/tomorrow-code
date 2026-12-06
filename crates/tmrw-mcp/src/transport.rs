@@ -31,7 +31,8 @@ pub(crate) trait ServerTransport: Debug + Send + Sync {
     /// The lines `mcp get` shows for it, each ending with a newline.
     fn details(&self) -> String;
 
-    /// Whether a server that died is brought back: only a process of ours can be started again.
+    /// Whether a server that went down is brought back: a process of ours is started again, a
+    /// remote one joined again.
     fn reconnectable(&self) -> bool;
 
     /// For a server that may start on first use, a stable hash of what starts it: what it listed
@@ -255,7 +256,7 @@ impl ServerTransport for HttpServer {
     }
 
     fn reconnectable(&self) -> bool {
-        false
+        true
     }
 
     fn remote(&self) -> Option<&Remote> {
@@ -312,7 +313,7 @@ impl ServerTransport for SseServer {
     }
 
     fn reconnectable(&self) -> bool {
-        false
+        true
     }
 
     fn remote(&self) -> Option<&Remote> {
@@ -381,7 +382,7 @@ impl ServerTransport for IdeServer {
     }
 
     fn reconnectable(&self) -> bool {
-        false
+        true
     }
 
     fn remote(&self) -> Option<&Remote> {
@@ -645,10 +646,10 @@ mod tests {
     }
 
     #[test]
-    fn only_a_stdio_server_is_brought_back() {
+    fn stdio_and_remote_servers_are_brought_back() {
         let reconnectable = |raw: Value| parse(&raw).unwrap().reconnectable();
         assert!(reconnectable(json!({ "command": "x" })));
-        assert!(!reconnectable(json!({ "type": "http", "url": "u" })));
-        assert!(!reconnectable(json!({ "type": "sse", "url": "u" })));
+        assert!(reconnectable(json!({ "type": "http", "url": "u" })));
+        assert!(reconnectable(json!({ "type": "sse", "url": "u" })));
     }
 }

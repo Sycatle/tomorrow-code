@@ -156,6 +156,16 @@ impl Control {
                     "\n    Run `/mcp login {}` to authenticate.",
                     server.name
                 )),
+                Status::Reconnecting { attempt, next_in } => {
+                    text.push_str(&format!("\n    attempt {attempt}"));
+                    if let Some(next_in) = next_in {
+                        text.push_str(&format!(", next in {} s", next_in.as_secs().max(1)));
+                    }
+                    text.push_str(&format!(
+                        " \u{b7} `/mcp reconnect {}` to restart it now",
+                        server.name
+                    ));
+                }
                 _ => {}
             }
         }
@@ -173,7 +183,7 @@ impl Control {
                         "\"{name}\" is disabled. Run `/mcp enable {name}` to bring it back."
                     );
                 }
-                status if pending(status) => {
+                Status::Connecting => {
                     return format!(
                         "\"{name}\" is already reconnecting \u{2014} retries can take a few \
                          minutes when a server keeps failing."
@@ -340,13 +350,17 @@ impl Control {
     }
 }
 
-/// The servers `/mcp reconnect all` tries again: those that failed or want a sign-in.
+/// The servers `/mcp reconnect all` tries again: those that failed, want a sign-in or wait for
+/// their next attempt.
 fn retried(status: &Status) -> bool {
-    matches!(status, Status::Failed(_) | Status::NeedsAuth)
+    matches!(
+        status,
+        Status::Failed(_) | Status::NeedsAuth | Status::Reconnecting { .. }
+    )
 }
 
 fn pending(status: &Status) -> bool {
-    matches!(status, Status::Connecting | Status::Reconnecting)
+    matches!(status, Status::Connecting | Status::Reconnecting { .. })
 }
 
 /// The state of a server, in the words of Claude Code.
@@ -354,7 +368,8 @@ fn label(status: &Status) -> &'static str {
     match status {
         Status::Connected => "connected",
         Status::Cached => "cached (connects on first use)",
-        Status::Connecting | Status::Reconnecting => "connecting",
+        Status::Connecting => "connecting",
+        Status::Reconnecting { .. } => "restarting",
         Status::Failed(_) => "not connected",
         Status::NeedsAuth => "needs authentication",
         Status::Disabled => "disabled",

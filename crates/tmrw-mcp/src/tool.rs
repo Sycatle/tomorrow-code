@@ -157,7 +157,17 @@ impl McpTool {
         peer: Peer<RoleClient>,
         params: CallToolRequestParams,
     ) -> Result<Answer, String> {
-        let failed = |error: rmcp::ServiceError| format!("{} failed: {error}", self.spec.name);
+        let failed = |error: rmcp::ServiceError| {
+            self.server.transport_result(Some(&error));
+            match error {
+                rmcp::ServiceError::TransportClosed => format!(
+                    "{} failed: MCP server {} went down and is being restarted. Try again.",
+                    self.spec.name,
+                    self.server.name()
+                ),
+                error => format!("{} failed: {error}", self.spec.name),
+            }
+        };
         let name = self.spec.name.clone();
         let sent = {
             let peer = peer.clone();
@@ -196,6 +206,7 @@ impl McpTool {
             }
             _ => sent.await.map_err(failed)?,
         };
+        self.server.transport_result(None);
         let created = match response {
             CallToolResponse::Complete(result) => return Ok(Answer::Done(result)),
             CallToolResponse::Task(created) => created,

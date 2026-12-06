@@ -4218,6 +4218,7 @@ dependencies = [
  "tmrw-tools",
  "tokio",
  "tokio-tungstenite 0.26.2",
+ "tracing",
 ]
 
 [[package]]

@@ -434,7 +434,7 @@ fn describe(status: Option<&Status>) -> String {
         Some(Status::Connected | Status::Cached) => "✓ Connected".into(),
         Some(Status::Failed(why)) => format!("✗ Failed to connect: {why}"),
         Some(Status::NeedsAuth) => "! Needs authentication".into(),
-        Some(Status::Connecting | Status::Reconnecting | Status::Disabled) | None => {
+        Some(Status::Connecting | Status::Reconnecting { .. } | Status::Disabled) | None => {
             "✗ Failed to connect".into()
         }
     }

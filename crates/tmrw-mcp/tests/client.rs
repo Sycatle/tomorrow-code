@@ -484,6 +484,69 @@ async fn a_stdio_server_that_dies_is_reconnected() {
 }
 
 #[tokio::test]
+async fn a_call_while_a_dead_server_restarts_waits_for_it_and_the_status_tells_the_attempt() {
+    let project = Project::new();
+    let log = project.dir.path().join("starts.log");
+    project.mcp_json(json!({
+        "fake": stdio(json!({ "FAKE_MCP_LOG": log.display().to_string() })),
+    }));
+    let mut settings = project.settings(&[]);
+    settings.reconnect_delays = vec![Duration::from_millis(500)];
+    let manager = Manager::start(settings).await.unwrap();
+
+    call(&manager, "mcp__fake__crash", json!({})).await.unwrap();
+    eventually("the server is restarting", || {
+        matches!(
+            manager.status("fake"),
+            Some(Status::Reconnecting { attempt: 1, .. })
+        )
+    })
+    .await;
+    assert!(
+        manager
+            .tools()
+            .iter()
+            .any(|tool| tool.spec().name == "mcp__fake__echo"),
+        "the tools stay while the server restarts"
+    );
+    assert_eq!(
+        call(&manager, "mcp__fake__echo", json!({ "text": "back" })).await,
+        Ok("echo: back".into())
+    );
+    assert_eq!(manager.status("fake"), Some(Status::Connected));
+    assert_eq!(starts(&log), 2);
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_http_server_whose_transport_closes_is_joined_again() {
+    let server = HttpServer::start(0).await;
+    let project = Project::new();
+    project.mcp_json(json!({
+        "legacy": { "type": "sse", "url": format!("{}/sse", server.url) },
+    }));
+    let manager = Manager::start(project.settings(&[])).await.unwrap();
+    assert_eq!(manager.status("legacy"), Some(Status::Connected));
+
+    server.requests();
+    server.close_stream();
+    let mut joined_again = false;
+    eventually("the server is joined again", || {
+        joined_again |= server
+            .requests()
+            .iter()
+            .any(|request| request.path == "/sse");
+        joined_again && manager.status("legacy") == Some(Status::Connected)
+    })
+    .await;
+    assert_eq!(
+        call(&manager, "mcp__legacy__echo", json!({ "text": "again" })).await,
+        Ok("echo: again".into())
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
 async fn three_attempts_follow_the_delays_then_the_server_stays_failed() {
     let project = Project::new();
     let log = project.dir.path().join("starts.log");
