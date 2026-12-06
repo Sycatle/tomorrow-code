@@ -158,13 +158,23 @@ impl Checkup {
         if settings.pool.is_none() {
             service.auto_pool(std::thread::available_parallelism().map_or(1, usize::from));
         }
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
+        // On a thread of its own: the report is also made from within a runtime (`tmrw doctor`, `/doctor`).
+        let slots = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .ok()?;
+                    Some(runtime.block_on(service.slots(&root)))
+                })
+                .join()
+                .ok()
+                .flatten()
+        });
+        let Some(slots) = slots else {
             return vec!["Pool: unknown".to_owned()];
         };
-        let slots = runtime.block_on(service.slots(&root));
         if slots.is_empty() {
             return vec!["Pool: none".to_owned()];
         }

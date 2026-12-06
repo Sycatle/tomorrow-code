@@ -49,6 +49,26 @@ fn help_and_version_exit_zero() {
     assert_eq!(tmrw(&["--version"]).status.code(), Some(0));
 }
 
+#[test]
+fn doctor_runs_to_its_end_without_panicking() {
+    let home = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tmrw"))
+        .arg("doctor")
+        .env("HOME", home.path())
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("XDG_STATE_HOME", home.path().join("state"))
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .current_dir(home.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(matches!(output.status.code(), Some(0 | 1)), "{stderr}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Worktrees"));
+}
+
 fn tmrw_mcp(home: &std::path::Path, cwd: &std::path::Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tmrw"))
         .arg("mcp")
