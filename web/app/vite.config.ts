@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Plugin, transformWithEsbuild } from "vite";
 import solid from "vite-plugin-solid";
 
 const DEV_SERVER = "http://127.0.0.1:8787";
@@ -22,17 +22,24 @@ function serviceWorker(): Plugin {
     configResolved(config) {
       outDir = config.build.outDir;
     },
-    closeBundle() {
+    async closeBundle() {
       const files = walk(outDir).filter((f) => !f.endsWith(".map") && !f.endsWith("sw.js"));
       const hash = createHash("sha256");
       for (const f of files.sort()) hash.update(f).update(readFileSync(f));
       const urls = ["/", ...files.map((f) => `/${relative(outDir, f)}`).filter((u) => u !== "/index.html")];
       const template = readFileSync("sw/sw.template.js", "utf8");
+      const push = await transformWithEsbuild(readFileSync("src/sw/push.ts", "utf8"), "push.ts", {
+        loader: "ts",
+        format: "esm",
+        target: "es2022",
+      });
+      const pushCode = push.code.replace(/^export \{[^}]*\};?$/gm, "").replace(/^export /gm, "");
       writeFileSync(
         join(outDir, "sw.js"),
         template
           .replace("__VERSION__", hash.digest("hex").slice(0, 12))
-          .replaceAll("__PRECACHE__", JSON.stringify(urls)),
+          .replaceAll("__PRECACHE__", JSON.stringify(urls))
+          .replace("__PUSH__;", () => pushCode),
       );
     },
   };

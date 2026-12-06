@@ -125,6 +125,13 @@ export const en: Record<CoreKey, string> = {
     "A reboot stops it and the app stays offline. Installed, it starts on its own, at the first connection.",
   "service.install": "Install",
   "service.decline": "Not now",
+  "push.offer_title": "Get notified on this device?",
+  "push.offer_detail":
+    "A notification when a question or a permission waits for you, a session fails or a batch ends; you can answer from the notification. No code leaves the machine.",
+  "push.enable": "Enable",
+  "push.later": "Not now",
+  "push.enabled": "Notifications on for this device",
+  "push.refused": "Notifications not enabled: the browser refuses them",
   "service.installing": "Installing the service · the background sessions move to it",
   "state.offline": "Offline. Last state received, actions disabled, reconnecting automatically.",
   "state.retry": "Retry",

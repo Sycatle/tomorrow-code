@@ -124,6 +124,13 @@ export const fr = {
     "Un redémarrage l'arrête et l'app reste hors ligne. Installé, il démarre seul, à la première connexion.",
   "service.install": "Installer",
   "service.decline": "Plus tard",
+  "push.offer_title": "Être prévenu sur cet appareil ?",
+  "push.offer_detail":
+    "Une notification quand une question ou une permission t'attend, qu'une session échoue ou qu'un lot se termine ; tu peux répondre depuis la notification. Rien du code ne part.",
+  "push.enable": "Activer",
+  "push.later": "Plus tard",
+  "push.enabled": "Notifications activées sur cet appareil",
+  "push.refused": "Notifications non activées : le navigateur les refuse",
   "service.installing": "Installation du service · les sessions de fond passent au service",
   "state.offline": "Hors ligne. Dernier état reçu, actions désactivées, reconnexion automatique.",
   "state.retry": "Réessayer",

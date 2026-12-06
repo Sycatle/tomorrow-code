@@ -1,6 +1,7 @@
 import { render } from "solid-js/web";
 import { start, watchVisibility } from "./data";
 import { initLocale, t } from "./i18n";
+import { offerPush } from "./push";
 import { interceptLinks } from "./router";
 import { Shell } from "./shell/Shell";
 import { applyTheme, theme } from "./theme";
@@ -27,6 +28,7 @@ async function pairHere(): Promise<boolean> {
     }),
   });
   if (res.ok) {
+    offerPush();
     const next = new URLSearchParams(location.search).get("next") ?? "";
     location.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/");
     return true;

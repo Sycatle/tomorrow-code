@@ -52,3 +52,24 @@ self.addEventListener("fetch", (event) => {
   // Hashed assets, fonts, icons: cache first.
   event.respondWith(caches.match(request).then((hit) => hit ?? fetch(request)));
 });
+
+// Web Push: the code of src/sw/push.ts, inlined at build.
+__PUSH__;
+
+self.addEventListener("push", (event) => {
+  const data = event.data?.json();
+  if (!data) return;
+  const shown = notificationOf(data, self.navigator.language);
+  event.waitUntil(self.registration.showNotification(shown.title, shown.options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const open = async (url) => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const tab = windows.find((w) => new URL(w.url).origin === location.origin);
+    if (tab) return tab.navigate(url).then((w) => (w ?? tab).focus());
+    return self.clients.openWindow(url);
+  };
+  event.waitUntil(onNotificationClick(event.action, event.notification.data, { fetch, open }));
+});

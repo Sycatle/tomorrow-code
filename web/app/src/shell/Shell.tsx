@@ -13,6 +13,7 @@ import { loadState, online, waiting, working } from "../data";
 import { loadStrings, type Namespace, t } from "../i18n";
 import { ALL_PAGES } from "../nav";
 import View from "../pages/view/View";
+import { pushOffered } from "../push";
 import { navigate, path } from "../router";
 import { cycleTheme } from "../theme";
 import {
@@ -39,6 +40,7 @@ const NewProject = lazy(() =>
   Promise.all([loadStrings("onboarding"), import("./NewProject")]).then(([, m]) => m),
 );
 const Stub = lazy(() => import("../pages/Stub"));
+const PushOffer = lazy(() => import("./PushOffer"));
 /** A lazy page: its code and its strings arrive together. */
 const page = (ns: Namespace | Namespace[], load: () => Promise<{ default: Component }>) =>
   lazy(() => Promise.all([loadStrings(ns), load()]).then(([, m]) => m));
@@ -127,6 +129,11 @@ export function Shell() {
       <Rail />
       <div class="main">
         <Banners />
+        <Show when={pushOffered()}>
+          <Suspense>
+            <PushOffer />
+          </Suspense>
+        </Show>
         <Suspense fallback={<main class="page" />}>
           <Switch fallback={<Stub />}>
             <Match when={path() === "/"}>
