@@ -27,8 +27,10 @@ pub enum Startup {
 /// How the servers are doing, for a client that shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Progress {
-    /// The servers being connected, or brought back.
+    /// The servers being connected.
     pub connecting: Vec<String>,
+    /// The servers that went down and are being brought back, with the attempt.
+    pub restarting: Vec<(String, usize)>,
     /// The servers that are not connected and will not be, with why.
     pub failed: Vec<(String, String)>,
     /// The tools left out because another one has their name.
@@ -44,7 +46,8 @@ impl Progress {
         for server in roster.servers() {
             let name = server.name;
             match server.status {
-                Status::Connecting | Status::Reconnecting => progress.connecting.push(name),
+                Status::Connecting => progress.connecting.push(name),
+                Status::Reconnecting { attempt, .. } => progress.restarting.push((name, attempt)),
                 Status::Failed(why) => progress.failed.push((name, why)),
                 Status::NeedsAuth => progress.failed.push((
                     name.clone(),

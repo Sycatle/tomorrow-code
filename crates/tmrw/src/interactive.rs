@@ -500,10 +500,19 @@ async fn report(
     tokio::join!(warn, follow);
 }
 
-/// What the status line says while servers connect.
+/// What the status line says while servers connect or are brought back.
 fn status(progress: &Progress) -> Option<String> {
-    (!progress.connecting.is_empty())
-        .then(|| format!("MCP: connecting {}", progress.connecting.join(", ")))
+    let mut parts = Vec::new();
+    if !progress.connecting.is_empty() {
+        parts.push(format!("connecting {}", progress.connecting.join(", ")));
+    }
+    parts.extend(
+        progress
+            .restarting
+            .iter()
+            .map(|(name, attempt)| format!("restarting {name} (attempt {attempt})")),
+    );
+    (!parts.is_empty()).then(|| format!("MCP: {}", parts.join(", ")))
 }
 
 #[cfg(test)]
@@ -521,7 +530,15 @@ mod tests {
             Some("MCP: connecting docs, git")
         );
 
+        progress.connecting = vec!["docs".into()];
+        progress.restarting = vec![("git".into(), 3)];
+        assert_eq!(
+            status(&progress).as_deref(),
+            Some("MCP: connecting docs, restarting git (attempt 3)")
+        );
+
         progress.connecting.clear();
+        progress.restarting.clear();
         progress.failed = vec![("docs".into(), "timeout".into())];
         assert_eq!(
             status(&progress),

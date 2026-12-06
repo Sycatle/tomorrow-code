@@ -1,4 +1,4 @@
-import { createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { send } from "../../data";
 import type { Extension } from "../../gen/Extension";
 import type { ExtensionKind } from "../../gen/ExtensionKind";
@@ -19,6 +19,31 @@ const SECTIONS: { kind: ExtensionKind; title: Key; prefix: string; hint: Key }[]
   { kind: "plugin", title: "ext.plugins", prefix: "", hint: "ext.plugins_hint" },
 ];
 
+/** The live state of an MCP server, from `/api/v1/mcp`. */
+type McpState = {
+  name: string;
+  status: string;
+  restarting?: { attempt: number; next_in_s: number | null };
+  error?: string;
+};
+
+async function loadMcp(): Promise<Record<string, McpState>> {
+  const res = await fetch("/api/v1/mcp").catch(() => null);
+  if (!res?.ok) return {};
+  const servers = (await res.json()) as McpState[];
+  return Object.fromEntries(servers.map((s) => [s.name, s]));
+}
+
+function mcpLabel(s: McpState): string {
+  if (s.restarting) {
+    const { attempt, next_in_s } = s.restarting;
+    return next_in_s == null
+      ? t("ext.mcp_restarting", { n: attempt })
+      : t("ext.mcp_restarting_next", { n: attempt, s: next_in_s });
+  }
+  return s.status === "failed" ? t("ext.mcp_down") : t("ext.mcp_connected");
+}
+
 async function load(p: string): Promise<Extensions> {
   const res = await fetch(`/api/extensions?p=${encodeURIComponent(p)}`);
   return res.ok ? ((await res.json()) as Extensions) : { items: [], suggestion: null };
@@ -33,7 +58,13 @@ function source(x: Extension): string {
   return t("ext.repo_dir");
 }
 
-function Row(props: { x: Extension; prefix: string; onToggle: (on: boolean) => void }) {
+function Row(props: {
+  x: Extension;
+  prefix: string;
+  onToggle: (on: boolean) => void;
+  mcp?: McpState;
+  onRestart?: () => void;
+}) {
   const x = () => props.x;
   const isRepo = () => !!project() && x().scope === project();
   return (
@@ -48,6 +79,18 @@ function Row(props: { x: Extension; prefix: string; onToggle: (on: boolean) => v
         </Show>
         <Show when={x().model}>
           <span class="tg">{x().model}</span>
+        </Show>
+        <Show
+          when={props.mcp?.status === "connected" || props.mcp?.status === "failed" || props.mcp?.restarting}
+        >
+          <span class="tg" title={props.mcp?.error}>
+            {mcpLabel(props.mcp!)}
+          </span>
+          <Show when={props.mcp?.status !== "connected"}>
+            <button class="btn sm" type="button" onClick={() => props.onRestart?.()}>
+              {t("ext.mcp_restart")}
+            </button>
+          </Show>
         </Show>
         <small>{x().description}</small>
       </span>
@@ -84,6 +127,14 @@ function Row(props: { x: Extension; prefix: string; onToggle: (on: boolean) => v
 
 export default function ExtensionsPage() {
   const [data, { mutate }] = createResource(() => project(), load);
+  const [mcp, { refetch: refetchMcp }] = createResource(loadMcp);
+  const timer = setInterval(() => void refetchMcp(), 3000);
+  onCleanup(() => clearInterval(timer));
+  const restart = (name: string) => {
+    void fetch(`/api/v1/mcp/${encodeURIComponent(name)}/connect`, { method: "POST" }).then(() =>
+      refetchMcp(),
+    );
+  };
   const [query, setQuery] = createSignal("");
   const items = () => data()?.items ?? [];
   const found = (x: Extension) => {
@@ -162,7 +213,15 @@ export default function ExtensionsPage() {
                   </div>
                   <div class="list">
                     <For each={xs()}>
-                      {(x) => <Row x={x} prefix={sec.prefix} onToggle={(on) => toggle(x, on)} />}
+                      {(x) => (
+                        <Row
+                          x={x}
+                          prefix={sec.prefix}
+                          onToggle={(on) => toggle(x, on)}
+                          mcp={sec.kind === "mcp" ? mcp()?.[x.name] : undefined}
+                          onRestart={() => restart(x.name)}
+                        />
+                      )}
                     </For>
                   </div>
                 </section>

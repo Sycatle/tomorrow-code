@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Value, json};
 use tmrw_config::{Dirs, Schema, SettingsStore};
-use tmrw_mcp::Control;
+use tmrw_mcp::{Control, Status};
 use tmrw_provider::AccountRegistry;
 use tmrw_tools::{ExtensionRoots, Glob, Grep, Skills, Tool, load_agents};
 use tmrw_web_types::{Habits, ImportedAccount, Welcome};
@@ -205,25 +205,39 @@ impl Workspace {
                 .iter()
                 .flat_map(Control::servers)
                 .map(|server| {
-                    json!({
+                    let mut entry = json!({
                         "name": server.name,
                         "scope": format!("{:?}", server.scope).to_lowercase(),
                         "status": server.status.name(),
-                    })
+                    });
+                    match server.status {
+                        Status::Reconnecting { attempt, next_in } => {
+                            entry["restarting"] = json!({
+                                "attempt": attempt,
+                                "next_in_s": next_in.map(|wait| wait.as_secs()),
+                            });
+                        }
+                        Status::Failed(why) => entry["error"] = json!(why),
+                        _ => {}
+                    }
+                    entry
                 })
                 .collect(),
         )
     }
 
-    /// Connects a server, enabled again if it was cut; `None` for an undeclared server.
+    /// Connects a server, enabled again if it was cut, or restarts it now if it was not;
+    /// `None` for an undeclared server.
     pub async fn connect(&self, name: &str) -> Result<Option<Value>, String> {
         let Some(mcp) = &self.mcp else {
             return Ok(None);
         };
-        Ok(mcp
-            .enable(name)
-            .await?
-            .map(|status| json!({"name": name, "status": status.name()})))
+        let status = match mcp.status(name) {
+            None => None,
+            Some(Status::Disabled) => mcp.enable(name).await?,
+            Some(_) => mcp.reconnect(name).await,
+        };
+        Ok(status.map(|status| json!({"name": name, "status": status.name()})))
     }
 
     /// Cuts a server; `false` for an undeclared server.
