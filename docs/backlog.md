@@ -76,6 +76,23 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
   service ; `tmrw daemon install` reprend la main du démon `transient` (sessions transmises) ; activation par socket
   systemd du port web ; l'unité garde `--log-file`. À placer juste après U1.
 
+### Projets, groupes et hôtes (décision du 2026-12-06)
+
+Détail : `docs/internal/decisions.md`, « Projets, groupes et hôtes ». Nouveau sous-système : W1 pose le modèle et la
+migration, la suite en dépend. TUI et web dans le même lot.
+
+- [ ] W1. Modèle : registre des projets (identité par remote git, copies par hôte, archivage), groupes (dossier, org,
+  confirmation unique), migration depuis la liste déduite du journal ; dossiers conteneurs jamais projets.
+- [ ] W2. Création et import : `tmrw project new|add|clone`, `/project`, « Nouveau projet » du web, proposition d'ajout
+  au lancement dans un dépôt inconnu, propositions issues du journal.
+- [ ] W3. Groupes : vue filtrable, budget, places, couleur ; contexte partagé (`CLAUDE.md`, skills, réglages) ; lien
+  org GitHub (lister, cloner, créer).
+- [ ] W4. Hôtes : bootstrap complet par `tmrw remote add` et Système > Hôtes (binaire signé, service, mises à jour,
+  comptes).
+- [ ] W5. Multi-hôte : routage (hôte préféré, places libres, choix affiché), clone automatique de la copie absente,
+  retour du travail par le remote git ou par SSH, revue du diff à distance.
+- [ ] W6. Objectifs et tickets multi-dépôts d'un groupe (une PR par dépôt, liées).
+
 ### Distribution et mises à jour (prioritaire, décision du 2026-12-05)
 
 Dépôt public `tomorrow-dev/tomorrow-code` (transféré depuis `Sycatle/tomorrow-code`) à l'historique réécrit ; l'ancien est `Sycatle/tomorrow-code-archive` (privé).

@@ -138,7 +138,13 @@ Ils se traduisent par des règles d'interface :
 
 ### 3.1 Hiérarchie
 
-Hôte → projet → objectif → ticket → session.
+Hôte (où ça tourne) et groupe → projet → objectif → ticket → session (décision du 2026-12-06, « Projets, groupes
+et hôtes » de `docs/internal/decisions.md`, qui prime sur ce paragraphe).
+
+- **Groupe :** dossier du workspace qui contient au moins deux projets, ou org GitHub ; proposé puis confirmé. Il
+  porte contexte partagé, objectifs multi-dépôts, budget, places, couleur et lien d'org.
+- **Projet (complément) :** identifié par son dépôt (remote git), une copie par hôte ; liste explicite, jamais un
+  dossier conteneur.
 
 - **Hôte :** une machine où tourne le daemon `tmrw`, par exemple le poste local, un VPS ou une machine
   sur Tailscale.

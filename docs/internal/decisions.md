@@ -1415,3 +1415,33 @@ est pas averti et attend une notification qui ne vient pas.
   avec lui (comme Claude Code), au lieu de disparaître au premier message.
 - **Ordre :** boucle et sous-agents, puis file, puis visibilité des sous-agents, puis historique, titres et en-tête.
   Chaque lot livre le TUI et le web ensemble.
+
+## Projets, groupes et hôtes (2026-12-06)
+
+Remplace « Projets » des sessions du terminal dans le web (2026-12-04) et la hiérarchie de la spec web (§ 3.1).
+Douleurs : liste de projets bruitée (`~/Workspace`, `tomorrow-dev` y figurent), aucun groupe pour des dépôts liés,
+multi-hôte absent, création et import pénibles.
+
+- **Hiérarchie :** hôte (où ça tourne) et groupe → projet → objectif → ticket → session. Un projet est un dépôt (ou un
+  dossier sans git ajouté explicitement). Un dossier qui ne fait que contenir des projets n'est jamais un projet.
+- **Liste des projets :** explicite. Projets ajoutés, créés ou clonés, plus le dépôt où `tmrw` est lancé (ajouté
+  d'office). Les autres dossiers du journal sont proposés une fois ; un projet s'archive.
+- **Groupe :** un dossier du workspace qui contient au moins deux projets, ou les dépôts d'une même org GitHub, est
+  proposé comme groupe une fois (nom, org) ; renommer, fusionner, détacher un projet. Le groupe porte : objectifs et
+  tickets multi-dépôts (une PR par dépôt, liées entre elles) ; contexte partagé (`CLAUDE.md`, skills et réglages du
+  dossier du groupe pour tous ses projets) ; une vue filtrable, un budget, des places d'agents et une couleur ; le lien
+  à une org GitHub (lister ses dépôts pour cloner en un clic, y créer les nouveaux). Une session lancée dans le dossier
+  du groupe y est rattachée et peut toucher tous ses dépôts.
+- **Un projet, plusieurs hôtes :** le projet est identifié par son dépôt (remote git) et a une copie par hôte ;
+  objectifs, tickets et historique sont réunis. Une session part sur un hôte qui n'a pas la copie : clone automatique
+  dans le workspace de l'hôte, au même chemin relatif (sans GitHub : poussée par SSH depuis le poste).
+- **Routage :** hôte préféré par projet ou groupe (ex. `sya-dev-01` pour les builds Rust de `tomorrow-code`), sinon
+  l'hôte en ligne qui a le plus de places, le poste d'abord ; affiché et modifiable avant le départ.
+- **Retour du travail :** par le remote git (la session distante pousse sa branche ; relue et fusionnée comme une PR
+  locale) ; sans GitHub, le poste récupère la branche par SSH. La revue du diff marche depuis le poste et le téléphone
+  sans rien récupérer.
+- **Ajout d'hôte :** `tmrw remote add <hôte>` ou Système > Hôtes, bootstrap complet par SSH : binaire signé de la
+  bonne architecture, service, mises à jour, comptes choisis transmis ; l'hôte apparaît en ligne.
+- **Création :** `tmrw project new|add|clone`, `/project` dans le TUI et « Nouveau projet » dans le web (groupe, hôte,
+  nom, dépôt GitHub privé dans l'org du groupe en option, CLAUDE.md de départ). `tmrw` lancé dans un dépôt inconnu
+  propose de l'ajouter en une touche.
