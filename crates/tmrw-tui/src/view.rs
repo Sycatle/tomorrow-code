@@ -1370,7 +1370,7 @@ fn queued_lines(
         .map(clean)
         .collect::<Vec<_>>()
         .join("\n");
-    let mut lines = prompt_lines(&text, Some(label), width, theme);
+    let mut lines = prompt_lines(&text, "› ", Some(label), width, theme);
     for line in &mut lines {
         for span in &mut line.spans {
             span.style = span.style.fg(theme.dim).remove_modifier(Modifier::BOLD);
