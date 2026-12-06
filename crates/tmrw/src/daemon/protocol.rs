@@ -36,6 +36,10 @@ pub(crate) const TELEPORT_IMPORT: &str = "teleport.import";
 pub(crate) const TELEPORT_FREEZE: &str = "teleport.freeze";
 pub(crate) const TELEPORT_CODE_EXPORT: &str = "teleport.code_export";
 pub(crate) const TELEPORT_CODE_IMPORT: &str = "teleport.code_import";
+/// Where a new session would run: the chosen host, else the preferred one, else the most room.
+pub(crate) const SESSION_ROUTE: &str = "session.route";
+/// Starts a session on a host, in the copy of its project there.
+pub(crate) const SESSION_PLACE: &str = "session.place";
 /// The accounts a holder delegated to this host, with the expiry of the token in use.
 pub(crate) const ACCOUNT_DELEGATED: &str = "account.delegated";
 /// A fresh access token of a delegated account, pushed by its holder.

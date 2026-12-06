@@ -57,6 +57,8 @@ foi, et l'écart va dans « Écarts connus » (§ 10) jusqu'à correction.
     la main.
   - **Multi-hôte :** le navigateur ne parle qu'au daemon local, qui fédère les hôtes joints. Une seule
     authentification, un seul appairage du téléphone.
+    « Nouvelle session » affiche l'hôte routé (hôte préféré du projet ou du groupe, sinon le plus de
+    places libres, le poste d'abord) dans un sélecteur modifiable avant le départ (`GET /api/route?p=`).
   - **Bibliothèques :** CodeMirror 6 pour l'éditeur, xterm.js pour les terminaux, PTY côté daemon.
   - **Build :** le front se compile à part ; sans lui, le binaire se construit sans le web (feature
     `web`). `cargo build` n'exige donc pas Node.

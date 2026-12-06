@@ -313,7 +313,38 @@ pub async fn background(
         env,
         resume_from,
     };
-    match client.call(super::protocol::JOB_SPAWN, json!(launch)).await {
+    // A new session goes where the router says, shown before it starts; a resumed one stays here.
+    let host = match &launch.resume_from {
+        Some(_) => None,
+        None => match route(&mut client, &launch.cwd, cli.host.as_deref()).await {
+            Ok((host, line)) => {
+                let _ = writeln!(err, "{line}");
+                Some(host).filter(|host| host != crate::projects::LOCAL)
+            }
+            Err(message) => {
+                let _ = writeln!(err, "Error: {message}");
+                return 1;
+            }
+        },
+    };
+    let started = match &host {
+        Some(host) => {
+            let params = json!({ "host": host, "launch": launch });
+            client.call(super::protocol::SESSION_PLACE, params).await
+        }
+        None => client.call(super::protocol::JOB_SPAWN, json!(launch)).await,
+    };
+    match started {
+        Ok(card) if host.is_some() => {
+            let host = host.unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "Started {} on {host}.\n  tmrw agents --remote {host}   follow it\n  tmrw attach {host}            open it",
+                short(&id)
+            );
+            drop(card);
+            0
+        }
         Ok(card) => {
             let name = card["name"].as_str().unwrap_or_default();
             let short = short(&id);
@@ -328,6 +359,41 @@ pub async fn background(
             1
         }
     }
+}
+
+/// The host a new session of `cwd` goes to, `chosen` when given, and the line that says why.
+async fn route(
+    client: &mut Client,
+    cwd: &std::path::Path,
+    chosen: Option<&str>,
+) -> Result<(String, String), String> {
+    let params = json!({ "cwd": cwd, "host": chosen });
+    let routed = client
+        .call(super::protocol::SESSION_ROUTE, params)
+        .await
+        .map_err(|error| error.to_string())?;
+    let host = routed["host"].as_str().unwrap_or(crate::projects::LOCAL);
+    let why = routed["why"].as_str().unwrap_or_default();
+    let places: Vec<String> = routed["places"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|place| match place["online"].as_bool() {
+            Some(true) => format!(
+                "{} {} free",
+                place["host"].as_str().unwrap_or("?"),
+                place["free"]
+            ),
+            _ => format!("{} offline", place["host"].as_str().unwrap_or("?")),
+        })
+        .collect();
+    Ok((
+        host.to_owned(),
+        format!(
+            "Routed to {host} ({why}); {} — --host <name> to choose.",
+            places.join(", ")
+        ),
+    ))
 }
 
 /// Starts `tmrw <args>` as a job of the daemon, named `name`: a command that is not a session

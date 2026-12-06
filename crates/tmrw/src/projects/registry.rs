@@ -40,6 +40,13 @@ pub struct Project {
     copies: Vec<Copy>,
     #[serde(default)]
     archived: bool,
+    /// The host its new sessions go to when it is online (`sya-dev-01` for the Rust builds).
+    #[serde(
+        default,
+        rename = "preferredHost",
+        skip_serializing_if = "Option::is_none"
+    )]
+    preferred_host: Option<String>,
 }
 
 impl Project {
@@ -65,9 +72,14 @@ impl Project {
 
     /// The folder of the copy on this machine.
     pub fn local_path(&self) -> Option<&str> {
+        self.copy_on(LOCAL)
+    }
+
+    /// The folder of the copy on `host`.
+    pub fn copy_on(&self, host: &str) -> Option<&str> {
         self.copies
             .iter()
-            .find(|copy| copy.host == LOCAL)
+            .find(|copy| copy.host == host)
             .map(|copy| copy.path.as_str())
     }
 }
@@ -82,6 +94,13 @@ pub struct Group {
     projects: Vec<ProjectId>,
     #[serde(default, skip_serializing_if = "GroupSettings::is_empty")]
     settings: GroupSettings,
+    /// The host the new sessions of its projects go to, unless a project names its own.
+    #[serde(
+        default,
+        rename = "preferredHost",
+        skip_serializing_if = "Option::is_none"
+    )]
+    preferred_host: Option<String>,
 }
 
 /// What a group sets for its projects; a project's own value wins, the user's comes after.
@@ -254,6 +273,7 @@ impl Registry {
                 repo,
                 copies: vec![copy],
                 archived: false,
+                preferred_host: None,
             }),
         }
         let key = Proposal::Project { path }.key();
@@ -331,6 +351,7 @@ impl Registry {
                     org,
                     projects: ids,
                     settings: GroupSettings::default(),
+                    preferred_host: None,
                 });
                 Ok(())
             }
@@ -508,9 +529,12 @@ impl Registry {
 
     /// The group of the GitHub org `org`.
     pub fn group_of_org(&self, org: &str) -> Option<&Group> {
-        self.groups
-            .iter()
-            .find(|group| group.org.as_deref().is_some_and(|known| known.eq_ignore_ascii_case(org)))
+        self.groups.iter().find(|group| {
+            group
+                .org
+                .as_deref()
+                .is_some_and(|known| known.eq_ignore_ascii_case(org))
+        })
     }
 
     /// Puts `project` in the group `id`, out of any other.
@@ -520,6 +544,46 @@ impl Registry {
             group.projects.retain(|member| member != project);
         }
         self.group_mut(id)?.projects.push(project.clone());
+        Ok(())
+    }
+
+    /// The host the new sessions of `project` prefer: its own, else its group's.
+    pub fn preferred_host(&self, project: &ProjectId) -> Option<&str> {
+        self.projects
+            .iter()
+            .find(|known| known.id == *project)
+            .and_then(|known| known.preferred_host.as_deref())
+            .or_else(|| self.group_of(project)?.preferred_host.as_deref())
+    }
+
+    /// Sets (or clears) the preferred host of the project or, failing one, the group named `key`.
+    pub fn prefer_host(&mut self, key: &str, host: Option<&str>) -> Result<(), String> {
+        let host = host.map(str::to_owned);
+        if let Some(id) = self.find(key).map(|project| project.id.clone()) {
+            let project = self.projects.iter_mut().find(|project| project.id == id);
+            project.expect("found above").preferred_host = host;
+            return Ok(());
+        }
+        let id = self
+            .group(key)
+            .map(|group| group.id.clone())
+            .ok_or_else(|| format!("no project nor group {key}"))?;
+        self.group_mut(&id)?.preferred_host = host;
+        Ok(())
+    }
+
+    /// Records the copy of `project` on `host`, at `path`, in place of the one it had there.
+    pub fn add_copy(&mut self, project: &ProjectId, host: &str, path: &str) -> Result<(), String> {
+        let project = self
+            .projects
+            .iter_mut()
+            .find(|known| known.id == *project)
+            .ok_or_else(|| format!("no project {}", project.as_str()))?;
+        project.copies.retain(|copy| copy.host != host);
+        project.copies.push(Copy {
+            host: host.to_owned(),
+            path: path.to_owned(),
+        });
         Ok(())
     }
 
@@ -633,6 +697,7 @@ mod tests {
             org: None,
             projects: vec![ProjectId::of_remote("git@github.com:me/mine.git").unwrap()],
             settings: GroupSettings::default(),
+            preferred_host: None,
         });
         registry.merge_groups(&group, "other").unwrap();
         assert_eq!(registry.groups().len(), 1);
@@ -676,5 +741,38 @@ mod tests {
         registry.propose_groups(Vec::new(), &folders);
         assert_eq!(registry.proposals().len(), 1);
         assert_eq!(registry.proposals()[0].key(), "group:org:org");
+    }
+
+    #[test]
+    fn a_project_prefers_its_own_host_else_its_groups_and_keeps_a_copy_per_host() {
+        let (_dir, workspace, folders) = setup();
+        let mut registry = Registry::new();
+        let code = registry
+            .add_local(&workspace.join("dev/code"), &folders)
+            .unwrap();
+        registry.groups.push(Group {
+            id: "dev".into(),
+            name: "Dev".into(),
+            folder: None,
+            org: None,
+            projects: vec![code.clone()],
+            settings: GroupSettings::default(),
+            preferred_host: None,
+        });
+        assert_eq!(registry.preferred_host(&code), None);
+        registry.prefer_host("Dev", Some("big")).unwrap();
+        assert_eq!(registry.preferred_host(&code), Some("big"));
+        registry.prefer_host("code", Some("sya-dev-01")).unwrap();
+        assert_eq!(registry.preferred_host(&code), Some("sya-dev-01"));
+        assert!(registry.prefer_host("absent", None).is_err());
+
+        registry
+            .add_copy(&code, "big", "/home/me/Workspace/dev/code")
+            .unwrap();
+        let project = registry.find("code").unwrap();
+        assert_eq!(project.copy_on("big"), Some("/home/me/Workspace/dev/code"));
+        assert!(project.local_path().is_some());
+        let text = serde_json::to_string(&registry).unwrap();
+        assert!(text.contains("\"preferredHost\":\"sya-dev-01\""));
     }
 }

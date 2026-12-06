@@ -568,6 +568,33 @@ pub struct NewSession {
     pub when: StartWhen,
     /// Ids returned by `POST /api/upload?name=` (the file as the request body), one per attachment.
     pub attachments: Vec<String>,
+    /// The host the session starts on (`local` for this machine); `None` lets the router choose
+    /// (`GET /api/route?p=`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub host: Option<String>,
+}
+
+/// Where a new session of a project would start, and the places it was chosen among
+/// (`GET /api/route?p=`): shown, and changeable, before the start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HostRoute {
+    /// `local` for this machine, else the host as `ssh` names it.
+    pub host: String,
+    /// `chosen`, `preferred host` or `most free places`.
+    pub why: String,
+    pub places: Vec<HostPlace>,
+}
+
+/// A machine a session may start on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HostPlace {
+    pub host: String,
+    pub online: bool,
+    /// Agent places left.
+    pub free: u32,
 }
 
 /// A suggested start: resume, a ticket in the queue, a recent failure. A click fills the input.

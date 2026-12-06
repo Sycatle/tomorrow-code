@@ -44,6 +44,12 @@ enum ProjectCommand {
     /// Archive a project (by id, folder or name; the current one by default): it leaves the lists,
     /// nothing is deleted
     Remove { project: Option<String> },
+    /// The host the new sessions of a project or group go to when it is online with room
+    /// (`preferredHost`); without HOST, the router chooses again
+    Host {
+        target: String,
+        host: Option<String>,
+    },
 }
 
 impl ProjectArgs {
@@ -93,6 +99,14 @@ impl ProjectCommand {
             }
             Self::Clone { repo, group } => creator.clone(&repo, group.as_deref())?,
             Self::List => return list(file, out),
+            Self::Host { target, host } => {
+                file.update(|registry, _| registry.prefer_host(&target, host.as_deref()))?;
+                let _ = match host {
+                    Some(host) => writeln!(out, "new sessions of {target} prefer {host}"),
+                    None => writeln!(out, "new sessions of {target} go where there is most room"),
+                };
+                return Ok(());
+            }
             Self::Remove { project } => {
                 let project = project.unwrap_or_else(|| {
                     crate::projects::Checkout::root_of(cwd)
@@ -326,7 +340,13 @@ mod tests {
         let fake = Fake::default();
 
         run(&file, &fake, &workspace, &["new", "app", "--github"]).unwrap();
-        run(&file, &fake, &workspace, &["new", "lib", "--github", "acme"]).unwrap();
+        run(
+            &file,
+            &fake,
+            &workspace,
+            &["new", "lib", "--github", "acme"],
+        )
+        .unwrap();
         let added = run(&file, &fake, &workspace, &["add", "notes"]).unwrap();
         assert!(added.contains("no git"), "{added}");
         run(&file, &fake, &workspace, &["clone", "acme/site"]).unwrap();
@@ -345,8 +365,14 @@ mod tests {
         assert!(run_line(&file, &fake, &workspace, "frobnicate").is_err());
 
         let calls = fake.calls.lock().unwrap();
-        assert!(calls.contains(&"gh repo create app --private --source . --remote origin".to_owned()));
-        assert!(calls.contains(&"gh repo create acme/lib --private --source . --remote origin".to_owned()));
+        assert!(
+            calls.contains(&"gh repo create app --private --source . --remote origin".to_owned())
+        );
+        assert!(
+            calls.contains(
+                &"gh repo create acme/lib --private --source . --remote origin".to_owned()
+            )
+        );
         assert!(workspace.join("app/CLAUDE.md").is_file());
     }
 

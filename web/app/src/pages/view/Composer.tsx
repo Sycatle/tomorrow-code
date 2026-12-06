@@ -58,6 +58,8 @@ type Answer = { text: string; reply: Reply; original: string } | null;
 const fresh = () => ({ proj: 0, obj: 0, level: 1, acc: 0, model: 0, effort: 0, budget: 0, wt: 0, when: 0 });
 /** Choices of the input, shared with the "New session" page which reads them for its summary line. */
 export const [pick, setPick] = createStore(fresh());
+/** The host the new session starts on; "" until the route of its project is known. */
+export const [host, setHost] = createSignal("");
 
 export function Composer(props: { variant?: "home" | "new"; seed?: () => string }) {
   const isNew = () => props.variant === "new";
@@ -382,6 +384,7 @@ export function Composer(props: { variant?: "home" | "new"; seed?: () => string 
         new_worktree: pick.wt === 0,
         when: (["now", "night", "after_current"] as const)[pick.when] ?? "now",
         attachments: files().flatMap((f) => (f.id ? [f.id] : [])),
+        host: host() || undefined,
       },
     });
     if (reply?.reply === "started") {

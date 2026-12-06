@@ -30,6 +30,7 @@ mod pty;
 mod queue;
 mod review;
 mod routines;
+mod routing;
 mod server;
 mod service;
 pub mod sessions;

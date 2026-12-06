@@ -143,6 +143,7 @@ async fn create(State(app): State<Arc<App>>, Json(request): Json<CreateSession>)
         new_worktree: false,
         when: StartWhen::Now,
         attachments: Vec::new(),
+        host: None,
     };
     match app.backend.execute(Command::StartSession { session }).await {
         Ok(Some(Reply::Started { session: id })) => {

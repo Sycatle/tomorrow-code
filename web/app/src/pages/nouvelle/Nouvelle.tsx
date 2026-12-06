@@ -1,6 +1,7 @@
 import { createMemo, createResource, For, Show } from "solid-js";
 import { state } from "../../data";
 import { projectName } from "../../format";
+import type { HostRoute } from "../../gen/HostRoute";
 import type { Starter } from "../../gen/Starter";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
@@ -9,7 +10,7 @@ import { Icon } from "../../shell/Icon";
 import type { IconName } from "../../shell/icons";
 import { inScope } from "../../shell/scope";
 import { Resume } from "../shared/Resume";
-import { Composer, pick } from "../view/Composer";
+import { Composer, host, pick, setHost } from "../view/Composer";
 import "./nouvelle.css";
 
 const LEVELS = ["cautious", "balanced", "autonomous"] as const;
@@ -20,8 +21,17 @@ async function load(p: string): Promise<Starter[]> {
   return res.ok ? ((await res.json()) as Starter[]) : [];
 }
 
+/** Where a session of `p` would start; the choice is preselected and stays changeable. */
+async function route(p: string): Promise<HostRoute | null> {
+  const res = await fetch(`/api/route?p=${encodeURIComponent(p)}`);
+  const routed = res.ok ? ((await res.json()) as HostRoute) : null;
+  setHost(routed?.host ?? "");
+  return routed;
+}
+
 export default function Nouvelle() {
   const [starters] = createResource(() => project(), load);
+  const [routed] = createResource(() => state.projects[pick.proj]?.path ?? project(), route);
   const hour = new Date().getHours();
   const target = () => state.projects[pick.proj];
   const level = () => LEVELS[pick.level] ?? "balanced";
@@ -88,6 +98,28 @@ export default function Nouvelle() {
             </span>
           </Show>
         </div>
+
+        <Show when={routed()}>
+          {(r) => (
+            <label class="route">
+              <Icon name="right" />
+              <span>{t("new.host")}</span>
+              <select value={host()} onChange={(e) => setHost(e.currentTarget.value)}>
+                <For each={r().places}>
+                  {(p) => (
+                    <option value={p.host} disabled={!p.online}>
+                      {p.host === "local" ? t("new.host_local") : p.host} ·{" "}
+                      {p.online ? t("new.host_free", { n: p.free }) : t("new.host_offline")}
+                    </option>
+                  )}
+                </For>
+              </select>
+              <Show when={host() === r().host}>
+                <span>({t(`new.why.${r().why.replaceAll(" ", "_")}` as Key)})</span>
+              </Show>
+            </label>
+          )}
+        </Show>
 
         <Resume project={target()?.id ?? project()} />
         <div class="starters">

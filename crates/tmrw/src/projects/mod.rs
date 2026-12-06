@@ -6,6 +6,7 @@ pub(crate) mod create;
 pub(crate) mod folders;
 mod identity;
 mod registry;
+pub mod route;
 
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
@@ -301,7 +302,10 @@ mod tests {
         std::fs::remove_file(dir.path().join("projects.json")).unwrap();
         repo(&workspace.join("other"), None);
         assert!(file.add_launched(&workspace.join("other/src")).unwrap());
-        assert!(!file.add_launched(&workspace.join("other")).unwrap(), "known already");
+        assert!(
+            !file.add_launched(&workspace.join("other")).unwrap(),
+            "known already"
+        );
         assert!(!file.add_launched(&workspace).unwrap());
         assert_eq!(file.load().unwrap().projects().len(), 2);
     }

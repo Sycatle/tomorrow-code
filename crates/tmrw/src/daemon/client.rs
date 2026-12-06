@@ -4,6 +4,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
@@ -124,5 +125,29 @@ impl Client {
         };
         let response: Response = serde_json::from_str(&line).map_err(io::Error::other)?;
         response.into_result().map_err(CallError::Refused)
+    }
+}
+
+/// The calls this machine makes on the daemon of a host, over the bridge in use; a double in the
+/// tests.
+pub(super) trait Bridge: Send {
+    fn call<'a>(
+        &'a mut self,
+        method: &'a str,
+        params: Value,
+    ) -> BoxFuture<'a, Result<Value, String>>;
+}
+
+impl Bridge for Client {
+    fn call<'a>(
+        &'a mut self,
+        method: &'a str,
+        params: Value,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            Client::call(self, method, params)
+                .await
+                .map_err(|error| error.to_string())
+        })
     }
 }

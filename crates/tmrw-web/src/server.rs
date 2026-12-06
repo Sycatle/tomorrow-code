@@ -144,6 +144,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/settings", get(settings))
         .route("/api/extensions", get(extensions))
         .route("/api/starters", get(starters))
+        .route("/api/route", get(route))
         .route("/api/tickets", get(tickets))
         .route("/api/history", get(history))
         .route("/api/prs", get(pull_requests))
@@ -592,6 +593,15 @@ async fn starters(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -
         now,
     ))
     .into_response()
+}
+
+/// Where a new session of the project `p` would start, before it starts.
+async fn route(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
+    let project = query.p.unwrap_or_default();
+    match app.backend.route(&project).await {
+        Some(route) => Json(route).into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
+    }
 }
 
 #[derive(Deserialize)]

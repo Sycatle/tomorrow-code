@@ -624,6 +624,9 @@ impl Connection {
             protocol::TELEPORT_CODE_IMPORT => {
                 super::teleport::code_import(state.journal.as_deref(), params).await
             }
+            protocol::SESSION_ROUTE | protocol::SESSION_PLACE => {
+                Self::routing(state, &request.method, params).await
+            }
             protocol::ACCOUNT_DELEGATED => match tmrw_config::Dirs::from_env() {
                 Ok(dirs) => super::accounts::delegated(&dirs.accounts_registry(), params),
                 Err(error) => Err(RpcError::new(protocol::REFUSED, error.to_string())),
@@ -707,6 +710,42 @@ impl Connection {
             card.pid.unwrap_or_default()
         ));
         Ok(card.public())
+    }
+
+    /// `session.route`: where a session of `params.cwd` would start (`params.host` when chosen),
+    /// among the places of this machine and of the hosts; `session.place`: starts
+    /// `params.launch` on `params.host`, in the copy of its project there.
+    async fn routing(state: &State, method: &str, params: &Value) -> Result<Value, RpcError> {
+        let refused = |message: String| RpcError::new(protocol::REFUSED, message);
+        let dirs = tmrw_config::Dirs::from_env().map_err(|error| refused(error.to_string()))?;
+        let data = state
+            .journal
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .ok_or_else(|| refused("this daemon keeps no registry".to_owned()))?;
+        let registry = crate::projects::RegistryFile::of_machine(data);
+        let hosts = super::routing::SshHosts::of(&dirs);
+        let dispatch = super::routing::Dispatch::new(&registry, &hosts);
+        let host = params["host"].as_str().filter(|host| !host.is_empty());
+        if method == protocol::SESSION_PLACE {
+            let launch: Launch = serde_json::from_value(params["launch"].clone())
+                .map_err(|error| RpcError::new(INVALID_REQUEST, error.to_string()))?;
+            let host = host.ok_or_else(|| refused("no host to start on".to_owned()))?;
+            return dispatch.place(host, launch).await.map_err(refused);
+        }
+        let running = state
+            .jobs
+            .list()
+            .iter()
+            .filter(|card| card.state != super::jobs::JobState::Exited)
+            .count();
+        let free = super::web::session_cap().saturating_sub(running);
+        let cwd = std::path::Path::new(params["cwd"].as_str().unwrap_or_default());
+        dispatch
+            .route(cwd, host, free)
+            .await
+            .map(|routed| routed.to_json())
+            .map_err(refused)
     }
 
     /// Types a prompt into a session and sends it, without anyone attached.

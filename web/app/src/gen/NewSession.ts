@@ -22,4 +22,9 @@ budget_cents: number | null, new_worktree: boolean, when: StartWhen,
 /**
  * Ids returned by `POST /api/upload?name=` (the file as the request body), one per attachment.
  */
-attachments: Array<string>, };
+attachments: Array<string>, 
+/**
+ * The host the session starts on (`local` for this machine); `None` lets the router choose
+ * (`GET /api/route?p=`).
+ */
+host?: string, };

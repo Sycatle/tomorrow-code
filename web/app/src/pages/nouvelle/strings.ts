@@ -24,6 +24,13 @@ export const fr = {
   "new.waiting_sessions": "{n} sessions attendent",
   "new.last_sessions": "Dernières sessions du dossier",
   "new.resume_enter": "Entrée reprend la première",
+  "new.host": "Hôte",
+  "new.host_local": "ce poste",
+  "new.host_free": "{n} places libres",
+  "new.host_offline": "hors ligne",
+  "new.why.chosen": "choisi",
+  "new.why.preferred_host": "hôte préféré du projet",
+  "new.why.most_free_places": "le plus de places libres",
 } as const;
 
 export const en: Record<keyof typeof fr, string> = {
@@ -51,4 +58,11 @@ export const en: Record<keyof typeof fr, string> = {
   "new.waiting_sessions": "{n} sessions waiting",
   "new.last_sessions": "Last sessions of the folder",
   "new.resume_enter": "Enter resumes the first",
+  "new.host": "Host",
+  "new.host_local": "this machine",
+  "new.host_free": "{n} free places",
+  "new.host_offline": "offline",
+  "new.why.chosen": "chosen",
+  "new.why.preferred_host": "preferred host of the project",
+  "new.why.most_free_places": "most free places",
 };

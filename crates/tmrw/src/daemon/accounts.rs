@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tmrw_provider::{AccountRegistry, Method, Registry};
 use tmrw_web_types::{Account, Usage};
 
+use super::client::Bridge;
 use super::protocol::{REFUSED, RpcError};
 
 /// The accounts of the registry at `path`, the default of each provider first; none when it
@@ -174,29 +175,6 @@ pub(super) async fn receive(path: &Path, params: &Value) -> Result<Value, RpcErr
         .await
         .map_err(|error| refused(error.message))?;
     Ok(Value::Null)
-}
-
-/// The calls the holder makes on a host, over the bridge in use; a double in the tests.
-pub(super) trait Bridge: Send {
-    fn call<'a>(
-        &'a mut self,
-        method: &'a str,
-        params: Value,
-    ) -> BoxFuture<'a, Result<Value, String>>;
-}
-
-impl Bridge for super::client::Client {
-    fn call<'a>(
-        &'a mut self,
-        method: &'a str,
-        params: Value,
-    ) -> BoxFuture<'a, Result<Value, String>> {
-        Box::pin(async move {
-            super::client::Client::call(self, method, params)
-                .await
-                .map_err(|error| error.to_string())
-        })
-    }
 }
 
 /// The fresh access tokens of the logins held here; a double in the tests.

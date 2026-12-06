@@ -862,6 +862,36 @@ impl DaemonBackend {
         Ok(Reply::Started { session: id })
     }
 
+    /// Starts a session of `project` on `host`, in the copy of the project there.
+    async fn place(
+        &self,
+        host: &str,
+        project: &str,
+        text: String,
+        args: Vec<String>,
+    ) -> Result<Reply, Rejected> {
+        let id = crate::session::uuid();
+        let launch = Launch {
+            id: id.clone(),
+            name: None,
+            cwd: PathBuf::from(project),
+            exe: PathBuf::new(),
+            args,
+            prompt: Some(text).filter(|text| !text.trim().is_empty()),
+            env: Vec::new(),
+            resume_from: None,
+        };
+        let dirs =
+            tmrw_config::Dirs::from_env().map_err(|error| Rejected::new(error.to_string()))?;
+        let registry = crate::projects::RegistryFile::of_machine(&self.data);
+        let hosts = super::routing::SshHosts::of(&dirs);
+        super::routing::Dispatch::new(&registry, &hosts)
+            .place(host, launch)
+            .await
+            .map_err(Rejected::new)?;
+        Ok(Reply::Started { session: id })
+    }
+
     fn launch(&self, queued: super::queue::Queued) -> Result<Reply, Rejected> {
         let super::queue::Queued {
             id,
@@ -1046,8 +1076,15 @@ impl Backend for DaemonBackend {
         match command {
             Command::StartSession { session } => {
                 let args = start_args(&session);
+                let host = session.host.clone();
                 let text = self.with_attachments(session.text, &session.attachments);
-                self.spawn(&session.project, text, args).map(Some)
+                match host.filter(|host| host != crate::projects::LOCAL) {
+                    Some(host) => self
+                        .place(&host, &session.project, text, args)
+                        .await
+                        .map(Some),
+                    None => self.spawn(&session.project, text, args).map(Some),
+                }
             }
             Command::Intent {
                 text, autonomous, ..
@@ -1694,6 +1731,18 @@ impl Backend for DaemonBackend {
         Some(self.settings_page()?.doc(scope).map_err(Rejected::new))
     }
 
+    async fn route(&self, project: &str) -> Option<tmrw_web_types::HostRoute> {
+        let dirs = tmrw_config::Dirs::from_env().ok()?;
+        let registry = crate::projects::RegistryFile::of_machine(&self.data);
+        let hosts = super::routing::SshHosts::of(&dirs);
+        let free = session_cap().saturating_sub(self.running());
+        let routed = super::routing::Dispatch::new(&registry, &hosts)
+            .route(Path::new(project), None, free)
+            .await
+            .ok()?;
+        Some(routed.view())
+    }
+
     async fn system(&self) -> Option<tmrw_web_types::SystemReport> {
         let cards = self.jobs.list();
         let projects: Vec<PathBuf> = cards.iter().map(|card| card.cwd.clone()).collect();
@@ -1993,7 +2042,7 @@ fn queued_row(queued: &super::queue::Queued) -> Session {
 }
 
 /// The places of agents: `maxConcurrent` of the user's settings, else eight.
-fn session_cap() -> usize {
+pub(super) fn session_cap() -> usize {
     let Ok(dirs) = tmrw_config::Dirs::from_env() else {
         return super::queue::DEFAULT_CAP;
     };
@@ -2526,6 +2575,7 @@ mod tests {
             new_worktree: false,
             when: tmrw_web_types::StartWhen::Now,
             attachments: Vec::new(),
+            host: None,
         };
         assert_eq!(
             start_args(&session),
