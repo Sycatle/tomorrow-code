@@ -29,7 +29,11 @@ export default function Welcome() {
   const [data] = createResource(load);
   const add = (name: string) => {
     const host = state.hosts.find((h) => h.online)?.id ?? state.hosts[0]?.id ?? "";
-    void send({ cmd: "add_project", host, project: { source: "open", path: `~/Workspace/${name}` } });
+    void send({
+      cmd: "add_project",
+      host,
+      project: { source: "open", path: `~/Workspace/${name}`, group: null },
+    });
     toast(t("onb.added", { name }));
   };
   return (

@@ -11,6 +11,7 @@ import {
 } from "solid-js";
 import { send, state } from "../data";
 import type { Discovery } from "../gen/Discovery";
+import type { ProjectRegistry } from "../gen/ProjectRegistry";
 import { t } from "../i18n";
 import { setNewProjectOpen, toast } from "../ui";
 import { Icon, Logo } from "./Icon";
@@ -23,11 +24,18 @@ async function discover(host: string): Promise<Discovery | null> {
   return res.ok ? ((await res.json()) as Discovery) : null;
 }
 
+async function groups(): Promise<ProjectRegistry["groups"]> {
+  const res = await fetch("/api/projects").catch(() => null);
+  return res?.ok ? ((await res.json()) as ProjectRegistry).groups : [];
+}
+
 /** The three ways to add a project: a new folder in the workspace, an existing folder, a repository to clone. */
 export default function NewProject() {
   const online = () => state.hosts.filter((h) => h.online);
   const [host, setHost] = createSignal(online()[0]?.id ?? state.hosts[0]?.id ?? "");
   const [found] = createResource(host, discover);
+  const [known] = createResource(groups);
+  const [group, setGroup] = createSignal("");
   const [tab, setTab] = createSignal<Tab>("new");
   const [pick, setPick] = createSignal(0);
   const [name, setName] = createSignal("mon-projet");
@@ -39,8 +47,12 @@ export default function NewProject() {
   let root!: HTMLDivElement;
 
   const slug = () => name().trim().replace(/\s+/g, "-").toLowerCase() || "mon-projet";
-  const workspace = () => found()?.workspace ?? "~/Workspace";
-  const owner = () => state.projects.find((p) => p.repo)?.repo?.split("/")[0] ?? "";
+  const workspace = () =>
+    known()?.find((g) => g.id === group())?.folder ?? found()?.workspace ?? "~/Workspace";
+  const owner = () =>
+    known()?.find((g) => g.id === group())?.org ??
+    state.projects.find((p) => p.repo)?.repo?.split("/")[0] ??
+    "";
   const folders = () => found()?.folders ?? [];
   const repos = () => found()?.repos ?? [];
   const folderValue = () => folder() ?? folders()[pick()]?.path ?? "";
@@ -54,12 +66,20 @@ export default function NewProject() {
   };
 
   const go = async () => {
+    const g = group() || null;
     const project =
       tab() === "new"
-        ? { source: "create" as const, name: slug(), git: git(), github: github(), claude_md: claudeMd() }
+        ? {
+            source: "create" as const,
+            name: slug(),
+            git: git(),
+            github: github(),
+            claude_md: claudeMd(),
+            group: g,
+          }
         : tab() === "open"
-          ? { source: "open" as const, path: folderValue() }
-          : { source: "clone" as const, repo: repoValue() };
+          ? { source: "open" as const, path: folderValue(), group: g }
+          : { source: "clone" as const, repo: repoValue(), group: g };
     if (!(await send({ cmd: "add_project", host: host(), project }))) return;
     toast(t(tab() === "clone" ? "np.cloning" : "np.added"), { ms: 3500 });
     close();
@@ -213,6 +233,15 @@ export default function NewProject() {
               <For each={online()}>{(h) => <option value={h.id}>{h.name}</option>}</For>
             </select>
           </label>
+          <Show when={(known()?.length ?? 0) > 0}>
+            <label class="np-host">
+              {t("np.group")}{" "}
+              <select value={group()} onChange={(e) => setGroup(e.currentTarget.value)}>
+                <option value="">{t("np.no_group")}</option>
+                <For each={known()}>{(g) => <option value={g.id}>{g.name}</option>}</For>
+              </select>
+            </label>
+          </Show>
           <span class="sp" />
           <button class="btn ghost" type="button" onClick={close}>
             {t("np.cancel")}
