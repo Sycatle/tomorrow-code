@@ -298,19 +298,8 @@
   white-space: nowrap;
 }
 .pg-session .queued {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.pg-session .queued .tag {
-  gap: 6px;
-  align-items: center;
-}
-.pg-session .queued .tag .ib {
-  width: 18px;
-  height: 18px;
+  margin-top: 16px;
+  opacity: 0.55;
 }
 .pg-session .usage-card {
   display: flex;

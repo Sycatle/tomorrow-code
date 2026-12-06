@@ -648,40 +648,30 @@ export function SessionComposer(props: { d: SessionDetail }) {
   );
 }
 
+/** The prompts that wait, each in full at the bottom of the feed, greyed until they are sent. */
 export function Queued(props: { d: SessionDetail }) {
   const id = () => props.d.head.id;
   const act = (command: CoreCommand) => void send({ cmd: "session", session: id(), command });
   return (
-    <div class="queued">
-      <For each={props.d.queued}>
-        {(q, i) => (
-          <span class="tag">
-            <Icon name="right" />
-            {q.text.length > 48 ? `${q.text.slice(0, 48)}…` : q.text}
-            <Show when={q.after_turn}>
-              <small>{t("session.after_turn")}</small>
-            </Show>
+    <For each={props.d.queued}>
+      {(q, i) => (
+        <div class="queued">
+          <div class="you">{q.text}</div>
+          <div class="you-meta">
+            {q.after_turn ? t("session.after_turn") : t("session.queued")}
             <Show when={i() > 0}>
-              <button
-                type="button"
-                class="ib"
-                title={t("session.queue.first")}
-                onClick={() => act({ type: "unqueue", id: q.id, to: 0 })}
-              >
-                <Icon name="up" />
+              {" · "}
+              <button class="linkish" type="button" onClick={() => act({ type: "unqueue", id: q.id, to: 0 })}>
+                {t("session.queue.first")}
               </button>
             </Show>
-            <button
-              type="button"
-              class="ib"
-              title={t("session.queue.drop")}
-              onClick={() => act({ type: "unqueue", id: q.id })}
-            >
-              <Icon name="x" />
+            {" · "}
+            <button class="linkish" type="button" onClick={() => act({ type: "unqueue", id: q.id })}>
+              {t("session.queue.drop")}
             </button>
-          </span>
-        )}
-      </For>
-    </div>
+          </div>
+        </div>
+      )}
+    </For>
   );
 }

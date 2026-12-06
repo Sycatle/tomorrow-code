@@ -299,6 +299,7 @@ export default function SessionPage() {
                       return i() < detail().turns.length - 2 ? <Lazy height={420}>{view}</Lazy> : view;
                     }}
                   </For>
+                  <Queued d={detail()} />
                 </div>
 
                 <Show when={picked()}>
@@ -311,7 +312,6 @@ export default function SessionPage() {
                     <Team team={detail().team} />
                     <PermissionCard d={detail()} />
                     <AskForm d={detail()} />
-                    <Queued d={detail()} />
                     <SessionComposer d={detail()} />
                   </div>
                 </div>
