@@ -11,6 +11,7 @@ import {
   Suspense,
 } from "solid-js";
 import { send } from "../../data";
+import type { SessionDetail } from "../../gen/SessionDetail";
 import type { SessionState } from "../../gen/SessionState";
 import { t } from "../../i18n";
 import { Lazy } from "../../lazy";
@@ -142,6 +143,20 @@ export default function SessionPage() {
     toast(t("session.t.undone"));
   };
 
+  const [menu, setMenu] = createSignal(false);
+  const closeMenu = (e: MouseEvent) => {
+    if (!(e.target as Element).closest(".s-more")) setMenu(false);
+  };
+  onMount(() => document.addEventListener("click", closeMenu));
+  onCleanup(() => document.removeEventListener("click", closeMenu));
+  /** The header actions without an icon: buttons on a wide screen, the "…" menu on a phone. */
+  const actions = (detail: SessionDetail) => [
+    { label: t("session.insp.btn"), title: t("session.insp.title"), run: () => setOverlay("inspect") },
+    { label: t("session.review.btn"), title: t("session.review.title"), run: () => setOverlay("review") },
+    { label: t("session.export"), title: t("session.export_title"), run: () => exportSession(detail) },
+    { label: t("session.exit"), title: t("session.exit_title"), run: () => exitSession(detail) },
+  ];
+
   return (
     <>
       <div class="pg-session" style="display:contents">
@@ -180,14 +195,16 @@ export default function SessionPage() {
                     >
                       {detail().head.title}
                     </h1>
-                    <a class="btn" href={href(NEW_SESSION.path)} title={t("session.new_title")}>
-                      <Icon name="plus" />
-                      <span class="txt-sm">{t("session.new")}</span>
-                    </a>
-                    <button class="btn" type="button" title={t("session.undo_title")} onClick={undoTurn}>
-                      <Icon name="undo" />
-                      <span class="txt-sm">{t("session.undo")}</span>
-                    </button>
+                    <span class="s-acts">
+                      <a class="btn" href={href(NEW_SESSION.path)} title={t("session.new_title")}>
+                        <Icon name="plus" />
+                        <span class="txt-sm">{t("session.new")}</span>
+                      </a>
+                      <button class="btn" type="button" title={t("session.undo_title")} onClick={undoTurn}>
+                        <Icon name="undo" />
+                        <span class="txt-sm">{t("session.undo")}</span>
+                      </button>
+                    </span>
                     <button
                       class="btn"
                       type="button"
@@ -198,38 +215,42 @@ export default function SessionPage() {
                       <Icon name="stop" />
                       <span class="txt-sm">{t("session.stop")}</span>
                     </button>
-                    <button
-                      class="btn"
-                      type="button"
-                      title={t("session.insp.title")}
-                      onClick={() => setOverlay("inspect")}
-                    >
-                      <span class="txt-sm">{t("session.insp.btn")}</span>
-                    </button>
-                    <button
-                      class="btn"
-                      type="button"
-                      title={t("session.review.title")}
-                      onClick={() => setOverlay("review")}
-                    >
-                      <span class="txt-sm">{t("session.review.btn")}</span>
-                    </button>
-                    <button
-                      class="btn"
-                      type="button"
-                      title={t("session.export_title")}
-                      onClick={() => exportSession(detail())}
-                    >
-                      <span class="txt-sm">{t("session.export")}</span>
-                    </button>
-                    <button
-                      class="btn"
-                      type="button"
-                      title={t("session.exit_title")}
-                      onClick={() => exitSession(detail())}
-                    >
-                      <span class="txt-sm">{t("session.exit")}</span>
-                    </button>
+                    <span class="s-acts">
+                      <For each={actions(detail())}>
+                        {(a) => (
+                          <button class="btn" type="button" title={a.title} onClick={a.run}>
+                            <span class="txt-sm">{a.label}</span>
+                          </button>
+                        )}
+                      </For>
+                    </span>
+                    <span class="s-more">
+                      <button
+                        class="btn icon"
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded={menu()}
+                        title={t("session.more")}
+                        onClick={() => setMenu(!menu())}
+                      >
+                        <Icon name="more" />
+                      </button>
+                      <div class="s-dd" role="menu" hidden={!menu()} onClick={() => setMenu(false)}>
+                        <a role="menuitem" href={href(NEW_SESSION.path)}>
+                          {t("session.new")}
+                        </a>
+                        <button role="menuitem" type="button" onClick={undoTurn}>
+                          {t("session.undo")}
+                        </button>
+                        <For each={actions(detail())}>
+                          {(a) => (
+                            <button role="menuitem" type="button" onClick={a.run}>
+                              {a.label}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </span>
                     <button
                       class="btn icon"
                       type="button"
@@ -316,6 +337,9 @@ export default function SessionPage() {
                   </div>
                 </div>
               </div>
+              <Show when={panelOpen()}>
+                <div class="panel-veil" onClick={() => setPanel(false)} />
+              </Show>
               <Panel d={detail()} open={panelOpen()} onClose={() => setPanel(false)} />
             </div>
           )}

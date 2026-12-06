@@ -28,6 +28,49 @@
   gap: 10px;
   min-width: 0;
 }
+.pg-session .s-acts {
+  display: contents;
+}
+.pg-session .s-more {
+  position: relative;
+  display: none;
+}
+.pg-session .s-dd {
+  position: absolute;
+  right: 0;
+  top: 36px;
+  z-index: 40;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.pg-session .s-dd[hidden] {
+  display: none;
+}
+.pg-session .s-dd :is(a, button) {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: none;
+  cursor: pointer;
+}
+.pg-session .s-dd :is(a, button):hover {
+  background: var(--hover);
+  color: var(--strong);
+}
+.pg-session .panel-veil {
+  display: none;
+}
 .pg-session .s-title h1 {
   margin: 0;
   font-size: 16px;
@@ -630,6 +673,13 @@
   .pg-session .sess.with-panel {
     grid-template-columns: minmax(0, 1fr);
   }
+  .pg-session .panel-veil {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    background: rgba(0, 0, 0, 0.45);
+  }
   .pg-session .panel {
     position: fixed;
     right: 0;
@@ -678,11 +728,16 @@
   .pg-session .team .mate .num {
     display: none;
   }
-  .pg-session .s-title .txt-sm {
+  .pg-session .s-title .txt-sm,
+  .pg-session .s-acts {
     display: none;
   }
+  .pg-session .s-more {
+    display: block;
+  }
   .pg-session .panel {
-    width: 100vw;
+    left: 0;
+    width: auto;
   }
   .pg-session .dock .pill span,
   .pg-session .dock .pill .chev,
@@ -690,7 +745,10 @@
     display: none;
   }
   .pg-session .dock .cmp-bar {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+  }
+  .pg-session .dock .cmp-bar > .sp {
+    flex-basis: 100%;
   }
   .pg-session .dock .seg.sm button {
     white-space: nowrap;
