@@ -29,8 +29,8 @@ pub(crate) enum Ending {
     Stopped,
 }
 
-/// How a task fares, as its line shows it: at work, stuck (quiet for a minute), stopped or
-/// failed, or done.
+/// How a task fares, as its line shows it: at work, stuck (waiting for a permission, or quiet
+/// for a minute), stopped or failed, or done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Health {
     Working,
@@ -58,6 +58,8 @@ pub(crate) struct Task {
     doing: Option<(String, String)>,
     /// When the task last showed a sign of life.
     seen: Instant,
+    /// The permission request the agent waits on, by its id, until it goes on.
+    asking: Option<String>,
 }
 
 impl Task {
@@ -88,7 +90,7 @@ impl Task {
         match self.ending() {
             Some(Ending::Done) => Health::Done,
             Some(_) => Health::Down,
-            None if self.seen.elapsed() >= QUIET => Health::Stuck,
+            None if self.asking.is_some() || self.seen.elapsed() >= QUIET => Health::Stuck,
             None => Health::Working,
         }
     }
@@ -137,6 +139,7 @@ impl Task {
             report: String::new(),
             doing: None,
             seen: Instant::now(),
+            asking: None,
         })
     }
 }
@@ -206,6 +209,27 @@ impl Tasks {
                 {
                     task.doing = Some((title.clone(), tool.clone()));
                     task.seen = Instant::now();
+                    task.asking = None;
+                }
+            }
+            Event::PermissionRequest {
+                id,
+                agent: Some(agent),
+                ..
+            } => {
+                if let Some(task) = self
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.ended.is_none() && task.id == *agent)
+                {
+                    task.asking = Some(id.clone());
+                }
+            }
+            Event::PermissionWithdrawn { id, .. } => {
+                for task in &mut self.tasks {
+                    if task.asking.as_ref() == Some(id) {
+                        task.asking = None;
+                    }
                 }
             }
             Event::BackgroundStopped { .. } => {
@@ -289,6 +313,7 @@ impl Tasks {
             report: String::new(),
             doing: None,
             seen: now,
+            asking: None,
         });
     }
 
@@ -361,5 +386,58 @@ mod tests {
         assert_eq!(tasks.running().count(), 0);
         assert_eq!(tasks.all()[0].ending(), Some(Ending::Done));
         assert_eq!(tasks.in_pile().count(), 1);
+    }
+
+    #[test]
+    fn an_agent_that_asks_for_a_permission_is_stuck_at_once() {
+        let mut tasks = Tasks::default();
+        let session_id = tmrw_core::SessionId("s".into());
+        tasks.apply(&Event::ToolCall {
+            session_id: session_id.clone(),
+            id: "c1".into(),
+            name: "Agent".into(),
+            input: json!({"description": "scan"}),
+        });
+        tasks.apply(&Event::ToolResult {
+            session_id: session_id.clone(),
+            id: "c1".into(),
+            content: "agentId: a1".into(),
+            is_error: false,
+            refusal: None,
+            masked: 0,
+        });
+        let ask = |agent: &str| Event::PermissionRequest {
+            session_id: session_id.clone(),
+            id: "perm-1".into(),
+            question: tmrw_core::Question {
+                tool: "Bash".into(),
+                agent: Some("Explore".into()),
+                topic: tmrw_core::Topic::Call {
+                    summary: "ls".into(),
+                    reason: "r".into(),
+                    rule: None,
+                    caution: None,
+                },
+            },
+            call: None,
+            agent: Some(agent.into()),
+        };
+        tasks.apply(&ask("other"));
+        assert_eq!(tasks.all()[0].health(), Health::Working);
+        tasks.apply(&ask("a1"));
+        assert_eq!(tasks.all()[0].health(), Health::Stuck);
+        tasks.apply(&Event::PermissionWithdrawn {
+            session_id: session_id.clone(),
+            id: "perm-1".into(),
+        });
+        assert_eq!(tasks.all()[0].health(), Health::Working);
+        tasks.apply(&ask("a1"));
+        tasks.apply(&Event::SubagentActivity {
+            session_id,
+            id: "a1".into(),
+            title: "Listing".into(),
+            tool: "Bash".into(),
+        });
+        assert_eq!(tasks.all()[0].health(), Health::Working);
     }
 }

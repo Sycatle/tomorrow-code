@@ -1312,6 +1312,10 @@ pub struct BackgroundTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seen_at: Option<i64>,
+    /// The permission request the agent waits on, by its id: it is stuck until it goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asking: Option<String>,
 }
 
 /// One line of the story of a subagent: `role` is `user`, `assistant` or `tool`.

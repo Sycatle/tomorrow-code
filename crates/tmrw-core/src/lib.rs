@@ -789,6 +789,10 @@ pub enum Event {
         /// shows of it (its diff) and what `e` rewrites ([`Proposal`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<String>,
+        /// The subagent that asks, by the id its [`Event::SubagentActivity`] names; `None` for
+        /// the session itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
     },
     /// The question `id` of a `PermissionRequest` needs no answer any more: it was settled
     /// elsewhere (the diff accepted or rejected in the IDE) or its call went away.

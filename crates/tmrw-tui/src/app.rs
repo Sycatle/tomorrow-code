@@ -5272,6 +5272,7 @@ mod tests {
                 },
             },
             call: None,
+            agent: None,
         }
     }
 
@@ -5302,6 +5303,7 @@ mod tests {
                 },
             },
             call: Some("t1".into()),
+            agent: None,
         });
         app.settle_dialog();
         app
@@ -5462,6 +5464,7 @@ mod tests {
                 },
             },
             call: None,
+            agent: None,
         });
         app.settle_dialog();
     }

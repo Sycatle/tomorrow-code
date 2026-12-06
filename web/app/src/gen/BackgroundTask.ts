@@ -32,4 +32,8 @@ tool?: string,
 /**
  * When it last showed a sign of life: quiet for a minute, it is stuck.
  */
-seen_at?: number, };
+seen_at?: number, 
+/**
+ * The permission request the agent waits on, by its id: it is stuck until it goes on.
+ */
+asking?: string, };

@@ -4427,6 +4427,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                 },
             },
             call: Some("t1".into()),
+            agent: None,
         });
 
         let shown = screen(&mut app, 100, 20);
@@ -4493,6 +4494,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                 },
             },
             call: None,
+            agent: None,
         }
     }
 
@@ -4534,6 +4536,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                 topic,
             },
             call: None,
+            agent: None,
         }
     }
 
@@ -5222,6 +5225,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
                 ),
             },
             call: None,
+            agent: None,
         }
     }
 

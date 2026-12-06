@@ -107,10 +107,12 @@ impl Approver for Desk {
 
     fn ask(&self, question: Question) -> BoxFuture<'static, Answer> {
         let shared = self.shared.clone();
-        let call = CALLER
-            .try_with(|caller| caller.call.to_string())
-            .ok()
-            .filter(|call| !call.is_empty());
+        let (call, agent) = CALLER
+            .try_with(|caller| {
+                let agent = (caller.depth > 0).then(|| caller.session.to_string());
+                (Some(caller.call.to_string()).filter(|call| !call.is_empty()), agent)
+            })
+            .unwrap_or_default();
         Box::pin(async move {
             let id = format!("perm-{}", shared.next.fetch_add(1, Ordering::Relaxed));
             let (answer, reply) = oneshot::channel();
@@ -128,6 +130,7 @@ impl Approver for Desk {
                 id,
                 question,
                 call,
+                agent,
             };
             if shared.events.send(request).await.is_err() {
                 return refused();
@@ -203,14 +206,34 @@ mod tests {
             effort: None,
             agent_type: None,
         };
+        let subagent = tmrw_tools::Caller {
+            session: "agent-7".into(),
+            depth: 1,
+            ..caller.clone()
+        };
         let asking = desk.clone();
         let call_question = question.clone();
         let asked =
             tokio::spawn(CALLER.scope(caller, async move { asking.ask(call_question).await }));
-        let Some(Event::PermissionRequest { id, call, .. }) = sent.recv().await else {
+        let Some(Event::PermissionRequest {
+            id, call, agent, ..
+        }) = sent.recv().await
+        else {
             panic!("a question is sent");
         };
         assert_eq!(call.as_deref(), Some("toolu_1"));
+        assert_eq!(agent, None, "the session itself asks");
+        desk.answer(&id, Answer::Allow);
+        asked.await.unwrap();
+
+        let asking = desk.clone();
+        let call_question = question.clone();
+        let asked =
+            tokio::spawn(CALLER.scope(subagent, async move { asking.ask(call_question).await }));
+        let Some(Event::PermissionRequest { id, agent, .. }) = sent.recv().await else {
+            panic!("a question is sent");
+        };
+        assert_eq!(agent.as_deref(), Some("agent-7"));
         desk.answer(&id, Answer::Allow);
         asked.await.unwrap();
 

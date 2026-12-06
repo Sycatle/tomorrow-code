@@ -424,6 +424,7 @@ impl SessionProjection {
                     task.doing = Some(title.clone());
                     task.tool = Some(tool.clone());
                     task.seen_at = Some(now as i64);
+                    task.asking = None;
                     out.push(DetailChange::TasksSet {
                         tasks: self.tasks.clone(),
                     });
@@ -488,7 +489,22 @@ impl SessionProjection {
             Event::CompactionFailed { message, .. } => {
                 self.notice("warn", format!("Compaction failed: {message}"), out);
             }
-            Event::PermissionRequest { id, question, .. } => {
+            Event::PermissionRequest {
+                id,
+                question,
+                agent,
+                ..
+            } => {
+                if let Some(task) = agent.as_ref().and_then(|agent| {
+                    self.tasks
+                        .iter_mut()
+                        .find(|task| task.ended_at.is_none() && task.id == *agent)
+                }) {
+                    task.asking = Some(id.clone());
+                    out.push(DetailChange::TasksSet {
+                        tasks: self.tasks.clone(),
+                    });
+                }
                 if let tmrw_tools::Topic::Inquiry(inquiry) = &question.topic {
                     self.asks.push(tmrw_web_types::Ask {
                         id: id.clone(),
@@ -533,6 +549,18 @@ impl SessionProjection {
                 out.push(DetailChange::HeadSet { head: self.head() });
             }
             Event::PermissionWithdrawn { id, .. } => {
+                let mut settled = false;
+                for task in &mut self.tasks {
+                    if task.asking.as_ref() == Some(id) {
+                        task.asking = None;
+                        settled = true;
+                    }
+                }
+                if settled {
+                    out.push(DetailChange::TasksSet {
+                        tasks: self.tasks.clone(),
+                    });
+                }
                 let before = self.permissions.len();
                 self.permissions.retain(|permission| &permission.id != id);
                 if self.permissions.len() != before {
@@ -1355,6 +1383,7 @@ fn launched_task(
         doing: None,
         tool: None,
         seen_at: Some(now as i64),
+        asking: None,
     })
 }
 

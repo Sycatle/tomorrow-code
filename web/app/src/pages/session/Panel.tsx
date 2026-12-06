@@ -236,7 +236,7 @@ function Tasks(props: { session: string; tasks: BackgroundTask[]; story: AgentSt
       ? "bad"
       : x.state === "done"
         ? "ok"
-        : now() - (x.seen_at ?? x.started_at) >= QUIET
+        : x.asking || now() - (x.seen_at ?? x.started_at) >= QUIET
           ? "stuck"
           : "run";
   const opened = () => props.tasks.find((x) => x.id === open());
