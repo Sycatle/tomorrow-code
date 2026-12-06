@@ -2283,12 +2283,20 @@ pub enum NewProject {
         git: bool,
         github: bool,
         claude_md: bool,
+        /// The group it joins, in whose folder it is made; the workspace without one.
+        #[serde(default)]
+        group: Option<String>,
     },
     Open {
         path: String,
+        #[serde(default)]
+        group: Option<String>,
     },
     Clone {
         repo: String,
+        /// The group it joins; by default the one of its org.
+        #[serde(default)]
+        group: Option<String>,
     },
 }
 
@@ -2371,11 +2379,12 @@ mod tests {
             host: "atlas".into(),
             project: NewProject::Clone {
                 repo: "sycatle/dotfiles".into(),
+                group: None,
             },
         };
         assert_eq!(
             serde_json::to_string(&cmd).unwrap(),
-            r#"{"cmd":"add_project","host":"atlas","project":{"source":"clone","repo":"sycatle/dotfiles"}}"#
+            r#"{"cmd":"add_project","host":"atlas","project":{"source":"clone","repo":"sycatle/dotfiles","group":null}}"#
         );
     }
 

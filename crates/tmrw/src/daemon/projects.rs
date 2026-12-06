@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+
 use tmrw_web_types::{Detection, Discovery, FoundFolder, NewProject};
 
 /// The most folders the dialog offers.
@@ -125,16 +126,6 @@ pub(super) fn view(registry: &crate::projects::Registry) -> tmrw_web_types::Proj
     }
 }
 
-/// The workspace folder: `~/Workspace` when it exists, else the home.
-pub(super) fn workspace(home: &Path) -> PathBuf {
-    let usual = home.join("Workspace");
-    if usual.is_dir() {
-        usual
-    } else {
-        home.to_path_buf()
-    }
-}
-
 /// The folders of `workspace` that are not projects yet, with what each holds, and `repos` to
 /// clone.
 pub(super) fn discover(workspace: &Path, known: &[String], repos: Vec<String>) -> Discovery {
@@ -164,54 +155,20 @@ pub(super) fn discover(workspace: &Path, known: &[String], repos: Vec<String>) -
     }
 }
 
-/// What the folder holds that tmrw uses: git, GitHub, `.claude/`, `CLAUDE.md`, a backlog.
+/// What the folder holds that tmrw uses, as the page reads it.
 fn detect(folder: &Path) -> Vec<Detection> {
-    let line = |ok: bool, text: String| Detection { ok, text };
-    let mut found = Vec::new();
-    match std::fs::read_to_string(folder.join(".git/HEAD")) {
-        Ok(head) => {
-            let branch = head
-                .trim()
-                .strip_prefix("ref: refs/heads/")
-                .unwrap_or("detached HEAD")
-                .to_owned();
-            found.push(line(true, format!("git · branch {branch}")));
-            match github_remote(folder) {
-                Some(repo) => found.push(line(true, format!("GitHub: {repo}"))),
-                None => found.push(line(false, "no GitHub repository".to_owned())),
-            }
-        }
-        Err(_) => found.push(line(false, "no git: tmrw can initialize it".to_owned())),
-    }
-    if folder.join(".claude").is_dir() {
-        found.push(line(true, ".claude/".to_owned()));
-    } else {
-        found.push(line(false, "no .claude/".to_owned()));
-    }
-    if folder.join("CLAUDE.md").is_file() {
-        found.push(line(true, "CLAUDE.md".to_owned()));
-    }
-    if folder.join(tmrw_work::BacklogFile::DEFAULT).is_file() {
-        found.push(line(true, tmrw_work::BacklogFile::DEFAULT.to_owned()));
-    }
-    found
+    crate::projects::detect(folder)
+        .into_iter()
+        .map(|line| Detection {
+            ok: line.ok,
+            text: line.text,
+        })
+        .collect()
 }
 
 /// `owner/repo` of the first GitHub remote of `.git/config`.
 pub(super) fn github_remote(folder: &Path) -> Option<String> {
-    let config = std::fs::read_to_string(folder.join(".git/config")).ok()?;
-    config.lines().find_map(|line| {
-        let url = line.trim().strip_prefix("url = ")?;
-        let path = url
-            .strip_prefix("git@github.com:")
-            .or_else(|| url.strip_prefix("https://github.com/"))
-            .or_else(|| url.strip_prefix("ssh://git@github.com/"))?;
-        Some(
-            path.trim_end_matches('/')
-                .trim_end_matches(".git")
-                .to_owned(),
-        )
-    })
+    crate::projects::github_remote(folder)
 }
 
 /// The repositories of the account `gh` is logged in with; none without `gh`.
@@ -230,96 +187,42 @@ pub(super) async fn repos() -> Vec<String> {
         .collect()
 }
 
-/// `AddProject`: opens a folder, creates one in the workspace, or clones a repository there,
-/// then keeps it in the list; the folder of the project.
-pub(super) async fn add(
+/// `AddProject`: registers a folder, creates one in the workspace or the folder of its group, or
+/// clones a repository there, through the registry; the folder of the project.
+pub(super) async fn add(list: &ProjectList, source: NewProject) -> Result<PathBuf, String> {
+    add_with(list, source, std::sync::Arc::new(crate::projects::System)).await
+}
+
+async fn add_with(
     list: &ProjectList,
-    workspace: &Path,
     source: NewProject,
+    runner: std::sync::Arc<dyn crate::projects::Runner>,
 ) -> Result<PathBuf, String> {
-    let folder = match source {
-        NewProject::Open { path } => {
-            let folder = PathBuf::from(path);
-            if !folder.is_dir() {
-                return Err(format!("{} is not a folder", folder.display()));
+    let file = list.file.clone();
+    let made = tokio::task::spawn_blocking(move || {
+        let creator = crate::projects::Creator::new(&file, runner.as_ref());
+        match source {
+            NewProject::Open { path, group } => creator.add(Path::new(&path), group.as_deref()),
+            NewProject::Create {
+                name,
+                git,
+                github,
+                claude_md,
+                group,
+            } => {
+                let github = if github {
+                    crate::projects::GitHub::OfGroup
+                } else {
+                    crate::projects::GitHub::Off
+                };
+                creator.create(&name, group.as_deref(), git, github, claude_md)
             }
-            folder
+            NewProject::Clone { repo, group } => creator.clone(&repo, group.as_deref()),
         }
-        NewProject::Create {
-            name,
-            git,
-            github,
-            claude_md,
-        } => {
-            let folder = workspace.join(plain(&name)?);
-            std::fs::create_dir(&folder)
-                .map_err(|error| format!("{}: {error}", folder.display()))?;
-            if claude_md {
-                std::fs::write(folder.join("CLAUDE.md"), format!("# {name}\n"))
-                    .map_err(|error| error.to_string())?;
-            }
-            if git || github {
-                run(&folder, "git", &["init", "--quiet"]).await?;
-            }
-            if github {
-                run(
-                    &folder,
-                    "gh",
-                    &[
-                        "repo",
-                        "create",
-                        plain(&name)?,
-                        "--private",
-                        "--source",
-                        ".",
-                    ],
-                )
-                .await?;
-            }
-            folder
-        }
-        NewProject::Clone { repo } => {
-            let name = repo.rsplit('/').next().unwrap_or(&repo);
-            let folder = workspace.join(plain(name)?);
-            if folder.exists() {
-                return Err(format!("{} already exists", folder.display()));
-            }
-            let target = folder.display().to_string();
-            run(workspace, "gh", &["repo", "clone", &repo, &target]).await?;
-            folder
-        }
-    };
-    list.add(&folder)?;
-    Ok(folder)
-}
-
-/// `name` as a folder of the workspace: one plain segment.
-fn plain(name: &str) -> Result<&str, String> {
-    let name = name.trim();
-    let ok = !name.is_empty()
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\'])
-        && Path::new(name).components().count() == 1;
-    if ok {
-        Ok(name)
-    } else {
-        Err(format!("{name:?} is not a folder name"))
-    }
-}
-
-async fn run(dir: &Path, program: &str, args: &[&str]) -> Result<(), String> {
-    let output = tokio::process::Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|error| format!("{program}: {error}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-    }
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    Ok(made.1)
 }
 
 #[cfg(test)]
@@ -349,15 +252,17 @@ mod tests {
             .collect();
         assert_eq!(texts[..2], ["git · branch dev", "GitHub: me/old"]);
 
-        let made = add(
+        let fake = std::sync::Arc::new(crate::projects::create::tests::Fake::default());
+        let made = add_with(
             &list,
-            &workspace,
             NewProject::Create {
                 name: "neuf".into(),
                 git: true,
                 github: false,
                 claude_md: true,
+                group: None,
             },
+            fake.clone(),
         )
         .await
         .unwrap();
@@ -376,7 +281,8 @@ mod tests {
             git: false,
             github: false,
             claude_md: false,
+            group: None,
         };
-        assert!(add(&list, &workspace, refused).await.is_err());
+        assert!(add_with(&list, refused, fake).await.is_err());
     }
 }

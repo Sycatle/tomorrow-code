@@ -7,6 +7,7 @@ use super::identity::Checkout;
 
 /// How the registry reads the folders of the machine: the workspace and the places that are never
 /// projects.
+#[derive(Clone)]
 pub struct Folders {
     workspace: PathBuf,
     home: Option<PathBuf>,
@@ -35,14 +36,16 @@ impl Folders {
         }
     }
 
-    /// The folders of this machine: `~/Workspace` (else the home) as the workspace, the
-    /// temporary and cache folders left out.
+    /// The folders of this machine: `$TMRW_WORKSPACE`, else `~/Workspace`, else the home as the
+    /// workspace, the temporary and cache folders left out.
     pub fn of_machine() -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let workspace = match &home {
-            Some(home) if home.join("Workspace").is_dir() => home.join("Workspace"),
-            Some(home) => home.clone(),
-            None => PathBuf::from("/"),
+        let chosen = std::env::var_os("TMRW_WORKSPACE").filter(|dir| !dir.is_empty());
+        let workspace = match (chosen, &home) {
+            (Some(chosen), _) => PathBuf::from(chosen),
+            (None, Some(home)) if home.join("Workspace").is_dir() => home.join("Workspace"),
+            (None, Some(home)) => home.clone(),
+            (None, None) => PathBuf::from("/"),
         };
         let cache = std::env::var_os("XDG_CACHE_HOME")
             .map(PathBuf::from)

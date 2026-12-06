@@ -421,6 +421,45 @@ impl Registry {
         }
     }
 
+    /// The project named `key`: its id, its folder here or its name.
+    pub fn find(&self, key: &str) -> Option<&Project> {
+        let key = key.trim_end_matches('/');
+        self.projects
+            .iter()
+            .find(|project| project.id.as_str() == key)
+            .or_else(|| self.at_path(key))
+            .or_else(|| self.projects.iter().find(|project| project.name == key))
+    }
+
+    /// The group named `key`: its id or its name, in any case.
+    pub fn group(&self, key: &str) -> Option<&Group> {
+        self.groups
+            .iter()
+            .find(|group| group.id == key)
+            .or_else(|| {
+                self.groups
+                    .iter()
+                    .find(|group| group.name.eq_ignore_ascii_case(key))
+            })
+    }
+
+    /// The group of the GitHub org `org`.
+    pub fn group_of_org(&self, org: &str) -> Option<&Group> {
+        self.groups
+            .iter()
+            .find(|group| group.org.as_deref().is_some_and(|known| known.eq_ignore_ascii_case(org)))
+    }
+
+    /// Puts `project` in the group `id`, out of any other.
+    pub fn join(&mut self, id: &str, project: &ProjectId) -> Result<(), String> {
+        self.group_mut(id)?;
+        for group in &mut self.groups {
+            group.projects.retain(|member| member != project);
+        }
+        self.group_mut(id)?.projects.push(project.clone());
+        Ok(())
+    }
+
     fn at_path(&self, path: &str) -> Option<&Project> {
         self.projects
             .iter()

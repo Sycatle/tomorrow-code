@@ -3,4 +3,12 @@
 /**
  * The three ways to add a project.
  */
-export type NewProject = { "source": "create", name: string, git: boolean, github: boolean, claude_md: boolean, } | { "source": "open", path: string, } | { "source": "clone", repo: string, };
+export type NewProject = { "source": "create", name: string, git: boolean, github: boolean, claude_md: boolean, 
+/**
+ * The group it joins, in whose folder it is made; the workspace without one.
+ */
+group: string | null, } | { "source": "open", path: string, group: string | null, } | { "source": "clone", repo: string, 
+/**
+ * The group it joins; by default the one of its org.
+ */
+group: string | null, };

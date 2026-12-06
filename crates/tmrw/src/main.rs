@@ -472,6 +472,13 @@ async fn run() -> ExitCode {
             let code = tmrw::daemon::run(args, &dirs, &mut io::stdout(), &mut io::stderr()).await;
             ExitCode::from(code as u8)
         }
+        Some(Command::Project(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = args.run(&dirs, &mut io::stdout(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         Some(Command::Remote(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

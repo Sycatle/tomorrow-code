@@ -2,6 +2,7 @@
 //! registry of repositories with a copy per host, their groups, and the proposals made once.
 //! It lives in `registry.json` beside the journal; the first start builds it from what tmrw knew.
 
+pub(crate) mod create;
 mod folders;
 mod identity;
 mod registry;
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use fs4::{FileExt, TryLockError};
 
+pub use create::{Creator, Detected, GitHub, Runner, System, detect, github_remote};
 pub use folders::{Folders, Kind};
 pub use identity::{Checkout, ProjectId};
 pub use registry::{Answer, Copy, Group, LOCAL, Project, Proposal, Registry};
@@ -21,6 +23,7 @@ pub use registry::{Answer, Copy, Group, LOCAL, Project, Proposal, Registry};
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The file of the registry, in the data folder of tmrw.
+#[derive(Clone)]
 pub struct RegistryFile {
     data: PathBuf,
     folders: Folders,

@@ -588,6 +588,8 @@ pub enum Command {
     Queue(crate::queue::QueueArgs),
     /// Run and control the supervisor of background sessions
     Daemon(crate::daemon::DaemonArgs),
+    /// Create, add, clone, list and archive the projects of the registry
+    Project(crate::project_cli::ProjectArgs),
     /// Add, list and remove the hosts whose daemon this one reaches over SSH
     Remote(crate::remote::RemoteArgs),
     /// Send a session to the daemon of a host; `--teleport` brings it back

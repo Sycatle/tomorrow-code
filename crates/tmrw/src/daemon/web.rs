@@ -1417,11 +1417,8 @@ impl Backend for DaemonBackend {
                 Ok(None)
             }
             Command::AddProject { project, .. } => {
-                let home = std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .ok_or_else(|| Rejected::new("HOME is not set"))?;
                 let list = super::projects::ProjectList::new(&self.data);
-                super::projects::add(&list, &super::projects::workspace(&home), project)
+                super::projects::add(&list, project)
                     .await
                     .map_err(Rejected::new)?;
                 self.sync();
@@ -1517,11 +1514,11 @@ impl Backend for DaemonBackend {
     }
 
     async fn discover(&self, _host: &str) -> Option<tmrw_web_types::Discovery> {
-        let home = std::env::var_os("HOME").map(PathBuf::from)?;
         let known: Vec<String> = self.vue().projects.keys().cloned().collect();
         let repos = super::projects::repos().await;
+        let list = super::projects::ProjectList::new(&self.data);
         Some(super::projects::discover(
-            &super::projects::workspace(&home),
+            list.registry().folders().workspace(),
             &known,
             repos,
         ))
