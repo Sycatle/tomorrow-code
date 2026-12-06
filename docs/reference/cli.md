@@ -94,6 +94,18 @@ Every command and subcommand of `tmrw`, with its options and arguments.
     - [`tmrw daemon status`](#tmrw-daemon-status)
     - [`tmrw daemon logs`](#tmrw-daemon-logs)
     - [`tmrw daemon stop`](#tmrw-daemon-stop)
+  - [`tmrw project`](#tmrw-project)
+    - [`tmrw project new`](#tmrw-project-new)
+    - [`tmrw project add`](#tmrw-project-add)
+    - [`tmrw project clone`](#tmrw-project-clone)
+    - [`tmrw project list`](#tmrw-project-list)
+    - [`tmrw project remove`](#tmrw-project-remove)
+  - [`tmrw group`](#tmrw-group)
+    - [`tmrw group list`](#tmrw-group-list)
+    - [`tmrw group rename`](#tmrw-group-rename)
+    - [`tmrw group merge`](#tmrw-group-merge)
+    - [`tmrw group detach`](#tmrw-group-detach)
+    - [`tmrw group clone`](#tmrw-group-clone)
   - [`tmrw remote`](#tmrw-remote)
     - [`tmrw remote add`](#tmrw-remote-add)
     - [`tmrw remote sync`](#tmrw-remote-sync)
@@ -244,7 +256,7 @@ tmrw [OPTIONS] [PROMPT] [COMMAND]
 | `--tmux` | `[<MODE>]` |  |  | Create a tmux session for the worktree (requires --worktree) |
 | `--add-dir` | `<DIRECTORIES>...` |  |  | More directories the model can access, beside the working directory |
 
-Subcommands: [`login`](#tmrw-login), [`logout`](#tmrw-logout), [`auth`](#tmrw-auth), [`bench`](#tmrw-bench), [`skill`](#tmrw-skill), [`policy`](#tmrw-policy), [`mcp`](#tmrw-mcp), [`plugin`](#tmrw-plugin), [`config`](#tmrw-config), [`acp`](#tmrw-acp), [`app-server`](#tmrw-app-server), [`models`](#tmrw-models), [`doctor`](#tmrw-doctor), [`install`](#tmrw-install), [`update`](#tmrw-update), [`uninstall`](#tmrw-uninstall), [`import`](#tmrw-import), [`export`](#tmrw-export), [`audit`](#tmrw-audit), [`web`](#tmrw-web), [`api`](#tmrw-api), [`docs`](#tmrw-docs), [`desktop`](#tmrw-desktop), [`github`](#tmrw-github), [`pr`](#tmrw-pr), [`schedule`](#tmrw-schedule), [`trigger`](#tmrw-trigger), [`queue`](#tmrw-queue), [`daemon`](#tmrw-daemon), [`remote`](#tmrw-remote), [`teleport`](#tmrw-teleport), [`worker`](#tmrw-worker), [`attach`](#tmrw-attach), [`logs`](#tmrw-logs), [`stop`](#tmrw-stop), [`rm`](#tmrw-rm), [`batch`](#tmrw-batch), [`workflow`](#tmrw-workflow), [`respawn`](#tmrw-respawn), [`agents`](#tmrw-agents), [`apply`](#tmrw-apply), [`serve`](#tmrw-serve), [`exec`](#tmrw-exec), [`session`](#tmrw-session), [`debug`](#tmrw-debug), [`db`](#tmrw-db), [`agent`](#tmrw-agent), [`usage`](#tmrw-usage), [`stats`](#tmrw-stats), [`auto-mode`](#tmrw-auto-mode), [`auto`](#tmrw-auto), [`run`](#tmrw-run), [`review`](#tmrw-review), [`resume`](#tmrw-resume), [`fork`](#tmrw-fork), [`archive`](#tmrw-archive), [`unarchive`](#tmrw-unarchive), [`sandbox`](#tmrw-sandbox), [`completion`](#tmrw-completion).
+Subcommands: [`login`](#tmrw-login), [`logout`](#tmrw-logout), [`auth`](#tmrw-auth), [`bench`](#tmrw-bench), [`skill`](#tmrw-skill), [`policy`](#tmrw-policy), [`mcp`](#tmrw-mcp), [`plugin`](#tmrw-plugin), [`config`](#tmrw-config), [`acp`](#tmrw-acp), [`app-server`](#tmrw-app-server), [`models`](#tmrw-models), [`doctor`](#tmrw-doctor), [`install`](#tmrw-install), [`update`](#tmrw-update), [`uninstall`](#tmrw-uninstall), [`import`](#tmrw-import), [`export`](#tmrw-export), [`audit`](#tmrw-audit), [`web`](#tmrw-web), [`api`](#tmrw-api), [`docs`](#tmrw-docs), [`desktop`](#tmrw-desktop), [`github`](#tmrw-github), [`pr`](#tmrw-pr), [`schedule`](#tmrw-schedule), [`trigger`](#tmrw-trigger), [`queue`](#tmrw-queue), [`daemon`](#tmrw-daemon), [`project`](#tmrw-project), [`group`](#tmrw-group), [`remote`](#tmrw-remote), [`teleport`](#tmrw-teleport), [`worker`](#tmrw-worker), [`attach`](#tmrw-attach), [`logs`](#tmrw-logs), [`stop`](#tmrw-stop), [`rm`](#tmrw-rm), [`batch`](#tmrw-batch), [`workflow`](#tmrw-workflow), [`respawn`](#tmrw-respawn), [`agents`](#tmrw-agents), [`apply`](#tmrw-apply), [`serve`](#tmrw-serve), [`exec`](#tmrw-exec), [`session`](#tmrw-session), [`debug`](#tmrw-debug), [`db`](#tmrw-db), [`agent`](#tmrw-agent), [`usage`](#tmrw-usage), [`stats`](#tmrw-stats), [`auto-mode`](#tmrw-auto-mode), [`auto`](#tmrw-auto), [`run`](#tmrw-run), [`review`](#tmrw-review), [`resume`](#tmrw-resume), [`fork`](#tmrw-fork), [`archive`](#tmrw-archive), [`unarchive`](#tmrw-unarchive), [`sandbox`](#tmrw-sandbox), [`completion`](#tmrw-completion).
 
 ## tmrw login
 
@@ -1307,6 +1319,145 @@ tmrw daemon stop [OPTIONS]
 | `--any` |  |  |  | Also stop a transient (non-service) daemon |
 | `--keep-workers` |  |  |  | Leave detached sessions running |
 
+## tmrw project
+
+Create, add, clone, list and archive the projects of the registry
+
+```text
+tmrw project [OPTIONS] <COMMAND>
+```
+
+Subcommands: [`new`](#tmrw-project-new), [`add`](#tmrw-project-add), [`clone`](#tmrw-project-clone), [`list`](#tmrw-project-list), [`remove`](#tmrw-project-remove).
+
+## tmrw project new
+
+Create a folder in the workspace (or the folder of a group) with git and a starting CLAUDE.md
+
+```text
+tmrw project new [OPTIONS] <NAME>
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<NAME>` |  |  |  |  |
+| `--group` | `<GROUP>` |  |  | The group it joins, by id or name |
+| `--github` | `[<ORG>]` |  |  | Also create a private GitHub repository, in ORG (by default the org of the group) |
+
+## tmrw project add
+
+Register an existing folder (the current one by default)
+
+```text
+tmrw project add [OPTIONS] [PATH]
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `[PATH]` |  |  |  |  |
+| `--group` | `<GROUP>` |  |  |  |
+
+## tmrw project clone
+
+Clone a repository (a URL or org/repo) in the workspace, or the group of its org, and register it
+
+```text
+tmrw project clone [OPTIONS] <REPO>
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<REPO>` |  |  |  |  |
+| `--group` | `<GROUP>` |  |  |  |
+
+## tmrw project list
+
+List the projects by group
+
+```text
+tmrw project list [OPTIONS]
+```
+
+## tmrw project remove
+
+Archive a project (by id, folder or name; the current one by default): it leaves the lists, nothing is deleted
+
+```text
+tmrw project remove [OPTIONS] [PROJECT]
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `[PROJECT]` |  |  |  |  |
+
+## tmrw group
+
+List, rename and merge the groups of projects, and take a project out of one
+
+```text
+tmrw group [OPTIONS] <COMMAND>
+```
+
+Subcommands: [`list`](#tmrw-group-list), [`rename`](#tmrw-group-rename), [`merge`](#tmrw-group-merge), [`detach`](#tmrw-group-detach), [`clone`](#tmrw-group-clone).
+
+## tmrw group list
+
+List the groups with their folder, org and projects
+
+```text
+tmrw group list [OPTIONS]
+```
+
+## tmrw group rename
+
+Rename a group (by id or name)
+
+```text
+tmrw group rename [OPTIONS] <GROUP> <NAME>
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<GROUP>` |  |  |  |  |
+| `<NAME>` |  |  |  |  |
+
+## tmrw group merge
+
+Move the projects of FROM into INTO; FROM is gone
+
+```text
+tmrw group merge [OPTIONS] <INTO> <FROM>
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<INTO>` |  |  |  |  |
+| `<FROM>` |  |  |  |  |
+
+## tmrw group detach
+
+Take a project (by id, folder or name) out of its group
+
+```text
+tmrw group detach [OPTIONS] <PROJECT>
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<PROJECT>` |  |  |  |  |
+
+## tmrw group clone
+
+Clone a repository of the GitHub org of a group (NAME or ORG/NAME) in its folder
+
+```text
+tmrw group clone [OPTIONS] <REPO>
+```
+
+| Argument | Value | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<REPO>` |  |  |  |  |
+| `--group` | `<GROUP>` |  |  | The group, by id or name; by default the group of the org of ORG/NAME |
+
 ## tmrw remote
 
 Add, list and remove the hosts whose daemon this one reaches over SSH
@@ -1319,7 +1470,7 @@ Subcommands: [`add`](#tmrw-remote-add), [`sync`](#tmrw-remote-sync), [`list`](#t
 
 ## tmrw remote add
 
-Install tmrw on a host over SSH, sign it in, and remember it
+Set up a host over SSH (signed binary of its architecture, service, automatic updates, accounts chosen here) and remember it; run again, it updates what is out of date
 
 ```text
 tmrw remote add [OPTIONS] <HOST>
@@ -1328,6 +1479,9 @@ tmrw remote add [OPTIONS] <HOST>
 | Argument | Value | Default | Possible values | Description |
 | --- | --- | --- | --- | --- |
 | `<HOST>` |  |  |  | The host as `ssh` names it (`user@host`, or an alias of ~/.ssh/config) |
+| `--channel` | `<CHANNEL>` |  |  | The release channel of the binary and of the host's updates; this machine's by default |
+| `--dev` |  |  |  | Copy this machine's `-dev+…` build (same architecture) instead of a release |
+| `--account` | `<PROVIDER/NAME>` |  |  | An account of this machine to send, as `provider/name` (repeatable); asked when absent and the terminal is interactive, none otherwise |
 
 ## tmrw remote sync
 

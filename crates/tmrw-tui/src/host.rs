@@ -194,6 +194,16 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Err("the projects are not available".to_owned())
     }
 
+    /// `/project` in the background (a clone takes a while): its answer comes on the channel.
+    fn project_in_background(
+        &self,
+        args: &str,
+    ) -> std::sync::mpsc::Receiver<Result<String, String>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _ = sender.send(self.project(args));
+        receiver
+    }
+
     /// The sessions of the project that moved since `since_ms` and what their calls cost in
     /// millionths of a dollar: the intent line of the welcome. `None` when the host does not
     /// know.

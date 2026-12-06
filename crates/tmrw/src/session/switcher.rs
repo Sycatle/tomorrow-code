@@ -1026,6 +1026,29 @@ impl SessionHost for Switcher {
         crate::project_cli::run_line(&file, &crate::projects::System, std::path::Path::new(&self.inner.cwd), args)
     }
 
+    fn project_in_background(
+        &self,
+        args: &str,
+    ) -> std::sync::mpsc::Receiver<Result<String, String>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (cwd, args) = (self.inner.cwd.clone(), args.to_owned());
+        std::thread::spawn(move || {
+            let done = tmrw_config::Dirs::from_env()
+                .map_err(|error| error.to_string())
+                .and_then(|dirs| {
+                    let file = crate::projects::RegistryFile::of_machine(dirs.data());
+                    crate::project_cli::run_line(
+                        &file,
+                        &crate::projects::System,
+                        std::path::Path::new(&cwd),
+                        &args,
+                    )
+                });
+            let _ = sender.send(done);
+        });
+        receiver
+    }
+
     fn share(&self, session_id: &str, revoke: bool) -> Result<String, String> {
         let journal = Journal::open(&self.inner.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;

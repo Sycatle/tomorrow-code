@@ -2271,6 +2271,12 @@ impl SlashCommand for Project {
         let Some(host) = app.host() else {
             return;
         };
+        // A clone runs in the background, with its line in the pile: the screen stays free.
+        if args.split_whitespace().next() == Some("clone") {
+            let done = host.project_in_background(args);
+            app.start_chore("project", args.trim(), done);
+            return;
+        }
         match host.project(args) {
             Ok(message) => app.notice(Level::Info, message),
             Err(message) => app.notice(Level::Error, format!("/project: {message}")),
@@ -2862,6 +2868,25 @@ mod tests {
             app.apply(Action::Submit),
             Some(tmrw_core::Command::Prompt { .. })
         ));
+    }
+
+    #[test]
+    fn a_project_clone_runs_in_the_background_with_its_line_in_the_pile() {
+        let fake = Arc::new(Fake::default());
+        let mut app = app(&fake).with_host(Arc::new(FakeHost::default()));
+        let (sender, done) = std::sync::mpsc::channel();
+        app.start_chore("project", "clone dev/app", done);
+        assert!(app.has_chores());
+        assert_eq!(app.tasks().running().count(), 1, "the screen is free meanwhile");
+        sender.send(Ok("added github.com/dev/app".to_owned())).unwrap();
+        app.tick();
+        assert!(!app.has_chores());
+        assert_eq!(app.tasks().running().count(), 0);
+        assert!(last_notice(&app).contains("added github.com/dev/app"));
+
+        submit(&mut app, "/project clone dev/other");
+        assert_eq!(app.tasks().all().len(), 2);
+        assert!(last_notice(&app).contains("not available"), "{}", last_notice(&app));
     }
 
     #[test]

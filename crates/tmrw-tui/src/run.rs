@@ -208,7 +208,7 @@ async fn drive<W: Write>(
             }
             _ = terminate.recv() => return Ok(()),
             _ = hangup.recv() => return Ok(()),
-            _ = ticks.tick(), if app.is_running() => app.tick(),
+            _ = ticks.tick(), if app.is_running() || app.has_chores() => app.tick(),
             _ = refreshes.tick(), if refresh.is_some() => app.refresh_status(),
             _ = viewed.tick(), if agent_open && app.watches_agent() => {
                 commands.extend(app.refresh_agent_page());

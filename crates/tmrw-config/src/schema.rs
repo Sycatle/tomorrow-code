@@ -486,7 +486,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 47] = [
+static SETTINGS: [Setting; 48] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -799,6 +799,23 @@ static SETTINGS: [Setting; 47] = [
              données, entre 1 et 5 Gio.",
             "Free space under which tmrw warns about the journal. `auto`: 5% of the data disk, \
              from 1 to 5 GiB.",
+        ),
+    ),
+    Setting::new(
+        "workspace",
+        Group::Advanced,
+        Kind::Text {
+            default: Some("~/Workspace"),
+        },
+        USER,
+        Localized::new("Workspace", "Workspace"),
+        Localized::new(
+            "Dossier racine des projets : les nouveaux y sont créés et clonés, hors groupe, et \
+             « Tout le workspace » le vise. `~` désigne le dossier personnel. La variable \
+             `TMRW_WORKSPACE` l'emporte.",
+            "Root folder of the projects: new ones are created and cloned there, out of a group, \
+             and \"All the workspace\" targets it. `~` is the home folder. The variable \
+             `TMRW_WORKSPACE` overrides it.",
         ),
     ),
     Setting::new(

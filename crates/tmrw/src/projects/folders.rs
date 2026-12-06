@@ -36,13 +36,27 @@ impl Folders {
         }
     }
 
-    /// The folders of this machine: `$TMRW_WORKSPACE`, else `~/Workspace`, else the home as the
-    /// workspace, the temporary and cache folders left out.
+    /// The folders of this machine: `$TMRW_WORKSPACE`, else the `workspace` setting, else
+    /// `~/Workspace`, else the home as the workspace; the temporary and cache folders left out.
     pub fn of_machine() -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let chosen = std::env::var_os("TMRW_WORKSPACE").filter(|dir| !dir.is_empty());
+        let chosen = std::env::var_os("TMRW_WORKSPACE")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                let dirs = tmrw_config::Dirs::from_env().ok()?;
+                let effective = tmrw_config::SettingsStore::open(
+                    tmrw_config::Schema::builtin(),
+                    home.as_deref().unwrap_or(Path::new("/")),
+                    dirs.config(),
+                )
+                .get("workspace", None)
+                .ok()?;
+                effective.decided_by()?;
+                Some(expand(effective.value()?.as_str()?, home.as_deref()))
+            });
         let workspace = match (chosen, &home) {
-            (Some(chosen), _) => PathBuf::from(chosen),
+            (Some(chosen), _) => chosen,
             (None, Some(home)) if home.join("Workspace").is_dir() => home.join("Workspace"),
             (None, Some(home)) => home.clone(),
             (None, None) => PathBuf::from("/"),
@@ -59,6 +73,11 @@ impl Folders {
         .flatten()
         .collect();
         Self::new(workspace, home, left_out)
+    }
+
+    /// `path` as a folder of this machine: `~` is the home.
+    pub fn expand(&self, path: &str) -> PathBuf {
+        expand(path, self.home.as_deref())
     }
 
     pub fn workspace(&self) -> &Path {
@@ -115,6 +134,15 @@ impl Folders {
     }
 }
 
+/// `path` with a leading `~` made the home folder.
+fn expand(path: &str, home: Option<&Path>) -> PathBuf {
+    match (path.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(path),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -156,5 +184,9 @@ pub(crate) mod tests {
         assert!(folders.may_group(&workspace.join("org")));
         assert!(!folders.may_group(&workspace));
         assert_eq!(folders.repos_in(&workspace.join("org")).len(), 2);
+        assert_eq!(folders.expand("~/Workspace/app"), workspace.join("app"));
+        assert_eq!(folders.expand("~"), home);
+        assert_eq!(folders.expand("/abs/~x"), PathBuf::from("/abs/~x"));
+        assert_eq!(folders.expand("~other/x"), PathBuf::from("~other/x"));
     }
 }

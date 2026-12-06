@@ -297,6 +297,10 @@ pub struct App {
     help: bool,
     /// The work of the session in the background (`/tasks`).
     tasks: Tasks,
+    /// The chores of the screen that run in the background, by the id of their line in the pile.
+    chores: Vec<(String, std::sync::mpsc::Receiver<Result<String, String>>)>,
+    /// How many chores were started, for their ids.
+    chores_started: usize,
     /// The effort `/model` chose with another model, set once that model's session is open.
     effort_after_switch: Option<Effort>,
     /// `/fast` turned the fast tier on or off; `None` while the session is as it started.
@@ -550,6 +554,8 @@ impl App {
             undo: Vec::new(),
             help: false,
             tasks: Tasks::default(),
+            chores: Vec::new(),
+            chores_started: 0,
             effort_after_switch: None,
             fast: None,
             auto_skipped: None,
@@ -2714,10 +2720,54 @@ impl App {
     }
 
     pub fn tick(&mut self) {
+        self.poll_chores();
         if self.spinner.still() {
             return;
         }
         self.frame = self.frame.wrapping_add(1);
+    }
+
+    /// Runs `/<name> <label>` in the background: a line in the pile, then a notice with its answer.
+    pub(crate) fn start_chore(
+        &mut self,
+        name: &str,
+        label: &str,
+        done: std::sync::mpsc::Receiver<Result<String, String>>,
+    ) {
+        self.chores_started += 1;
+        let id = format!("chore-{}", self.chores_started);
+        self.tasks.start_chore(id.clone(), name, label);
+        self.chores.push((id, done));
+        self.poll_chores();
+    }
+
+    /// Whether a chore of the screen still runs: the ticks go on to see it end.
+    pub fn has_chores(&self) -> bool {
+        !self.chores.is_empty()
+    }
+
+    fn poll_chores(&mut self) {
+        let mut ended = Vec::new();
+        self.chores.retain(|(id, done)| match done.try_recv() {
+            Ok(answer) => {
+                ended.push((id.clone(), answer));
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                ended.push((id.clone(), Err("stopped".to_owned())));
+                false
+            }
+        });
+        for (id, answer) in ended {
+            let ok = answer.is_ok();
+            let text = answer.unwrap_or_else(|error| error);
+            self.tasks.end_chore(&id, ok, text.clone());
+            match ok {
+                true => self.notice(Level::Info, text),
+                false => self.notice(Level::Error, format!("/project: {text}")),
+            }
+        }
     }
 
     /// Shows the messages of a resumed session.

@@ -273,6 +273,37 @@ impl Tasks {
             .filter(|task| task.kind == Kind::Agent && !task.id.is_empty())
     }
 
+    /// A chore of the screen itself (`/project clone`) that runs in the background: its line in
+    /// the pile until [`Self::end_chore`].
+    pub fn start_chore(&mut self, id: String, name: &str, label: &str) {
+        let now = Instant::now();
+        self.tasks.push(Task {
+            id,
+            kind: Kind::Command,
+            name: name.to_owned(),
+            label: label.to_owned(),
+            model: None,
+            effort: None,
+            started: now,
+            ended: None,
+            report: String::new(),
+            doing: None,
+            seen: now,
+        });
+    }
+
+    pub fn end_chore(&mut self, id: &str, ok: bool, report: String) {
+        if let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.ended.is_none() && task.id == id)
+        {
+            let ending = if ok { Ending::Done } else { Ending::Failed };
+            task.ended = Some((Instant::now(), ending));
+            task.report = report;
+        }
+    }
+
     /// What the pile over the input shows: the tasks that run, and those that ended a few
     /// seconds ago, with their outcome.
     pub fn in_pile(&self) -> impl Iterator<Item = &Task> {

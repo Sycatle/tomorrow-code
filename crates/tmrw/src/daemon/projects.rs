@@ -219,7 +219,9 @@ async fn add_with(
     let made = tokio::task::spawn_blocking(move || {
         let creator = crate::projects::Creator::new(&file, runner.as_ref());
         match source {
-            NewProject::Open { path, group } => creator.add(Path::new(&path), group.as_deref()),
+            NewProject::Open { path, group } => {
+                creator.add(&file.folders().expand(&path), group.as_deref())
+            }
             NewProject::Create {
                 name,
                 git,
@@ -257,7 +259,11 @@ mod tests {
             "[remote \"origin\"]\n\turl = git@github.com:me/old.git\n",
         )
         .unwrap();
-        let folders = crate::projects::Folders::new(workspace.clone(), None, Vec::new());
+        let folders = crate::projects::Folders::new(
+            workspace.clone(),
+            Some(dir.path().to_path_buf()),
+            Vec::new(),
+        );
         let list = ProjectList::with(dir.path(), folders);
 
         let found = discover(&workspace, &[], Vec::new());
@@ -300,6 +306,12 @@ mod tests {
             claude_md: false,
             group: None,
         };
-        assert!(add_with(&list, refused, fake).await.is_err());
+        assert!(add_with(&list, refused.clone(), fake.clone()).await.is_err());
+        let home = NewProject::Open {
+            path: "~/Workspace/old".into(),
+            group: None,
+        };
+        let opened = add_with(&list, home, fake).await.unwrap();
+        assert_eq!(opened, workspace.join("old"), "~ is the home");
     }
 }

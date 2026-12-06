@@ -258,6 +258,16 @@ Disk alert (MB)
 
 Free space under which tmrw warns about the journal. `auto`: 5% of the data disk, from 1 to 5 GiB.
 
+### `workspace`
+
+Workspace
+
+- Type: a text
+- Default: `~/Workspace`
+- Scopes: user
+
+Root folder of the projects: new ones are created and cloned there, out of a group, and "All the workspace" targets it. `~` is the home folder. The variable `TMRW_WORKSPACE` overrides it.
+
 ### `autoUpdatesChannel`
 
 Update channel
