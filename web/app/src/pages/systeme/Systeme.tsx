@@ -12,6 +12,7 @@ import type { SandboxReport } from "../../gen/SandboxReport";
 import type { SystemReport } from "../../gen/SystemReport";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
+import { disablePush, enablePush, pushSupported, testPush } from "../../push";
 import { href } from "../../router";
 import { Icon } from "../../shell/Icon";
 import { toast } from "../../ui";
@@ -485,6 +486,9 @@ export default function Systeme() {
                           </small>
                         </span>
                         <span class="meta">
+                          <Show when={d.push}>
+                            <span class="tag">{t("sys.push")}</span>
+                          </Show>
                           <Show
                             when={d.current}
                             fallback={
@@ -510,6 +514,46 @@ export default function Systeme() {
                     )}
                   </For>
                 </div>
+                <Show when={pushSupported()}>
+                  <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
+                    <Show
+                      when={r().devices.some((d) => d.current && d.push)}
+                      fallback={
+                        <button
+                          class="btn sm"
+                          type="button"
+                          onClick={() =>
+                            void enablePush().then((ok) => {
+                              toast(t(ok ? "sys.push_sent" : "sys.push_none"));
+                              if (ok) void testPush();
+                              void refetch();
+                            })
+                          }
+                        >
+                          {t("sys.push_on")}
+                        </button>
+                      }
+                    >
+                      <button
+                        class="btn sm"
+                        type="button"
+                        onClick={() =>
+                          void testPush().then((ok) => toast(t(ok ? "sys.push_sent" : "sys.push_failed")))
+                        }
+                      >
+                        {t("sys.push_test")}
+                      </button>
+                      <button
+                        class="btn sm ghost"
+                        type="button"
+                        onClick={() => void disablePush().then(() => void refetch())}
+                      >
+                        {t("sys.push_off")}
+                      </button>
+                    </Show>
+                    <small class="muted">{t("sys.push_types")}</small>
+                  </div>
+                </Show>
                 <Show when={access()}>
                   {(a) => (
                     <div class="card pair">

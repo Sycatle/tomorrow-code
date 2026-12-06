@@ -486,7 +486,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 50] = [
+static SETTINGS: [Setting; 55] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -1244,6 +1244,61 @@ static SETTINGS: [Setting; 50] = [
              `${ENV}` allowed in the URL. `notify`: `immediate`, `grouped` (every 15 minutes) or \
              `never`. `quietHours`: `{from, to}` as HH:MM (22:00 → 08:00 by default), `false` for \
              none. User only.",
+        ),
+    ),
+    Setting::new(
+        "notifications.push.question",
+        Group::Interface,
+        Kind::Bool { default: true },
+        USER,
+        Localized::new("Web Push : questions", "Web Push: questions"),
+        Localized::new(
+            "Une question du modèle attend une réponse ; « Recommandation » la donne depuis la notification. Notification Web Push aux appareils appairés abonnés ; `false` la coupe.",
+            "A question of the model waits for an answer; « Recommendation » gives it from the notification. Web Push notification to the subscribed paired devices; `false` turns it off.",
+        ),
+    ),
+    Setting::new(
+        "notifications.push.permission",
+        Group::Interface,
+        Kind::Bool { default: true },
+        USER,
+        Localized::new("Web Push : permissions", "Web Push: permissions"),
+        Localized::new(
+            "Un appel d'outil attend une permission ; « Approuver » ou « Refuser » depuis la notification. Notification Web Push aux appareils appairés abonnés ; `false` la coupe.",
+            "A tool call waits for a permission; « Approve » or « Deny » from the notification. Web Push notification to the subscribed paired devices; `false` turns it off.",
+        ),
+    ),
+    Setting::new(
+        "notifications.push.progress",
+        Group::Interface,
+        Kind::Bool { default: true },
+        USER,
+        Localized::new("Web Push : état poussé", "Web Push: pushed state"),
+        Localized::new(
+            "L'état poussé du travail autonome (fait, en cours, suivant). Notification Web Push aux appareils appairés abonnés ; `false` la coupe.",
+            "The pushed state of autonomous work (done, in progress, next). Web Push notification to the subscribed paired devices; `false` turns it off.",
+        ),
+    ),
+    Setting::new(
+        "notifications.push.failure",
+        Group::Interface,
+        Kind::Bool { default: true },
+        USER,
+        Localized::new("Web Push : échecs", "Web Push: failures"),
+        Localized::new(
+            "Une session échoue. Notification Web Push aux appareils appairés abonnés ; `false` la coupe.",
+            "A session fails. Web Push notification to the subscribed paired devices; `false` turns it off.",
+        ),
+    ),
+    Setting::new(
+        "notifications.push.batch",
+        Group::Interface,
+        Kind::Bool { default: true },
+        USER,
+        Localized::new("Web Push : fin de lot", "Web Push: end of batch"),
+        Localized::new(
+            "Une session termine son lot. Notification Web Push aux appareils appairés abonnés ; `false` la coupe.",
+            "A session finishes its batch. Web Push notification to the subscribed paired devices; `false` turns it off.",
         ),
     ),
     Setting::new(

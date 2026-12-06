@@ -510,6 +510,56 @@ Daemon channels
 
 `servers`: channel MCP servers the daemon launches and sends the decisions of the inbox (`tomorrow/decision`) and the notifications to. `webhooks`: `[{url, events}]`, `${ENV}` allowed in the URL. `notify`: `immediate`, `grouped` (every 15 minutes) or `never`. `quietHours`: `{from, to}` as HH:MM (22:00 → 08:00 by default), `false` for none. User only.
 
+### `notifications.push.question`
+
+Web Push: questions
+
+- Type: true or false
+- Default: `true`
+- Scopes: user
+
+A question of the model waits for an answer; « Recommendation » gives it from the notification. Web Push notification to the subscribed paired devices; `false` turns it off.
+
+### `notifications.push.permission`
+
+Web Push: permissions
+
+- Type: true or false
+- Default: `true`
+- Scopes: user
+
+A tool call waits for a permission; « Approve » or « Deny » from the notification. Web Push notification to the subscribed paired devices; `false` turns it off.
+
+### `notifications.push.progress`
+
+Web Push: pushed state
+
+- Type: true or false
+- Default: `true`
+- Scopes: user
+
+The pushed state of autonomous work (done, in progress, next). Web Push notification to the subscribed paired devices; `false` turns it off.
+
+### `notifications.push.failure`
+
+Web Push: failures
+
+- Type: true or false
+- Default: `true`
+- Scopes: user
+
+A session fails. Web Push notification to the subscribed paired devices; `false` turns it off.
+
+### `notifications.push.batch`
+
+Web Push: end of batch
+
+- Type: true or false
+- Default: `true`
+- Scopes: user
+
+A session finishes its batch. Web Push notification to the subscribed paired devices; `false` turns it off.
+
 ### `web`
 
 Web client

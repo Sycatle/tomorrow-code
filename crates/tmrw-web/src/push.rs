@@ -269,8 +269,12 @@ impl Pusher {
         self.vapid.public_key()
     }
 
-    /// Sends `notice` to every subscribed device; returns how many took it.
+    /// Sends `notice` to every subscribed device, unless `notifications.push.<kind>` of the user
+    /// file (read each time) turns its kind off; returns how many took it.
     pub async fn notify(&self, notice: &PushNotice) -> usize {
+        if !allowed(notice.kind) {
+            return 0;
+        }
         let mut sent = 0;
         for (device, subscription) in self.devices.subscriptions() {
             if self.send(&device, &subscription, notice).await {
@@ -326,6 +330,20 @@ impl Pusher {
             }
         }
     }
+}
+
+/// Whether the user file lets `kind` out; an unreadable file stops nothing.
+fn allowed(kind: PushKind) -> bool {
+    let Ok(dirs) = tmrw_config::Dirs::from_env() else {
+        return true;
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let name = serde_json::to_value(kind).unwrap_or_default();
+    tmrw_config::Config::load(&cwd, dirs.config())
+        .push()
+        .map_or(true, |settings| {
+            settings.allows(name.as_str().unwrap_or_default())
+        })
 }
 
 /// The request that carries `body` to `subscription`: encrypted, signed, with its TTL and urgency.

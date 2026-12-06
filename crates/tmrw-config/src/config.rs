@@ -352,6 +352,67 @@ impl ChannelSettings {
     }
 }
 
+/// `notifications.push` of the user file: which events go out as Web Push. All do by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PushSettings {
+    pub question: bool,
+    pub permission: bool,
+    pub progress: bool,
+    pub failure: bool,
+    pub batch: bool,
+}
+
+impl Default for PushSettings {
+    fn default() -> Self {
+        Self {
+            question: true,
+            permission: true,
+            progress: true,
+            failure: true,
+            batch: true,
+        }
+    }
+}
+
+impl PushSettings {
+    /// Whether the event `kind` goes out; an event these settings do not name always does.
+    pub fn allows(&self, kind: &str) -> bool {
+        match kind {
+            "question" => self.question,
+            "permission" => self.permission,
+            "progress" => self.progress,
+            "failure" => self.failure,
+            "batch" => self.batch,
+            _ => true,
+        }
+    }
+
+    fn from_value(file: &Path, value: &Value) -> Result<Self, ConfigError> {
+        let push = &value["notifications"]["push"];
+        let mut settings = Self::default();
+        for (key, field) in [
+            ("question", &mut settings.question),
+            ("permission", &mut settings.permission),
+            ("progress", &mut settings.progress),
+            ("failure", &mut settings.failure),
+            ("batch", &mut settings.batch),
+        ] {
+            match &push[key] {
+                Value::Null => {}
+                Value::Bool(on) => *field = *on,
+                _ => {
+                    return Err(ConfigError::Context {
+                        file: file.into(),
+                        field: format!("notifications.push.{key}"),
+                        expected: "true or false",
+                    });
+                }
+            }
+        }
+        Ok(settings)
+    }
+}
+
 /// The `context` settings besides `tool_output` (ADR 0018). A field left out keeps its default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContextSettings {
@@ -594,6 +655,7 @@ struct Settings {
     context: Result<ContextSettings, ConfigError>,
     web: Result<WebSettings, ConfigError>,
     channels: Result<ChannelSettings, ConfigError>,
+    push: Result<PushSettings, ConfigError>,
     router_mode: Result<Option<String>, ConfigError>,
     max_concurrent: Result<Option<usize>, ConfigError>,
     progress_interval: Result<Option<u64>, ConfigError>,
@@ -645,6 +707,7 @@ impl Settings {
                         expected: "a whole number of minutes from 1 to 1440",
                     }),
             },
+            push: PushSettings::from_value(file, value),
             max_concurrent: match &value["maxConcurrent"] {
                 Value::Null => Ok(None),
                 other => other
@@ -963,6 +1026,14 @@ impl Config {
         }
     }
 
+    /// `notifications.push` of the user file only: which events go out as Web Push.
+    pub fn push(&self) -> Result<PushSettings, &ConfigError> {
+        match self.layers.last().filter(|_| self.user) {
+            None => Ok(PushSettings::default()),
+            Some(layer) => layer.settings()?.push.as_ref().copied(),
+        }
+    }
+
     /// What the person should know about the files read: a `tmrw.jsonc` that sits where it no
     /// longer belongs.
     pub fn warnings(&self) -> &[String] {
@@ -1178,6 +1249,33 @@ mod tests {
 
     fn write(dir: &Path, text: &str) {
         std::fs::write(dir.join(FILE), text).unwrap();
+    }
+
+    #[test]
+    fn web_push_is_filtered_by_event_in_the_user_file_only() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir(project.path().join(".git")).unwrap();
+        let push = || Config::load(project.path(), user.path()).push().unwrap();
+        assert_eq!(push(), PushSettings::default());
+        write(
+            user.path(),
+            r#"{ "notifications": { "push": { "progress": false, "batch": false } } }"#,
+        );
+        write_in_tmrw(
+            project.path(),
+            FILE,
+            r#"{ "notifications": { "push": { "question": false } } }"#,
+        );
+        let settings = push();
+        assert!(settings.allows("question") && settings.allows("permission"));
+        assert!(settings.allows("failure") && settings.allows("test"));
+        assert!(!settings.allows("progress") && !settings.allows("batch"));
+        write(
+            user.path(),
+            r#"{ "notifications": { "push": { "failure": "no" } } }"#,
+        );
+        assert!(Config::load(project.path(), user.path()).push().is_err());
     }
 
     #[test]
