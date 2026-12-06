@@ -19,7 +19,7 @@ mod work;
 mod workflow;
 mod writer;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -1430,6 +1430,11 @@ fn pull_request_number(url: &str) -> Option<i64> {
 /// A connection with the schema migrated. WAL with `synchronous = NORMAL`: a commit survives
 /// the process being killed; only a power loss may take the last ones.
 fn connect(path: &Path) -> Result<Connection, Error> {
+    assert!(
+        !TestRun::detect().is_some_and(|run| run.forbids(path)),
+        "a test opened the user's own journal {}: give it a temporary HOME or XDG_DATA_HOME",
+        path.display()
+    );
     if let Some(dir) = path.parent() {
         create_private_dir(dir)?;
     }
@@ -1878,4 +1883,46 @@ fn restrict_file(path: &Path) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn restrict_file(_path: &Path) -> std::io::Result<()> {
     Ok(())
+}
+
+/// A run of the tests of the workspace, which must never write the user's own journal: the process
+/// is a cargo test binary (`target/<profile>/deps/`), or was started by one.
+struct TestRun {
+    home: PathBuf,
+}
+
+impl TestRun {
+    fn detect() -> Option<Self> {
+        let test_binary = |exe: std::io::Result<PathBuf>| {
+            exe.is_ok_and(|exe| {
+                exe.parent().and_then(Path::file_name) == Some("deps".as_ref())
+                    && exe
+                        .ancestors()
+                        .any(|dir| dir.file_name() == Some("target".as_ref()))
+            })
+        };
+        let parent = std::os::unix::process::parent_id();
+        if !test_binary(std::env::current_exe())
+            && !test_binary(std::fs::read_link(format!("/proc/{parent}/exe")))
+        {
+            return None;
+        }
+        Some(Self { home: user_home()? })
+    }
+
+    fn forbids(&self, path: &Path) -> bool {
+        path.starts_with(self.home.join(".local/share/tmrw"))
+    }
+}
+
+/// The home of the user running the process from `/etc/passwd`, whatever `HOME` says.
+fn user_home() -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = std::fs::metadata("/proc/self").ok()?.uid().to_string();
+    std::fs::read_to_string("/etc/passwd")
+        .ok()?
+        .lines()
+        .map(|line| line.split(':').collect::<Vec<_>>())
+        .find(|fields| fields.len() > 5 && fields[2] == uid)
+        .map(|fields| PathBuf::from(fields[5]))
 }
