@@ -103,13 +103,13 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 - [x] P2. Pilote actif par défaut, parallèle jusqu'aux places, arrêt sur exception ; Entrée sur saisie vide = « go ».
 - [x] P3. Quota géré : wrap-up à 85 %, bascule de compte, file « après réouverture » et reprise seule.
 - [ ] P4. Web Push chiffré (VAPID), réponses depuis la notification.
-- [ ] P5. Preuve obligatoire au « fait », « non vérifié » en ambre.
+- [x] P5. Preuve obligatoire au « fait », « non vérifié » en ambre.
 - [ ] P6. Flotte multi-outils en lecture (Claude Code, opencode/syacode) et « Reprendre dans tmrw ».
 - [x] P7. Serveurs MCP relancés quand ils tombent, état visible.
 - [ ] P8. Restes de P1 à P7 : état des sessions du daemon dans la Vue (cartes `progress: None`), « suivant » qui retombe
   sur le backlog, preuves de P1 branchées sur `Event::Proof`, raison d'arrêt du pilote dans la ligne d'état du TUI,
   « Suivant » au niveau groupe, « reprise à » dans la Vue et en direct, bascule de compte des sessions interactives,
-  `Control` MCP branché dans le daemon (état et « Relancer » sur le web), mots français de `/project` et `/ticket`.
+  `Control` MCP branché dans le daemon (état et « Relancer » sur le web), mots français de `/project` et `/ticket`. Coche de backlog par le daemon alimentée en preuves (`Synchroniser::apply` sans appelant).
 - [ ] B1. Bascule : garde verte 3 jours, A1 sans P0/P1, semaine d'usage exclusif avec retours consignés.
 
 ### Restes des lots du 2026-12-06
