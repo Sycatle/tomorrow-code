@@ -1163,6 +1163,52 @@ async fn a_subagent_runs_in_the_background_by_default_and_its_result_reaches_the
 }
 
 #[tokio::test]
+async fn a_background_subagent_whose_tool_fails_asks_the_model_again_and_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.txt");
+    let router = Router::new(move |request| {
+        let seen = texts(request);
+        if &*request.system != "parent system" {
+            // Its first call fails: the error goes back to the model, which answers again.
+            return Some(match request.messages.len() {
+                1 => tool_call("r", "Read", json!({ "file_path": missing })),
+                _ => text("recovered"),
+            });
+        }
+        Some(if seen.iter().any(|t| t.contains("<task-notification>")) {
+            text("done")
+        } else if seen.iter().any(|t| t.contains("agentId: child-0")) {
+            text("waiting")
+        } else {
+            let mut input = task_input("Explore", "read it");
+            input["run_in_background"] = json!(true);
+            tool_call("t", "Task", input)
+        })
+    });
+    let mut core = Core::start(router.clone(), dir.path());
+
+    core.prompt("go").await;
+    let events = core.turn().await;
+
+    let result = events.iter().find_map(|event| match event {
+        Event::BackgroundResult {
+            content, is_error, ..
+        } => Some((content.clone(), *is_error)),
+        _ => None,
+    });
+    assert_eq!(result, Some(("recovered".into(), false)));
+    let children = router.children();
+    assert_eq!(children.len(), 2, "one call after the failed tool");
+    assert!(children[1].messages.iter().any(|message| {
+        message
+            .message()
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolResult { is_error: true, .. }))
+    }));
+}
+
+#[tokio::test]
 async fn beyond_the_concurrent_limit_a_launch_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let router = Router::new(|request| {
