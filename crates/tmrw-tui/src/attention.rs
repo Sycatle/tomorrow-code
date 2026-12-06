@@ -154,6 +154,26 @@ impl Attention {
         self.focused = focused;
     }
 
+    /// Tells `message` once, as a wait is told, when the terminal does not have the focus: the
+    /// state the session pushed.
+    pub(crate) fn notify(&mut self, out: &mut impl Write, message: &str) -> io::Result<()> {
+        if self.focused {
+            return Ok(());
+        }
+        let message: String = message.chars().filter(|ch| !ch.is_control()).collect();
+        match (self.channel, &self.window) {
+            (Some(channel), _) => {
+                for sequence in channel.sequences("tmrw", &message) {
+                    out.write_all(through_tmux(&sequence, self.tmux).as_bytes())?;
+                }
+                out.flush()?;
+            }
+            (None, Some(window)) => raise_on_click(window, &message),
+            (None, None) => {}
+        }
+        Ok(())
+    }
+
     /// Writes what changed of `signal`: the title, and a notification for a new wait while the
     /// terminal does not have the focus.
     pub(crate) fn write(&mut self, out: &mut impl Write, signal: Signal) -> io::Result<()> {
@@ -236,6 +256,20 @@ mod tests {
         assert_eq!(
             String::from_utf8_lossy(&out),
             "\x1b]777;notify;tmrw;asks\x07"
+        );
+    }
+
+    #[test]
+    fn a_pushed_state_is_notified_only_away_from_the_terminal() {
+        let mut attention = Attention::new(NotifChannel::Ghostty, |_| None);
+        let mut out = Vec::new();
+        attention.notify(&mut out, "Done: a").unwrap();
+        assert!(out.is_empty(), "focused");
+        attention.focus(false);
+        attention.notify(&mut out, "Done: a").unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            "\x1b]777;notify;tmrw;Done: a\x07"
         );
     }
 

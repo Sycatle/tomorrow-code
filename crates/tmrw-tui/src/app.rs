@@ -277,6 +277,8 @@ pub struct App {
     steps: Vec<PlanStep>,
     /// The state the session last pushed: what the line over the input draws from.
     progress: Option<tmrw_core::Progress>,
+    /// The pushed state not notified yet.
+    unnotified: Option<String>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
     details: bool,
     /// The agent of the pile that Ctrl+T has under the cursor.
@@ -550,6 +552,7 @@ impl App {
             service_offer: None,
             steps: Vec::new(),
             progress: None,
+            unnotified: None,
             details: false,
             agent_cursor: 0,
             agent_behind: false,
@@ -667,6 +670,9 @@ impl App {
     /// The terminal takes no more output.
     pub(crate) fn write_attention(&mut self, out: &mut impl std::io::Write) -> std::io::Result<()> {
         let signal = self.attention_signal();
+        if let Some(message) = self.unnotified.take() {
+            self.attention.notify(out, &message)?;
+        }
         self.attention.write(out, signal)
     }
 
@@ -3295,7 +3301,16 @@ impl App {
             Event::Checkout { checkout, .. } => self.checkout = Some(checkout.clone()),
             Event::Waiting { sessions, .. } => sessions.clone_into(&mut self.waiting),
             Event::Plan { steps, .. } => steps.clone_into(&mut self.steps),
-            Event::Progress { progress, .. } => self.progress = Some(progress.clone()),
+            Event::Progress { progress, .. } => {
+                // A question or a permission is told as a wait already.
+                if !matches!(
+                    progress.trigger(),
+                    tmrw_core::ProgressTrigger::Question | tmrw_core::ProgressTrigger::Permission
+                ) {
+                    self.unnotified = Some(progress.summary(self.lang() != Lang::En));
+                }
+                self.progress = Some(progress.clone());
+            }
             // A queued prompt opens a turn of its own, as a prompt sent now would.
             Event::Delivered {
                 delivery: Delivery::Turn,

@@ -8,13 +8,14 @@
 //! the session and its host, and wakes it on the tokio clock, which a test can pause.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use crate::{Event, PlanStep, SessionId, StepState};
+use crate::{Event, Inbox, InboxKind, Parked, PlanStep, SessionId, StepState};
 
 /// How often autonomous work reports itself when nothing else made it report.
 pub const PROGRESS_INTERVAL: Duration = Duration::from_secs(30 * 60);
@@ -161,6 +162,64 @@ impl Progress {
             (false, 1) => format!("1 {what} waits"),
             (false, _) => format!("{n} {what}s wait"),
         }
+    }
+}
+
+impl Progress {
+    /// The three lines in one, for a notification: `Fait : a · En cours : b · Suivant : c`.
+    pub fn summary(&self, french: bool) -> String {
+        let words = |fr: &'static str, en: &'static str| if french { fr } else { en };
+        let none = words("rien", "nothing");
+        let done: Vec<String> = self
+            .done
+            .iter()
+            .map(|item| match &item.proof {
+                Some(proof) => format!("{} ({proof})", item.text),
+                None => item.text.clone(),
+            })
+            .collect();
+        let or_none = |text: String| if text.is_empty() { none.to_owned() } else { text };
+        format!(
+            "{} {} · {} {} · {} {}",
+            words("Fait :", "Done:"),
+            or_none(done.join(", ")),
+            words("En cours :", "Running:"),
+            or_none(self.doing.join(", ")),
+            words("Suivant :", "Next:"),
+            or_none(self.next.clone().unwrap_or_default()),
+        )
+    }
+}
+
+/// Where each pushed state goes besides the host's events: the hook of other channels (Web Push).
+pub trait ProgressListener: Send + Sync {
+    fn pushed(&self, session: &SessionId, progress: &Progress);
+}
+
+/// Sends each state of an unattended session to the inbox as a notice, which the daemon relays
+/// to its channels and webhooks.
+pub(crate) struct InboxProgress {
+    pub(crate) inbox: Inbox,
+    pub(crate) project: String,
+}
+
+impl ProgressListener for InboxProgress {
+    fn pushed(&self, session: &SessionId, progress: &Progress) {
+        let parked = Parked {
+            session: session.clone(),
+            project: self.project.clone(),
+            kind: InboxKind::Notice,
+            question: serde_json::json!({
+                "notice": progress.summary(false),
+                "progress": progress,
+            }),
+            recommendation: None,
+            reversible: false,
+        };
+        let inbox = self.inbox.clone();
+        tokio::spawn(async move {
+            let _ = inbox.park(parked).await;
+        });
     }
 }
 
@@ -410,6 +469,7 @@ pub(crate) async fn relay(
     mut events: mpsc::Receiver<Event>,
     out: mpsc::Sender<Event>,
     interval: Duration,
+    listeners: Vec<Arc<dyn ProgressListener>>,
 ) {
     let mut watch = ProgressWatch::new(interval, Instant::now());
     loop {
@@ -439,6 +499,9 @@ pub(crate) async fn relay(
             },
         };
         if let Some(progress) = progress {
+            for listener in &listeners {
+                listener.pushed(&session, &progress);
+            }
             let event = Event::Progress {
                 session_id: session.clone(),
                 progress,
@@ -594,7 +657,7 @@ mod tests {
     async fn the_relay_pushes_on_the_tokio_clock() {
         let (tx, rx) = mpsc::channel(8);
         let (out, mut host) = mpsc::channel(8);
-        tokio::spawn(relay(sid(), rx, out, Duration::from_secs(60)));
+        tokio::spawn(relay(sid(), rx, out, Duration::from_secs(60), Vec::new()));
         tx.send(started()).await.expect("sent");
         assert!(matches!(host.recv().await, Some(Event::TurnStarted { .. })));
         tokio::time::advance(Duration::from_secs(61)).await;

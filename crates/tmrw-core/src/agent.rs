@@ -164,6 +164,8 @@ pub struct Core {
     executors: Option<Arc<dyn ExecutorFactory>>,
     /// How often the autonomous work of a session pushes its state (`progress.interval`).
     progress: Duration,
+    /// Where each pushed state goes besides the events.
+    progress_listeners: Vec<Arc<dyn crate::ProgressListener>>,
 }
 
 impl Core {
@@ -201,6 +203,7 @@ impl Core {
             fast: false,
             executors: None,
             progress: crate::progress::PROGRESS_INTERVAL,
+            progress_listeners: Vec::new(),
         }
     }
 
@@ -244,6 +247,13 @@ impl Core {
     /// else made them push it (`progress.interval`).
     pub fn with_progress_interval(mut self, every: Duration) -> Self {
         self.progress = every;
+        self
+    }
+
+    /// Also tells `listener` each state the sessions this opens push: the hook of the channels
+    /// that are not a host (Web Push).
+    pub fn with_progress_listener(mut self, listener: Arc<dyn crate::ProgressListener>) -> Self {
+        self.progress_listeners.push(listener);
         self
     }
 
@@ -435,11 +445,20 @@ impl Core {
         let (command_tx, command_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let (pushed_tx, pushed_rx) = mpsc::channel(CHANNEL_CAPACITY);
+        let mut listeners = self.progress_listeners.clone();
+        // An unattended session tells the daemon's channels through the inbox.
+        if let (Some(project), Some(inbox)) = (&self.unattended, &self.inbox) {
+            listeners.push(Arc::new(crate::progress::InboxProgress {
+                inbox: inbox.clone(),
+                project: project.clone(),
+            }));
+        }
         tokio::spawn(crate::progress::relay(
             id.clone(),
             event_rx,
             pushed_tx,
             self.progress,
+            listeners,
         ));
         let config = &self.config;
         let capabilities = config.provider.capabilities(&config.model);
