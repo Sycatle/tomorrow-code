@@ -76,7 +76,8 @@ pub use code_mode::{CodeModeAnswer, ask_code_mode};
 pub use conversation::Level;
 pub use files::FileIndex;
 pub use host::{
-    Exit, Leaving, Opened, PastPrompt, ServiceOffer, SessionEntry, SessionHost, Switch, Wakeups,
+    Accounting, Exit, Leaving, Opened, PastPrompt, ServiceOffer, SessionEntry, SessionHost,
+    Standing, Switch, Wakeups,
 };
 pub use inquiry::{Form, Input, Page, Reviewed, Sent, TabLabel};
 pub use keymap::Keymap;

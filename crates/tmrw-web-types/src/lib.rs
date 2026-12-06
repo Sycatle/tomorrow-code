@@ -1417,6 +1417,23 @@ pub struct SessionHead {
     /// Why the auto mode cannot be chosen now; `None` when it can.
     #[serde(default)]
     pub auto_unavailable: Option<tmrw_core::AutoUnavailable>,
+    /// The account the session runs on, what its windows leave and when the queue « after the
+    /// reopening » resumes; `None` off a subscription.
+    #[serde(default)]
+    pub standing: Option<AccountStanding>,
+}
+
+/// The account of a session and what its usage windows leave (Quota géré).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountStanding {
+    pub account: String,
+    /// What is left of the 5 h window, in percent.
+    pub five_hour_left: u8,
+    /// What is left of the 7 d window, in percent.
+    pub seven_day_left: u8,
+    /// When the queue « after the reopening » takes the work back (Unix seconds).
+    pub resumes_at: Option<Timestamp>,
 }
 
 /// Full state of one session at `seq`; its deltas continue from `seq + 1`.

@@ -2837,6 +2837,27 @@ fn status_line(app: &App, width: usize) -> Line<'static> {
     let dim = Style::new().fg(theme.dim);
     let side = app.shows_side() && width > crate::side_panel::WIDTH as usize * 2;
     let mut right = gauges(app, side);
+    if let Some(standing) = app.standing() {
+        if !right.is_empty() {
+            right.push(Span::styled(" · ", dim));
+        }
+        right.push(Span::styled(
+            words::footer::standing(
+                lang,
+                &clean(&standing.account),
+                standing.five_hour_left,
+                standing.seven_day_left,
+            ),
+            dim,
+        ));
+        if let Some(at) = standing.resumes_at {
+            right.push(Span::styled(" · ", dim));
+            right.push(Span::styled(
+                words::footer::resumes(lang, &narration::clock(at)),
+                Style::new().fg(theme.warn),
+            ));
+        }
+    }
     if let Some(at) = app.next_wakeup() {
         if !right.is_empty() {
             right.push(Span::styled(" · ", dim));
@@ -5115,6 +5136,34 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
             status_colour(&mut app, "5h 60%"),
             Some(Theme::default().warn)
         );
+    }
+
+    #[derive(Debug)]
+    struct Held(Option<u64>);
+
+    impl crate::host::Accounting for Held {
+        fn standing(&self) -> Option<crate::host::Standing> {
+            Some(crate::host::Standing {
+                account: "perso".into(),
+                five_hour_left: 12,
+                seven_day_left: 64,
+                resumes_at: self.0,
+            })
+        }
+    }
+
+    #[test]
+    fn the_footer_shows_the_account_what_its_windows_leave_and_the_reopening() {
+        let mut open = app().with_accounting(std::sync::Arc::new(Held(None)));
+        let shown = screen(&mut open, 140, 8);
+        assert!(
+            shown.contains("perso · 5h 12% left · 7d 64% left"),
+            "{shown}"
+        );
+        assert!(!shown.contains("resumes at"), "{shown}");
+        let mut held = app().with_accounting(std::sync::Arc::new(Held(Some(1_800_000_000))));
+        let shown = screen(&mut held, 140, 8);
+        assert!(shown.contains("· resumes at "), "{shown}");
     }
 
     #[test]

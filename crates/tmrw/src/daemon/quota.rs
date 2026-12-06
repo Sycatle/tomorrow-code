@@ -136,7 +136,7 @@ impl Seen {
 }
 
 /// The value of `--account` in the options of a worker.
-fn account_flag(args: &[String]) -> Option<String> {
+pub(super) fn account_flag(args: &[String]) -> Option<String> {
     let mut last = None;
     let mut options = args.iter();
     while let Some(arg) = options.next() {
@@ -300,6 +300,98 @@ fn other<'a>(rooms: &'a [Room], provider: &str) -> Option<&'a Room> {
         .iter()
         .filter(|room| room.provider == provider && room.has_room())
         .min_by(|a, b| a.fullest.total_cmp(&b.fullest))
+}
+
+/// The account a session on `account` (its `--account`, the default one without) runs on, what
+/// its windows leave at `now`, and when the queue resumes the session or its account.
+pub(crate) fn standing(
+    registry: &Path,
+    queue: &Path,
+    account: Option<&str>,
+    session: Option<&str>,
+    now: u64,
+) -> Option<tmrw_web_types::AccountStanding> {
+    let loaded = AccountRegistry::new(registry).load().ok()?;
+    let found = match account {
+        Some(name) => loaded.get(PROVIDER, name),
+        None => loaded.default_of(PROVIDER),
+    }
+    .filter(|found| found.method == Method::Oauth)?;
+    let left = |window: Option<&tmrw_provider::Window>| match window {
+        Some(window) if window.reset.is_none_or(|reset| reset > now) => {
+            (100.0 - window.utilization * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u8
+        }
+        _ => 100,
+    };
+    let quota = found.quota.as_ref();
+    let id = format!("{PROVIDER}/{}", found.name);
+    let resumes_at = Steward::open(queue.to_path_buf())
+        .queue()
+        .into_iter()
+        .find(|waiting| {
+            waiting.account == id || (session.is_some() && waiting.session.as_deref() == session)
+        })
+        .and_then(|waiting| i64::try_from(waiting.reopens).ok());
+    Some(tmrw_web_types::AccountStanding {
+        account: found.name.clone(),
+        five_hour_left: left(quota.and_then(|quota| quota.five_hour.as_ref())),
+        seven_day_left: left(quota.and_then(|quota| quota.seven_day.as_ref())),
+        resumes_at,
+    })
+}
+
+/// The standing of the account of a session in the footer of the TUI, read again every few
+/// seconds rather than at each frame.
+pub(crate) struct Footing {
+    account: Option<String>,
+    session: Option<String>,
+    last: Mutex<Option<(std::time::Instant, Option<tmrw_tui::Standing>)>>,
+}
+
+impl std::fmt::Debug for Footing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Footing")
+    }
+}
+
+impl Footing {
+    pub(crate) fn new(account: Option<String>, session: Option<String>) -> Self {
+        Self {
+            account,
+            session,
+            last: Mutex::new(None),
+        }
+    }
+}
+
+impl tmrw_tui::Accounting for Footing {
+    fn standing(&self) -> Option<tmrw_tui::Standing> {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, standing)) = last.as_ref()
+            && at.elapsed() < Duration::from_secs(10)
+        {
+            return standing.clone();
+        }
+        let standing = tmrw_config::Dirs::from_env().ok().and_then(|dirs| {
+            standing(
+                &dirs.accounts_registry(),
+                &dirs.data().join(FILE),
+                self.account.as_deref(),
+                self.session.as_deref(),
+                now(),
+            )
+        });
+        let standing = standing.map(|standing| tmrw_tui::Standing {
+            account: standing.account,
+            five_hour_left: standing.five_hour_left,
+            seven_day_left: standing.seven_day_left,
+            resumes_at: standing.resumes_at.and_then(|at| u64::try_from(at).ok()),
+        });
+        *last = Some((std::time::Instant::now(), standing.clone()));
+        standing
+    }
 }
 
 /// Looks at the sessions of `jobs` every [`EVERY`] and applies the steps.
@@ -482,6 +574,33 @@ mod tests {
         assert_eq!(before[0].reopens, Some(3_600));
         assert!(!before[0].has_room());
         assert!(rooms(&registry, 3_600)[0].has_room());
+    }
+
+    #[test]
+    fn the_standing_says_what_is_left_and_when_the_queue_resumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = dir.path().join("accounts.json");
+        std::fs::write(
+            &registry,
+            r#"{"version":1,"default":{"anthropic":"perso"},"accounts":[{"provider":"anthropic","name":"perso","method":"oauth","source":"tmrw","path":"x","quota":{"updated_at":0,"status":"allowed","five_hour":{"utilization":0.88,"reset":3600},"seven_day":{"utilization":0.3,"reset":90000}}}]}"#,
+        )
+        .unwrap();
+        let queue = dir.path().join(FILE);
+        let open = standing(&registry, &queue, None, None, 0).unwrap();
+        assert_eq!(
+            (
+                open.account.as_str(),
+                open.five_hour_left,
+                open.seven_day_left
+            ),
+            ("perso", 12, 70)
+        );
+        assert_eq!(open.resumes_at, None);
+        let steward = Steward::open(queue.clone());
+        let full = rooms(&registry, 0);
+        assert_eq!(steward.pick(&full, 0), Err(3_600));
+        let held = standing(&registry, &queue, Some("perso"), None, 0).unwrap();
+        assert_eq!(held.resumes_at, Some(3_600));
     }
 
     #[test]

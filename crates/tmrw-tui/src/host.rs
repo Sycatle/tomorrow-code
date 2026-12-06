@@ -142,6 +142,23 @@ pub trait ServiceOffer: Send + Sync + fmt::Debug {
     fn answer(&self, install: bool) -> Result<(), String>;
 }
 
+/// The account a session runs on and what its usage windows leave (Quota géré).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Standing {
+    pub account: String,
+    /// What is left of the 5 h window, in percent.
+    pub five_hour_left: u8,
+    /// What is left of the 7 d window, in percent.
+    pub seven_day_left: u8,
+    /// When the queue « after the reopening » takes the work back, in Unix seconds.
+    pub resumes_at: Option<u64>,
+}
+
+/// Where the account of the session stands; read at each frame, so kept cheap by the host.
+pub trait Accounting: Send + Sync + fmt::Debug {
+    fn standing(&self) -> Option<Standing>;
+}
+
 pub trait SessionHost: Send + Sync + fmt::Debug {
     /// The models the session's provider serves, to choose from.
     fn models(&self) -> Vec<String>;

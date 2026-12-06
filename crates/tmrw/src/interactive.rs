@@ -240,6 +240,10 @@ pub async fn run(
         .with_wakeups(Arc::new(crate::schedule_host::NextWakeup(
             harness.schedule(),
         )))
+        .with_accounting(Arc::new(crate::daemon::quota::Footing::new(
+            options.account().map(str::to_owned),
+            Some(info.id.clone()),
+        )))
         .with_files(FileIndex::start(PathBuf::from(&info.cwd)))
         .with_lang(interface.lang)
         .with_theme(interface.theme)

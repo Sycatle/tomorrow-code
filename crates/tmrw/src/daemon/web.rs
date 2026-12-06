@@ -1188,13 +1188,21 @@ impl Backend for DaemonBackend {
                 .or_else(|| self.away(id))
                 .map(|page| page.detail());
         };
-        Some(
-            self.pages()
-                .entry(card.id.clone())
-                .or_insert_with(|| Page::new(&card, &self.data.join("journal.db")))
-                .projection
-                .detail(),
-        )
+        let standing = tmrw_config::Dirs::from_env().ok().and_then(|dirs| {
+            super::quota::standing(
+                &dirs.accounts_registry(),
+                &dirs.data().join(super::quota::FILE),
+                super::quota::account_flag(&card.args).as_deref(),
+                Some(&card.id),
+                super::quota::now(),
+            )
+        });
+        let mut pages = self.pages();
+        let page = pages
+            .entry(card.id.clone())
+            .or_insert_with(|| Page::new(&card, &self.data.join("journal.db")));
+        page.projection.stand(standing);
+        Some(page.projection.detail())
     }
 
     fn follow_session(&self, id: &str, since: Option<u64>) -> Option<Follow<DetailDelta>> {
@@ -2774,7 +2782,7 @@ fn identity(card: &Card) -> SessionIdentity {
         id: SessionId(card.id.clone()),
         title: card.name.clone(),
         project: card.cwd.display().to_string(),
-        account: String::new(),
+        account: super::quota::account_flag(&card.args).unwrap_or_default(),
         model: started_model(&card.args),
         host: String::new(),
         worktree: String::new(),

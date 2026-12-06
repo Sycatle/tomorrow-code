@@ -272,6 +272,20 @@ export function Masthead(props: { d: SessionDetail }) {
       <span class="mono muted">
         {props.d.head.model} · {props.d.head.project} · {props.d.head.branch}
       </span>
+      <Show when={props.d.head.standing}>
+        {(s) => (
+          <span class="mono faint">
+            {t("session.standing", {
+              account: s().account,
+              five: s().five_hour_left,
+              seven: s().seven_day_left,
+            })}
+            <Show when={s().resumes_at}>
+              {(at) => <span class="warn"> · {t("session.resumes", { at: clock(at()) })}</span>}
+            </Show>
+          </span>
+        )}
+      </Show>
     </div>
   );
 }

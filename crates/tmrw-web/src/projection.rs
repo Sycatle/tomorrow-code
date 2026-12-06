@@ -65,6 +65,7 @@ pub struct SessionProjection {
     cache_pct: u8,
     cost: String,
     budget_pct: Option<u16>,
+    standing: Option<tmrw_web_types::AccountStanding>,
     queued: Vec<QueuedItem>,
     waiting: Option<Waiting>,
     quota: Option<Vec<QuotaPace>>,
@@ -116,6 +117,7 @@ impl SessionProjection {
             cache_pct: 0,
             cost: money(0.0),
             budget_pct: None,
+            standing: None,
             queued: Vec::new(),
             waiting: None,
             quota: None,
@@ -274,6 +276,7 @@ impl SessionProjection {
                 true => Some(tmrw_core::AutoUnavailable::FastMode),
                 false => id.classifier,
             },
+            standing: self.standing.clone(),
         }
     }
 
@@ -295,6 +298,11 @@ impl SessionProjection {
             segments: Vec::new(),
             host: None,
         }
+    }
+
+    /// The account of the session and what its windows leave, as the host reads them now.
+    pub fn stand(&mut self, standing: Option<tmrw_web_types::AccountStanding>) {
+        self.standing = standing;
     }
 
     pub fn detail(&self) -> SessionDetail {

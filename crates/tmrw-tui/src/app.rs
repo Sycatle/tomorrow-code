@@ -355,6 +355,7 @@ pub struct App {
     host: Option<Arc<dyn SessionHost>>,
     /// The wakeup that waits, shown in the status row.
     wakeups: Option<Arc<dyn crate::host::Wakeups>>,
+    accounting: Option<Arc<dyn crate::host::Accounting>>,
     /// The files of the project, for `@`.
     files: Option<FileIndex>,
     /// A list over the conversation (`/model`, `/resume`) that the keys go to.
@@ -587,6 +588,7 @@ impl App {
             notes: Vec::new(),
             host: None,
             wakeups: None,
+            accounting: None,
             files: None,
             picker: None,
             skills_panel: None,
@@ -1446,6 +1448,19 @@ impl App {
     /// When the session wakes by itself, in Unix seconds.
     pub fn next_wakeup(&self) -> Option<u64> {
         self.wakeups.as_ref()?.next()
+    }
+
+    /// Shows the account of the session, what its windows leave and the hour of the reopening
+    /// in the status row.
+    #[must_use]
+    pub fn with_accounting(mut self, accounting: Arc<dyn crate::host::Accounting>) -> Self {
+        self.accounting = Some(accounting);
+        self
+    }
+
+    /// The account of the session and what its windows leave.
+    pub fn standing(&self) -> Option<crate::host::Standing> {
+        self.accounting.as_ref()?.standing()
     }
 
     /// Gives `/clear`, `/model` and `/resume` a host to open sessions with.

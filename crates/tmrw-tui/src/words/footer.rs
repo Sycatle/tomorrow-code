@@ -31,6 +31,11 @@ const SERVICE_DECLINED: Localized = Localized::new(
 const COPIED: Localized = Localized::new("Copié dans le presse-papiers", "Copied to clipboard");
 const SESSION_WAITS: Localized = Localized::new("{} t'attend", "{} waits");
 const WAKES: Localized = Localized::new("réveil à {}", "wakes at {}");
+const RESUMES: Localized = Localized::new("reprise à {}", "resumes at {}");
+const STANDING: Localized = Localized::new(
+    "{} · 5h reste {}% · 7j reste {}%",
+    "{} · 5h {}% left · 7d {}% left",
+);
 const SESSIONS_WAIT: Localized = Localized::new("{} sessions t'attendent", "{} sessions wait");
 const TRANSCRIPT_KEYS: Localized = Localized::new(
     "↑↓ j/k élément · [ ] tours · n/N échecs · entrée replie · e édite · y copie · r relance · o sortie · d revue · ctrl+o ferme",
@@ -86,6 +91,16 @@ pub(crate) fn session_waits(lang: Lang, title: &str) -> String {
 /// `wakes at 16:40`: the next wakeup of the session.
 pub(crate) fn wakes(lang: Lang, clock: &str) -> String {
     WAKES.fill(lang, &[&clock])
+}
+
+/// `resumes at 17:40`: the queue « after the reopening » takes the work back then.
+pub(crate) fn resumes(lang: Lang, clock: &str) -> String {
+    RESUMES.fill(lang, &[&clock])
+}
+
+/// `perso · 5h 38% left · 7d 71% left`: the account of the session and what its windows leave.
+pub(crate) fn standing(lang: Lang, account: &str, five_hour: u8, seven_day: u8) -> String {
+    STANDING.fill(lang, &[&account, &five_hour, &seven_day])
 }
 
 /// `2 sessions wait`.

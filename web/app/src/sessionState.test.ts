@@ -23,6 +23,7 @@ const empty = (): SessionDetail => ({
     host: "",
     auto_unavailable: null,
     version: "",
+    standing: null,
   },
   turns: [{ id: "t", user: { text: "", at: 0, attachments: [] }, blocks: [], recap: null }],
   team: [],
