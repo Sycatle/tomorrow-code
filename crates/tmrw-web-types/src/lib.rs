@@ -2137,6 +2137,8 @@ pub struct Device {
     pub detail: String,
     pub seen: Timestamp,
     pub current: bool,
+    /// Whether it receives the Web Push notifications of the daemon.
+    pub push: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

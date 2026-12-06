@@ -25,6 +25,7 @@ use crate::assets::Front;
 use crate::backend::Backend;
 use crate::devices::{COOKIE, Devices, Identity};
 use crate::gate::{Gate, Tailnet};
+use crate::push::{PushKind, PushNotice, Pusher};
 use crate::sse;
 use crate::terminal::{self, Binding, PROGRAMS, ProjectQuery, TerminalQuery};
 
@@ -59,6 +60,7 @@ impl Default for WebSettings {
 pub struct WebServer {
     listener: TcpListener,
     router: Router,
+    push: Option<Arc<Pusher>>,
 }
 
 impl WebServer {
@@ -72,6 +74,14 @@ impl WebServer {
             Some(listener) => listener,
             None => TcpListener::bind((Ipv4Addr::LOCALHOST, settings.port)).await?,
         };
+        let devices = Arc::new(devices);
+        let push = match Pusher::new(Arc::clone(&devices)) {
+            Ok(push) => Some(Arc::new(push)),
+            Err(error) => {
+                tracing::warn!(%error, "no Web Push: the VAPID keys cannot be kept");
+                None
+            }
+        };
         let app = Arc::new(App {
             backend,
             front: Front::embedded(),
@@ -81,12 +91,19 @@ impl WebServer {
             ),
             port: listener.local_addr()?.port(),
             devices,
+            push,
             shell_notes: crate::api::ShellNotes::default(),
         });
         Ok(Self {
             listener,
+            push: app.push.clone(),
             router: router(app),
         })
+    }
+
+    /// What sends Web Push notices to the paired devices; `None` without VAPID keys.
+    pub fn pusher(&self) -> Option<Arc<Pusher>> {
+        self.push.clone()
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -121,7 +138,9 @@ pub(crate) struct App {
     pub(crate) backend: Arc<dyn Backend>,
     front: Front,
     gate: Gate,
-    pub(crate) devices: Devices,
+    pub(crate) devices: Arc<Devices>,
+    /// `None` when the VAPID keys cannot be kept.
+    push: Option<Arc<Pusher>>,
     port: u16,
     /// The commands run through the shell route, told to the model with the next prompt.
     pub(crate) shell_notes: crate::api::ShellNotes,
@@ -140,6 +159,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/pair", post(pair))
         .route("/api/pairing", get(pairing))
         .route("/api/devices", get(devices))
+        .route("/api/push", get(push_key))
+        .route("/api/push/subscribe", post(push_subscribe))
+        .route("/api/push/unsubscribe", post(push_unsubscribe))
+        .route("/api/push/test", post(push_test))
         .route("/api/system", get(system))
         .route("/api/settings", get(settings))
         .route("/api/extensions", get(extensions))
@@ -744,6 +767,58 @@ async fn system(State(app): State<Arc<App>>, Extension(me): Extension<Identity>)
 
 async fn devices(State(app): State<Arc<App>>, Extension(me): Extension<Identity>) -> Response {
     Json(app.devices.list(&me)).into_response()
+}
+
+/// The public VAPID key, which the browser subscribes with.
+async fn push_key(State(app): State<Arc<App>>) -> Response {
+    match &app.push {
+        Some(push) => Json(serde_json::json!({"key": push.public_key()})).into_response(),
+        None => StatusCode::NOT_IMPLEMENTED.into_response(),
+    }
+}
+
+/// The subscription of the device that asks (`PushSubscription.toJSON()`), in place of its last.
+async fn push_subscribe(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Identity>,
+    Json(subscription): Json<serde_json::Value>,
+) -> Response {
+    let endpoint = subscription["endpoint"].as_str().unwrap_or_default();
+    let keyed = ["p256dh", "auth"]
+        .iter()
+        .all(|key| subscription["keys"][key].is_string());
+    if !endpoint.starts_with("https://") || !keyed {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "not a push subscription").into_response();
+    }
+    let subscription = serde_json::json!({
+        "endpoint": endpoint,
+        "keys": {"p256dh": subscription["keys"]["p256dh"], "auth": subscription["keys"]["auth"]},
+    });
+    match app.devices.subscribe(&me, subscription) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
+async fn push_unsubscribe(
+    State(app): State<Arc<App>>,
+    Extension(me): Extension<Identity>,
+) -> Response {
+    app.devices.unsubscribe(&me.0);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// A test notice to the device that asks.
+async fn push_test(State(app): State<Arc<App>>, Extension(me): Extension<Identity>) -> Response {
+    let Some(push) = &app.push else {
+        return StatusCode::NOT_IMPLEMENTED.into_response();
+    };
+    let notice = PushNotice::new(PushKind::Test, "tmrw");
+    if push.notify_device(&me.0, &notice).await {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        (StatusCode::BAD_GATEWAY, "the push service did not take it").into_response()
+    }
 }
 
 #[derive(Deserialize)]

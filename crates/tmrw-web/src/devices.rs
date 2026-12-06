@@ -1,7 +1,7 @@
 //! The devices that may talk to the server, and the one-time codes that add them. A code is worth
 //! five minutes and one use; it buys a 256-bit token that the browser keeps in a cookie. Only the
 //! SHA-256 of codes and tokens is stored (0600), so the files give nothing to whoever reads them.
-//! A device lives until it is revoked.
+//! A device lives until it is revoked. Its Web Push subscription (`push.json`, 0600) goes with it.
 
 use std::fs;
 use std::future::Future;
@@ -32,6 +32,13 @@ struct Record {
     seen: Timestamp,
 }
 
+/// The Web Push subscription of a device, as its browser gave it (`endpoint`, `keys`).
+#[derive(Serialize, Deserialize, Clone)]
+struct Subscribed {
+    device: String,
+    subscription: serde_json::Value,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Pending {
     hash: String,
@@ -43,19 +50,24 @@ struct Pending {
 pub(crate) struct Identity(pub String);
 
 pub struct Devices {
+    dir: PathBuf,
     devices: PathBuf,
     codes: PathBuf,
+    subscriptions: PathBuf,
     /// Serializes the read-modify-write of the two files within this process.
     lock: Mutex<()>,
     revoked: broadcast::Sender<String>,
 }
 
 impl Devices {
-    /// The store under `dir` (`~/.local/share/tmrw`): `devices.json` and `pairing.json`.
+    /// The store under `dir` (`~/.local/share/tmrw`): `devices.json`, `pairing.json` and
+    /// `push.json`.
     pub fn new(dir: &Path) -> Self {
         Self {
+            dir: dir.to_owned(),
             devices: dir.join("devices.json"),
             codes: dir.join("pairing.json"),
+            subscriptions: dir.join("push.json"),
             lock: Mutex::new(()),
             revoked: broadcast::channel(16).0,
         }
@@ -165,12 +177,60 @@ impl Devices {
         self.revoke(name, &Identity(String::new()))
     }
 
+    /// Where the store lives, for the keys of the server.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Keeps `subscription` as the one Web Push subscription of `device`.
+    pub(crate) fn subscribe(
+        &self,
+        device: &Identity,
+        subscription: serde_json::Value,
+    ) -> io::Result<()> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut subscribed: Vec<Subscribed> = load(&self.subscriptions);
+        subscribed.retain(|entry| entry.device != device.0);
+        subscribed.push(Subscribed {
+            device: device.0.clone(),
+            subscription,
+        });
+        store(&self.subscriptions, &subscribed)
+    }
+
+    /// Forgets the subscription of `device`, if it has one.
+    pub(crate) fn unsubscribe(&self, device: &str) {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.drop_subscription(device);
+    }
+
+    /// The subscriptions, by device name. The caller holds no lock.
+    pub(crate) fn subscriptions(&self) -> Vec<(String, serde_json::Value)> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        load::<Subscribed>(&self.subscriptions)
+            .into_iter()
+            .map(|entry| (entry.device, entry.subscription))
+            .collect()
+    }
+
+    /// The caller holds the lock.
+    fn drop_subscription(&self, device: &str) {
+        let mut subscribed: Vec<Subscribed> = load(&self.subscriptions);
+        let before = subscribed.len();
+        subscribed.retain(|entry| entry.device != device);
+        if subscribed.len() != before {
+            let _ = store(&self.subscriptions, &subscribed);
+        }
+    }
+
     pub(crate) fn list(&self, current: &Identity) -> Vec<Device> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let subscribed: Vec<Subscribed> = load(&self.subscriptions);
         load::<Record>(&self.devices)
             .into_iter()
             .map(|device| Device {
                 current: device.name == current.0,
+                push: subscribed.iter().any(|entry| entry.device == device.name),
                 detail: format!("Added {}", day(device.added)),
                 name: device.name,
                 kind: device.kind,
@@ -192,6 +252,7 @@ impl Devices {
             return Err(format!("appareil inconnu : {name}"));
         }
         store(&self.devices, &devices).map_err(|error| error.to_string())?;
+        self.drop_subscription(name);
         let _ = self.revoked.send(name.to_owned());
         Ok(())
     }
@@ -251,7 +312,7 @@ fn load<T: for<'de> Deserialize<'de>>(path: &Path) -> Vec<T> {
         .unwrap_or_default()
 }
 
-fn store<T: Serialize>(path: &Path, items: &[T]) -> io::Result<()> {
+fn store<T: Serialize + ?Sized>(path: &Path, items: &T) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -338,5 +399,43 @@ mod tests {
         devices.revoke("B", &a).unwrap();
         assert!(devices.identify(&tokens[1]).is_none());
         assert!(devices.identify(&tokens[0]).is_some());
+    }
+
+    #[test]
+    fn a_subscription_is_kept_per_device_and_goes_with_its_revocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = store_in(&dir);
+        for name in ["A", "B"] {
+            let code = devices.mint("http://localhost/pair").unwrap().code;
+            devices.redeem(&code, name, DeviceKind::Phone).unwrap();
+        }
+        let (a, b) = (Identity("A".into()), Identity("B".into()));
+        devices
+            .subscribe(&b, serde_json::json!({"endpoint": "https://old"}))
+            .unwrap();
+        devices
+            .subscribe(&b, serde_json::json!({"endpoint": "https://new"}))
+            .unwrap();
+        devices
+            .subscribe(&a, serde_json::json!({"endpoint": "https://a"}))
+            .unwrap();
+        let subscribed = devices.subscriptions();
+        assert_eq!(subscribed.len(), 2);
+        assert!(subscribed.contains(&("B".into(), serde_json::json!({"endpoint": "https://new"}))));
+        assert!(devices.list(&a).iter().all(|device| device.push));
+        let mode = fs::metadata(dir.path().join("push.json"))
+            .unwrap()
+            .permissions();
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
+            0o600
+        );
+        devices.revoke("B", &a).unwrap();
+        assert_eq!(
+            devices.subscriptions(),
+            vec![("A".into(), serde_json::json!({"endpoint": "https://a"}))]
+        );
+        devices.unsubscribe("A");
+        assert!(devices.subscriptions().is_empty());
     }
 }

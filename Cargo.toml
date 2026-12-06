@@ -56,6 +56,8 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+# Web Push (RFC 8291, 8292) on RustCrypto: no OpenSSL.
+web-push-native = "0.5.0"
 # The secret patterns of Claude Code use lookarounds; already in the tree through `jsonschema`.
 fancy-regex = "0.20.2"
 ratatui = { version = "0.30.0", default-features = false, features = ["crossterm", "underline-color"] }
