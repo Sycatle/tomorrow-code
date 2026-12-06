@@ -78,7 +78,7 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 
 ### Versions automatiques (décision du 2026-12-06)
 
-- [ ] R1. Versions : SemVer + compteur nightly, prochaine version calculée depuis les commits conventionnels,
+- [x] R1. Versions : SemVer + compteur nightly, prochaine version calculée depuis les commits conventionnels,
   `release.sh` sans argument de version (commit `Cargo.toml` + `CHANGELOG.md`, tag), `-dev+sha[.dirty]` et commit/date
   dans `tmrw --version`, `release/install-dev.sh`, tri correct par la mise à jour du daemon.
 
@@ -90,6 +90,11 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 
 - [ ] F1. Markdown GFM partout (messages, plans, exports) et fil « lecture façon Claude.ai » (colonne, bulles, étapes
   sur une ligne, sorties repliées sans défilement imbriqué, actions au survol).
+
+### Audit complet (décision du 2026-12-06, après W1 à W6, M1, F1)
+
+- [ ] A1. Audit du web et des parcours clés du TUI selon `docs/internal/decisions.md`, « Audit complet du web et du
+  binaire » ; livrable `docs/internal/audit-web-2026-12.md`, puis cadrage des corrections.
 
 ### Projets, groupes et hôtes (décision du 2026-12-06)
 

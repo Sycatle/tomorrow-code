@@ -1487,3 +1487,18 @@ cadres à double barre de défilement.
   message de l'utilisateur en bulle ; chaque étape d'outil tient sur une ligne avec son titre humain (U5) et se déplie ;
   sorties repliées, jamais de défilement imbriqué (hauteur bornée et « Afficher tout ») ; réflexion repliée ; actions
   (Copier, Rembobiner, Brancher) au survol ; bilan du tour discret en pied.
+
+## Audit complet du web et du binaire (2026-12-06)
+
+- **Quand :** une fois W1 à W6, M1 et F1 livrés, sur la dernière version de `main` installée.
+- **Environnement :** une instance isolée (HOME et port à part, journal et projets de démo, fournisseur scripté) pour
+  tout ce qui écrit ou détruit ; puis une passe en lecture seule sur le daemon et les données réelles.
+- **Périmètre :** tout le web (chaque page, bouton, formulaire, raccourci, états vide, chargement, erreur et hors ligne,
+  console et réseau, parité TUI → web) ; visuel et UX (décisions de design, lisibilité, textes, clair et sombre) ;
+  responsive (390, 768, 1280, 1920 px, PWA installée). Plus les parcours clés du TUI dans un terminal piloté (lancement,
+  file, sous-agents, Shift+Tab, Ctrl-O, `/permissions`, `tmrw doctor`, commandes du daemon). Hors périmètre :
+  Lighthouse, accessibilité, sécurité.
+- **Coût :** fournisseur scripté pour l'essentiel ; quelques vraies sessions sur un petit modèle, plafond 2 $.
+- **Livrable :** `docs/internal/audit-web-2026-12.md`, un problème par entrée (identifiant, P0 bloquant, P1 gênant au
+  quotidien, P2 défaut visible, P3 finition ; page, reproduction, capture), groupé par priorité puis par zone ; base
+  d'un cadrage avant correction.
