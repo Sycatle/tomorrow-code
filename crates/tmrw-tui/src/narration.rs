@@ -111,7 +111,7 @@ pub fn doing(lang: Lang, doing: Doing<'_>, asking: bool) -> String {
         return ASKING.get(lang).to_owned();
     }
     match doing {
-        Doing::Tool(title) => title.title(lang),
+        Doing::Tool(title) => title.progress(lang),
         Doing::Thinking => THINKING.get(lang).to_owned(),
         Doing::Writing => WRITING.get(lang).to_owned(),
         Doing::Waiting => WAITING.get(lang).to_owned(),
@@ -511,5 +511,14 @@ mod tests {
             doing(Lang::En, Doing::Tool(&intent), false),
             "Run the tests of tmrw-config"
         );
+        let bare = tmrw_core::ToolTitle::of(
+            "Bash",
+            &serde_json::json!({"command": "cargo test -p tmrw\necho done"}),
+        );
+        assert_eq!(
+            doing(Lang::En, Doing::Tool(&bare), false),
+            "Running cargo test -p tmrw"
+        );
+        assert_eq!(bare.title(Lang::En), "Running a command");
     }
 }

@@ -99,6 +99,8 @@ pub struct ToolTitle {
     words: ToolWords,
     description: Option<String>,
     target: Option<String>,
+    /// The command a shell call runs, for the line that tells what runs now.
+    command: Option<String>,
 }
 
 /// What a tool is called on screen: its label, and how a title names its target.
@@ -117,6 +119,7 @@ enum ToolWords {
 const TARGET_CHARS: usize = 40;
 const USING_SERVER: Localized = Localized::new("Utilise {}", "Using {}");
 const USING_TOOL: Localized = Localized::new("Utilise un outil", "Using a tool");
+const RUNNING: Localized = Localized::new("Lance {}", "Running {}");
 
 impl ToolWords {
     fn of(name: &str) -> Self {
@@ -268,10 +271,15 @@ impl ToolTitle {
             } => text(key).map(|target| short_target(key, &target)),
             _ => None,
         };
+        let command = matches!(name, "Bash" | "PowerShell")
+            .then(|| text("command"))
+            .flatten()
+            .map(|command| short_target("command", &command));
         Self {
             words,
             description: text("description"),
             target,
+            command,
         }
     }
 
@@ -294,6 +302,15 @@ impl ToolTitle {
                 Some(target),
             ) => template.fill(lang, &[target]),
             _ => self.label(lang),
+        }
+    }
+
+    /// What runs now, for the line that explains the wait: the title, with the command a shell
+    /// call runs when the model wrote no description (`Running cargo test -p tmrw`).
+    pub fn progress(&self, lang: Lang) -> String {
+        match (&self.description, &self.command) {
+            (None, Some(command)) => RUNNING.fill(lang, &[command]),
+            _ => self.title(lang),
         }
     }
 }
