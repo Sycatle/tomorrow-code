@@ -1421,11 +1421,6 @@ fn tool_lines(
         ToolState::Failed(_) | ToolState::Denied(_) => ("⏺", theme.error),
         ToolState::Cancelled => ("⏺", theme.dim),
     };
-    // Claude Code's word for an edit.
-    let name = match call.name() {
-        "Edit" | "MultiEdit" => "Update",
-        name => name,
-    };
     // A screen reader reads the dot as nothing: flat rendering says the state in a word.
     let said = match (flat, call.state()) {
         (false, _) => "",
@@ -1435,7 +1430,8 @@ fn tool_lines(
         (_, ToolState::Denied(_)) => "denied: ",
         (_, ToolState::Cancelled) => "cancelled: ",
     };
-    let head = format!("{said}{name}({})", clean(call.summary()));
+    // The title of the call, in words; what it runs or reads stays in grey under it.
+    let head = format!("{said}{}", clean(&call.title().title(lang)));
     let diff = call.diff();
     let tests = call.tests();
     let tail = match call.state() {
@@ -1493,17 +1489,25 @@ fn tool_lines(
                 .max(1),
         )));
     }
-    // The path of a read or an edit, when it shows whole, after ` Update(` in the last span.
-    let opening = format!(" {name}(");
-    if let Activity::Reading { path } | Activity::Editing { path } = call.activity()
-        && clean(call.summary()) == *path
-        && first[2].content.starts_with(&format!("{opening}{path})"))
-    {
-        let column = spans_width(&first[..2]) + opening.width();
-        links.extend(Link::new(0, column, path.width(), path));
-    }
     first.extend(counts.into_iter().flatten());
     let mut lines = vec![Line::from(first)];
+    // The raw detail of the call (the command, the path), in grey, unless the title says it.
+    let detail = clean(call.summary());
+    if !detail.is_empty() && !head.contains(&detail) {
+        const LEAD: &str = "    ";
+        let text = wrap::truncate(&detail, width.saturating_sub(LEAD.width()).max(1));
+        // The path of a read or an edit, when it shows whole.
+        if let Activity::Reading { path } | Activity::Editing { path } = call.activity()
+            && detail == *path
+            && text == detail
+        {
+            links.extend(Link::new(1, LEAD.width(), path.width(), path));
+        }
+        lines.push(Line::styled(
+            format!("{LEAD}{text}"),
+            Style::new().fg(theme.dim),
+        ));
+    }
     // A long command shows the last lines it printed, in grey, until it ends.
     for (at, printed) in call.tail().iter().enumerate() {
         let lead = if at == 0 { "    ⎿ " } else { "      " };

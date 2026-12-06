@@ -6,17 +6,10 @@
 use std::time::Duration;
 
 use tmrw_config::{Lang, Localized};
-use tmrw_core::{Activity, QuotaWindow, Refusal, TurnRecap, WindowPace};
+use tmrw_core::{QuotaWindow, Refusal, TurnRecap, WindowPace};
 
 use crate::conversation::Doing;
 
-const RUNNING: Localized = Localized::new("Lance {}", "Running {}");
-const READING: Localized = Localized::new("Lit {}", "Reading {}");
-const SEARCHING: Localized = Localized::new("Cherche {}", "Searching {}");
-const EDITING: Localized = Localized::new("Modifie {}", "Editing {}");
-const FETCHING: Localized = Localized::new("Récupère {}", "Fetching {}");
-const DELEGATING: Localized = Localized::new("Délègue : {}", "Delegating: {}");
-const USING: Localized = Localized::new("Utilise {}", "Using {}");
 const COMPACTING: Localized = Localized::new("Compacte la conversation", "Compacting conversation");
 const THINKING: Localized = Localized::new("Réfléchit", "Thinking");
 const WRITING: Localized = Localized::new("Écrit", "Writing");
@@ -108,26 +101,14 @@ fn fill(template: Localized, lang: Lang, value: impl std::fmt::Display) -> Strin
     template.fill(lang, &[&value])
 }
 
-/// What the agent is doing, in a few words: the description the model gave its command, or what
-/// the call or the model does.
+/// What the agent is doing, in a few words: the title of the call that runs, or what the model
+/// does.
 pub fn doing(lang: Lang, doing: Doing<'_>, asking: bool) -> String {
     if asking {
         return ASKING.get(lang).to_owned();
     }
     match doing {
-        Doing::Tool(activity) => match activity {
-            Activity::Running {
-                intent: Some(intent),
-                ..
-            } => intent.clone(),
-            Activity::Running { command, .. } => fill(RUNNING, lang, command),
-            Activity::Reading { path } => fill(READING, lang, file_name(path)),
-            Activity::Searching { pattern } => fill(SEARCHING, lang, pattern),
-            Activity::Editing { path } => fill(EDITING, lang, file_name(path)),
-            Activity::Fetching { url } => fill(FETCHING, lang, url),
-            Activity::Delegating { task, .. } => fill(DELEGATING, lang, task),
-            Activity::Using { tool } => fill(USING, lang, tool),
-        },
+        Doing::Tool(title) => title.title(lang),
         Doing::Thinking => THINKING.get(lang).to_owned(),
         Doing::Writing => WRITING.get(lang).to_owned(),
         Doing::Waiting => WAITING.get(lang).to_owned(),
@@ -502,18 +483,19 @@ mod tests {
             explored(Lang::Fr, 1, 0),
             ("Exploré", "1 fichier".to_owned())
         );
-        let read = Activity::Reading {
-            path: "crates/a/src/date.rs".into(),
-        };
+        let read = tmrw_core::ToolTitle::of(
+            "Read",
+            &serde_json::json!({"file_path": "crates/a/src/date.rs"}),
+        );
         assert_eq!(
             doing(Lang::En, Doing::Tool(&read), false),
             "Reading date.rs"
         );
         assert_eq!(doing(Lang::Fr, Doing::Waiting, true), "Attend ta réponse");
-        let intent = Activity::Running {
-            command: "cargo test".into(),
-            intent: Some("Run the tests of tmrw-config".into()),
-        };
+        let intent = tmrw_core::ToolTitle::of(
+            "Bash",
+            &serde_json::json!({"command": "cargo test", "description": "Run the tests of tmrw-config"}),
+        );
         assert_eq!(
             doing(Lang::En, Doing::Tool(&intent), false),
             "Run the tests of tmrw-config"

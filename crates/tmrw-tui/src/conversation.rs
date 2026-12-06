@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tmrw_core::{
     Activity, Autocompact, Change, ContextChange, Delivery, DiffLine, EditDiff, Event, Findings,
-    Interruption, Plan, Proposal, Refusal, TestReport, TurnRecap,
+    Interruption, Plan, Proposal, Refusal, TestReport, ToolTitle, TurnRecap,
 };
 use tmrw_provider::{ContentBlock, Message, Role, ToolContent, Usage};
 
@@ -65,6 +65,8 @@ pub struct ToolCall {
     summary: String,
     state: ToolState,
     activity: Activity,
+    /// What the story calls the call: the description the model wrote, else words of the tool.
+    title: ToolTitle,
     /// What the call asks to change, for an edit.
     diff: Option<EditDiff>,
     /// The lines a Bash command added and removed in the files, when `bashEditDiffEnabled`.
@@ -103,6 +105,7 @@ impl ToolCall {
             summary: summarize_input(name, input),
             state: ToolState::Running,
             activity: Activity::of(name, input),
+            title: ToolTitle::of(name, input),
             diff: EditDiff::of_in(
                 name,
                 input,
@@ -155,6 +158,10 @@ impl ToolCall {
 
     pub fn activity(&self) -> &Activity {
         &self.activity
+    }
+
+    pub fn title(&self) -> &ToolTitle {
+        &self.title
     }
 
     /// The lines the edit changed, once it succeeded.
@@ -348,7 +355,7 @@ pub enum Shown<'a> {
 /// What the agent is doing, for the line that explains the wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doing<'a> {
-    Tool(&'a Activity),
+    Tool(&'a ToolTitle),
     Thinking,
     Writing,
     /// Waits for the model to answer.
@@ -587,12 +594,12 @@ impl Conversation {
     /// What the agent is doing now: the call that runs last, else what the model streams.
     pub fn doing(&self) -> Doing<'_> {
         let running = self.entries.iter().rev().find_map(|entry| match entry {
-            Entry::Tool(call) if call.state == ToolState::Running => Some(call.activity()),
+            Entry::Tool(call) if call.state == ToolState::Running => Some(call.title()),
             _ => None,
         });
         match (running, self.open) {
             (None, _) if self.compacting => Doing::Compacting,
-            (Some(activity), _) => Doing::Tool(activity),
+            (Some(title), _) => Doing::Tool(title),
             (None, Open::Thinking) => Doing::Thinking,
             (None, Open::Text) => Doing::Writing,
             (None, Open::Nothing) => Doing::Waiting,
@@ -1353,7 +1360,7 @@ impl Conversation {
                     .iter()
                     .filter_map(|id| self.call(id))
                     .map(|call| match call.summary() {
-                        "" => call.name().to_owned(),
+                        "" => call.title().label(tmrw_config::Lang::En),
                         summary => summary.to_owned(),
                     })
                     .collect();
