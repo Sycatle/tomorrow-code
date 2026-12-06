@@ -124,7 +124,8 @@ pub use signals::{DeferredBrief, FirstStep, MaskCandidate, RouterSignals, Signal
 pub use snapshots::{DiffScope, HeadMoved, SnapshotError, Undo};
 pub use stagnation::{StagnationSignal, StagnationThresholds, Stuck};
 pub use subagent::{
-    Child, Inherited, SubagentHost, Subagents, bill_side_call, report_worktree_conflict,
+    Child, Inherited, SubagentHost, Subagents, bill_side_call, end_live_subagents,
+    report_worktree_conflict,
 };
 pub use switchover::{ParityMatrix, Switchover};
 pub use telemetry::{CacheSummary, ContextParts, ContextReport, PluginTokens, RelaysLost};

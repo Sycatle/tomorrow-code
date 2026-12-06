@@ -4,9 +4,12 @@
 //! for one turn by the same loop as the main conversation, journaled under the session that
 //! launched it.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use tmrw_context::{AgentRole, ContextPolicy};
@@ -16,8 +19,8 @@ use tmrw_provider::{
 };
 use tmrw_tools::{
     AgentDef, Background, DeferredTools, FORK, KeptWorktree, OnBehalfOf, Preloaded, Report,
-    SkillTurns, Started, StopCause, SubagentEnd, SubagentRun, SubagentRunner, Tool, ToolRegistry,
-    current_approver,
+    SkillTurns, Started, StopCause, StoppedBy, SubagentEnd, SubagentRun, SubagentRunner, Tool,
+    ToolRegistry, current_approver,
 };
 use tokio::sync::mpsc;
 
@@ -727,7 +730,7 @@ impl Subagents {
         let closing = Closing {
             host: self.host.clone(),
             child: id.clone(),
-            journal: None,
+            live: None,
             cause: cause.clone(),
         };
         let definition = run.agent.clone();
@@ -850,13 +853,75 @@ impl Drop for Scoped {
     }
 }
 
+/// The subagents whose session is open in a journal and whose end is not recorded yet: whoever
+/// takes one out records its end, once.
+#[derive(Default)]
+struct LiveRuns {
+    next: AtomicU64,
+    runs: Mutex<HashMap<u64, (String, Arc<dyn Journal>)>>,
+}
+
+/// Those of the process, which it ends as it exits.
+static LIVE: LazyLock<LiveRuns> = LazyLock::new(LiveRuns::default);
+
+impl LiveRuns {
+    fn runs(&self) -> MutexGuard<'_, HashMap<u64, (String, Arc<dyn Journal>)>> {
+        self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `child` runs with its session open in `journal`; the key takes it out.
+    fn enlist(&self, child: &str, journal: Arc<dyn Journal>) -> u64 {
+        let key = self.next.fetch_add(1, Ordering::Relaxed);
+        self.runs().insert(key, (child.to_owned(), journal));
+        key
+    }
+
+    /// The journal of the run, unless its end is recorded already.
+    fn take(&self, key: u64) -> Option<Arc<dyn Journal>> {
+        self.runs().remove(&key).map(|(_, journal)| journal)
+    }
+
+    /// Records the end of every run as stopped by process exit, and waits at most `within` for
+    /// the journals to commit it.
+    fn end_all(&self, within: Duration) {
+        let runs: Vec<_> = self.runs().drain().map(|(_, run)| run).collect();
+        if runs.is_empty() {
+            return;
+        }
+        let end = SubagentEnd::Stopped {
+            by: StoppedBy::ProcessExit,
+        };
+        let rows: Vec<_> = runs
+            .iter()
+            .map(|(child, journal)| journal.subagent_end(&SessionId(child.clone()), &end))
+            .collect();
+        let (done, written) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("tmrw-exit-journal".into())
+            .spawn(move || {
+                futures::executor::block_on(futures::future::join_all(rows));
+                let _ = done.send(());
+            });
+        if spawned.is_ok() {
+            let _ = written.recv_timeout(within);
+        }
+    }
+}
+
+/// Records the end of every subagent of the process still running as stopped by process exit,
+/// and waits at most `within` for the journal to commit it. Called as the process exits, from
+/// any thread: the runs dropped afterwards do not record theirs again.
+pub fn end_live_subagents(within: Duration) {
+    LIVE.end_all(within);
+}
+
 /// A subagent's run, which tells its host when it ends, even when it is dropped, and journals
 /// how it ended beside its transcript.
 struct Closing {
     host: Arc<dyn SubagentHost>,
     child: String,
-    /// The journal its session was opened in, until its end is recorded.
-    journal: Option<Arc<dyn Journal>>,
+    /// Its entry among the live runs, once its session is open in a journal.
+    live: Option<u64>,
     /// Who stopped it, when its run is dropped before its end.
     cause: StopCause,
 }
@@ -864,12 +929,17 @@ struct Closing {
 impl Closing {
     /// Its session is open in `journal`, which records how it ends from now on.
     fn opened_in(&mut self, journal: Arc<dyn Journal>) {
-        self.journal = Some(journal);
+        self.live = Some(LIVE.enlist(&self.child, journal));
+    }
+
+    /// Its journal, unless its end is recorded already.
+    fn journal(&mut self) -> Option<Arc<dyn Journal>> {
+        self.live.take().and_then(|key| LIVE.take(key))
     }
 
     /// Records how the run ended, once it is committed.
     async fn ended(&mut self, end: &SubagentEnd) {
-        if let Some(journal) = self.journal.take() {
+        if let Some(journal) = self.journal() {
             journal
                 .subagent_end(&SessionId(self.child.clone()), end)
                 .await;
@@ -880,7 +950,7 @@ impl Closing {
 impl Drop for Closing {
     fn drop(&mut self) {
         // Dropped before its end: stopped. The journal queues the row as it is called.
-        if let Some(journal) = self.journal.take() {
+        if let Some(journal) = self.journal() {
             let by = self.cause.stopped_by();
             drop(
                 journal.subagent_end(&SessionId(self.child.clone()), &SubagentEnd::Stopped { by }),
@@ -915,7 +985,55 @@ fn api_error(kind: ErrorKind, message: &str, partial: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_model;
+    use super::*;
+    use tmrw_provider::{AccountSwitch, CacheTurn, SharedMessage};
+
+    /// Keeps the ends it is told.
+    #[derive(Default)]
+    struct Ends(Mutex<Vec<(String, SubagentEnd)>>);
+
+    impl Journal for Ends {
+        fn append(&self, _: &SessionId, _: &SharedMessage) -> BoxFuture<'static, ()> {
+            Box::pin(async {})
+        }
+        fn open_child(&self, _: &SessionId, _: &SessionId) -> BoxFuture<'static, ()> {
+            Box::pin(async {})
+        }
+        fn subagent_end(&self, session: &SessionId, end: &SubagentEnd) -> BoxFuture<'static, ()> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((session.0.clone(), end.clone()));
+            Box::pin(async {})
+        }
+        fn account_switch(&self, _: &SessionId, _: &AccountSwitch) -> BoxFuture<'static, ()> {
+            Box::pin(async {})
+        }
+        fn edit(&self, _: &SessionId, _: &crate::ContextEdit) -> BoxFuture<'static, ()> {
+            Box::pin(async {})
+        }
+        fn cache_turn(&self, _: &SessionId, _: &CacheTurn) -> BoxFuture<'static, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    #[test]
+    fn an_orderly_exit_journals_each_live_subagent_once_as_stopped_by_process_exit() {
+        let live = LiveRuns::default();
+        let ends = Arc::new(Ends::default());
+        let running = live.enlist("a1", ends.clone());
+        let finished = live.enlist("a2", ends.clone());
+        assert!(live.take(finished).is_some());
+
+        live.end_all(Duration::from_secs(1));
+
+        let stopped = SubagentEnd::Stopped {
+            by: StoppedBy::ProcessExit,
+        };
+        assert_eq!(*ends.0.lock().unwrap(), [("a1".to_owned(), stopped)]);
+        // The run dropped afterwards finds its end recorded.
+        assert!(live.take(running).is_none());
+    }
 
     #[test]
     fn claude_aliases_resolve_under_claude_and_inherit_under_gpt() {

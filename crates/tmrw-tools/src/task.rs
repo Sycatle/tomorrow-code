@@ -1392,6 +1392,7 @@ impl Finished {
                 "was stopped with the agent that launched it",
                 STOPPED_WITH_PARENT,
             ),
+            StoppedBy::ProcessExit => ("was stopped by process exit", STOPPED_BY_PROCESS_EXIT),
         };
         let notification = agent_notification(&id, "killed", &description, summary);
         Self {
@@ -1422,7 +1423,7 @@ impl Finished {
                 by: StoppedBy::TaskStop,
             }) => ("killed", "was stopped".into()),
             Some(SubagentEnd::Stopped {
-                by: StoppedBy::Parent,
+                by: StoppedBy::Parent | StoppedBy::ProcessExit,
             })
             | None => (
                 "killed",
@@ -1455,6 +1456,7 @@ fn agent_notification(id: &str, status: &str, description: &str, summary: &str) 
 
 pub(crate) const STOPPED_BY_USER: &str = "Stopped by the user";
 const STOPPED_BY_TASK_STOP: &str = "Stopped by TaskStop";
+const STOPPED_BY_PROCESS_EXIT: &str = "Stopped by process exit";
 const STOPPED_WITH_PARENT: &str = "Stopped with the agent that launched it";
 
 /// A session at work, from its start to its wait for a prompt and during each turn: the session

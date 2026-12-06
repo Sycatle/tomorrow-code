@@ -44,12 +44,53 @@ fn main() -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_default();
     let workers =
         settings::startup_tuning(&cwd, tmrw_config::Dirs::from_env().ok().as_ref()).workers();
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .enable_all()
         .build()
-        .expect("the tokio runtime starts")
-        .block_on(run())
+        .expect("the tokio runtime starts");
+    end_subagents_on_panic();
+    runtime.spawn(end_subagents_on_signal());
+    let code = runtime.block_on(run());
+    // Before the runtime drops the runs still going: their ends are journaled, then the process
+    // exits.
+    tmrw_core::end_live_subagents(EXIT_JOURNAL_WAIT);
+    code
+}
+
+/// How long the process waits, as it exits, for the journal to record the subagents it stops.
+const EXIT_JOURNAL_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long a run has to end on its own after SIGTERM or SIGINT, once its subagents are journaled.
+const SIGNAL_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// A panic of the main thread ends the process: the subagents still running are journaled first.
+fn end_subagents_on_panic() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().name() == Some("main") {
+            tmrw_core::end_live_subagents(EXIT_JOURNAL_WAIT);
+        }
+        previous(info);
+    }));
+}
+
+/// SIGTERM and SIGINT journal the subagents still running, then leave the run its own way out;
+/// one that does not take it is ended after [`SIGNAL_GRACE`].
+async fn end_subagents_on_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut terminate), Ok(mut interrupt)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        return;
+    };
+    let code = tokio::select! {
+        _ = terminate.recv() => 128 + 15,
+        _ = interrupt.recv() => 128 + 2,
+    };
+    let _ = tokio::task::spawn_blocking(|| tmrw_core::end_live_subagents(EXIT_JOURNAL_WAIT)).await;
+    tokio::time::sleep(SIGNAL_GRACE).await;
+    std::process::exit(code);
 }
 
 async fn run() -> ExitCode {

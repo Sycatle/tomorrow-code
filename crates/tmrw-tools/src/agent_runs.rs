@@ -17,6 +17,8 @@ pub enum StoppedBy {
     TaskStop,
     /// The run that launched it ended first: its turn was interrupted, or it was stopped itself.
     Parent,
+    /// The process that ran it exited first.
+    ProcessExit,
 }
 
 /// How the run of a subagent ended. A subagent whose journal holds none never ended in the
