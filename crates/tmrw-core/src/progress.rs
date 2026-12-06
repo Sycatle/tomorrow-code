@@ -62,6 +62,11 @@ impl DoneItem {
     pub fn proof(&self) -> Option<&str> {
         self.proof.as_deref()
     }
+
+    /// Claimed done with nothing to prove it: shown "not verified".
+    pub fn unverified(&self) -> bool {
+        self.proof.is_none()
+    }
 }
 
 /// The state of a session and its subagents, in three lines and a gauge.
@@ -179,7 +184,7 @@ impl Progress {
             .iter()
             .map(|item| match &item.proof {
                 Some(proof) => format!("{} ({proof})", item.text),
-                None => item.text.clone(),
+                None => format!("{} ({})", item.text, words("non vérifié", "not verified")),
             })
             .collect();
         let or_none = |text: String| {
@@ -395,7 +400,11 @@ impl ProgressWatch {
             .filter(|step| step.state() == StepState::Done && !was_done(step.text()))
             .map(|step| DoneItem {
                 text: step.text().to_owned(),
-                proof: self.proof.clone(),
+                proof: step
+                    .proofs()
+                    .last()
+                    .map(crate::Proof::label)
+                    .or_else(|| self.proof.clone()),
             })
             .collect();
         self.steps = steps.to_vec();
@@ -620,6 +629,33 @@ mod tests {
         assert_eq!(state.eta_secs(), Some(1200));
         assert_eq!(state.gauge(true), "1/3 · ETA 20 min");
         assert_eq!(state.waits(true), "rien n'attend");
+    }
+
+    #[test]
+    fn a_step_done_carries_the_proof_of_the_plan_or_is_not_verified() {
+        let now = Instant::now();
+        let mut watch = ProgressWatch::new(PROGRESS_INTERVAL, now);
+        watch.observe(&started(), now);
+        watch.observe(&plan(&[("a", "running", None), ("b", "pending", None)]), now);
+        let step = |text: &str, proofs| {
+            serde_json::from_value(json!({"text": text, "state": "done", "proofs": proofs}))
+                .expect("step")
+        };
+        let state = watch
+            .observe(
+                &Event::Plan {
+                    session_id: sid(),
+                    steps: vec![
+                        step("a", json!([{"kind": "commit", "sha": "abcdef1234"}])),
+                        step("b", json!([])),
+                    ],
+                },
+                now,
+            )
+            .expect("steps done push");
+        assert_eq!(state.done()[0].proof(), Some("commit abcdef1"));
+        assert!(state.done()[1].unverified());
+        assert!(state.summary(false).contains("b (not verified)"));
     }
 
     #[test]

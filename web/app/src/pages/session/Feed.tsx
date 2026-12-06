@@ -90,7 +90,19 @@ function BlockView(props: { b: Block; session: string; folded: boolean }) {
         {(x) => (
           <details class="progress" open={!props.folded}>
             <summary>
-              {t("progress.done")} : {x().done.join(" · ") || t("progress.none")}
+              {t("progress.done")} :{" "}
+              <For each={x().done} fallback={t("progress.none")}>
+                {(item, at) => (
+                  <>
+                    {at() > 0 ? " · " : ""}
+                    {item}
+                    <Show when={x().unverified.includes(item)}>
+                      {" "}
+                      <Unverified />
+                    </Show>
+                  </>
+                )}
+              </For>
             </summary>
             <div class="muted">
               {t("progress.doing")} : {x().doing.join(" · ") || t("progress.none")}

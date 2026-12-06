@@ -643,8 +643,15 @@ impl SessionProjection {
                         None => item.text().to_owned(),
                     })
                     .collect();
+                let unverified = progress
+                    .done()
+                    .iter()
+                    .filter(|item| item.unverified())
+                    .map(|item| item.text().to_owned())
+                    .collect();
                 let block = Block::Progress {
                     done,
+                    unverified,
                     doing: progress.doing().to_vec(),
                     next: progress.next().map(str::to_owned),
                 };

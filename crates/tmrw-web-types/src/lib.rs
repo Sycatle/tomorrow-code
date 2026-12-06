@@ -1127,6 +1127,9 @@ pub enum Block {
     /// The state the session pushed: what was done (with its proof), what runs, what is next.
     Progress {
         done: Vec<String>,
+        /// The elements of `done` claimed with nothing to prove them, shown "not verified".
+        #[serde(default)]
+        unverified: Vec<String>,
         doing: Vec<String>,
         next: Option<String>,
     },

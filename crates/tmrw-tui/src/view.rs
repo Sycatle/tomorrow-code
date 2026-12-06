@@ -2894,9 +2894,10 @@ fn progress_lines(
         .iter()
         .map(|item| match item.proof() {
             Some(proof) => format!("{} ({proof})", item.text()),
-            None => item.text().to_owned(),
+            None => format!("{} ({})", item.text(), narration::unverified(lang)),
         })
         .collect::<Vec<_>>();
+    let unverified = progress.done().iter().any(tmrw_core::DoneItem::unverified);
     let none = words("rien", "nothing").to_owned();
     let rows = [
         (words("Fait :", "Done:"), done.join(" · ")),
@@ -2910,13 +2911,18 @@ fn progress_lines(
         ),
     ];
     let mut lines = Vec::new();
-    for (label, text) in rows {
+    for (row, (label, text)) in rows.into_iter().enumerate() {
         let text = if text.is_empty() { none.clone() } else { text };
         let head = format!("  ⎿  {label} ");
         let room = width.saturating_sub(head.width()).max(1);
+        // An element done without proof turns the line of what was done amber.
+        let style = match row == 0 && unverified {
+            true => Style::new().fg(theme.warn),
+            false => Style::new(),
+        };
         lines.push(Line::from(vec![
             Span::styled(head, Style::new().fg(theme.dim)),
-            Span::raw(wrap::truncate(&clean(&text), room)),
+            Span::styled(wrap::truncate(&clean(&text), room), style),
         ]));
     }
     lines
