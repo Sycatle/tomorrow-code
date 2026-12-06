@@ -118,7 +118,7 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 - [ ] X2. Web : en-tête de session sans débordement sur mobile, panneau latéral sans recouvrir le fil, bouton Copier
   des blocs de code, détail gris sous le titre d'étape, version dans l'en-tête du fil, offre du service dans toute
   l'app, `--dev` et cause d'échec dans « Ajouter un hôte ».
-- [ ] X3. Core : fin d'un sous-agent journalisée même à la sortie du processus ; notification de reprise aussi pour les
+- [x] X3. Core : fin d'un sous-agent journalisée même à la sortie du processus ; notification de reprise aussi pour les
   sessions rouvertes par `for_switch`.
 
 ### Projets, groupes et hôtes (décision du 2026-12-06)
