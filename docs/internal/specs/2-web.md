@@ -704,6 +704,21 @@ toujours globale.
   - nettoyage des worktrees de sessions fusionnées ;
   - un hôte hors ligne garde ses sessions en pause, sans rien perdre ;
   - ajout par `tmrw remote add <hôte>` (SSH ; aucun code à saisir).
+  - **routage** (décision « Projets, groupes et hôtes ») : une nouvelle session part sur l'hôte choisi, sinon
+    l'hôte préféré du projet ou de son groupe s'il est en ligne et a de la place, sinon l'hôte en ligne qui a
+    le plus de places libres, le poste d'abord ; les places libres d'un hôte sont son propre plafond
+    (`maxConcurrent`, publié dans son état) moins ses sessions en cours ; la route et les places sont
+    montrées et modifiables avant le départ (Nouvelle session, `tmrw --host <hôte>`, `tmrw --bg`) ;
+  - **copie par hôte** : un projet garde une copie par hôte, au même chemin relatif au workspace ; une session
+    qui part sur un hôte sans copie la crée (clone du remote GitHub, sinon bundle poussé par SSH) ;
+  - **sessions distantes** : la Vue et Sessions les listent avec leur hôte ; leur page de revue montre le diff
+    que le daemon de l'hôte donne (`session.diff`), sans rien récupérer ; à la fin d'un tour avec de nouveaux
+    commits, ou quand la livraison est demandée, le poste fait revenir la branche (`session.return` : poussée
+    au remote par l'hôte, sinon récupérée par SSH), une seule fois par tête ;
+  - **comptes délégués** : le poste garde seul le jeton de renouvellement ; à chaque passage sur un hôte il
+    pousse un jeton d'accès frais dès qu'il reste moins d'un quart de sa durée de vie à celui de l'hôte, et dès
+    que l'hôte revient en ligne ; coupé du poste, l'hôte vit sur son jeton en cours ; les clés API se copient
+    telles quelles.
 - **Appareils** (authentification décidée le 2026-12-03) :
   - `tmrw web` ouvre `http://127.0.0.1:<port>/pair#<code>` : lien d'appairage à usage unique, valable 5 min ;
   - le téléphone suit le même chemin par QR code (`tmrw web pair` dans le terminal, ou ici) ;
