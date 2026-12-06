@@ -36,8 +36,8 @@ const AT_WORK: Localized = Localized::new("au travail", "working");
 const WAITS: Localized = Localized::new("t'attend", "waits for you");
 const AGENTS: Localized = Localized::new("{} agents", "{} agents");
 const AGENT: Localized = Localized::new("1 agent", "1 agent");
-const QUEUED: Localized = Localized::new("en file : {}", "queued: {}");
-const QUEUED_AFTER: Localized = Localized::new("après le tour : {}", "after the turn: {}");
+const QUEUED: Localized = Localized::new("en file{}", "queued{}");
+const QUEUED_AFTER: Localized = Localized::new("après le tour{}", "after the turn{}");
 const CHANGED_FILES: Localized = Localized::new("{} modifiés", "{} changed");
 const BLOCKED: Localized = Localized::new("Bloqué", "Blocked");
 const ALLOWED: Localized = Localized::new("Autorisé", "Allowed");
@@ -74,7 +74,6 @@ const JUST_NOW: Localized = Localized::new("à l'instant", "just now");
 const MINUTES_AGO: Localized = Localized::new("il y a {} min", "{} min ago");
 const HOURS_AGO: Localized = Localized::new("il y a {} h", "{} h ago");
 const DAYS_AGO: Localized = Localized::new("il y a {} j", "{} d ago");
-const QUEUED_COUNT: Localized = Localized::new("{} en file", "{} queued");
 const PACE: Localized = Localized::new("→ limite {}", "→ limit {}");
 const PACE_DETAIL: Localized = Localized::new(
     "à ce rythme : limite à {}, {} avant la remise à zéro",
@@ -196,11 +195,12 @@ pub fn more_failures(lang: Lang, count: usize) -> String {
     fill(MORE_FAILURES, lang, count)
 }
 
-/// `queued: also check the CLI`, or `after the turn: …` for one held for the end of the turn.
-pub fn queued(lang: Lang, text: &str, after_turn: bool) -> String {
+/// What a waiting prompt shows beside it: `queued`, or `after the turn` for one held for the end
+/// of the turn.
+pub fn queued(lang: Lang, after_turn: bool) -> String {
     match after_turn {
-        true => fill(QUEUED_AFTER, lang, text),
-        false => fill(QUEUED, lang, text),
+        true => fill(QUEUED_AFTER, lang, ""),
+        false => fill(QUEUED, lang, ""),
     }
 }
 
@@ -305,11 +305,6 @@ pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64)
-}
-
-/// `2 queued`.
-pub fn queued_count(lang: Lang, count: usize) -> String {
-    fill(QUEUED_COUNT, lang, count)
 }
 
 /// One window of quota, its bar marked where the use would be at an even pace:

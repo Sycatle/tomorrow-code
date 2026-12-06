@@ -8,7 +8,9 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tmrw_config::Lang;
-use tmrw_core::{Activity, Change, Question, Refusal, RuleScope, Severity, StepState, Topic};
+use tmrw_core::{
+    Activity, Change, Question, QueuedPrompt, Refusal, RuleScope, Severity, StepState, Topic,
+};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::agents_panel::Drawn;
@@ -169,6 +171,12 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     let flat = app.spinner().flat();
     let cursor = app.transcript_cursor();
     let selection = app.selection().cloned();
+    // The prompts that wait, each in full at the bottom, greyed until they are sent.
+    let waiting: Vec<Line> = app
+        .queued()
+        .iter()
+        .flat_map(|prompt| queued_lines(prompt, width, theme, lang))
+        .collect();
     let (conversation, cache, viewport, links) = app.render_parts();
     let raw = conversation.raw();
     let mut starts = Vec::with_capacity(conversation.entries().len());
@@ -179,6 +187,8 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
             shown_lines(conversation.shown(at), width, theme, lang, raw, flat, links)
         });
     }
+    let waits_from = total;
+    total += waiting.len();
     if let Some((at, true)) = cursor {
         viewport.reveal(starts[at], element_rows(cache.lines(at)), total, height);
     }
@@ -215,6 +225,11 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
             }
             _ => shown.extend_from_slice(&lines[from..to]),
         }
+    }
+    let from = first.max(waits_from) - waits_from;
+    let to = end.min(total).saturating_sub(waits_from);
+    if from < to {
+        shown.extend_from_slice(&waiting[from..to]);
     }
     let widths: Vec<usize> = shown.iter().map(Line::width).collect();
     frame.render_widget(Paragraph::new(shown), area);
@@ -1327,6 +1342,31 @@ fn prompt_lines(
             line.patch_style(Style::new().bg(theme.surface))
         })
         .collect()
+}
+
+/// The rows of a prompt that waits in the queue: a prompt as it will show once sent, greyed,
+/// with what it waits for at the right of the first.
+fn queued_lines(
+    prompt: &QueuedPrompt,
+    width: usize,
+    theme: Theme,
+    lang: Lang,
+) -> Vec<Line<'static>> {
+    let label = narration::queued(lang, prompt.after_turn());
+    let text = prompt
+        .text()
+        .lines()
+        .map(clean)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut lines = prompt_lines(&text, Some(label), width, theme);
+    for line in &mut lines {
+        for span in &mut line.spans {
+            span.style = span.style.fg(theme.dim).remove_modifier(Modifier::BOLD);
+        }
+    }
+    lines.push(Line::from(""));
+    lines
 }
 
 /// Coloured runs cut into rows of `width` columns, at any character.
@@ -2574,12 +2614,6 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
                 dim,
             ));
         }
-        if !app.queued().is_empty() {
-            extra.push(Span::styled(
-                format!("  ↳ {}", narration::queued_count(lang, app.queued().len())),
-                dim,
-            ));
-        }
         let background = app.tasks().running().count();
         if background > 0 {
             extra.push(Span::styled(format!("  ◷ {background} bg"), dim));
@@ -2589,17 +2623,6 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
         line.spans.extend(extra);
         rows.push(line);
         return rows;
-    }
-    for prompt in app.queued() {
-        let first = prompt.text().lines().next().unwrap_or_default();
-        let line = narration::queued(lang, &clean(first), prompt.after_turn());
-        rows.push(Line::styled(
-            format!(
-                "↳ {}",
-                wrap::truncate(&line, width.saturating_sub(2).max(1))
-            ),
-            dim,
-        ));
     }
     if let Some(plan) = conversation.plan() {
         rows.push(plan_line(plan, width, theme, lang));
@@ -3743,7 +3766,7 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
     }
 
     #[test]
-    fn the_queued_prompts_stand_first_over_the_input() {
+    fn the_queued_prompts_show_in_full_at_the_bottom_of_the_conversation() {
         let mut app = app();
         team_at_work(&mut app);
         queued(&mut app, "also check the CLI --since flag\nand the docs");
@@ -3753,9 +3776,11 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
         let rows: Vec<&str> = screen.split('\n').collect();
         let at = rows
             .iter()
-            .position(|row| row.trim_end() == "↳ queued: also check the CLI --since flag")
+            .position(|row| row.starts_with("› also check the CLI --since flag"))
             .expect(&screen);
-        assert!(rows[at + 1].starts_with("☐ Plan 1/3"), "{screen}");
+        assert!(rows[at].trim_end().ends_with("queued"), "{screen}");
+        assert!(rows[at + 1].starts_with("  and the docs"), "{screen}");
+        assert!(!screen.contains("↳"), "{screen}");
     }
 
     #[test]
@@ -3772,22 +3797,23 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
 
         let screen = screen(&mut app, 80, 45);
 
-        assert!(
-            screen.contains("↳ after the turn: then the docs"),
-            "{screen}"
-        );
+        let row = screen
+            .split('\n')
+            .find(|row| row.starts_with("› then the docs"))
+            .expect(&screen);
+        assert!(row.trim_end().ends_with("after the turn"), "{screen}");
     }
 
     #[test]
-    fn a_short_terminal_counts_the_queued_prompts() {
+    fn a_short_terminal_shows_the_queued_prompts_in_full_too() {
         let mut app = app();
         team_at_work(&mut app);
         queued(&mut app, "also check the CLI");
 
         let screen = screen(&mut app, 100, 20);
 
-        assert!(!screen.contains("queued: also"), "{screen}");
-        assert!(screen.contains("● 2 agents  ↳ 1 queued"), "{screen}");
+        assert!(screen.contains("› also check the CLI"), "{screen}");
+        assert!(!screen.contains("1 queued"), "{screen}");
     }
 
     #[test]
