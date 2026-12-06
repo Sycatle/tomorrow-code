@@ -62,17 +62,17 @@ le lot 15 du cadrage passe après la phase 3.
 
 Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, récit du TUI ». TUI et web dans le même lot.
 
-- [ ] U1. Boucle : le sandbox ignore un chemin absent au lieu d'échouer (`…/.claude`) ; une erreur d'outil revient au
+- [x] U1. Boucle : le sandbox ignore un chemin absent au lieu d'échouer (`…/.claude`) ; une erreur d'outil revient au
   modèle sans figer la boucle ; tout arrêt de sous-agent est journalisé et notifié au parent. Rejouer le cas `d9ed2007`.
-- [ ] U2. File : point sûr élargi (fin de chaque outil, fin du streaming), latence mesurée avant et après ; messages en
+- [x] U2. File : point sûr élargi (fin de chaque outil, fin du streaming), latence mesurée avant et après ; messages en
   attente en bulles grisées en bas du récit, jamais en compteur.
-- [ ] U3. Sous-agents : ligne vivante par agent (action en langage humain, durée, dernier outil, état coloré) et récit
+- [x] U3. Sous-agents : ligne vivante par agent (action en langage humain, durée, dernier outil, état coloré) et récit
   complet en direct (Ctrl-T ou Entrée, clic dans le web).
-- [ ] U4. Historique : les tours finis gardent demande et réponse ; seules les étapes d'outils se replient.
-- [ ] U5. Titres : libellé humain par outil, champ `description` écrit par le modèle sur chaque appel, repli par
+- [x] U4. Historique : les tours finis gardent demande et réponse ; seules les étapes d'outils se replient.
+- [x] U5. Titres : libellé humain par outil, champ `description` écrit par le modèle sur chaque appel, repli par
   règle ; plus aucun nom d'outil brut dans le récit.
-- [ ] U6. En-tête Horizon en tête du récit, qui défile avec lui.
-- [ ] U7. Démon : installation proposée par le TUI, la PWA et `tmrw doctor` quand un démon `transient` tourne sans
+- [x] U6. En-tête Horizon en tête du récit, qui défile avec lui.
+- [x] U7. Démon : installation proposée par le TUI, la PWA et `tmrw doctor` quand un démon `transient` tourne sans
   service ; `tmrw daemon install` reprend la main du démon `transient` (sessions transmises) ; activation par socket
   systemd du port web ; l'unité garde `--log-file`. À placer juste après U1.
 
