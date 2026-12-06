@@ -119,6 +119,12 @@ export const fr = {
   "ask.ok": "Valider",
   "ask.cancel": "Annuler",
   "state.error": "Le daemon a répondu par une erreur. Les données affichées sont les dernières reçues.",
+  "service.title": "Le daemon tourne sans service",
+  "service.detail":
+    "Un redémarrage l'arrête et l'app reste hors ligne. Installé, il démarre seul, à la première connexion.",
+  "service.install": "Installer",
+  "service.decline": "Plus tard",
+  "service.installing": "Installation du service · les sessions de fond passent au service",
   "state.offline": "Hors ligne. Dernier état reçu, actions désactivées, reconnexion automatique.",
   "state.retry": "Réessayer",
   "state.simulated": "État simulé : {state}",

@@ -1005,6 +1005,12 @@ svg.i {
   color: var(--strong);
   border-bottom: 1px solid var(--border);
 }
+.banner.soft {
+  background: var(--surface);
+}
+.banner.soft .i {
+  color: var(--muted);
+}
 .banner[hidden] {
   display: none;
 }

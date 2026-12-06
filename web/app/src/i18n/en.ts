@@ -120,6 +120,12 @@ export const en: Record<CoreKey, string> = {
   "ask.ok": "OK",
   "ask.cancel": "Cancel",
   "state.error": "The daemon answered with an error. Showing the last data received.",
+  "service.title": "The daemon runs without the service",
+  "service.detail":
+    "A reboot stops it and the app stays offline. Installed, it starts on its own, at the first connection.",
+  "service.install": "Install",
+  "service.decline": "Not now",
+  "service.installing": "Installing the service · the background sessions move to it",
   "state.offline": "Offline. Last state received, actions disabled, reconnecting automatically.",
   "state.retry": "Retry",
   "state.simulated": "Simulated state: {state}",

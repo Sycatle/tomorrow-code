@@ -373,38 +373,6 @@ export default function Systeme() {
         <Show when={report()}>
           {(r) => (
             <>
-              <Show when={r().service_offer}>
-                <section class="section" id="service">
-                  <div class="label">{t("sys.service")}</div>
-                  <div class="list maint">
-                    <div class="row">
-                      <span>
-                        <b>{t("sys.service_title")}</b>
-                        <small>{t("sys.service_detail")}</small>
-                      </span>
-                      <button
-                        class="btn sm"
-                        type="button"
-                        onClick={() => {
-                          void send({ cmd: "answer_service_offer", install: true }).then(() => refetch());
-                          toast(t("sys.service_installing"));
-                        }}
-                      >
-                        {t("sys.service_install")}
-                      </button>
-                      <button
-                        class="btn sm ghost"
-                        type="button"
-                        onClick={() =>
-                          void send({ cmd: "answer_service_offer", install: false }).then(() => refetch())
-                        }
-                      >
-                        {t("sys.service_decline")}
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              </Show>
               <section class="section" id="hotes">
                 <div class="label">
                   {t("sys.hosts")} <span class="n">{r().hosts.length}</span>
