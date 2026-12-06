@@ -162,6 +162,10 @@ const FRENCH: &[(&str, &str)] = &[
         "plugin",
         "Gère plugins et marketplaces (/plugin install|enable|disable|uninstall|update|marketplace …)",
     ),
+    (
+        "project",
+        "new <nom> · add [chemin] · clone <dépôt> · list · remove [projet]",
+    ),
     ("pwd", "Affiche le dossier de travail"),
     (
         "rate-limit-options",
