@@ -24,6 +24,7 @@ import {
   setMoreOpen,
   setPaletteOpen,
 } from "../ui";
+import { Ask } from "./Ask";
 import { Banners } from "./Banners";
 import { setFavicon } from "./favicon";
 import { KeyHelp } from "./KeyHelp";
@@ -190,6 +191,7 @@ export function Shell() {
           <NewProject />
         </Suspense>
       </Show>
+      <Ask />
       <Toasts />
     </div>
   );

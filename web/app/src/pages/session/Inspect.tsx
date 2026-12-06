@@ -7,7 +7,7 @@ import type { Step } from "../../gen/Step";
 import { t } from "../../i18n";
 import { navigate } from "../../router";
 import { Icon } from "../../shell/Icon";
-import { toast } from "../../ui";
+import { ask, toast } from "../../ui";
 import { Rich } from "./Rich";
 import { Part, splitSides } from "./Step";
 
@@ -202,8 +202,8 @@ function Review(props: { d: SessionDetail; turn: number; onClose: () => void }) 
     void send({ cmd: "session", session: props.d.head.id, command: { type: "revert", path, hunk } });
     toast(t("session.review.reverted", { path }));
   };
-  const comment = () => {
-    const text = prompt(t("session.review.comment"));
+  const comment = async () => {
+    const text = await ask(t("session.review.comment"));
     if (text) void send({ cmd: "session", session: props.d.head.id, command: { type: "prompt", text } });
   };
   const keys = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();

@@ -56,3 +56,31 @@ export const [sessionCommands, setSessionCommands] = createSignal<{ name: string
 export const [composerInsert, setComposerInsert] = createSignal<string | null>(null);
 export const [contextOpen, setContextOpen] = createSignal(false);
 export const [newProjectOpen, setNewProjectOpen] = createSignal(false);
+
+/** A question of the app in its own modal: a text to type, or one of `choices` to pick. */
+export interface AskRequest {
+  title: string;
+  value: string;
+  choices: string[];
+  answer: (value: string | null) => void;
+}
+export const [asking, setAsking] = createSignal<AskRequest | null>(null);
+
+/** Asks `title` in the modal of the app; `null` when the person cancels. */
+export function ask(
+  title: string,
+  opts: { value?: string; choices?: string[] } = {},
+): Promise<string | null> {
+  asking()?.answer(null);
+  return new Promise((resolve) =>
+    setAsking({
+      title,
+      value: opts.value ?? "",
+      choices: opts.choices ?? [],
+      answer: (value) => {
+        setAsking(null);
+        resolve(value);
+      },
+    }),
+  );
+}

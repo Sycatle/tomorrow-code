@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { BUILD, GLOBAL, GLOBAL_ONLY_IN_PROJECT, NEW_SESSION, type Page, PILOT } from "../nav";
 import { href, path, project } from "../router";
 import { cycleTheme } from "../theme";
-import { setNewProjectOpen, setPaletteOpen } from "../ui";
+import { ask, setNewProjectOpen, setPaletteOpen, toast } from "../ui";
 import { ContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
@@ -66,16 +66,24 @@ export function Rail() {
   };
   const answer = (proposal: ProjectProposal, accept: boolean) =>
     change({ cmd: "answer_proposal", key: proposal.key, accept });
-  const rename = (group: ProjectGroup) => {
-    const name = prompt(t("nav.group_rename"), group.name)?.trim();
+  /** Sends `command` once the delay to undo is over, like the Inbox. */
+  const later = (message: string, command: Parameters<typeof send>[0]) =>
+    toast(message, { undo: () => {}, commit: () => void change(command) });
+  const rename = async (group: ProjectGroup) => {
+    const name = await ask(t("nav.group_rename"), { value: group.name });
     if (name && name !== group.name) void change({ cmd: "rename_group", group: group.id, name });
   };
-  const merge = (group: ProjectGroup) => {
+  const merge = async (group: ProjectGroup) => {
     const others = (registry()?.groups ?? []).filter((g) => g.id !== group.id);
     if (others.length === 0) return;
-    const name = prompt(t("nav.group_merge", { names: others.map((g) => g.name).join(", ") }))?.trim();
-    const from = others.find((g) => g.name.toLowerCase() === name?.toLowerCase());
-    if (from) void change({ cmd: "merge_groups", into: group.id, from: from.id });
+    const name = await ask(t("nav.group_merge"), { choices: others.map((g) => g.name) });
+    const from = others.find((g) => g.name === name);
+    if (from)
+      later(t("nav.merged", { from: from.name, into: group.name }), {
+        cmd: "merge_groups",
+        into: group.id,
+        from: from.id,
+      });
   };
   /** Sends the settings of `group` with `patch` applied; an empty field leaves it to the user. */
   const setGroup = (
@@ -98,12 +106,21 @@ export function Rail() {
     registry()?.projects.find((x) => x.id === p.id || x.copies.some((c) => c.path === p.path));
   const detach = (p: Project) => {
     const r = registered(p);
-    if (r?.group) void change({ cmd: "detach_project", group: r.group, project: r.id });
+    if (r?.group)
+      later(t("nav.detached", { name: projectName(p.id) }), {
+        cmd: "detach_project",
+        group: r.group,
+        project: r.id,
+      });
   };
   const archive = (p: Project) => {
     const r = registered(p);
-    if (r && confirm(t("nav.archive_confirm", { name: projectName(p.id) })))
-      void change({ cmd: "archive_project", project: r.id, archived: true });
+    if (r)
+      later(t("nav.archived", { name: projectName(p.id) }), {
+        cmd: "archive_project",
+        project: r.id,
+        archived: true,
+      });
   };
   const projectRow = (p: Project) => (
     <div class="proj-row">

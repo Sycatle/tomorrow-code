@@ -1,6 +1,6 @@
 import { send } from "../../data";
 import { t } from "../../i18n";
-import { toast } from "../../ui";
+import { ask, toast } from "../../ui";
 
 /** `/rename`, the title of the header: names the session, `/resume` and `-r` find it by it. */
 export async function renameSession(session: string, name: string) {
@@ -10,7 +10,7 @@ export async function renameSession(session: string, name: string) {
 }
 
 /** Asks for the name in place of the title, then renames. */
-export function askRename(session: string, current: string) {
-  const name = window.prompt(t("session.rename_prompt"), current);
+export async function askRename(session: string, current: string) {
+  const name = await ask(t("session.rename_prompt"), { value: current });
   if (name !== null && name.trim() !== current) void renameSession(session, name);
 }
