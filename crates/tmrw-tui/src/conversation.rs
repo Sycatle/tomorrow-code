@@ -1803,7 +1803,6 @@ fn wait_reason(kind: tmrw_provider::ErrorKind) -> Option<&'static str> {
     }
 }
 
-
 /// What `git show` says of the commit `sha`, in `repo` or the folder of the session, cut to
 /// [`DIFF_LINES`] lines.
 fn commit_diff(sha: &str, repo: Option<&str>) -> String {
@@ -1816,7 +1815,9 @@ fn commit_diff(sha: &str, repo: Option<&str>) -> String {
         .stdin(std::process::Stdio::null())
         .output();
     let text = match output {
-        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout).into_owned(),
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        }
         Ok(output) => String::from_utf8_lossy(&output.stderr).into_owned(),
         Err(error) => error.to_string(),
     };

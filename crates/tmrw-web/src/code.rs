@@ -94,7 +94,10 @@ impl Code {
         }
         let mut text = self.git(&["show", "--no-color", "--stat", "--patch", sha, "--"])?;
         if text.len() > PROOF_MAX {
-            let cut = (0..=PROOF_MAX).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0);
+            let cut = (0..=PROOF_MAX)
+                .rev()
+                .find(|at| text.is_char_boundary(*at))
+                .unwrap_or(0);
             text.truncate(cut);
             text.push_str("\n…");
         }
@@ -431,7 +434,10 @@ mod tests {
 
         let head = code.git(&["rev-parse", "HEAD"]).unwrap();
         let shown = code.show_commit(head.trim()).unwrap();
-        assert!(shown.contains("change line 20") && shown.contains("+changed"), "{shown}");
+        assert!(
+            shown.contains("change line 20") && shown.contains("+changed"),
+            "{shown}"
+        );
         assert!(code.show_commit("--output=/tmp/x").is_err());
         std::fs::write(root.join("shot.png"), b"png").unwrap();
         let shot = root.join("shot.png").display().to_string();

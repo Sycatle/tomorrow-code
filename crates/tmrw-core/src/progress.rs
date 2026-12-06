@@ -636,7 +636,10 @@ mod tests {
         let now = Instant::now();
         let mut watch = ProgressWatch::new(PROGRESS_INTERVAL, now);
         watch.observe(&started(), now);
-        watch.observe(&plan(&[("a", "running", None), ("b", "pending", None)]), now);
+        watch.observe(
+            &plan(&[("a", "running", None), ("b", "pending", None)]),
+            now,
+        );
         let step = |text: &str, proofs| {
             serde_json::from_value(json!({"text": text, "state": "done", "proofs": proofs}))
                 .expect("step")

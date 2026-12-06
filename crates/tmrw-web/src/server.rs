@@ -677,7 +677,10 @@ async fn code_search(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>
 
 /// The diff of a commit that proves work done (`q` is its sha).
 async fn code_commit(State(app): State<Arc<App>>, Query(query): Query<CodeQuery>) -> Response {
-    on_code(&app, query.p.as_deref(), move |code, _| code.show_commit(&query.q)).await
+    on_code(&app, query.p.as_deref(), move |code, _| {
+        code.show_commit(&query.q)
+    })
+    .await
 }
 
 /// The image of a capture that proves work done, when it lies in the project.
