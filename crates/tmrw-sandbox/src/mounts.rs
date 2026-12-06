@@ -30,9 +30,7 @@ impl Stubs {
 impl Drop for Stubs {
     fn drop(&mut self) {
         for stub in &self.0 {
-            let empty =
-                std::fs::symlink_metadata(stub).is_ok_and(|meta| meta.is_file() && meta.len() == 0);
-            if empty {
+            if is_empty_file(stub) {
                 let _ = std::fs::remove_file(stub);
             }
         }
@@ -63,7 +61,7 @@ impl Plan {
         // Last, so that no writable bind brings a credential back.
         for (real, copy) in &scope.masked_files {
             plan.args
-                .extend(["--ro-bind".into(), copy.into(), real.into()]);
+                .extend(["--ro-bind-try".into(), copy.into(), real.into()]);
         }
         plan
     }
@@ -97,14 +95,14 @@ impl Plan {
         for (path, hide) in read_masks(scope) {
             match hide {
                 true => self.hide(&path),
-                false => self.bind("--ro-bind", &path),
+                false => self.bind("--ro-bind-try", &path),
             }
         }
     }
 
     fn bind_writable(&mut self, roots: &[PathBuf]) {
         for path in roots {
-            self.bind("--bind", path);
+            self.bind("--bind-try", path);
         }
     }
 
@@ -130,19 +128,25 @@ impl Plan {
             if !roots.iter().any(|root| path.starts_with(root)) {
                 continue;
             }
-            match path.canonicalize() {
-                Ok(real) => self.bind("--ro-bind", &real),
+            match path.canonicalize().ok() {
+                // An empty file may be the stub of a concurrent command, removed when it ends:
+                // `/dev/null` is mounted over it rather than binding a source that may vanish.
+                Some(real) if is_empty_file(&real) => {
+                    self.args
+                        .extend(["--ro-bind".into(), "/dev/null".into(), real.into()])
+                }
+                Some(real) => self.bind("--ro-bind-try", &real),
                 // Mounting `/dev/null` there keeps a command from creating the path. The
                 // directory it lives in must exist, or `bwrap` would create that one too.
                 // Under a read-only directory, a missing path is protected already, and `bwrap`
                 // could not create its mount point there.
-                Err(_) if Self::under_read_only(path, &denied, roots) => {}
-                Err(_) if path.parent().is_some_and(Path::is_dir) => {
+                None if Self::under_read_only(path, &denied, roots) => {}
+                None if path.parent().is_some_and(Path::is_dir) => {
                     self.args
                         .extend(["--ro-bind".into(), "/dev/null".into(), path.into()]);
                     self.stubs.0.push(path.clone());
                 }
-                Err(_) => {}
+                None => {}
             }
         }
     }
@@ -161,7 +165,7 @@ impl Plan {
 
     fn mount_runtime(&mut self, scope: &FilesystemScope, layout: &Layout) {
         // The runtime directory is read-only: connecting to the socket needs no write access.
-        self.bind("--ro-bind", layout.runtime);
+        self.bind("--ro-bind-try", layout.runtime);
         self.args.extend([
             "--ro-bind".into(),
             layout.helper.into(),
@@ -171,6 +175,8 @@ impl Plan {
         ]);
     }
 
+    /// Binds a host path onto itself. `flag` is a `-try` variant: a path removed since the plan
+    /// was built is skipped by `bwrap` instead of failing the command.
     fn bind(&mut self, flag: &str, path: &Path) {
         self.args.extend([flag.into(), path.into(), path.into()]);
     }
@@ -230,6 +236,10 @@ fn read_masks(scope: &FilesystemScope) -> Vec<(PathBuf, bool)> {
     masks
 }
 
+fn is_empty_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == 0)
+}
+
 fn existing(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths
         .iter()
@@ -265,17 +275,13 @@ mod tests {
         let path = cwd_path.to_string_lossy();
         assert!(has(&["--ro-bind", "/", "/"]));
         assert!(has(&["--unshare-net"]));
-        assert!(has(&["--bind", &path, &path]));
-        assert!(has(&[
-            "--ro-bind",
-            &format!("{path}/.env"),
-            &format!("{path}/.env")
-        ]));
+        assert!(has(&["--bind-try", &path, &path]));
+        assert!(has(&["--ro-bind", "/dev/null", &format!("{path}/.env")]));
         // `.claude` does not exist: it is mounted over so that a command cannot create it.
         assert!(has(&["--ro-bind", "/dev/null", &format!("{path}/.claude")]));
         assert_eq!(plan.stubs.as_slice(), [cwd_path.join(".claude")]);
         // The protected paths come after the bind of the working directory.
-        let bind_at = args.iter().position(|arg| arg == "--bind").unwrap();
+        let bind_at = args.iter().position(|arg| arg == "--bind-try").unwrap();
         let env_at = args
             .iter()
             .position(|arg| *arg == format!("{path}/.env"))
@@ -286,6 +292,42 @@ mod tests {
         let plan = Plan::build(&scope, &layout);
         assert!(plan.args.iter().any(|arg| arg == "--bind"));
         assert!(plan.stubs.as_slice().is_empty());
+    }
+
+    #[test]
+    fn a_stub_left_by_a_concurrent_command_is_never_a_bind_source() {
+        let cwd = tempfile::tempdir().unwrap();
+        let cwd_path = cwd.path().canonicalize().unwrap();
+        std::fs::write(cwd_path.join(".claude"), "").unwrap();
+        let mut scope = FilesystemScope::new(cwd_path.clone()).unwrap();
+        scope.protected = ProtectedPaths::only(vec![cwd_path.join(".claude")]);
+        let runtime = tempfile::tempdir().unwrap();
+        let layout = Layout {
+            runtime: runtime.path(),
+            helper: Path::new("/usr/bin/true"),
+        };
+        let plan = Plan::build(&scope, &layout);
+        assert!(
+            plan.stubs.as_slice().is_empty(),
+            "the stub is not ours to remove"
+        );
+        let args = plan
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let claude = format!("{}/.claude", cwd_path.display());
+        assert!(
+            args.windows(3)
+                .any(|w| w == ["--ro-bind", "/dev/null", claude.as_str()])
+        );
+        assert!(
+            !args
+                .windows(2)
+                .any(|w| w[0].ends_with("bind-try") && w[1] == claude)
+        );
+        // Every other source is skipped by `bwrap` if it disappears.
+        assert!(!args.windows(2).any(|w| w[0] == "--bind"));
     }
 
     #[test]
@@ -333,13 +375,16 @@ mod tests {
             at(repo.join(".git")),
         );
 
-        assert!(has(&["--bind", &tree, &tree]));
-        assert!(has(&["--bind", &git, &git]));
-        assert!(!has(&["--bind", &repo_s, &repo_s]), "the launch directory");
+        assert!(has(&["--bind-try", &tree, &tree]));
+        assert!(has(&["--bind-try", &git, &git]));
+        assert!(
+            !has(&["--bind-try", &repo_s, &repo_s]),
+            "the launch directory"
+        );
         let hooks = at(repo.join(".git/hooks"));
-        assert!(has(&["--ro-bind", &hooks, &hooks]));
+        assert!(has(&["--ro-bind-try", &hooks, &hooks]));
         let env = at(worktree.join(".env"));
-        assert!(has(&["--ro-bind", &env, &env]));
+        assert!(has(&["--ro-bind", "/dev/null", &env]));
         assert!(has(&["--chdir", &tree]));
     }
 }
