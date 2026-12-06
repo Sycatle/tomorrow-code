@@ -1442,6 +1442,9 @@ multi-hôte absent, création et import pénibles.
   sans rien récupérer.
 - **Ajout d'hôte :** `tmrw remote add <hôte>` ou Système > Hôtes, bootstrap complet par SSH : binaire signé de la
   bonne architecture, service, mises à jour, comptes choisis transmis ; l'hôte apparaît en ligne.
+- **Comptes OAuth sur plusieurs hôtes (précisé le même jour) :** le daemon du poste détient seul le jeton de
+  renouvellement ; un hôte lui demande un jeton d'accès frais par le pont SSH ; coupé du poste, il vit sur le jeton en
+  cours. Les clés API se copient telles quelles.
 - **Création :** `tmrw project new|add|clone`, `/project` dans le TUI et « Nouveau projet » dans le web (groupe, hôte,
   nom, dépôt GitHub privé dans l'org du groupe en option, CLAUDE.md de départ). `tmrw` lancé dans un dépôt inconnu
   l'ajoute d'office et le signale d'une ligne discrète, avec la touche pour le retirer (précisé le même jour).

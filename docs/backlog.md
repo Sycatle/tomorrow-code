@@ -111,6 +111,8 @@ migration, la suite en dépend. TUI et web dans le même lot.
   comptes).
 - [ ] W5. Multi-hôte : routage (hôte préféré, places libres, choix affiché), clone automatique de la copie absente,
   retour du travail par le remote git ou par SSH, revue du diff à distance.
+- [ ] W5b. Comptes OAuth : le poste détient le jeton de renouvellement et distribue des jetons d'accès aux hôtes par le
+  pont SSH (W4 copie aujourd'hui le jeton de renouvellement).
 - [ ] W6. Objectifs et tickets multi-dépôts d'un groupe (une PR par dépôt, liées).
 
 ### Distribution et mises à jour (prioritaire, décision du 2026-12-05)
