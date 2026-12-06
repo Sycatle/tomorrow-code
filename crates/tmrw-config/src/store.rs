@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::config::{FILE, project_file};
+use crate::config::{FILE, ProjectFiles, project_file};
 use crate::jsonc;
 use crate::jsonc_edit::{Document, EditError};
 use crate::machine::Machine;
@@ -142,6 +142,9 @@ pub struct SettingsStore {
     schema: Schema,
     user_file: PathBuf,
     cwd: PathBuf,
+    /// The folder of the project's group, whose `.tmrw/tmrw.jsonc` comes between the user's file
+    /// and the project's.
+    group: Option<PathBuf>,
     /// When known, the settings that are `auto` say what they come to.
     machine: Option<Machine>,
 }
@@ -170,8 +173,18 @@ impl SettingsStore {
             schema,
             user_file: user_dir.join(FILE),
             cwd: cwd.to_path_buf(),
+            group: None,
             machine: None,
         }
+    }
+
+    /// The same store for a project of the group of `folder`: the group's `.tmrw/tmrw.jsonc` is
+    /// read over the user's file, under the project's. Its values count as the user's scope, the
+    /// one a project overrides; writes still go to the user's or the project's file.
+    #[must_use]
+    pub fn in_group(mut self, folder: &Path) -> Self {
+        self.group = Some(folder.to_path_buf());
+        self
     }
 
     /// The same store, with the machine that the `auto` settings are worked out from.
@@ -397,6 +410,10 @@ impl SettingsStore {
             },
             project: read_object(&self.file_of(&Scope::Project))?,
         };
+        if let Some(folder) = &self.group {
+            let shared = read_object(&ProjectFiles::of(folder).shared)?;
+            merge(&mut layers.user, shared);
+        }
         for (key, value) in overrides.into_iter().flat_map(|o| o.values()) {
             for layer in [&mut layers.user, &mut layers.project] {
                 layer[key.as_str()] = value.clone();
@@ -442,6 +459,18 @@ impl SettingsStore {
             resolved: None,
             origin,
         })
+    }
+}
+
+/// `over` laid on `under`, object by object: what `over` sets wins.
+fn merge(under: &mut Value, over: Value) {
+    match (under, over) {
+        (Value::Object(under), Value::Object(over)) => {
+            for (key, value) in over {
+                merge(under.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (under, over) => *under = over,
     }
 }
 
@@ -603,6 +632,23 @@ mod tests {
             };
             std::fs::read_to_string(file).unwrap()
         }
+    }
+
+    #[test]
+    fn the_group_file_comes_between_the_user_and_the_project() {
+        let dirs = Dirs::new();
+        let group = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(group.path().join(PROJECT_DIR)).unwrap();
+        std::fs::write(
+            group.path().join(PROJECT_DIR).join(FILE),
+            r#"{ "level": 7 }"#,
+        )
+        .unwrap();
+        let store = dirs.store(Schema::new(&LAYERED)).in_group(group.path());
+        dirs.write(&Scope::User, r#"{ "level": 2 }"#);
+        assert_eq!(store.get("level", None).unwrap().value(), Some(&json!(7)));
+        dirs.write(&Scope::Project, r#"{ "level": 3 }"#);
+        assert_eq!(store.get("level", None).unwrap().value(), Some(&json!(3)));
     }
 
     #[test]

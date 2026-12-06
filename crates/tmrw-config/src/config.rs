@@ -898,6 +898,21 @@ impl Config {
         }
     }
 
+    /// The same files, with those of the folder of the project's group (`.tmrw/tmrw.local.jsonc`,
+    /// `.tmrw/tmrw.jsonc`) between the project's and the user's: the group shares its autonomy,
+    /// its `maxConcurrent` and the rest with all its projects.
+    #[must_use]
+    pub fn in_group(mut self, folder: &Path) -> Self {
+        let group = ProjectFiles::of(folder);
+        let at = self.layers.len() - usize::from(self.user);
+        let read: Vec<Layer> = [group.local, group.shared]
+            .iter()
+            .filter_map(|file| Layer::read(file))
+            .collect();
+        self.layers.splice(at..at, read);
+        self
+    }
+
     /// The web server of the daemon, from the user file only: a repository never opens it.
     pub fn web(&self) -> Result<WebSettings, &ConfigError> {
         match self.layers.last().filter(|_| self.user) {
@@ -1272,6 +1287,21 @@ mod tests {
                 "y": { "local": true },
             })
         );
+    }
+
+    #[test]
+    fn the_group_folder_comes_between_the_user_and_the_project() {
+        let user = tempfile::tempdir().unwrap();
+        let group = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let load = || Config::load(project.path(), user.path()).in_group(group.path());
+        write(user.path(), r#"{ "autonomy": "balanced", "maxConcurrent": 8 }"#);
+        write_in_tmrw(group.path(), FILE, r#"{ "autonomy": "autonomous", "maxConcurrent": 2 }"#);
+        assert_eq!(load().autonomy().ok(), Some("autonomous"));
+        assert_eq!(load().max_concurrent().ok().flatten(), Some(2));
+        write_in_tmrw(project.path(), FILE, r#"{ "maxConcurrent": 3 }"#);
+        assert_eq!(load().max_concurrent().ok().flatten(), Some(3));
+        assert_eq!(load().autonomy().ok(), Some("autonomous"));
     }
 
     fn write_in_tmrw(dir: &Path, file: &str, text: &str) {

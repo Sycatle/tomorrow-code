@@ -222,6 +222,13 @@ async fn run() -> ExitCode {
             let machine = Probe::new(dirs.data()).full();
             let store =
                 SettingsStore::open(Schema::builtin(), &cwd, dirs.config()).with_machine(machine);
+            let store = match tmrw::projects::SessionGroup::of(dirs.data(), &cwd) {
+                Some(group) => match group.folder() {
+                    Some(folder) => store.in_group(folder),
+                    None => store,
+                },
+                None => store,
+            };
             let lang = store.lang(|var| std::env::var(var).ok());
             let code = settings::run(command, &store, lang, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)

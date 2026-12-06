@@ -2025,7 +2025,25 @@ fn share_of(data: &Path, project: &Path) -> Option<super::queue::Share> {
         return Some(super::queue::Share::new(places, vec![project.to_path_buf()]));
     }
     let group = crate::projects::SessionGroup::of(data, project)?;
-    let places = usize::try_from(group.group().settings().slots?).unwrap_or(usize::MAX);
+    // The places set on the group, else the `maxConcurrent` of its folder's `tmrw.jsonc`.
+    let places = match group.group().settings().slots {
+        Some(slots) => usize::try_from(slots).unwrap_or(usize::MAX),
+        None => {
+            let dirs = tmrw_config::Dirs::from_env().ok()?;
+            let folder = group.folder()?;
+            let effective = tmrw_config::SettingsStore::open(
+                tmrw_config::Schema::builtin(),
+                folder,
+                dirs.config(),
+            )
+            .get("maxConcurrent", None)
+            .ok()?;
+            matches!(effective.decided_by(), Some(tmrw_config::Scope::Project))
+                .then(|| effective.value()?.as_u64())
+                .flatten()
+                .and_then(|places| usize::try_from(places).ok())?
+        }
+    };
     let folders = group
         .paths()
         .iter()
@@ -2040,7 +2058,15 @@ pub(super) fn autonomy(root: &Path) -> Autonomy {
     let Ok(dirs) = tmrw_config::Dirs::from_env() else {
         return Autonomy::Cautious;
     };
-    autonomy_of(&tmrw_config::Config::load(root, dirs.config()))
+    let config = tmrw_config::Config::load(root, dirs.config());
+    let config = match crate::projects::SessionGroup::of(dirs.data(), root) {
+        Some(group) => match group.folder() {
+            Some(folder) => config.in_group(folder),
+            None => config,
+        },
+        None => config,
+    };
+    autonomy_of(&config)
 }
 
 fn autonomy_of(config: &tmrw_config::Config) -> Autonomy {
