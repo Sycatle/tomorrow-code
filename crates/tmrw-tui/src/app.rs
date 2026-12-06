@@ -269,6 +269,8 @@ pub struct App {
     /// What the last interruption left to choose, and its keys as the footer says them, until
     /// a turn starts.
     interrupted: Option<(Choices, String)>,
+    /// The offer of the service, over the input until it is answered.
+    service_offer: Option<Arc<dyn crate::host::ServiceOffer>>,
     /// The steps of the plan, as the core last told them.
     steps: Vec<PlanStep>,
     /// The team and the detailed plan stand over the conversation (Ctrl+T).
@@ -540,6 +542,7 @@ impl App {
             resume_point: None,
             day: None,
             interrupted: None,
+            service_offer: None,
             steps: Vec::new(),
             details: false,
             agent_cursor: 0,
@@ -1281,6 +1284,19 @@ impl App {
     pub fn with_onboarding(mut self, host: Arc<dyn crate::onboarding::Onboarding>) -> Self {
         self.welcome = self.welcome.take().map(|panel| panel.with_onboarding(host));
         self
+    }
+
+    /// A line over the input offers to install the service; `i` then Enter installs it, `n`
+    /// then Enter declines, and nothing waits on the answer.
+    #[must_use]
+    pub fn with_service_offer(mut self, offer: Arc<dyn crate::host::ServiceOffer>) -> Self {
+        self.service_offer = Some(offer);
+        self
+    }
+
+    /// Whether the offer of the service shows over the input.
+    pub(crate) fn offers_service(&self) -> bool {
+        self.service_offer.is_some()
     }
 
     pub(crate) fn welcome_panel(&self) -> Option<&WelcomePanel> {
@@ -3545,6 +3561,9 @@ impl App {
         if let Read::Taken(command) = self.after_interrupt(&action) {
             return command;
         }
+        if self.answer_service_offer(&action) {
+            return None;
+        }
         let scrolls = matches!(
             action,
             Action::ScrollUp(_) | Action::ScrollDown(_) | Action::PageUp | Action::PageDown
@@ -4614,6 +4633,29 @@ impl App {
         }
     }
 
+    /// Enter on an input that holds only `i` or `n` while the service is offered: the answer
+    /// goes to the host, which keeps it, and the offer leaves.
+    fn answer_service_offer(&mut self, action: &Action) -> bool {
+        let install = match (action, self.composer.single()) {
+            (Action::Submit, Some('i')) => true,
+            (Action::Submit, Some('n')) => false,
+            _ => return false,
+        };
+        let Some(offer) = self.service_offer.take() else {
+            return false;
+        };
+        self.composer.take();
+        self.suggestions = None;
+        match offer.answer(install) {
+            Ok(()) => self.notice(
+                Level::Info,
+                words::footer::service_answered(self.lang(), install),
+            ),
+            Err(error) => self.notice(Level::Error, error),
+        }
+        true
+    }
+
     /// Goes on with the turn the user interrupted: a turn opens on the core's own prompt.
     fn resume_turn(&mut self) -> Option<Command> {
         if self.stopped {
@@ -4959,6 +5001,32 @@ mod tests {
             effort: None,
         })
         .with_depth(tmrw_core::Depth::Direct)
+    }
+
+    #[derive(Debug)]
+    struct Offer(std::sync::Mutex<Vec<bool>>);
+
+    impl crate::host::ServiceOffer for Offer {
+        fn answer(&self, install: bool) -> Result<(), String> {
+            self.0.lock().unwrap().push(install);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_offer_of_the_service_takes_i_or_n_then_enter_and_leaves() {
+        let offer = Arc::new(Offer(Default::default()));
+        let mut app = app().with_service_offer(offer.clone());
+        assert!(app.offers_service());
+        type_text(&mut app, "is");
+        app.apply(Action::Submit);
+        assert!(app.offers_service(), "a longer text is a prompt");
+        app.composer.take();
+        type_text(&mut app, "i");
+        app.apply(Action::Submit);
+        assert!(!app.offers_service());
+        assert!(app.composer.is_empty());
+        assert_eq!(*offer.0.lock().unwrap(), vec![true]);
     }
 
     fn type_text(app: &mut App, text: &str) {

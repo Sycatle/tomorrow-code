@@ -291,6 +291,11 @@ pub async fn run(
         app = app.with_status_command(command);
     }
     if let Some(dirs) = &dirs {
+        // A transient daemon without the service: a line over the input offers it.
+        let offer = crate::daemon::ServiceOffer::new(dirs);
+        if offer.pending() {
+            app = app.with_service_offer(Arc::new(offer));
+        }
         let lang = interface.lang;
         let machine = match machine {
             Some(read) => tokio::time::timeout(MACHINE_WAIT, read).await.ok(),

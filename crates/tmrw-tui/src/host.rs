@@ -135,6 +135,13 @@ pub trait Wakeups: Send + Sync + fmt::Debug {
     fn next(&self) -> Option<u64>;
 }
 
+/// The offer to install the service while a transient daemon runs without one: answered once,
+/// and the host remembers the answer.
+pub trait ServiceOffer: Send + Sync + fmt::Debug {
+    /// Keeps the answer; `install` installs the service in the background.
+    fn answer(&self, install: bool) -> Result<(), String>;
+}
+
 pub trait SessionHost: Send + Sync + fmt::Debug {
     /// The models the session's provider serves, to choose from.
     fn models(&self) -> Vec<String>;

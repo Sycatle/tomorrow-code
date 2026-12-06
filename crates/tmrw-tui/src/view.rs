@@ -2619,10 +2619,25 @@ fn stack_rows(app: &App, width: usize, tall: bool) -> Vec<Line<'static>> {
         });
     let dim = Style::new().fg(theme.dim);
     // What waits for the user stays detailed, on a short terminal too.
-    let mut rows = dialog
-        .announced()
-        .map(|form| announce_rows(form, width, theme, lang))
-        .unwrap_or_default();
+    let mut rows: Vec<Line<'static>> = app
+        .offers_service()
+        .then(|| {
+            Line::styled(
+                wrap::truncate(
+                    &format!("⚠ {}", words::footer::service_offer(lang)),
+                    width.max(1),
+                ),
+                Style::new().fg(theme.warn),
+            )
+        })
+        .into_iter()
+        .collect();
+    rows.extend(
+        dialog
+            .announced()
+            .map(|form| announce_rows(form, width, theme, lang))
+            .unwrap_or_default(),
+    );
     rows.extend(
         dialog
             .waiting()

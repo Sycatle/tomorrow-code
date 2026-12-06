@@ -28,6 +28,7 @@ const OFFER_FILE: &str = "service-offer";
 pub const TRANSIENT_STOP: &str = "Background sessions still running will stop in about a minute. Run 'tmrw agents' to keep them.";
 
 /// The unit file and the systemd calls around it.
+#[derive(Debug)]
 pub struct Service {
     unit: PathBuf,
     socket: PathBuf,
@@ -166,6 +167,7 @@ impl Service {
 
 /// The offer to install the service while a transient daemon runs without one, which a reboot
 /// would kill: made by the TUI, the web and `tmrw doctor`, answered once and remembered.
+#[derive(Debug)]
 pub struct ServiceOffer {
     file: PathBuf,
     service: Service,
@@ -220,7 +222,7 @@ impl ServiceOffer {
             .map_err(|error| format!("cannot run tmrw daemon install: {error}"))
     }
 
-    /// Asks on the terminal, Enter meaning yes; for `tmrw doctor` and the opening of the TUI.
+    /// Asks on the terminal, Enter meaning yes; for `tmrw doctor`.
     pub fn ask(&self, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(), String> {
         let _ = write!(
             out,
@@ -244,6 +246,12 @@ impl ServiceOffer {
             }
         );
         Ok(())
+    }
+}
+
+impl tmrw_tui::ServiceOffer for ServiceOffer {
+    fn answer(&self, install: bool) -> Result<(), String> {
+        ServiceOffer::answer(self, install)
     }
 }
 

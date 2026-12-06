@@ -16,6 +16,18 @@ const PREPARING: Localized = Localized::new(
     "Un message se prépare : attends-le",
     "A message is being prepared: wait for it",
 );
+const SERVICE_OFFER: Localized = Localized::new(
+    "Le démon tourne sans service : un redémarrage l'arrête. i + entrée l'installe · n + entrée refuse",
+    "The daemon runs without the service: a reboot stops it. i + enter installs it · n + enter declines",
+);
+const SERVICE_INSTALLING: Localized = Localized::new(
+    "Installation du service : 'tmrw daemon status' dit quand il tourne",
+    "Installing the service: 'tmrw daemon status' tells when it runs",
+);
+const SERVICE_DECLINED: Localized = Localized::new(
+    "Service non installé ; 'tmrw daemon install' le fait plus tard",
+    "Not installed; 'tmrw daemon install' does it later",
+);
 const COPIED: Localized = Localized::new("Copié dans le presse-papiers", "Copied to clipboard");
 const SESSION_WAITS: Localized = Localized::new("{} t'attend", "{} waits");
 const WAKES: Localized = Localized::new("réveil à {}", "wakes at {}");
@@ -127,5 +139,18 @@ mod tests {
             quit_armed(Lang::Fr),
             "Appuie encore sur Ctrl-C pour quitter"
         );
+    }
+}
+
+/// The offer of the service, over the input, with its keys.
+pub(crate) fn service_offer(lang: Lang) -> &'static str {
+    SERVICE_OFFER.get(lang)
+}
+
+/// What the answer to the offer of the service did.
+pub(crate) fn service_answered(lang: Lang, install: bool) -> &'static str {
+    match install {
+        true => SERVICE_INSTALLING.get(lang),
+        false => SERVICE_DECLINED.get(lang),
     }
 }
