@@ -29,6 +29,7 @@ pub(crate) mod protocol;
 mod prs;
 mod pty;
 mod queue;
+pub(crate) mod quota;
 mod review;
 mod routines;
 mod routing;

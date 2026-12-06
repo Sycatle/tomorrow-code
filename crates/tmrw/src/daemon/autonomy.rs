@@ -66,6 +66,10 @@ pub(super) struct Executor {
     fast: bool,
     /// The model of each role of the engine.
     models: tmrw_core::RoleModels,
+    /// The queue « after the reopening »: the account the next item starts on.
+    quota: Option<Arc<super::quota::Steward>>,
+    /// The account the nodes start on while the default one is full.
+    account: Option<String>,
 }
 
 /// When a reversible recommendation filed at `now` applies by itself, as one a session parks.
@@ -139,7 +143,14 @@ impl Executor {
             federation,
             fast: true,
             models: tmrw_core::RoleModels::default(),
+            quota: None,
+            account: None,
         }
+    }
+
+    pub(super) fn with_quota(mut self, quota: Option<Arc<super::quota::Steward>>) -> Self {
+        self.quota = quota;
+        self
     }
 
     pub(super) async fn run(mut self) {
@@ -1011,6 +1022,19 @@ impl Executor {
     }
 
     async fn start_ready(&mut self, load: &Load) {
+        if let Some(quota) = &self.quota {
+            let rooms = super::quota::rooms(self.registry.path());
+            match quota.pick(&rooms) {
+                Ok(account) => self.account = account,
+                Err(reopens) => {
+                    let wait = format!("the usage windows are full: resumes at {}", hour(reopens));
+                    for node in self.graph.ready() {
+                        self.waits.insert(node.id, wait.clone());
+                    }
+                    return;
+                }
+            }
+        }
         // The ceiling counts the places of this machine; the nodes on a host have theirs there.
         let mut running = self
             .graph
@@ -1174,6 +1198,9 @@ impl Executor {
             .iter()
             .flat_map(|ticket| ["--ticket".to_owned(), ticket.clone()])
             .collect();
+        if let Some(account) = &self.account {
+            args.push(format!("--account={account}"));
+        }
         let mut prompt = node.title.clone();
         if node.kind == NodeKind::Plan {
             args.extend([
@@ -1333,6 +1360,19 @@ belongs to a fresh session: the journal is the memory, not this conversation.",
             git(&["status", "--short"])
         )
     }
+}
+
+/// `17:40`, the local hour of `at` (Unix seconds).
+fn hour(at: u64) -> String {
+    i64::try_from(at)
+        .ok()
+        .and_then(|at| jiff::Timestamp::from_second(at).ok())
+        .map(|at| {
+            at.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 /// What the machine and the subscription say now.

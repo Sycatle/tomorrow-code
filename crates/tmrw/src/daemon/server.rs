@@ -205,7 +205,10 @@ impl Supervisor {
     }
 
     /// Starts the executor of the task graph when the daemon has a journal to keep it in.
-    fn executor(&self) -> Option<tokio::task::JoinHandle<()>> {
+    fn executor(
+        &self,
+        steward: Option<Arc<super::quota::Steward>>,
+    ) -> Option<tokio::task::JoinHandle<()>> {
         let journal = self.paths.journal.as_ref()?;
         let graph = match tmrw_store::TaskGraph::open(journal) {
             Ok(graph) => graph,
@@ -262,7 +265,8 @@ impl Supervisor {
             federation,
         )
         .with_profile(&profile)
-        .with_models(models);
+        .with_models(models)
+        .with_quota(steward);
         Some(tokio::spawn(executor.run()))
     }
 
@@ -304,9 +308,23 @@ impl Supervisor {
     pub async fn serve(self) -> bool {
         self.state.jobs.recover();
         self.state.routines.resume();
-        let executor = self.executor();
+        let steward = tmrw_config::Dirs::from_env().ok().map(|dirs| {
+            Arc::new(super::quota::Steward::open(
+                dirs.data().join(super::quota::FILE),
+            ))
+        });
+        let executor = self.executor(steward.clone());
         let channels = self.channels();
         let updater = self.updater();
+        let quota = steward
+            .zip(tmrw_config::Dirs::from_env().ok())
+            .map(|(steward, dirs)| {
+                tokio::spawn(super::quota::run(
+                    steward,
+                    self.state.jobs.clone(),
+                    dirs.accounts_registry(),
+                ))
+            });
         let pr_sets = self
             .paths
             .journal
@@ -361,6 +379,9 @@ impl Supervisor {
         }
         if let Some(pr_sets) = pr_sets {
             pr_sets.abort();
+        }
+        if let Some(quota) = quota {
+            quota.abort();
         }
         for task in web.into_iter().flatten() {
             task.abort();
