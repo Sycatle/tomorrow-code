@@ -40,7 +40,7 @@ function InterruptCard(props: { session: string; b: Extract<Block, { block: "int
   );
 }
 
-function BlockView(props: { b: Block; session: string }) {
+function BlockView(props: { b: Block; session: string; folded: boolean }) {
   return (
     <Switch>
       <Match when={props.b.block === "intent" ? (props.b as Extract<Block, { block: "intent" }>) : null}>
@@ -58,7 +58,7 @@ function BlockView(props: { b: Block; session: string }) {
         )}
       </Match>
       <Match when={props.b.block === "step" ? (props.b as Extract<Block, { block: "step" }>) : null}>
-        {(x) => <StepView step={x().step} />}
+        {(x) => <StepView step={x().step} folded={props.folded} />}
       </Match>
       <Match when={props.b.block === "findings" ? (props.b as Extract<Block, { block: "findings" }>) : null}>
         {(x) => (
@@ -191,7 +191,12 @@ export function TurnView(props: {
         </Show>
       </div>
       <div class="agent">
-        <For each={props.turn.blocks}>{(b) => <BlockView b={b} session={props.session} />}</For>
+        {/* A finished turn behind the last one keeps its prompt and answer; its steps shrink to their line. */}
+        <For each={props.turn.blocks}>
+          {(b) => (
+            <BlockView b={b} session={props.session} folded={!props.last && props.turn.recap !== null} />
+          )}
+        </For>
         <Show when={answerText(props.turn)}>
           {(text) => (
             <button

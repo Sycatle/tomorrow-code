@@ -138,11 +138,13 @@ export function Part(props: { p: BodyPart }) {
   );
 }
 
-/** Diffs and running commands start open, and a failure stays open (spec 5.6). The state is then the user's. */
-const opensByDefault = (s: Step) => s.status !== "done" || s.body.some((b) => b.part === "diff");
+/** Diffs and running commands start open, and a failure stays open (spec 5.6); in a folded turn only the
+ * failure does. The state is then the user's. */
+const opensByDefault = (s: Step, folded: boolean) =>
+  s.status !== "done" || (!folded && s.body.some((b) => b.part === "diff"));
 
-export function StepView(props: { step: Step }) {
-  const open = untrack(() => opensByDefault(props.step));
+export function StepView(props: { step: Step; folded?: boolean }) {
+  const open = untrack(() => opensByDefault(props.step, props.folded ?? false));
   const side = () => {
     const s = props.step;
     if (s.added || s.removed) {

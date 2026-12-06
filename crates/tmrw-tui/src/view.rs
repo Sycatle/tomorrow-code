@@ -866,11 +866,19 @@ fn shown_lines(
         Shown::Hidden => Vec::new(),
         Shown::Entry(entry) => entry_lines(entry, width, theme, lang, raw, flat, links),
         Shown::Prompt(text, turn) => {
-            let mut lines = prompt_lines(text, turn.at().map(narration::clock), width, theme);
+            let mut lines = prompt_lines(text, "› ", turn.at().map(narration::clock), width, theme);
             lines.push(Line::from(""));
             lines
         }
-        Shown::Folded(text, turn) => vec![folded_line(text, turn, width, theme, lang)],
+        Shown::Folded(text, turn) => {
+            let mut lines = prompt_lines(text, "▸ ", turn.at().map(narration::clock), width, theme);
+            lines.push(Line::from(""));
+            lines
+        }
+        Shown::Step(entry) => entry_lines(entry, width, theme, lang, raw, flat, links)
+            .into_iter()
+            .take(1)
+            .collect(),
         Shown::Ended(turn) => {
             let mut spans = vec![Span::raw("  ")];
             spans.extend(recap_spans(turn, theme, lang));
@@ -938,30 +946,6 @@ fn recap_spans(turn: &Turn, theme: Theme, lang: Lang) -> Vec<Span<'static>> {
         spans.push(Span::styled(format!("{lead}{part}"), dim));
     }
     spans
-}
-
-/// A finished turn on one line: `▸` and its prompt at the left, its recap and its time at the
-/// right; the prompt gives way.
-fn folded_line(text: &str, turn: &Turn, width: usize, theme: Theme, lang: Lang) -> Line<'static> {
-    let mut right = recap_spans(turn, theme, lang);
-    if let Some(at) = turn.at() {
-        right.push(Span::styled(
-            format!("   {}", narration::clock(at)),
-            Style::new().fg(theme.dim),
-        ));
-    }
-    let right_width: usize = right.iter().map(|span| span.content.width()).sum();
-    let ask = text.lines().map(str::trim).find(|line| !line.is_empty());
-    let room = width.saturating_sub(right_width + 4).max(1);
-    let ask = wrap::truncate(&clean(ask.unwrap_or_default()), room);
-    let gap = width.saturating_sub(ask.width() + 2 + right_width).max(1);
-    let mut spans = vec![
-        Span::styled("▸ ", Style::new().fg(theme.dim)),
-        Span::raw(ask),
-        Span::raw(" ".repeat(gap)),
-    ];
-    spans.extend(right);
-    Line::from(spans)
 }
 
 /// Reads and searches in a row: `⏺ Explored 9 files, 2 searches`, then what they looked at, in
@@ -1046,7 +1030,7 @@ fn entry_lines(
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     match entry {
-        Entry::User(text) => lines.extend(prompt_lines(text, None, width, theme)),
+        Entry::User(text) => lines.extend(prompt_lines(text, "› ", None, width, theme)),
         // Raw: the text as the model wrote it, no gutter and no wrapping, so a selection copies it whole.
         Entry::Assistant(text) if raw => {
             lines.extend(text.lines().map(|line| Line::from(clean(line))))
@@ -1310,8 +1294,15 @@ fn answer_lines(text: &str, width: usize, theme: Theme) -> Vec<Line<'static>> {
 
 /// The rows of a prompt of the user on the surface colour, the full width, with the time it was
 /// sent at the right of the first.
-fn prompt_lines(text: &str, at: Option<String>, width: usize, theme: Theme) -> Vec<Line<'static>> {
-    let mut lines = block(text, width, "› ", Style::new().bold());
+/// A prompt on its tint, `lead` before its first row, `at` its time at the right.
+fn prompt_lines(
+    text: &str,
+    lead: &str,
+    at: Option<String>,
+    width: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let mut lines = block(text, width, lead, Style::new().bold());
     if let (Some(at), Some(first)) = (at, lines.first_mut()) {
         *first = beside(first.clone(), at, width, theme);
     }
@@ -3282,7 +3273,7 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_turn_folds_on_its_recap_and_time_once_another_begins() {
+    fn a_finished_turn_keeps_its_prompt_and_answer_and_folds_its_steps_once_another_begins() {
         let mut app = app();
         editing_turn(&mut app, "add the --agents flag", 1_000);
         let open = screen(&mut app, 100, 20);
@@ -3298,11 +3289,12 @@ mod tests {
             .find(|line| line.contains("--agents"))
             .unwrap();
         assert!(first.starts_with("▸ add the --agents flag"), "{screen}");
-        assert!(first.contains("✓ 1 file · 112 tests ok"), "{screen}");
         assert!(first.ends_with(&narration::clock(1_000)), "{screen}");
+        assert!(screen.contains("  ✓ 1 file · 112 tests ok"), "{screen}");
+        assert!(screen.contains("Done."), "the answer stays: {screen}");
         assert!(
-            !screen.contains("Update("),
-            "the folded turn hides its calls: {screen}"
+            screen.contains("Update(src/date.rs)  +3 −1"),
+            "the call keeps its line: {screen}"
         );
         let last = screen
             .lines()
@@ -3363,7 +3355,8 @@ mod tests {
             row.starts_with("▸ add the --agents flag"),
             "Enter folds: {row}"
         );
-        assert!(!screen(&mut app, 100, 30).contains("Update(src/date.rs)"));
+        let folded = screen(&mut app, 100, 30);
+        assert!(folded.contains("Update(src/date.rs)"), "{folded}");
 
         app.apply(Action::Submit);
         let opened = screen(&mut app, 100, 30);
@@ -3533,15 +3526,16 @@ test result: FAILED. 46 passed; 1 failed; 0 ignored
     }
 
     #[test]
-    fn a_turn_that_folds_over_the_cursor_leaves_it_on_its_prompt() {
+    fn a_turn_that_folds_under_the_cursor_keeps_it_on_its_recap() {
         let mut app = app();
         editing_turn(&mut app, "add the --agents flag", 1_000);
         app.apply(Action::Transcript);
 
         app.send("fix the date parser".into());
 
-        let (row, background) = row_of(&mut app, "add the --agents flag").unwrap();
+        let (row, _) = row_of(&mut app, "add the --agents flag").unwrap();
         assert!(row.starts_with("▸ add the --agents flag"), "{row}");
+        let (_, background) = row_of(&mut app, "✓ 1 file").unwrap();
         assert_eq!(background, app.theme().selection);
     }
 

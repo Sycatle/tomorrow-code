@@ -332,8 +332,10 @@ pub enum Shown<'a> {
     Entry(&'a Entry),
     /// The prompt of a turn that shows whole.
     Prompt(&'a str, &'a Turn),
-    /// A finished turn on one line: its prompt and its recap.
+    /// The prompt of a finished turn whose steps show as lines.
     Folded(&'a str, &'a Turn),
+    /// A call of a folded turn: its line alone, without its output.
+    Step(&'a Entry),
     /// Reads and searches in a row, the calls between `Thinking` entries.
     Explored(&'a [Entry]),
     /// In Ctrl+O, a call the judge let run, with its reason.
@@ -448,6 +450,8 @@ pub struct Conversation {
     /// One per entry: inside a folded turn, it shows nothing of its own. Kept apart from
     /// `places`, so a turn unfolds with its groups of reads as they were.
     hidden: Vec<bool>,
+    /// One per entry: a call inside a folded turn, reduced to its line.
+    stepped: Vec<bool>,
     turns: Vec<Turn>,
     /// The turns before this one are folded, or stay open for good.
     folded: usize,
@@ -490,6 +494,7 @@ impl Conversation {
             revisions: Vec::new(),
             places: Vec::new(),
             hidden: Vec::new(),
+            stepped: Vec::new(),
             turns: Vec::new(),
             folded: 0,
             summaries: false,
@@ -549,6 +554,7 @@ impl Conversation {
             (Place::Explores(last), _) => Shown::Explored(&self.entries[at..=last]),
             (Place::Heads(turn), Entry::User(text)) => Shown::Prompt(text, &self.turns[turn]),
             (Place::Folds(turn), Entry::User(text)) => Shown::Folded(text, &self.turns[turn]),
+            (_, Entry::Tool(_) | Entry::Command { .. }) if self.stepped[at] => Shown::Step(entry),
             (_, Entry::TurnEnd(turn)) => Shown::Ended(&self.turns[*turn]),
             (_, Entry::Tool(call)) if self.detailed => match call.judged() {
                 Some(reason) => Shown::Judged(entry, reason),
@@ -686,6 +692,7 @@ impl Conversation {
         self.revisions.truncate(head);
         self.places.truncate(head);
         self.hidden.truncate(head);
+        self.stepped.truncate(head);
         self.turns.truncate(turn);
         self.folded = self.folded.min(turn);
         self.evicted_to = self.evicted_to.min(turn);
@@ -715,7 +722,8 @@ impl Conversation {
             if !matches!(self.places[head], Place::Folds(_)) || end <= head + 1 {
                 continue;
             }
-            for at in head + 1..end {
+            let answer = self.answer(head, end);
+            for at in (head + 1..end).filter(|at| Some(*at) != answer) {
                 self.entries[at] = Entry::Evicted;
                 self.places[at] = Place::Own;
                 self.revisions[at] += 1;
@@ -771,15 +779,31 @@ impl Conversation {
         true
     }
 
-    /// Folds turn `turn`, its prompt at `head` and its end before `end`, or unfolds it.
+    /// The final answer of the turn whose prompt is `head` and whose end is before `end`.
+    fn answer(&self, head: usize, end: usize) -> Option<usize> {
+        (head + 1..end)
+            .rev()
+            .find(|at| matches!(self.entries[*at], Entry::Assistant(_)))
+    }
+
+    /// Folds turn `turn`, its prompt at `head` and its end before `end`, or unfolds it: folded,
+    /// the prompt and the final answer stay whole, the calls shrink to their line and the
+    /// thoughts and the words between them hide.
     fn set_folded(&mut self, turn: usize, head: usize, end: usize, folded: bool) {
         self.places[head] = match folded {
             true => Place::Folds(turn),
             false => Place::Heads(turn),
         };
         self.revisions[head] += 1;
+        let answer = self.answer(head, end);
         for at in head + 1..end {
-            self.hidden[at] = folded;
+            let between = match &self.entries[at] {
+                Entry::Thinking { .. } => true,
+                Entry::Assistant(_) => Some(at) != answer,
+                _ => false,
+            };
+            self.hidden[at] = folded && between;
+            self.stepped[at] = folded;
             self.revisions[at] += 1;
         }
     }
@@ -1431,6 +1455,7 @@ impl Conversation {
         self.revisions.push(0);
         self.places.push(Place::Own);
         self.hidden.push(false);
+        self.stepped.push(false);
         match (explores, self.exploring) {
             (true, Some((first, _))) => {
                 self.places[first] = Place::Explores(at);
@@ -1972,7 +1997,7 @@ mod tests {
     }
 
     #[test]
-    fn a_replayed_session_folds_every_turn_but_the_last() {
+    fn a_replayed_session_folds_the_steps_of_every_turn_but_the_last() {
         let user = |text: &str| Message {
             role: Role::User,
             content: vec![ContentBlock::text(text)],
@@ -1986,7 +2011,7 @@ mod tests {
         conversation.replay(&[user("one"), answer.clone(), user("two"), answer]);
 
         assert!(matches!(conversation.shown(0), Shown::Folded("one", _)));
-        assert!(matches!(conversation.shown(1), Shown::Hidden));
+        assert!(matches!(conversation.shown(1), Shown::Entry(Entry::Assistant(_))));
         assert!(matches!(conversation.shown(2), Shown::Prompt("two", _)));
         assert!(matches!(conversation.shown(3), Shown::Entry(_)));
     }
