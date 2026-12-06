@@ -184,7 +184,7 @@ impl ClientHandler for Handler {
         }
         ClientConfig::new(
             capabilities,
-            Implementation::new("tmrw", env!("CARGO_PKG_VERSION")),
+            Implementation::new("tmrw", tmrw_provider::version()),
         )
     }
 

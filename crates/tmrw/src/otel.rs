@@ -175,7 +175,7 @@ impl Otel {
         };
         let mut attributes = vec![KeyValue::new("session.id", session_id.to_string())];
         if flag("OTEL_METRICS_INCLUDE_VERSION") {
-            attributes.push(KeyValue::new("app.version", env!("CARGO_PKG_VERSION")));
+            attributes.push(KeyValue::new("app.version", env!("TMRW_VERSION")));
         }
         let otel = Self {
             logger: loggers.logger("com.anthropic.claude_code.events"),

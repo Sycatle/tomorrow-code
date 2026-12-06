@@ -867,7 +867,7 @@ fn masthead(app: &App, width: usize) -> Vec<Line<'static>> {
         Span::styled(sun, sun_style),
         Span::raw("  "),
         Span::styled("tmrw", Style::new().add_modifier(Modifier::BOLD)),
-        Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), dim_style),
+        Span::styled(format!(" v{}", tmrw_provider::version()), dim_style),
     ];
     let mut horizon = vec![Span::raw("▀▀█▀▀▀▀▀▀▀ ")];
     horizon.push(place.remove(0));

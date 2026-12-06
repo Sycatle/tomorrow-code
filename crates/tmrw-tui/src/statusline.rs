@@ -346,7 +346,7 @@ impl Snapshot<'_> {
             "cwd": self.cwd,
             "model": { "id": self.model, "display_name": self.model },
             "workspace": { "current_dir": self.cwd, "project_dir": self.cwd },
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": tmrw_provider::version(),
             "output_style": { "name": self.output_style },
             "permission_mode": self.permission_mode,
             "cost": {

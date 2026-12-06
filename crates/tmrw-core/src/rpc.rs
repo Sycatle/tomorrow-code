@@ -58,7 +58,7 @@ impl Rpc {
                 self.initialized = true;
                 let result = json!({
                     "protocolVersion": PROTOCOL_VERSION,
-                    "server": { "name": "tmrw", "version": env!("CARGO_PKG_VERSION") },
+                    "server": { "name": "tmrw", "version": tmrw_provider::version() },
                 });
                 (Ok(result), None)
             }

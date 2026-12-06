@@ -474,7 +474,7 @@ fn headers(key: Option<&str>) -> HeaderMap {
     set("accept", "text/event-stream", false);
     set(
         "user-agent",
-        &format!("tmrw/{}", env!("CARGO_PKG_VERSION")),
+        &crate::user_agent(),
         false,
     );
     if let Some(key) = key {

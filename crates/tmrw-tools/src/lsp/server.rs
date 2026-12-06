@@ -188,7 +188,7 @@ impl LspServer {
             .unwrap_or_default();
         json!({
             "processId": std::process::id(),
-            "clientInfo": { "name": "tmrw", "version": env!("CARGO_PKG_VERSION") },
+            "clientInfo": { "name": "tmrw", "version": tmrw_provider::version() },
             "initializationOptions": self.config.initialization_options(),
             "workspaceFolders": [{ "uri": uri, "name": name }],
             "rootPath": root.display().to_string(),

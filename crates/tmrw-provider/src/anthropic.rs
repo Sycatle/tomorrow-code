@@ -805,7 +805,7 @@ fn headers(credential: &Credential, extra: &[&str]) -> HeaderMap {
             set("x-api-key", key.expose(), true);
             set(
                 "user-agent",
-                concat!("tmrw/", env!("CARGO_PKG_VERSION")),
+                &crate::user_agent(),
                 false,
             );
         }
@@ -813,7 +813,7 @@ fn headers(credential: &Credential, extra: &[&str]) -> HeaderMap {
             set("authorization", &format!("Bearer {}", token.expose()), true);
             set(
                 "user-agent",
-                concat!("tmrw/", env!("CARGO_PKG_VERSION")),
+                &crate::user_agent(),
                 false,
             );
         }

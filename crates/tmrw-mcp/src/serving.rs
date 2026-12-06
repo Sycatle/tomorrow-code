@@ -67,7 +67,7 @@ impl ToolServer {
             "initialize" => vec![reply(json!({
                 "protocolVersion": PROTOCOL,
                 "capabilities": { "tools": { "listChanged": true } },
-                "serverInfo": { "name": "tmrw", "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": "tmrw", "version": tmrw_provider::version() },
             }))],
             "ping" => vec![reply(json!({}))],
             "tools/list" => vec![reply(json!({ "tools": self.listing() }))],

@@ -592,7 +592,7 @@ fn notify(client: &Peer, session: &str, update: Value) -> Result<(), Error> {
 fn initialize(_params: &Value) -> Value {
     json!({
         "protocolVersion": 1,
-        "agentInfo": { "name": "tmrw", "title": "Tomorrow Code", "version": env!("CARGO_PKG_VERSION") },
+        "agentInfo": { "name": "tmrw", "title": "Tomorrow Code", "version": env!("TMRW_VERSION") },
         "agentCapabilities": {
             "loadSession": true,
             "sessionCapabilities": { "list": {}, "resume": {}, "close": {}, "fork": {} },

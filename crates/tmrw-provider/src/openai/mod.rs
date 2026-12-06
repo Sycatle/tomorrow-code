@@ -1061,7 +1061,7 @@ fn failed(error: ProviderError) -> Failure {
 }
 
 fn user_agent() -> String {
-    format!("tmrw/{}", env!("CARGO_PKG_VERSION"))
+    crate::user_agent()
 }
 
 fn headers(credential: &Credential, request: &Request, endpoint: Endpoint) -> HeaderMap {

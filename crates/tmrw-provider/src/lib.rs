@@ -31,6 +31,8 @@ mod secret;
 mod shared;
 mod sse;
 mod stream;
+mod version;
+pub use version::{set_version, user_agent, version};
 
 pub use accounts::{
     ANTHROPIC, Account, AccountPlan, AccountRegistry, GEMINI, Imported, LoggedOut, Method, OPENAI,

@@ -30,6 +30,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 const LOG_LIMIT: u64 = 8 << 20;
 
 fn main() -> ExitCode {
+    tmrw_provider::set_version(env!("TMRW_VERSION"));
     // The guardian of a background session's terminal: no runtime, no thread.
     if let Some(code) = tmrw::daemon::guard::run_if_requested() {
         return ExitCode::from(code);

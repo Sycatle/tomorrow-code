@@ -732,7 +732,7 @@ fn no_project(loaded: &Value) -> ProviderError {
 }
 
 fn user_agent() -> String {
-    format!("tmrw/{}", env!("CARGO_PKG_VERSION"))
+    crate::user_agent()
 }
 
 pub(crate) fn random_hex(bytes: usize) -> String {
