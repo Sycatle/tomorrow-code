@@ -115,7 +115,7 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 - [ ] X1. TUI : ligne d'attente avec la commande quand il n'y a pas de `description` ; ambre immédiat d'un sous-agent
   qui attend une permission (rattachée à l'agent par le core) ; version `TMRW_VERSION` dans l'en-tête et partout où
   `CARGO_PKG_VERSION` sert d'identité ; offre d'installation du service par une touche dans l'écran (U7).
-- [ ] X2. Web : en-tête de session sans débordement sur mobile, panneau latéral sans recouvrir le fil, bouton Copier
+- [x] X2. Web : en-tête de session sans débordement sur mobile, panneau latéral sans recouvrir le fil, bouton Copier
   des blocs de code, détail gris sous le titre d'étape, version dans l'en-tête du fil, offre du service dans toute
   l'app, `--dev` et cause d'échec dans « Ajouter un hôte ».
 - [x] X3. Core : fin d'un sous-agent journalisée même à la sortie du processus ; notification de reprise aussi pour les
