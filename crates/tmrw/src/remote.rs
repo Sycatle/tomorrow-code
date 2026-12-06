@@ -209,7 +209,16 @@ impl RemoteArgs {
                     true => choose_accounts(dirs, out),
                     false => account,
                 };
-                match add(dirs, &host, &channel, dev, &accounts, out).await {
+                match add(
+                    dirs,
+                    &host,
+                    &channel,
+                    dev,
+                    &accounts,
+                    &mut std::io::stdout(),
+                )
+                .await
+                {
                     Ok(line) => {
                         let _ = writeln!(out, "{line}");
                         0
@@ -339,7 +348,7 @@ pub(crate) async fn add(
     channel: &str,
     dev: bool,
     accounts: &[String],
-    out: &mut dyn Write,
+    out: &mut (dyn Write + Send),
 ) -> Result<String, String> {
     let known = local_accounts(dirs);
     let transfers = accounts

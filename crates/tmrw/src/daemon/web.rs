@@ -1270,6 +1270,19 @@ impl Backend for DaemonBackend {
                     actions: Vec::new(),
                 }))
             }
+            Command::AddHost { host, accounts } => {
+                let dirs = tmrw_config::Dirs::from_env()
+                    .map_err(|_| Rejected::new("there is no folder of tmrw for the hosts"))?;
+                let channel = crate::update::channel_name(&dirs);
+                let mut log = Vec::new();
+                let text = crate::remote::add(&dirs, &host, &channel, false, &accounts, &mut log)
+                    .await
+                    .map_err(Rejected::new)?;
+                Ok(Some(Reply::Answer {
+                    text,
+                    actions: Vec::new(),
+                }))
+            }
             Command::ForgetHost { host } => {
                 let dirs = tmrw_config::Dirs::from_env()
                     .map_err(|_| Rejected::new("there is no folder of tmrw for the hosts"))?;

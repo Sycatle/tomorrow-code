@@ -165,7 +165,11 @@ impl<'a, S: Shell, R: Releases> Bootstrap<'a, S, R> {
         }
     }
 
-    pub(crate) async fn run(&self, plan: &Plan, out: &mut dyn Write) -> Result<Report, String> {
+    pub(crate) async fn run(
+        &self,
+        plan: &Plan,
+        out: &mut (dyn Write + Send),
+    ) -> Result<Report, String> {
         if !plan
             .channel
             .chars()
@@ -205,7 +209,7 @@ impl<'a, S: Shell, R: Releases> Bootstrap<'a, S, R> {
         &self,
         state: &HostState,
         plan: &Plan,
-        out: &mut dyn Write,
+        out: &mut (dyn Write + Send),
     ) -> Result<(String, bool), String> {
         let (version, bytes) = if plan.dev {
             if !self.local.dev() {
@@ -253,7 +257,7 @@ impl<'a, S: Shell, R: Releases> Bootstrap<'a, S, R> {
         &self,
         state: &HostState,
         replaced: bool,
-        out: &mut dyn Write,
+        out: &mut (dyn Write + Send),
     ) -> Result<(), String> {
         let script = match (state.service, replaced) {
             (false, _) => format!("{REMOTE_BIN} daemon install"),
@@ -277,7 +281,7 @@ impl<'a, S: Shell, R: Releases> Bootstrap<'a, S, R> {
     }
 
     /// The updates follow the channel; a `--dev` build keeps them off, a release would replace it.
-    async fn updates(&self, plan: &Plan, out: &mut dyn Write) -> Result<(), String> {
+    async fn updates(&self, plan: &Plan, out: &mut (dyn Write + Send)) -> Result<(), String> {
         let script = format!(
             "{REMOTE_BIN} config set autoUpdates {} >/dev/null && {REMOTE_BIN} config set autoUpdatesChannel {} >/dev/null",
             !plan.dev, plan.channel

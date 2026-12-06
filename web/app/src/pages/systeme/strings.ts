@@ -9,6 +9,12 @@ export const fr = {
   "sys.add_3":
     "Les projets de la machine apparaissent dans le sélecteur ; tes réglages globaux s'y appliquent.",
   "sys.joined": "{host} rejoint ta flotte",
+  "sys.ssh_title": "Ou par SSH, depuis cette machine",
+  "sys.ssh_host": "hôte (user@hôte ou alias ~/.ssh/config)",
+  "sys.ssh_accounts": "Comptes à transmettre (chiffrés par SSH) :",
+  "sys.ssh_add": "Installer",
+  "sys.ssh_adding": "Installation sur {host}…",
+  "sys.ssh_failed": "Échec sur {host} : `tmrw remote add {host}` donne le détail",
   "sys.join_failed": "Aucune machine n'a ce code : relance `tmrw daemon --join` dessus",
   "sys.update_avail": "{v} dispo",
   "sys.unreachable":
@@ -110,6 +116,12 @@ export const en: Record<keyof typeof fr, string> = {
   "sys.add_2": "It shows a 6-digit code; type it here:",
   "sys.add_3": "The machine's projects appear in the selector; your global settings apply to it.",
   "sys.joined": "{host} joined your fleet",
+  "sys.ssh_title": "Or over SSH, from this machine",
+  "sys.ssh_host": "host (user@host or a ~/.ssh/config alias)",
+  "sys.ssh_accounts": "Accounts to send (encrypted over SSH):",
+  "sys.ssh_add": "Install",
+  "sys.ssh_adding": "Installing on {host}…",
+  "sys.ssh_failed": "Failed on {host}: `tmrw remote add {host}` gives the details",
   "sys.join_failed": "No machine holds this code: run `tmrw daemon --join` on it again",
   "sys.update_avail": "{v} available",
   "sys.unreachable":

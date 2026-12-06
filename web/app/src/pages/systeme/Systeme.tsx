@@ -59,6 +59,62 @@ function days(secs: number): string {
   return d ? (h && d < 10 ? `${d} ${j} ${h} h` : `${d} ${j}`) : `${h} h`;
 }
 
+/** `tmrw remote add` through the daemon: the host set up over SSH, the accounts ticked sent. */
+function AddOverSsh(p: { done: () => void }) {
+  const [host, setHost] = createSignal("");
+  const [chosen, setChosen] = createSignal<string[]>([]);
+  const [busy, setBusy] = createSignal(false);
+  const submit = () => {
+    const name = host().trim();
+    if (!name || busy()) return;
+    setBusy(true);
+    toast(t("sys.ssh_adding", { host: name }));
+    void ask({ cmd: "add_host", host: name, accounts: chosen() }).then((reply) => {
+      setBusy(false);
+      if (reply?.reply === "answer") {
+        toast(reply.text);
+        p.done();
+      } else {
+        toast(t("sys.ssh_failed", { host: name }));
+      }
+    });
+  };
+  return (
+    <div class="ssh-add">
+      <b class="strong">{t("sys.ssh_title")}</b>
+      <input
+        class="input"
+        placeholder={t("sys.ssh_host")}
+        value={host()}
+        onInput={(e) => setHost(e.currentTarget.value)}
+        onKeyDown={(e) => e.key === "Enter" && submit()}
+      />
+      <Show when={state.accounts.length > 0}>
+        <small>{t("sys.ssh_accounts")}</small>
+        <For each={state.accounts}>
+          {(a) => (
+            <label>
+              <input
+                type="checkbox"
+                checked={chosen().includes(a.id)}
+                onChange={(e) =>
+                  setChosen(
+                    e.currentTarget.checked ? [...chosen(), a.id] : chosen().filter((id) => id !== a.id),
+                  )
+                }
+              />{" "}
+              {a.provider}/{a.name}
+            </label>
+          )}
+        </For>
+      </Show>
+      <button class="btn sm" type="button" disabled={busy() || !host().trim()} onClick={submit}>
+        {t("sys.ssh_add")}
+      </button>
+    </div>
+  );
+}
+
 function Host(props: { h: HostReport; mutate: () => void }) {
   const h = () => props.h;
   const info = () => state.hosts.find((x) => x.id === h().host);
@@ -401,6 +457,12 @@ export default function Systeme() {
                       </li>
                       <li>{t("sys.add_3")}</li>
                     </ol>
+                    <AddOverSsh
+                      done={() => {
+                        setAdding(false);
+                        void refetch();
+                      }}
+                    />
                   </div>
                 </Show>
               </section>

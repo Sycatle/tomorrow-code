@@ -650,6 +650,12 @@ pub enum Command {
     JoinHost {
         code: String,
     },
+    /// `tmrw remote add` from the web: the host set up over SSH, with the accounts (`provider/name`)
+    /// chosen; the reply's text says it is online.
+    AddHost {
+        host: String,
+        accounts: Vec<String>,
+    },
     ForgetHost {
         host: String,
     },
