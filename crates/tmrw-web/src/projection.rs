@@ -1513,6 +1513,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         WorktreeConflict,
         Plan,
         Proof,
+        Progress,
         Findings,
         Checkout,
         Waiting,

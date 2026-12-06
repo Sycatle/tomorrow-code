@@ -924,6 +924,7 @@ impl Harness {
             warnings,
         );
         let router = router_mode(&env.cwd, tmrw_dir.as_deref(), warnings);
+        let progress = progress_interval(&env.cwd, tmrw_dir.as_deref(), warnings);
         let mut context_policy = ContextPolicy {
             cache_ttl,
             ..policy
@@ -1340,6 +1341,7 @@ impl Harness {
                 tool_output,
                 context_policy,
                 stagnation,
+                progress,
                 router,
                 reminders,
                 hooks: guard.hooks().clone(),
@@ -1851,6 +1853,27 @@ fn router_mode(
         Err(error) => {
             warnings.push(format!("{error}: the Router stays in shadow"));
             tmrw_core::RouterMode::default()
+        }
+    }
+}
+
+/// `progress.interval`: how often autonomous work pushes its state, every 30 minutes unless
+/// `tmrw.jsonc` says.
+fn progress_interval(
+    cwd: &std::path::Path,
+    user_dir: Option<&std::path::Path>,
+    warnings: &mut Vec<String>,
+) -> std::time::Duration {
+    let Some(user_dir) = user_dir else {
+        return tmrw_core::PROGRESS_INTERVAL;
+    };
+    match tmrw_config::Config::load(cwd, user_dir).progress_interval() {
+        Ok(minutes) => minutes.map_or(tmrw_core::PROGRESS_INTERVAL, |minutes| {
+            std::time::Duration::from_secs(minutes * 60)
+        }),
+        Err(error) => {
+            warnings.push(format!("{error}: the state is pushed every 30 minutes"));
+            tmrw_core::PROGRESS_INTERVAL
         }
     }
 }

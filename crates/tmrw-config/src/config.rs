@@ -596,6 +596,7 @@ struct Settings {
     channels: Result<ChannelSettings, ConfigError>,
     router_mode: Result<Option<String>, ConfigError>,
     max_concurrent: Result<Option<usize>, ConfigError>,
+    progress_interval: Result<Option<u64>, ConfigError>,
     executor_model: Result<Option<String>, ConfigError>,
     strong_model: Result<Option<String>, ConfigError>,
     guard_profile: Result<Option<String>, ConfigError>,
@@ -632,6 +633,18 @@ impl Settings {
             context: ContextSettings::from_value(file, value),
             web: WebSettings::from_value(file, value),
             channels: ChannelSettings::from_value(file, value),
+            progress_interval: match &value["progress"]["interval"] {
+                Value::Null => Ok(None),
+                other => other
+                    .as_u64()
+                    .filter(|minutes| (1..=1440).contains(minutes))
+                    .map(Some)
+                    .ok_or_else(|| ConfigError::Context {
+                        file: file.into(),
+                        field: "progress.interval".into(),
+                        expected: "a whole number of minutes from 1 to 1440",
+                    }),
+            },
             max_concurrent: match &value["maxConcurrent"] {
                 Value::Null => Ok(None),
                 other => other
@@ -995,6 +1008,17 @@ impl Config {
         for layer in &self.layers {
             if let Some(source) = layer.settings()?.tickets_source.as_ref()? {
                 return Ok(Some(source.as_str()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `progress.interval` of the nearest file that sets it, in minutes: how often autonomous
+    /// work pushes its state; `None` is every 30 minutes.
+    pub fn progress_interval(&self) -> Result<Option<u64>, &ConfigError> {
+        for layer in &self.layers {
+            if let Some(minutes) = layer.settings()?.progress_interval.as_ref()? {
+                return Ok(Some(*minutes));
             }
         }
         Ok(None)

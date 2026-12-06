@@ -881,6 +881,7 @@ impl Turns {
                 | Event::BackgroundStopped { .. }
                 | Event::AgentTranscript { .. }
                 | Event::SubagentActivity { .. }
+                | Event::Progress { .. }
                 | Event::AgentWritten { .. }
                 | Event::WorktreesCleaned { .. }
                 | Event::Insights { .. }

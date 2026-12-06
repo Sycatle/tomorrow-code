@@ -486,7 +486,7 @@ const INHERITED: &[ScopeKind] = &[ScopeKind::User, ScopeKind::Project, ScopeKind
 
 /// What `tmrw.jsonc` says today. It grows with the features: a setting is added here when the
 /// code reads it. The ones that are `auto` are worked out from the machine profile (`Tuning`).
-static SETTINGS: [Setting; 49] = [
+static SETTINGS: [Setting; 50] = [
     Setting::new(
         "budget",
         Group::Agents,
@@ -683,6 +683,23 @@ static SETTINGS: [Setting; 49] = [
             "Pilot of a backlog objective the person did not set: `on`, it chains the framed \
              items and starts the independent ones in parallel up to the free places; `off`, it \
              waits for a \"go\". A mode set by hand on the objective wins.",
+        ),
+    ),
+    Setting::new(
+        "progress.interval",
+        Group::Agents,
+        Kind::Integer {
+            min: 1,
+            max: 1440,
+            default: 30,
+        },
+        USER_AND_PROJECT,
+        Localized::new("Intervalle de l'état poussé", "Progress interval"),
+        Localized::new(
+            "Minutes de travail autonome au bout desquelles une session pousse son état (fait, \
+             en cours, suivant, ETA) quand rien d'autre ne l'a poussé.",
+            "Minutes of autonomous work after which a session pushes its state (done, running, \
+             next, ETA) when nothing else pushed it.",
         ),
     ),
     Setting::new(

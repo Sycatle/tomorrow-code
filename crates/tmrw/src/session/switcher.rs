@@ -332,6 +332,8 @@ pub(super) struct Template {
     pub context_policy: ContextPolicy,
     /// When a session is told it is stuck.
     pub stagnation: tmrw_core::StagnationThresholds,
+    /// How often autonomous work pushes its state (`progress.interval`).
+    pub progress: std::time::Duration,
     /// What the Router does with its decisions.
     pub router: tmrw_core::RouterMode,
     /// What the Router asks at the frontiers of a session.
@@ -391,6 +393,7 @@ impl Template {
         .with_context(self.context_policy.clone())
         .with_effort_table(self.framing.chosen(model).is_none())
         .with_stagnation(self.stagnation)
+        .with_progress_interval(self.progress)
         .with_router(self.router)
         .with_signals(self.signals.clone())
         .with_thinking(self.framing.reasoning.thinking())

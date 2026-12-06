@@ -173,6 +173,12 @@ fn events() -> Vec<Event> {
             title: "Reading a file".into(),
             tool: "Read".into(),
         },
+        Event::Progress {
+            session_id: session(),
+            progress: de(serde_json::json!({"trigger": "step", "done": [{"text": "a", "proof": "commit 1a2b3c4"}],
+                "doing": ["b"], "agents": 1, "next": "c", "finished": 1, "total": 3,
+                "eta_secs": 1200, "waiting": 1, "question": true})),
+        },
         Event::WorktreeConflict {
             session_id: session(),
             file: "f".into(),

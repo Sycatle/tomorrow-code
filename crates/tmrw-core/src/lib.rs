@@ -41,6 +41,7 @@ mod peers;
 mod planb;
 mod postmortem;
 mod proof;
+mod progress;
 mod proposal;
 mod queue;
 mod recall;
@@ -116,6 +117,7 @@ pub use proof::Proof;
 pub use peers::{CrossSessionMessage, Directory, PeerCard, PeerState, peer_name};
 pub use planb::{Choices, PlanB, ProviderChoice, notice as plan_b_notice};
 pub use postmortem::{Failure, Motif, Postmortem};
+pub use progress::{DoneItem, PROGRESS_INTERVAL, Progress, ProgressTrigger};
 pub use proposal::Proposal;
 pub use queue::{Delivery, QueuedPrompt};
 pub use recall::Recall;
@@ -952,6 +954,14 @@ pub enum Event {
     Proof {
         session_id: SessionId,
         proof: Proof,
+    },
+    /// The state the session pushes to the person ([`Progress`]): at the end of a step of the
+    /// plan or of a turn, on a question, a permission or a failure, and at most every
+    /// `progress.interval` of autonomous work. Hosts draw a fixed line from it, write it in the
+    /// story and notify it.
+    Progress {
+        session_id: SessionId,
+        progress: Progress,
     },
     /// The findings of a code review, as the model reported them with `ReportFindings`: once per
     /// review, most severe first, and again with their outcome after `--fix`. The journal holds

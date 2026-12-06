@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -162,6 +162,8 @@ pub struct Core {
     fast: bool,
     /// Opens the executors that models named `claude-code/…` or `codex/…` go to.
     executors: Option<Arc<dyn ExecutorFactory>>,
+    /// How often the autonomous work of a session pushes its state (`progress.interval`).
+    progress: Duration,
 }
 
 impl Core {
@@ -198,6 +200,7 @@ impl Core {
             thinking: Thinking::default(),
             fast: false,
             executors: None,
+            progress: crate::progress::PROGRESS_INTERVAL,
         }
     }
 
@@ -234,6 +237,13 @@ impl Core {
     /// The sessions this opens start in the fast tier of the provider when `on` (`fastMode`).
     pub fn with_fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// How often the sessions this opens push their state while they work alone, when nothing
+    /// else made them push it (`progress.interval`).
+    pub fn with_progress_interval(mut self, every: Duration) -> Self {
+        self.progress = every;
         self
     }
 
@@ -424,6 +434,13 @@ impl Core {
         let (history, cache_turns) = history.into_parts();
         let (command_tx, command_rx) = mpsc::channel(CHANNEL_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
+        let (pushed_tx, pushed_rx) = mpsc::channel(CHANNEL_CAPACITY);
+        tokio::spawn(crate::progress::relay(
+            id.clone(),
+            event_rx,
+            pushed_tx,
+            self.progress,
+        ));
         let config = &self.config;
         let capabilities = config.provider.capabilities(&config.model);
         let mut tools = (config.tools)();
@@ -613,7 +630,7 @@ impl Core {
             self.start.clone(),
             checkout,
         )));
-        (command_tx, event_rx)
+        (command_tx, pushed_rx)
     }
 }
 

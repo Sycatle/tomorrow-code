@@ -1285,6 +1285,7 @@ impl Conversation {
             | Event::AgentWritten { .. } => {}
             // The queue stands over the input, the quota and the cost in the status row.
             Event::Queue { .. }
+            | Event::Progress { .. }
             | Event::Quota { .. }
             | Event::Cost { .. }
             | Event::Checkout { .. }
