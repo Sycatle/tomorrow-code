@@ -109,7 +109,7 @@ fn host(data: &Path, pool_bytes: u64, places: usize) -> HostReport {
         ram_label,
         disk_pct,
         disk_label,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: env!("TMRW_VERSION").to_owned(),
         update_to: super::updater::Status::read(data).available,
         uptime_secs: std::fs::read_to_string("/proc/uptime")
             .ok()
@@ -547,7 +547,7 @@ mod tests {
         .await;
         assert_eq!(report.hosts.len(), 2);
         assert_eq!(report.hosts[1].host, "box");
-        assert_eq!(report.hosts[0].version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(report.hosts[0].version, env!("TMRW_VERSION"));
         assert!(report.hosts[0].clean_note.is_none());
         assert!(report.audit.is_empty());
         assert!(report.sandbox.is_some());

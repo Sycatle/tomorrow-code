@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The version of this binary, which the handshake exchanges.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("TMRW_VERSION");
 
 /// The methods of the control socket.
 pub(crate) const HELLO: &str = "hello";

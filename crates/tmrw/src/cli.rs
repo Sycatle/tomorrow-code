@@ -9,7 +9,14 @@ use tmrw_provider::{ClaudeModel, Effort};
 #[derive(Debug, Default, Parser)]
 #[command(
     name = "tmrw",
-    version,
+    version = concat!(
+        env!("TMRW_VERSION"),
+        " (commit ",
+        env!("TMRW_COMMIT"),
+        ", built ",
+        env!("TMRW_BUILD_DATE"),
+        ")"
+    ),
     about = "Tomorrow Code",
     disable_version_flag = true
 )]
