@@ -3,6 +3,7 @@
 //! (RFC 8291, `aes128gcm`) to the subscription of each paired device. A push service that says
 //! the subscription is gone (404, 410) loses it.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -17,6 +18,10 @@ use web_push_native::jwt_simple::algorithms::{ECDSAP256PublicKeyLike as _, ES256
 
 use axum::http;
 
+use tmrw_web_types::{Change, DecisionKind, Detail, SessionState, Snapshot};
+use tokio::sync::broadcast;
+
+use crate::backend::{Backend, Follow};
 use crate::devices::Devices;
 
 /// The `sub` of the VAPID claims: who runs the server, for the push service.
@@ -100,6 +105,106 @@ impl PushNotice {
         self.decision = Some(decision.to_owned());
         self.recommended = recommended;
         self
+    }
+}
+
+/// What of the Vue becomes a notice: a new question or permission, a session that fails, a
+/// session that ends. The title is the name of the project only: the notification shows the kind
+/// in the language of the device, and never the text of a command, of a file or of a question.
+#[derive(Default)]
+pub(crate) struct Watch {
+    decisions: HashSet<String>,
+    sessions: HashMap<String, SessionState>,
+}
+
+impl Watch {
+    /// Knows what `snapshot` holds already: it was there before the server, nothing to tell.
+    pub(crate) fn new(snapshot: &Snapshot) -> Self {
+        Self {
+            decisions: snapshot.decisions.iter().map(|d| d.id.clone()).collect(),
+            sessions: snapshot
+                .sessions
+                .iter()
+                .map(|session| (session.id.clone(), session.state))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn notice(&mut self, change: &Change) -> Option<PushNotice> {
+        match change {
+            Change::DecisionUpsert { value } => {
+                let kind = match value.kind {
+                    DecisionKind::Question => PushKind::Question,
+                    DecisionKind::Permission => PushKind::Permission,
+                    _ => return None,
+                };
+                if !self.decisions.insert(value.id.clone()) {
+                    return None;
+                }
+                let recommended = matches!(
+                    &value.detail,
+                    Detail::Question { question } if !question.options.is_empty()
+                );
+                let notice = PushNotice::new(kind, project_name(value.project.as_deref()))
+                    .answering(&value.id, recommended);
+                Some(match value.id.split_once('/') {
+                    Some((session, _)) if session != "inbox" => notice.in_session(session),
+                    _ => notice,
+                })
+            }
+            Change::DecisionRemove { id } => {
+                self.decisions.remove(id);
+                None
+            }
+            Change::SessionUpsert { value } => {
+                let before = self.sessions.insert(value.id.clone(), value.state);
+                if before == Some(value.state) {
+                    return None;
+                }
+                let kind = match value.state {
+                    SessionState::Failed => PushKind::Failure,
+                    SessionState::Done if before.is_some() => PushKind::Batch,
+                    _ => return None,
+                };
+                Some(
+                    PushNotice::new(kind, project_name(Some(&value.project))).in_session(&value.id),
+                )
+            }
+            Change::SessionRemove { id } => {
+                self.sessions.remove(id);
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The last component of a project's path.
+fn project_name(project: Option<&str>) -> &str {
+    project
+        .map(|path| path.trim_end_matches('/'))
+        .and_then(|path| path.rsplit('/').next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("tmrw")
+}
+
+/// Follows the Vue of `backend` and pushes what [`Watch`] makes of it, until the feed closes.
+pub(crate) async fn follow(backend: Arc<dyn Backend>, push: Arc<Pusher>) {
+    let mut watch = Watch::new(&backend.snapshot());
+    let Follow::From { mut live, .. } = backend.follow(None) else {
+        return;
+    };
+    loop {
+        match live.recv().await {
+            Ok(delta) => {
+                if let Some(notice) = watch.notice(&delta.change) {
+                    let push = Arc::clone(&push);
+                    tokio::spawn(async move { push.notify(&notice).await });
+                }
+            }
+            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
     }
 }
 
@@ -324,6 +429,95 @@ mod tests {
         let sent: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         assert_eq!(sent["kind"], "permission");
         assert_eq!(sent["decision"], "s/1");
+    }
+
+    fn decision(id: &str, kind: DecisionKind, detail: Detail) -> Change {
+        Change::DecisionUpsert {
+            value: tmrw_web_types::Decision {
+                id: id.into(),
+                kind,
+                title: "rm -rf target".into(),
+                context: String::new(),
+                impact: 0,
+                impact_label: String::new(),
+                signal: tmrw_web_types::Signal::Warn,
+                estimate_secs: 0,
+                created_at: 0,
+                action: String::new(),
+                objective: None,
+                project: Some("/home/me/tmrw".into()),
+                outside_envelope: false,
+                detail,
+            },
+        }
+    }
+
+    #[test]
+    fn a_new_question_or_permission_is_told_once_without_its_text() {
+        let mut watch = Watch::default();
+        let permission = decision(
+            "s1/p1",
+            DecisionKind::Permission,
+            Detail::Permission {
+                command: "rm -rf target".into(),
+                note: String::new(),
+                proposal: None,
+            },
+        );
+        let notice = watch.notice(&permission).unwrap();
+        assert_eq!(notice.kind, PushKind::Permission);
+        assert_eq!(notice.title, "tmrw");
+        assert_eq!(notice.session.as_deref(), Some("s1"));
+        assert_eq!(notice.decision.as_deref(), Some("s1/p1"));
+        assert!(!serde_json::to_string(&notice).unwrap().contains("rm -rf"));
+        assert!(watch.notice(&permission).is_none());
+        let question = decision(
+            "inbox/7",
+            DecisionKind::Question,
+            Detail::Question {
+                question: tmrw_web_types::Question {
+                    text: "Which?".into(),
+                    options: vec!["A".into(), "B".into()],
+                },
+            },
+        );
+        let notice = watch.notice(&question).unwrap();
+        assert!(notice.recommended);
+        assert_eq!(notice.session, None);
+        let budget = decision(
+            "b",
+            DecisionKind::Budget,
+            Detail::Budget { accounts: vec![] },
+        );
+        assert!(watch.notice(&budget).is_none());
+    }
+
+    #[test]
+    fn a_session_tells_its_failure_and_its_end_once() {
+        let mut watch = Watch::default();
+        let session = |state| Change::SessionUpsert {
+            value: tmrw_web_types::Session {
+                id: "s1".into(),
+                title: "secret prompt".into(),
+                project: "/w/app".into(),
+                branch: String::new(),
+                state,
+                status: String::new(),
+                account: String::new(),
+                started_at: 0,
+                ended_at: None,
+                objective: None,
+                ticket: None,
+                segments: vec![],
+                host: None,
+            },
+        };
+        assert!(watch.notice(&session(SessionState::Working)).is_none());
+        let done = watch.notice(&session(SessionState::Done)).unwrap();
+        assert_eq!((done.kind, done.title.as_str()), (PushKind::Batch, "app"));
+        assert!(watch.notice(&session(SessionState::Done)).is_none());
+        let failed = watch.notice(&session(SessionState::Failed)).unwrap();
+        assert_eq!(failed.kind, PushKind::Failure);
     }
 
     #[test]

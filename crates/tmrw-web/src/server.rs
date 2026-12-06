@@ -82,6 +82,9 @@ impl WebServer {
                 None
             }
         };
+        if let Some(push) = &push {
+            tokio::spawn(crate::push::follow(Arc::clone(&backend), Arc::clone(push)));
+        }
         let app = Arc::new(App {
             backend,
             front: Front::embedded(),
