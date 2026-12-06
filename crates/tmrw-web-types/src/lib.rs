@@ -147,6 +147,10 @@ pub struct Session {
     pub ticket: Option<String>,
     /// Activity of the last two hours, for the time lane.
     pub segments: Vec<Segment>,
+    /// The host it runs on, when it is not this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub host: Option<String>,
 }
 
 /// How a run of a routine ended.

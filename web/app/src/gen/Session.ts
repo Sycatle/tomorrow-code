@@ -10,4 +10,8 @@ ended_at: number | null, objective: string | null, ticket: string | null,
 /**
  * Activity of the last two hours, for the time lane.
  */
-segments: Array<Segment>, };
+segments: Array<Segment>, 
+/**
+ * The host it runs on, when it is not this machine.
+ */
+host?: string, };

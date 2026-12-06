@@ -132,7 +132,10 @@ function Goal(props: { o: Objective; expanded: boolean }) {
             <span class={`st ${ST[s.state]}`} />
             <span class="tx">
               {s.title}
-              <small>{s.status}</small>
+              <small>
+                <Show when={s.host}>{(h) => `${h()} · `}</Show>
+                {s.status}
+              </small>
             </span>
             <span class="lane">
               <For each={s.segments}>

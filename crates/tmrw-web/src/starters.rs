@@ -78,6 +78,7 @@ mod tests {
             objective: None,
             ticket: None,
             segments: Vec::new(),
+            host: None,
         }
     }
 

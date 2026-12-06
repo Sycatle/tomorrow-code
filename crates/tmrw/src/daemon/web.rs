@@ -36,6 +36,8 @@ const LIVE: usize = 256;
 /// The name of the web in the daemon's visits, and the length of a day in seconds.
 const WEB_CLIENT: &str = "web";
 const DAY: i64 = 86_400;
+/// How often the Vue reads again the sessions this machine started on hosts.
+const AWAY_BEAT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Items of the feed a period shows.
 const FEED: u32 = 7;
 
@@ -601,8 +603,12 @@ impl DaemonBackend {
         loop {
             self.drain();
             self.sync();
-            if changes.changed().await.is_err() {
-                break;
+            // The sessions on hosts change without a card here: the desk looks at them on a beat.
+            tokio::select! {
+                changed = changes.changed() => if changed.is_err() {
+                    break;
+                },
+                () = tokio::time::sleep(AWAY_BEAT) => {}
             }
         }
         self.terminals.shutdown();
@@ -615,9 +621,14 @@ impl DaemonBackend {
             .retain(|id, _| cards.iter().any(|card| &card.id == id));
         let added = super::projects::ProjectList::new(&self.data).paths();
         let queued = self.queue.list();
-        let deltas = self
-            .vue()
-            .refresh(&cards, &queued, self.routines.listing(), &added);
+        let away: Vec<Session> = super::routing::AwayFile::of(&self.data)
+            .load()
+            .iter()
+            .map(away_row)
+            .collect();
+        let deltas =
+            self.vue()
+                .refresh(&cards, &queued, &away, self.routines.listing(), &added);
         for delta in deltas {
             let _ = self.live.send(delta);
         }
@@ -868,6 +879,13 @@ impl DaemonBackend {
     /// teammate is a subagent session of its lead, not a session of the daemon.
     /// A session the journal knows and no worker holds any more, stopped or ended: its page,
     /// read from the journal, in read mode.
+    /// A session this machine started on a host.
+    fn away(&self, id: &str) -> Option<SessionProjection> {
+        super::routing::AwayFile::of(&self.data)
+            .find(id)
+            .map(|away| away_page(&away))
+    }
+
     fn archived(&self, id: &str) -> Option<SessionProjection> {
         archived_page(&self.data.join("journal.db"), id)
     }
@@ -1146,6 +1164,7 @@ impl Backend for DaemonBackend {
             return self
                 .teammate(id)
                 .or_else(|| self.archived(id))
+                .or_else(|| self.away(id))
                 .map(|page| page.detail());
         };
         Some(
@@ -1161,7 +1180,11 @@ impl Backend for DaemonBackend {
         let Some(card) = self.card(id) else {
             // A teammate's page, or a session no worker holds any more, is read once: nothing
             // live follows it.
-            let page = Page::new_from(self.teammate(id).or_else(|| self.archived(id))?);
+            let page = Page::new_from(
+                self.teammate(id)
+                    .or_else(|| self.archived(id))
+                    .or_else(|| self.away(id))?,
+            );
             return Some(page.follow(since));
         };
         Some(
@@ -1921,6 +1944,7 @@ impl Vue {
         &mut self,
         cards: &[Card],
         queued: &[super::queue::Queued],
+        away: &[Session],
         routines: Vec<Routine>,
         added: &[String],
     ) -> Vec<Delta> {
@@ -1932,6 +1956,7 @@ impl Vue {
                     .iter()
                     .map(|queued| (queued.id.clone(), queued_row(queued))),
             )
+            .chain(away.iter().map(|row| (row.id.clone(), row.clone())))
             .collect();
         let mut changes: Vec<Change> = self
             .rows
@@ -2136,7 +2161,66 @@ fn row(card: &Card) -> Session {
         objective: None,
         ticket: None,
         segments: Vec::new(),
+        host: None,
     }
+}
+
+/// A session this machine started on a host, as the Vue and Sessions show it: the card its host
+/// gave at the last look, in the project here, with its host.
+fn away_row(away: &super::routing::Away) -> Session {
+    let card = away.card.clone().unwrap_or_else(|| Card {
+        id: away.id.clone(),
+        name: String::new(),
+        cwd: PathBuf::new(),
+        pid: None,
+        kind: super::jobs::Kind::Background,
+        state: JobState::Starting,
+        waiting_for: None,
+        crashes: 0,
+        started: 0,
+        updated: 0,
+        args: Vec::new(),
+    });
+    Session {
+        project: away.project.clone(),
+        branch: away.branch.clone(),
+        host: Some(away.host.clone()),
+        ..row(&card)
+    }
+}
+
+/// The page of a session this machine started on a host: what the last look saw of it, with the
+/// diff its host gave by `session.diff`.
+fn away_page(away: &super::routing::Away) -> SessionProjection {
+    let row = away_row(away);
+    let identity = SessionIdentity {
+        id: SessionId(away.id.clone()),
+        title: row.title,
+        project: away.project.clone(),
+        account: String::new(),
+        model: String::new(),
+        host: away.host.clone(),
+        worktree: away.copy.clone(),
+        journal: String::new(),
+        permission: PermissionMode::Ask,
+        started_at: row.started_at,
+        classifier: None,
+    };
+    let ended = matches!(row.state, SessionState::Done | SessionState::Failed);
+    let mut page = SessionProjection::replay(identity, &[], ended);
+    let patch = match &away.diff_error {
+        Some(message) => Err(tmrw_core::SnapshotError::Failed {
+            message: message.clone(),
+        }),
+        None => Ok(away.diff.clone()),
+    };
+    let diff = tmrw_core::Event::Diff {
+        session_id: SessionId(away.id.clone()),
+        scope: tmrw_core::DiffScope::Session,
+        patch,
+    };
+    page.apply(&diff, jiff::Timestamp::now().as_second().max(0) as u64);
+    page
 }
 
 /// A session waiting for a place, as the Sessions page shows it.
@@ -2162,6 +2246,7 @@ fn queued_row(queued: &super::queue::Queued) -> Session {
         objective: None,
         ticket: None,
         segments: Vec::new(),
+        host: None,
     }
 }
 
@@ -2688,6 +2773,26 @@ fn quiet_hours() -> Option<QuietHours> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_on_a_host_is_listed_with_its_host_and_reviewed_with_the_diff_of_its_host() {
+        let away = super::super::routing::Away {
+            id: "s1".into(),
+            host: "big".into(),
+            project: "/p/code".into(),
+            copy: "/srv/code".into(),
+            branch: "tmrw/s1".into(),
+            diff: "+two\n".into(),
+            ..Default::default()
+        };
+        let row = away_row(&away);
+        assert_eq!(row.host.as_deref(), Some("big"));
+        assert_eq!((row.project.as_str(), row.branch.as_str()), ("/p/code", "tmrw/s1"));
+        assert_eq!(row.state, SessionState::Working);
+        let detail = away_page(&away).detail();
+        assert_eq!(detail.head.host, "big");
+        assert_eq!(detail.diff.map(|diff| diff.patch).as_deref(), Some("+two\n"));
+    }
 
     #[test]
     fn the_autonomy_chosen_in_the_composer_sets_the_permission_mode_of_the_session() {

@@ -133,6 +133,7 @@ function Row(props: { s: Session; index: number }) {
         <small>
           <Show when={p()}>{(x) => <span class={`pdot p${x().color}`} />}</Show>
           {project() ? "" : `${s().project} · `}
+          <Show when={s().host}>{(h) => `${h()} · `}</Show>
           {s().ticket ?? ""}
           {goal() ? ` · ${short(goal()?.name ?? "")}` : ""} · <span class={`why ${why()}`}>{s().status}</span>
         </small>
