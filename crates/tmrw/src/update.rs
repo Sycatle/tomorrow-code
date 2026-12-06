@@ -34,18 +34,19 @@ impl Wanted {
 }
 
 /// A SemVer version, ordered as the releases are: `X.Y.Z-nightly.N` before `X.Y.Z`, the old
-/// `nightly.<date>` before any `nightly.N` of the same base, and a local `-dev+<sha>` build replaced by
-/// any release.
+/// `nightly.<date>` before any `nightly.N` of the same base. A local `-dev+<sha>` build is only
+/// replaced by a release whose commit contains `<sha>`: never by an older one, nor when that is unknown.
 #[derive(Debug, PartialEq, Eq)]
 struct Version {
     core: [u64; 3],
     pre: Vec<String>,
+    build: String,
 }
 
 impl Version {
     fn parse(text: &str) -> Self {
         let text = text.trim_start_matches('v');
-        let text = text.split_once('+').map_or(text, |(version, _)| version);
+        let (text, build) = text.split_once('+').unwrap_or((text, ""));
         let (core, pre) = text.split_once('-').unwrap_or((text, ""));
         let mut parts = core.split('.').map(|part| part.parse().unwrap_or(0));
         Self {
@@ -55,7 +56,13 @@ impl Version {
                 .filter(|part| !part.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            build: build.to_owned(),
         }
+    }
+
+    /// The commit a clean `-dev+<sha>` build was made from; none for a release or a dirty build.
+    fn dev_commit(&self) -> Option<&str> {
+        (self.dev() && !self.build.is_empty() && !self.build.contains('.')).then_some(&self.build)
     }
 
     fn dev(&self) -> bool {
@@ -67,10 +74,14 @@ impl Version {
         self.pre.len() == 2 && self.pre[0] == "nightly" && self.pre[1].len() >= 8
     }
 
-    /// Whether this release should replace the binary of version `current`.
-    fn replaces(&self, current: &str) -> bool {
+    /// Whether this release should replace the binary of version `current`. For a dev build,
+    /// `contains` tells whether the release's commit contains the build's commit (`None`: unknown).
+    fn replaces(&self, current: &str, contains: Option<bool>) -> bool {
         let current = Self::parse(current);
-        current.dev() || self.cmp(&current) == std::cmp::Ordering::Greater
+        if current.dev() {
+            return current.dev_commit().is_some() && contains == Some(true);
+        }
+        self.cmp(&current) == std::cmp::Ordering::Greater
     }
 }
 
@@ -114,6 +125,9 @@ impl PartialOrd for Version {
 #[derive(Debug, Deserialize)]
 struct Release {
     tag_name: String,
+    /// The commit released (`release.sh` passes `--target <sha>`).
+    #[serde(default)]
+    target_commitish: String,
     #[serde(default)]
     prerelease: bool,
     #[serde(default)]
@@ -190,6 +204,30 @@ impl Releases {
             .into_iter()
             .find(|release| *wanted != Wanted::Stable || !release.prerelease)
             .ok_or_else(|| "no release found".to_owned())
+    }
+
+    /// Whether the commit of `release` contains `commit`, from the GitHub comparison of both; `None`
+    /// when it cannot be told.
+    async fn contains(&self, release: &Release, commit: &str) -> Option<bool> {
+        if release.target_commitish.len() < 40 {
+            return None;
+        }
+        let url = format!(
+            "https://api.github.com/repos/{REPOSITORY}/compare/{commit}...{}",
+            release.target_commitish
+        );
+        let value: serde_json::Value = self
+            .get(&url, "application/vnd.github+json")
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        match value.get("status")?.as_str()? {
+            "ahead" | "identical" => Some(true),
+            "behind" | "diverged" => Some(false),
+            _ => None,
+        }
     }
 
     /// The binary of `release` for this machine, once its signature is checked.
@@ -279,9 +317,10 @@ pub(crate) fn is_dev(version: &str) -> bool {
     Version::parse(version).dev()
 }
 
-/// Whether the release `release` should replace a binary of version `current`.
+/// Whether the release `release` should replace a binary of version `current`, a dev build being
+/// kept since whether the release contains it is not known here.
 pub(crate) fn replaces(release: &str, current: &str) -> bool {
-    Version::parse(release).replaces(current)
+    Version::parse(release).replaces(current, None)
 }
 
 /// The signed releases of the repository, for a machine of any architecture (`tmrw remote add`).
@@ -327,7 +366,12 @@ pub(crate) async fn newer(dirs: &Dirs, rejected: &[String]) -> Result<Option<Dow
     let releases = Releases::new()?;
     let release = releases.release(&channel(dirs)).await?;
     let version = release.version().to_owned();
-    if !Version::parse(&version).replaces(env!("TMRW_VERSION")) || rejected.contains(&version) {
+    let current = env!("TMRW_VERSION");
+    let contains = match Version::parse(current).dev_commit() {
+        Some(commit) => releases.contains(&release, commit).await,
+        None => None,
+    };
+    if !Version::parse(&version).replaces(current, contains) || rejected.contains(&version) {
         return Ok(None);
     }
     let bytes = releases.verified(&release).await?;
@@ -346,9 +390,15 @@ async fn fetch(
 ) -> Result<(), String> {
     let releases = Releases::new()?;
     let release = releases.release(wanted).await?;
-    if current.is_some_and(|current| !Version::parse(release.version()).replaces(current)) {
-        let _ = writeln!(out, "tmrw {} is up to date", release.version());
-        return Ok(());
+    if let Some(current) = current {
+        let contains = match Version::parse(current).dev_commit() {
+            Some(commit) => releases.contains(&release, commit).await,
+            None => None,
+        };
+        if !Version::parse(release.version()).replaces(current, contains) {
+            let _ = writeln!(out, "tmrw {} is up to date", release.version());
+            return Ok(());
+        }
     }
     let bytes = releases.verified(&release).await?;
     replace(target, &bytes)?;
@@ -427,7 +477,7 @@ mod tests {
     use super::Version;
 
     fn replaces(release: &str, current: &str) -> bool {
-        Version::parse(release).replaces(current)
+        Version::parse(release).replaces(current, None)
     }
 
     #[test]
@@ -441,9 +491,20 @@ mod tests {
     }
 
     #[test]
-    fn version_dev_build_is_always_replaced() {
-        assert!(replaces("0.1.0-nightly.1", "0.2.0-dev+abc1234.dirty"));
-        assert!(replaces("0.1.0", "0.1.0-dev+abc1234"));
+    fn version_dev_build_is_replaced_only_by_a_release_containing_it() {
+        let nightly = Version::parse("0.1.0-nightly.202612051837");
+        assert!(!nightly.replaces("0.1.0-dev+f5a10e94", Some(false)));
+        assert!(!nightly.replaces("0.1.0-dev+f5a10e94", None));
+        assert!(nightly.replaces("0.1.0-dev+f5a10e94", Some(true)));
+        let counter = Version::parse("0.1.0-nightly.3");
+        assert!(!counter.replaces("0.1.0-dev+f5a10e94", Some(false)));
+        assert!(counter.replaces("0.1.0-dev+f5a10e94", Some(true)));
+        assert!(!counter.replaces("0.2.0-dev+abc1234.dirty", Some(true)));
+        assert!(!replaces("0.1.0", "0.1.0-dev+abc1234"));
+        assert_eq!(
+            Version::parse("0.1.0-dev+f5a10e94").dev_commit(),
+            Some("f5a10e94")
+        );
     }
 
     #[test]
