@@ -167,6 +167,7 @@ impl Worktrees {
         self.sparse(&path).await?;
         self.link(&root, &path);
         include(&root, &path).await;
+        exclude_places(&git_dir);
         Ok(Made {
             path,
             root,
@@ -323,5 +324,37 @@ async fn include(root: &Path, path: &Path) {
                 tracing::warn!(file, %error, ".worktreeinclude: file not copied");
             }
         }
+    }
+}
+
+/// Leaves the places of the worktrees out of the person's `git status`: `/.claude/worktrees/` in
+/// the `info/exclude` of the repository, written once.
+fn exclude_places(git_dir: &Path) {
+    let line = format!("/{WORKTREES}/");
+    let file = git_dir.join("info/exclude");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    if text.lines().any(|known| known.trim() == line) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(git_dir.join("info"));
+    let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    if let Err(error) = std::fs::write(&file, format!("{text}{separator}{line}\n")) {
+        tracing::warn!(%error, "info/exclude: the worktrees stay visible to git status");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_places_are_excluded_once() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("info")).unwrap();
+        std::fs::write(dir.path().join("info/exclude"), "# git ls-files\n*.log").unwrap();
+        exclude_places(dir.path());
+        exclude_places(dir.path());
+        let text = std::fs::read_to_string(dir.path().join("info/exclude")).unwrap();
+        assert_eq!(text, "# git ls-files\n*.log\n/.claude/worktrees/\n");
     }
 }
