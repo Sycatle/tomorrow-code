@@ -76,6 +76,12 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
   service ; `tmrw daemon install` reprend la main du démon `transient` (sessions transmises) ; activation par socket
   systemd du port web ; l'unité garde `--log-file`. À placer juste après U1.
 
+### Versions automatiques (décision du 2026-12-06)
+
+- [ ] R1. Versions : SemVer + compteur nightly, prochaine version calculée depuis les commits conventionnels,
+  `release.sh` sans argument de version (commit `Cargo.toml` + `CHANGELOG.md`, tag), `-dev+sha[.dirty]` et commit/date
+  dans `tmrw --version`, `release/install-dev.sh`, tri correct par la mise à jour du daemon.
+
 ### Projets, groupes et hôtes (décision du 2026-12-06)
 
 Détail : `docs/internal/decisions.md`, « Projets, groupes et hôtes ». Nouveau sous-système : W1 pose le modèle et la

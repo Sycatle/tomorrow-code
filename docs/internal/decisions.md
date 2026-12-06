@@ -1445,3 +1445,20 @@ multi-hôte absent, création et import pénibles.
 - **Création :** `tmrw project new|add|clone`, `/project` dans le TUI et « Nouveau projet » dans le web (groupe, hôte,
   nom, dépôt GitHub privé dans l'org du groupe en option, CLAUDE.md de départ). `tmrw` lancé dans un dépôt inconnu
   propose de l'ajouter en une touche.
+
+## Versions automatiques (2026-12-06)
+
+Constat : la nightly porte `0.1.0-nightly.<date>` et la base `0.1.0` de `Cargo.toml` ne bouge jamais ; la stable reçoit
+son numéro à la main ; un build local annonce `0.1.0` sans identité (le binaire du poste, copié à la main, dit `0.0.0`).
+
+- **Schéma :** SemVer. Stable `X.Y.Z` ; nightly `X.Y.Z-nightly.N`, compteur repartant à 1 après chaque stable, où
+  `X.Y.Z` est la prochaine stable calculée ; build local `X.Y.Z-dev+<sha>[.dirty]`. `tmrw --version` montre aussi le
+  commit et la date du build.
+- **Incrément de la stable :** depuis les commits conventionnels depuis la dernière stable (`feat` → mineure, le reste
+  → patch, `!` ou `BREAKING` → majeure, mineure tant qu'on est en 0.x). `release.sh` calcule le numéro, met à jour
+  `Cargo.toml` et `CHANGELOG.md` (généré depuis les commits) dans un commit, tague, publie ; la nightly suivante part
+  de là.
+- **Cadence :** inchangée, nightly toutes les 3 h si `main` a changé et la garde est verte, stable à la clôture de
+  phase ; chaque build publié incrémente.
+- **Poste :** suit le canal nightly par la mise à jour du daemon ; un build de dev passe par `cargo run` ou
+  `release/install-dev.sh` (étiqueté `-dev+sha`, remplacé à la nightly suivante).
