@@ -186,6 +186,10 @@ pub struct DaemonStatus {
     pub uptime_secs: u64,
     pub origin: Origin,
     pub log: String,
+    /// The ceiling of sessions this daemon runs at once (`maxConcurrent`); absent from an older
+    /// daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<usize>,
 }
 
 impl DaemonStatus {
@@ -247,6 +251,7 @@ mod tests {
             uptime_secs: 0,
             origin: Origin::Foreground,
             log: String::new(),
+            places: None,
         };
         assert!(status("1.1.9").check_against("1.2.0").is_err());
         assert!(status("1.2.0").check_against("1.2.0").is_ok());

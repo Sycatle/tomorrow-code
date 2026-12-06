@@ -379,6 +379,7 @@ impl State {
             uptime_secs: self.started.elapsed().as_secs(),
             origin: self.origin,
             log: self.log.path().display().to_string(),
+            places: Some(super::web::session_cap()),
         }
     }
 }

@@ -115,6 +115,18 @@ pub(super) async fn diff_of(cwd: &Path) -> Result<String, String> {
     }
 }
 
+/// The places left on a host whose ceiling is `places` (the default one for an older daemon that
+/// does not say it) and whose sessions are `cards`.
+fn free_places(places: Option<usize>, cards: &[Card]) -> usize {
+    let running = cards
+        .iter()
+        .filter(|card| card.state != JobState::Exited)
+        .count();
+    places
+        .unwrap_or(super::queue::DEFAULT_CAP)
+        .saturating_sub(running)
+}
+
 /// `text` as one word of `sh`.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
@@ -134,16 +146,13 @@ impl SshHosts {
         }
     }
 
-    /// The free places of `host`: the default ceiling less the sessions that run there.
+    /// The free places of `host`: its own ceiling less the sessions that run there.
     async fn look(&self, host: &str) -> Option<usize> {
         let mut client = self.ssh.client(host).ok()?;
+        let status = client.status().await.ok()?;
         let list = client.call(protocol::JOB_LIST, Value::Null).await.ok()?;
         let cards: Vec<Card> = serde_json::from_value(list).ok()?;
-        let running = cards
-            .iter()
-            .filter(|card| card.state != JobState::Exited)
-            .count();
-        Some(super::queue::DEFAULT_CAP.saturating_sub(running))
+        Some(free_places(status.places, &cards))
     }
 }
 
@@ -472,6 +481,37 @@ pub(super) mod tests {
             env: vec![("SECRET".into(), "x".into())],
             resume_from: None,
         }
+    }
+
+    fn card(id: &str, state: JobState) -> Card {
+        Card {
+            id: id.into(),
+            name: String::new(),
+            cwd: PathBuf::new(),
+            pid: None,
+            kind: super::super::jobs::Kind::Background,
+            state,
+            waiting_for: None,
+            crashes: 0,
+            started: 0,
+            updated: 0,
+            args: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_free_places_of_a_host_come_from_its_own_ceiling() {
+        let cards = [
+            card("a", JobState::Working),
+            card("b", JobState::Idle),
+            card("c", JobState::Exited),
+        ];
+        assert_eq!(free_places(Some(3), &cards), 1);
+        assert_eq!(free_places(Some(1), &cards), 0);
+        assert_eq!(
+            free_places(None, &cards),
+            super::super::queue::DEFAULT_CAP - 2
+        );
     }
 
     #[tokio::test]
