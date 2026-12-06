@@ -784,7 +784,10 @@ impl DaemonBackend {
                 sets.put(set);
                 let mut repos = Vec::new();
                 for member in set.members() {
-                    args.extend(["--add-dir".to_owned(), member.workdir().display().to_string()]);
+                    args.extend([
+                        "--add-dir".to_owned(),
+                        member.workdir().display().to_string(),
+                    ]);
                     repos.push(format!(
                         "- {}, in the worktree {}",
                         member.repo().display(),

@@ -341,11 +341,7 @@ impl PrSet {
                 continue;
             }
             let url = member.url.clone().unwrap_or_default();
-            match launcher.run(
-                &member.repo,
-                "gh",
-                &["pr", "merge", &url, "--squash"],
-            ) {
+            match launcher.run(&member.repo, "gh", &["pr", "merge", &url, "--squash"]) {
                 Ok(_) => {
                     member.state = PrState::Merged;
                     let delete = ["push", "--quiet", "origin", "--delete", &self.branch];
@@ -968,7 +964,15 @@ mod tests {
             std::fs::write(repo.join("a.txt"), "one\n").unwrap();
             std::fs::write(repo.join("b.txt"), "one\n").unwrap();
             git(&repo, &["add", "."]);
-            let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"];
+            let commit = [
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "init",
+            ];
             git(&repo, &commit);
             git(&repo, &["switch", "-qc", "mine"]);
             std::fs::write(repo.join("a.txt"), "being edited\n").unwrap();
@@ -984,7 +988,10 @@ mod tests {
         assert_eq!(before, after);
         for member in set.members() {
             assert_ne!(member.workdir(), member.repo());
-            assert_eq!(git(member.workdir(), &["branch", "--show-current"]), "tmrw/42\n");
+            assert_eq!(
+                git(member.workdir(), &["branch", "--show-current"]),
+                "tmrw/42\n"
+            );
         }
     }
 
@@ -1005,7 +1012,8 @@ mod tests {
         let ticket = "github:acme/api #42";
         let stray = vec![PathBuf::from("/elsewhere")];
         assert!(sets.choose(ticket, "t", &group, stray).is_err());
-        sets.choose(ticket, "t", &group, vec![group[1].clone()]).unwrap();
+        sets.choose(ticket, "t", &group, vec![group[1].clone()])
+            .unwrap();
         assert_eq!(sets.get(ticket).unwrap().members().len(), 1);
         sets.choose(ticket, "t", &group, Vec::new()).unwrap();
         assert!(sets.get(ticket).is_none());
