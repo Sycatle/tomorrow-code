@@ -1,8 +1,22 @@
-import { For } from "solid-js";
+import { For, type JSX } from "solid-js";
+import { pathOf } from "./md";
 import { setPreviewPath } from "./previewState";
 
-/** A relative or absolute path, with an extension, and an optional `:line`. */
-const PATH = /^((?:\.{0,2}\/)?(?:[\w.@-]+\/)*[\w.@-]+\.[A-Za-z0-9]{1,8})(?::\d+(?::\d+)?)?$/;
+/** A link that opens a file in the preview. */
+export function PathLink(props: { path: string; children: JSX.Element }) {
+  return (
+    <a
+      href={`#${props.path}`}
+      class="path"
+      onClick={(e) => {
+        e.preventDefault();
+        setPreviewPath(props.path);
+      }}
+    >
+      {props.children}
+    </a>
+  );
+}
 
 /** Text with `code` spans between backticks; a span that is a file path opens its preview. */
 export function Rich(props: { text: string }) {
@@ -11,18 +25,11 @@ export function Rich(props: { text: string }) {
     <For each={parts()}>
       {(p, i) => {
         if (i() % 2 === 0) return p;
-        const path = PATH.exec(p)?.[1];
+        const path = pathOf(p);
         return path ? (
-          <a
-            href={`#${path}`}
-            class="path"
-            onClick={(e) => {
-              e.preventDefault();
-              setPreviewPath(path);
-            }}
-          >
+          <PathLink path={path}>
             <code>{p}</code>
-          </a>
+          </PathLink>
         ) : (
           <code>{p}</code>
         );

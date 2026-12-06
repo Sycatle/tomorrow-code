@@ -1,107 +1,168 @@
-import { For, Match, Switch } from "solid-js";
-import { Rich } from "./Rich";
+import { createMemo, createResource, For, type JSX, Show } from "solid-js";
+import { type Inline, type Item, type Node, parse } from "./md";
+import { PathLink } from "./Rich";
 
-type Block =
-  | { kind: "heading"; level: number; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
-  | { kind: "code"; text: string }
-  | { kind: "paragraph"; text: string };
-
-/** Splits Markdown into headings, lists, fenced code and paragraphs; inline marks stay text. */
-export function blocks(source: string): Block[] {
-  const out: Block[] = [];
-  const lines = source.replace(/\r\n/g, "\n").split("\n");
-  const at = (i: number) => lines[i] ?? "";
-  const ITEM = /^\s*(?:[-*+]|(\d+)[.)])\s+(.*)$/;
-  let i = 0;
-  while (i < lines.length) {
-    const line = at(i);
-    if (line.trim().startsWith("```")) {
-      const code: string[] = [];
-      i++;
-      while (i < lines.length && !at(i).trim().startsWith("```")) code.push(at(i++));
-      i++;
-      out.push({ kind: "code", text: code.join("\n") });
-      continue;
-    }
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (heading) {
-      out.push({ kind: "heading", level: (heading[1] ?? "#").length, text: heading[2] ?? "" });
-      i++;
-      continue;
-    }
-    const item = ITEM.exec(line);
-    if (item) {
-      const ordered = item[1] !== undefined;
-      const items: string[] = [];
-      while (i < lines.length) {
-        const next = ITEM.exec(at(i));
-        if (next && (next[1] !== undefined) === ordered) items.push(next[2] ?? "");
-        else if (items.length && /^\s{2,}\S/.test(at(i))) items[items.length - 1] += ` ${at(i).trim()}`;
-        else break;
-        i++;
-      }
-      out.push({ kind: "list", ordered, items });
-      continue;
-    }
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-    const text: string[] = [];
-    while (i < lines.length && at(i).trim() && !/^(#{1,6}\s|```|\s*([-*+]|\d+[.)])\s)/.test(at(i))) {
-      text.push(at(i++).trim());
-    }
-    out.push({ kind: "paragraph", text: text.join(" ") });
-  }
-  return out;
+function Spans(props: { c: Inline[] }) {
+  return <For each={props.c}>{(x) => <Span x={x} />}</For>;
 }
 
-/** A Markdown text (a plan) as blocks; `code` spans open their file as in the conversation. */
-export function Markdown(props: { text: string; class?: string }) {
+function Span(props: { x: Inline }): JSX.Element {
+  const x = props.x;
+  switch (x.t) {
+    case "text":
+      return x.v;
+    case "strong":
+      return (
+        <strong>
+          <Spans c={x.c} />
+        </strong>
+      );
+    case "em":
+      return (
+        <em>
+          <Spans c={x.c} />
+        </em>
+      );
+    case "del":
+      return (
+        <del>
+          <Spans c={x.c} />
+        </del>
+      );
+    case "br":
+      return <br />;
+    case "code":
+      return x.path ? (
+        <PathLink path={x.path}>
+          <code>{x.v}</code>
+        </PathLink>
+      ) : (
+        <code>{x.v}</code>
+      );
+    case "link":
+      return x.path ? (
+        <PathLink path={x.path}>
+          <Spans c={x.c} />
+        </PathLink>
+      ) : (
+        <a href={x.href} target="_blank" rel="noopener noreferrer">
+          <Spans c={x.c} />
+        </a>
+      );
+  }
+}
+
+/** A fenced block, highlighted by lezer once its grammar has loaded; plain text until then. */
+function Code(props: { lang: string; v: string }) {
+  const [spans] = createResource(
+    () => [props.v, props.lang] as const,
+    async ([v, lang]) => (await import("./highlight")).highlight(v, lang),
+  );
   return (
-    <div class={props.class ?? "md"}>
-      <For each={blocks(props.text)}>
-        {(b) => (
-          <Switch>
-            <Match when={b.kind === "heading" && b}>
-              {(h) => (
-                <p class={`md-h md-h${Math.min(h().level, 3)}`}>
-                  <Rich text={h().text} />
-                </p>
-              )}
-            </Match>
-            <Match when={b.kind === "list" && b}>
-              {(l) => {
-                const items = () => (
-                  <For each={l().items}>
-                    {(it) => (
-                      <li>
-                        <Rich text={it} />
-                      </li>
-                    )}
-                  </For>
-                );
-                return l().ordered ? <ol>{items()}</ol> : <ul>{items()}</ul>;
-              }}
-            </Match>
-            <Match when={b.kind === "code" && b}>
-              {(c) => (
-                <pre>
-                  <code>{c().text}</code>
-                </pre>
-              )}
-            </Match>
-            <Match when={b.kind === "paragraph" && b}>
-              {(p) => (
-                <p>
-                  <Rich text={p().text} />
-                </p>
-              )}
-            </Match>
-          </Switch>
-        )}
-      </For>
+    <pre class="md-code">
+      <code>
+        <Show when={spans()} fallback={props.v}>
+          {(s) => <For each={s()}>{([text, cls]) => (cls ? <span class={cls}>{text}</span> : text)}</For>}
+        </Show>
+      </code>
+    </pre>
+  );
+}
+
+function ListItem(props: { it: Item }) {
+  return (
+    <li classList={{ task: props.it.task }}>
+      <Show when={props.it.task}>
+        <input type="checkbox" checked={props.it.checked} disabled />
+      </Show>
+      <Blocks nodes={props.it.c} />
+    </li>
+  );
+}
+
+function Blocks(props: { nodes: Node[] }) {
+  return <For each={props.nodes}>{(n) => <BlockNode n={n} />}</For>;
+}
+
+function BlockNode(props: { n: Node }): JSX.Element {
+  const n = props.n;
+  switch (n.t) {
+    case "p":
+      return (
+        <p>
+          <Spans c={n.c} />
+        </p>
+      );
+    case "h":
+      return n.level <= 1 ? (
+        <h2 class="md-h1">
+          <Spans c={n.c} />
+        </h2>
+      ) : n.level === 2 ? (
+        <h3 class="md-h2">
+          <Spans c={n.c} />
+        </h3>
+      ) : (
+        <h4 class="md-h3">
+          <Spans c={n.c} />
+        </h4>
+      );
+    case "list": {
+      const items = <For each={n.items}>{(it) => <ListItem it={it} />}</For>;
+      return n.ordered ? <ol start={n.start}>{items}</ol> : <ul>{items}</ul>;
+    }
+    case "code":
+      return <Code lang={n.lang} v={n.v} />;
+    case "quote":
+      return (
+        <blockquote>
+          <Blocks nodes={n.c} />
+        </blockquote>
+      );
+    case "hr":
+      return <hr />;
+    case "table":
+      return (
+        <div class="md-table">
+          <table>
+            <thead>
+              <tr>
+                <For each={n.head}>
+                  {(c, i) => (
+                    <th style={{ "text-align": n.align[i()] ?? undefined }}>
+                      <Spans c={c} />
+                    </th>
+                  )}
+                </For>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={n.rows}>
+                {(r) => (
+                  <tr>
+                    <For each={r}>
+                      {(c, i) => (
+                        <td style={{ "text-align": n.align[i()] ?? undefined }}>
+                          <Spans c={c} />
+                        </td>
+                      )}
+                    </For>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </div>
+      );
+  }
+}
+
+/** Markdown (an answer, a plan) rendered from plain data; `code` spans and path links open their file. */
+export function Markdown(props: { text: string; class?: string }) {
+  const nodes = createMemo(() => parse(props.text));
+  return (
+    <div class={`md ${props.class ?? ""}`}>
+      <Blocks nodes={nodes()} />
     </div>
   );
 }
