@@ -1411,6 +1411,7 @@ fn event_session(event: &Event) -> Option<&SessionId> {
         Subtask,
         HookWarning,
         SubagentUsage,
+        SubagentActivity,
         AgentTranscript,
         AgentWritten,
         Cost,

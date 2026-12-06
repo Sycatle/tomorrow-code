@@ -2492,29 +2492,47 @@ fn draw_input(
     }
 }
 
-/// The background tasks in the pile: one line each with how long it ran, and the outcome of
-/// those that ended a few seconds ago, before they fold into the story.
+/// The background tasks in the pile: one line each with what it does, how long it ran and, for
+/// an agent, its last tool; the outcome of those that ended a few seconds ago, before they fold
+/// into the story.
 fn task_rows(app: &App, width: usize) -> Vec<Line<'static>> {
-    let theme = app.theme();
-    let dim = Style::new().fg(theme.dim);
     app.tasks()
         .in_pile()
-        .map(|task| {
-            let (mark, color) = match task.ending() {
-                None => ("◷", theme.working),
-                Some(crate::tasks::Ending::Done) => ("✓", theme.dim),
-                Some(_) => ("✗", theme.dim),
-            };
-            let tail = format!(" · {}", narration::short(task.ran()));
-            let room = width.saturating_sub(tail.width() + 2).max(1);
-            let text = wrap::truncate(&clean(&format!("{} {}", task.name, task.label)), room);
-            Line::from(vec![
-                Span::styled(mark, Style::new().fg(color)),
-                Span::raw(format!(" {text}")),
-                Span::styled(tail, dim),
-            ])
-        })
+        .map(|task| task_line(&app.theme(), task, width, false))
         .collect()
+}
+
+/// The live line of a task: at work in the colour of work, stuck (quiet for a minute) in the
+/// colour of warnings, stopped or failed in the colour of errors.
+fn task_line(
+    theme: &Theme,
+    task: &crate::tasks::Task,
+    width: usize,
+    selected: bool,
+) -> Line<'static> {
+    use crate::tasks::Health;
+    let dim = Style::new().fg(theme.dim);
+    let (mark, color) = match task.health() {
+        Health::Working => ("◷", theme.working),
+        Health::Stuck => ("◷", theme.warn),
+        Health::Down => ("✗", theme.error),
+        Health::Done => ("✓", theme.dim),
+    };
+    let mut tail = format!(" · {}", narration::short(task.ran()));
+    if let Some(tool) = task.last_tool() {
+        tail.push_str(&format!(" · {tool}"));
+    }
+    let room = width.saturating_sub(tail.width() + 2).max(1);
+    let text = wrap::truncate(&clean(&format!("{} {}", task.name, task.doing())), room);
+    let text = match selected {
+        true => Span::styled(format!(" {text}"), Style::new().add_modifier(Modifier::REVERSED)),
+        false => Span::raw(format!(" {text}")),
+    };
+    Line::from(vec![
+        Span::styled(mark, Style::new().fg(color)),
+        text,
+        Span::styled(tail, dim),
+    ])
 }
 
 /// The images that go with the prompt, each with what it costs:

@@ -879,6 +879,7 @@ impl Turns {
                 | Event::TurnSnapshot { .. }
                 | Event::BackgroundStopped { .. }
                 | Event::AgentTranscript { .. }
+                | Event::SubagentActivity { .. }
                 | Event::AgentWritten { .. }
                 | Event::WorktreesCleaned { .. }
                 | Event::Insights { .. }

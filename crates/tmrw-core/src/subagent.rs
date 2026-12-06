@@ -90,6 +90,26 @@ impl Spending {
         let _ = self.events.send(event).await;
     }
 
+    /// Tells the session what its subagent `child` is doing, from an event of its run: the call
+    /// it makes, then again when its result comes, so that a quiet agent is told from a busy one.
+    async fn follow(&self, child: &str, event: &Event, doing: &mut Option<Activity>) {
+        match event {
+            Event::ToolCall { name, input, .. } => *doing = Some(Activity::of(name, input)),
+            Event::ToolResult { .. } => {}
+            _ => return,
+        }
+        let Some(activity) = doing.clone() else {
+            return;
+        };
+        let event = Event::SubagentActivity {
+            session_id: self.session.clone(),
+            id: child.to_owned(),
+            title: activity.title,
+            tool: activity.tool,
+        };
+        let _ = self.events.send(event).await;
+    }
+
     /// Tells the session that a call of a subagent to `model` cost `usage`, and counts it in
     /// what the tree spent. A session nobody listens to any more has nobody to tell.
     pub(crate) async fn report(&self, model: &str, usage: Usage) {
@@ -106,6 +126,47 @@ impl Spending {
             };
             let _ = self.events.send(event).await;
         }
+    }
+}
+
+/// What a subagent is doing: the call it makes, in human words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Activity {
+    title: String,
+    tool: String,
+}
+
+impl Activity {
+    /// The `description` the model wrote on the call, or a label of the tool.
+    fn of(tool: &str, input: &serde_json::Value) -> Self {
+        let title = input
+            .get("description")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map_or_else(|| Self::label(tool), str::to_owned);
+        Self {
+            title,
+            tool: tool.to_owned(),
+        }
+    }
+
+    fn label(tool: &str) -> String {
+        match tool {
+            "Read" | "NotebookRead" => "Reading a file",
+            "Write" => "Writing a file",
+            "Edit" | "MultiEdit" | "NotebookEdit" => "Editing a file",
+            "Bash" | "BashOutput" | "PowerShell" => "Running a command",
+            "Grep" | "Glob" | "LS" => "Searching the code",
+            "WebFetch" => "Reading a web page",
+            "WebSearch" => "Searching the web",
+            "Task" | "Agent" => "Starting an agent",
+            "TodoWrite" => "Updating the plan",
+            "AskUserQuestion" => "Asking you questions",
+            "Skill" => "Using a skill",
+            _ => return format!("Using {tool}"),
+        }
+        .to_owned()
     }
 }
 
@@ -748,11 +809,17 @@ impl Subagents {
             closing.ended(&end).await;
             report
         };
-        // Nobody follows the events of a subagent: the parent only gets the report. They are read
-        // and dropped while it runs, and no longer than it does.
+        // The parent gets the report; of the events of the run, only what the agent is doing
+        // reaches the session, as `SubagentActivity`. They are read while it runs, and no longer.
+        let followed = spending.clone().map(|spending| (spending, id.clone()));
         let run = async move {
             let drain = async move {
-                while sink.recv().await.is_some() {}
+                let mut doing = None;
+                while let Some(event) = sink.recv().await {
+                    if let Some((spending, child)) = &followed {
+                        spending.follow(child, &event, &mut doing).await;
+                    }
+                }
                 std::future::pending::<Infallible>().await
             };
             tokio::select! {

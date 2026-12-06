@@ -895,6 +895,16 @@ pub enum Event {
         model: String,
         usage: Usage,
     },
+    /// A subagent of the session, at any depth, made a call, or got its result: `title` says in
+    /// human words what it is doing (the `description` of the call, or a label of the tool) and
+    /// `tool` names the tool. Hosts draw a live line per agent from it and refresh its story.
+    SubagentActivity {
+        session_id: SessionId,
+        /// The agent's id, as the result of its launch names it.
+        id: String,
+        title: String,
+        tool: String,
+    },
     /// What the session and its subagents, at any depth, have spent at list prices, and its
     /// budget when one is set: sent after each call that counts, the session's own after its
     /// `AssistantMessage`. Hosts show it from [`TreeCost::severity`] on.

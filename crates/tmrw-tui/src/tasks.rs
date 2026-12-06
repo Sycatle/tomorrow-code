@@ -13,6 +13,9 @@ use tmrw_core::Event;
 /// How long a task that ended stays in the pile before it folds into the story.
 const LINGER: Duration = Duration::from_secs(5);
 
+/// How long an agent that runs stays quiet before it counts as stuck.
+const QUIET: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     Agent,
@@ -24,6 +27,16 @@ pub(crate) enum Ending {
     Done,
     Failed,
     Stopped,
+}
+
+/// How a task fares, as its line shows it: at work, stuck (quiet for a minute), stopped or
+/// failed, or done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Health {
+    Working,
+    Stuck,
+    Down,
+    Done,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +54,10 @@ pub(crate) struct Task {
     ended: Option<(Instant, Ending)>,
     /// What the task reported when it ended.
     pub report: String,
+    /// What an agent is doing, in human words, and the tool of its last call.
+    doing: Option<(String, String)>,
+    /// When the task last showed a sign of life.
+    seen: Instant,
 }
 
 impl Task {
@@ -53,6 +70,27 @@ impl Task {
 
     pub fn ending(&self) -> Option<Ending> {
         self.ended.map(|(_, ending)| ending)
+    }
+
+    /// What it is doing now: the title of its current action, or what it was launched for.
+    pub fn doing(&self) -> &str {
+        self.doing
+            .as_ref()
+            .map_or(self.label.as_str(), |(title, _)| title.as_str())
+    }
+
+    /// The tool of its last call.
+    pub fn last_tool(&self) -> Option<&str> {
+        self.doing.as_ref().map(|(_, tool)| tool.as_str())
+    }
+
+    pub fn health(&self) -> Health {
+        match self.ending() {
+            Some(Ending::Done) => Health::Done,
+            Some(_) => Health::Down,
+            None if self.seen.elapsed() >= QUIET => Health::Stuck,
+            None => Health::Working,
+        }
     }
 
     /// The model and effort, as `/tasks` says them.
@@ -97,6 +135,8 @@ impl Task {
             started: Instant::now(),
             ended: None,
             report: String::new(),
+            doing: None,
+            seen: Instant::now(),
         })
     }
 }
@@ -156,6 +196,18 @@ impl Tasks {
                     task.report = content.text();
                 }
             }
+            Event::SubagentActivity {
+                id, title, tool, ..
+            } => {
+                if let Some(task) = self
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.ended.is_none() && task.id == *id)
+                {
+                    task.doing = Some((title.clone(), tool.clone()));
+                    task.seen = Instant::now();
+                }
+            }
             Event::BackgroundStopped { .. } => {
                 let now = Instant::now();
                 for task in self.tasks.iter_mut().filter(|task| task.ended.is_none()) {
@@ -213,6 +265,12 @@ impl Tasks {
     pub fn first_running_agent(&self) -> Option<&Task> {
         self.running()
             .find(|task| task.kind == Kind::Agent && !task.id.is_empty())
+    }
+
+    /// The agents the pile shows, which Ctrl+T lists and Enter opens.
+    pub fn agents_in_pile(&self) -> impl Iterator<Item = &Task> {
+        self.in_pile()
+            .filter(|task| task.kind == Kind::Agent && !task.id.is_empty())
     }
 
     /// What the pile over the input shows: the tasks that run, and those that ended a few

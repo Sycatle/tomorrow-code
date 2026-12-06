@@ -1280,6 +1280,7 @@ impl Conversation {
             Event::MessageStart { .. } | Event::BlockDone { .. } => {}
             // The summary of a turn counts the calls of the conversation, not of its subagents.
             Event::SubagentUsage { .. }
+            | Event::SubagentActivity { .. }
             | Event::AgentTranscript { .. }
             | Event::AgentWritten { .. } => {}
             // The queue stands over the input, the quota and the cost in the status row.

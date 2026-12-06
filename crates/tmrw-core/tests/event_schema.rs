@@ -167,6 +167,12 @@ fn events() -> Vec<Event> {
             model: "m".into(),
             usage: Usage::default(),
         },
+        Event::SubagentActivity {
+            session_id: session(),
+            id: "a1".into(),
+            title: "Reading a file".into(),
+            tool: "Read".into(),
+        },
         Event::WorktreeConflict {
             session_id: session(),
             file: "f".into(),
