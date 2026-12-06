@@ -13,6 +13,10 @@ export type SessionHead = { id: string, title: string, state: SessionState, bran
  */
 budget_pct: number | null, model: string, account: string, permission: PermissionMode, worktree: string, journal: string, host: string, 
 /**
+ * The version of the `tmrw` build that serves the session, shown in the head of the feed.
+ */
+version: string, 
+/**
  * Why the auto mode cannot be chosen now; `None` when it can.
  */
 auto_unavailable: AutoUnavailable | null, };

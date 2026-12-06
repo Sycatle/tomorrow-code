@@ -1400,6 +1400,9 @@ pub struct SessionHead {
     pub worktree: String,
     pub journal: String,
     pub host: String,
+    /// The version of the `tmrw` build that serves the session, shown in the head of the feed.
+    #[serde(default)]
+    pub version: String,
     /// Why the auto mode cannot be chosen now; `None` when it can.
     #[serde(default)]
     pub auto_unavailable: Option<tmrw_core::AutoUnavailable>,

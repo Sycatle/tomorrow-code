@@ -957,6 +957,7 @@ mod tests {
                 permission: tmrw_web_types::PermissionMode::Ask,
                 started_at: 0,
                 classifier: None,
+                version: String::new(),
             };
             Some(crate::projection::SessionProjection::new(identity).detail())
         }

@@ -235,6 +235,7 @@ export function detailFor(s: Session): SessionDetail {
       id: s.id,
       budget_pct: null,
       auto_unavailable: null,
+      version: "0.4.0-dev+demo",
       title: s.title,
       state: s.state,
       branch: s.branch,

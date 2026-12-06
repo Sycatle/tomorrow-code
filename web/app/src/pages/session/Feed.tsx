@@ -252,7 +252,7 @@ export function ExitCard(props: { d: SessionDetail }) {
   );
 }
 
-/** The head of the feed, as in the TUI: the Horizon mark (its sun rises while the session works), the model,
+/** The head of the feed, as in the TUI: the Horizon mark (its sun rises while the session works), the version, the model,
  * the project and the branch. It leads the turns and scrolls with them. */
 export function Masthead(props: { d: SessionDetail }) {
   return (
@@ -266,6 +266,9 @@ export function Masthead(props: { d: SessionDetail }) {
           </svg>
         </span>
       </span>
+      <Show when={props.d.head.version}>
+        <span class="mono faint">v{props.d.head.version}</span>
+      </Show>
       <span class="mono muted">
         {props.d.head.model} · {props.d.head.project} · {props.d.head.branch}
       </span>

@@ -22,6 +22,7 @@ const empty = (): SessionDetail => ({
     journal: "",
     host: "",
     auto_unavailable: null,
+    version: "",
   },
   turns: [{ id: "t", user: { text: "", at: 0, attachments: [] }, blocks: [], recap: null }],
   team: [],

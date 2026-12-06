@@ -36,6 +36,8 @@ pub struct SessionIdentity {
     pub started_at: Timestamp,
     /// Why the auto mode has no classifier for this session, as its host's settings say.
     pub classifier: Option<tmrw_core::AutoUnavailable>,
+    /// The version of the `tmrw` build that serves the session.
+    pub version: String,
 }
 
 /// The state of one session, fed one event at a time.
@@ -267,6 +269,7 @@ impl SessionProjection {
             worktree: id.worktree.clone(),
             journal: id.journal.clone(),
             host: id.host.clone(),
+            version: id.version.clone(),
             auto_unavailable: match self.fast {
                 true => Some(tmrw_core::AutoUnavailable::FastMode),
                 false => id.classifier,
@@ -1601,6 +1604,7 @@ mod tests {
             permission: PermissionMode::Ask,
             started_at: 0,
             classifier: None,
+            version: String::new(),
         }
     }
 
