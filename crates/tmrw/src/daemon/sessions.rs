@@ -257,22 +257,84 @@ pub async fn background(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> i32 {
+    let Started { id, host, card } = match start(cli, paths, err, true).await {
+        Ok(started) => started,
+        Err(code) => return code,
+    };
+    match host {
+        Some(host) => {
+            let _ = writeln!(
+                out,
+                "Started {} on {host}.\n  tmrw agents --remote {host}   follow it\n  tmrw attach {host}            open it",
+                short(&id)
+            );
+        }
+        None => {
+            let name = card["name"].as_str().unwrap_or_default();
+            let short = short(&id);
+            let _ = writeln!(
+                out,
+                "Started {short} ({name}) in the background.\n  tmrw attach {short}   open it\n  tmrw logs {short}     see its output\n  tmrw stop {short}     stop it, the conversation stays"
+            );
+        }
+    }
+    0
+}
+
+/// `tmrw --host <host> [prompt]` in a terminal: the session starts on the host through the
+/// daemon, as `--bg` starts it, and this terminal attaches to it there (here when the route is
+/// this machine).
+pub async fn on_host(
+    cli: &Cli,
+    dirs: &tmrw_config::Dirs,
+    paths: &DaemonPaths,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
+    let Started { id, host, .. } = match start(cli, paths, err, false).await {
+        Ok(started) => started,
+        Err(code) => return code,
+    };
+    let paths = paths.clone().over(dirs, host.as_deref());
+    let args = TargetArgs {
+        target: id,
+        remote: host,
+    };
+    super::attach::run(&paths, args, out, err).await
+}
+
+/// A session the daemon started: its id, the host it runs on (`None` for this machine) and its
+/// card.
+struct Started {
+    id: String,
+    host: Option<String>,
+    card: Value,
+}
+
+/// Starts the session of `cli` in a worker of the daemon, on the host the router chose. The
+/// route is shown when `always`, else only when it is not this machine.
+async fn start(
+    cli: &Cli,
+    paths: &DaemonPaths,
+    err: &mut impl Write,
+    always: bool,
+) -> Result<Started, i32> {
     if cli.print || cli.continue_session {
         let _ = writeln!(err, "Error: --bg cannot be used with -p or --continue.");
-        return 1;
+        return Err(1);
     }
     let prompt = cli.prompt.clone().or_else(|| piped_prompt(err));
     let mut client = match ensure(paths).await {
         Ok(client) => client,
         Err(message) => {
             let _ = writeln!(err, "Error: {message}");
-            return 1;
+            return Err(1);
         }
     };
     let (id, resume_from) = match cli.resume.as_deref() {
         Some("") => {
             let _ = writeln!(err, "Error: --bg --resume needs the id of a session.");
-            return 1;
+            return Err(1);
         }
         Some(from) => {
             let running = running_ids(&mut client, from).await;
@@ -300,7 +362,7 @@ pub async fn background(
         Ok(env) => env,
         Err(message) => {
             let _ = writeln!(err, "Error: {message}");
-            return 1;
+            return Err(1);
         }
     };
     let launch = Launch {
@@ -318,12 +380,15 @@ pub async fn background(
         Some(_) => None,
         None => match route(&mut client, &launch.cwd, cli.host.as_deref()).await {
             Ok((host, line)) => {
-                let _ = writeln!(err, "{line}");
-                Some(host).filter(|host| host != crate::projects::LOCAL)
+                let host = Some(host).filter(|host| host != crate::projects::LOCAL);
+                if always || host.is_some() {
+                    let _ = writeln!(err, "{line}");
+                }
+                host
             }
             Err(message) => {
                 let _ = writeln!(err, "Error: {message}");
-                return 1;
+                return Err(1);
             }
         },
     };
@@ -335,28 +400,10 @@ pub async fn background(
         None => client.call(super::protocol::JOB_SPAWN, json!(launch)).await,
     };
     match started {
-        Ok(card) if host.is_some() => {
-            let host = host.unwrap_or_default();
-            let _ = writeln!(
-                out,
-                "Started {} on {host}.\n  tmrw agents --remote {host}   follow it\n  tmrw attach {host}            open it",
-                short(&id)
-            );
-            drop(card);
-            0
-        }
-        Ok(card) => {
-            let name = card["name"].as_str().unwrap_or_default();
-            let short = short(&id);
-            let _ = writeln!(
-                out,
-                "Started {short} ({name}) in the background.\n  tmrw attach {short}   open it\n  tmrw logs {short}     see its output\n  tmrw stop {short}     stop it, the conversation stays"
-            );
-            0
-        }
+        Ok(card) => Ok(Started { id, host, card }),
         Err(error) => {
             let _ = writeln!(err, "Error: {error}");
-            1
+            Err(1)
         }
     }
 }

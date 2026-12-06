@@ -837,6 +837,19 @@ async fn run() -> ExitCode {
             })
             .await
         }
+        None if cli.host.as_deref().is_some_and(|host| host != tmrw::projects::LOCAL) => {
+            daemon_command(|dirs, paths| async move {
+                tmrw::daemon::sessions::on_host(
+                    &cli,
+                    &dirs,
+                    &paths,
+                    &mut io::stdout(),
+                    &mut io::stderr(),
+                )
+                .await
+            })
+            .await
+        }
         None => session(cli).await,
     }
 }

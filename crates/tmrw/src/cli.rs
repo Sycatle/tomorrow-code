@@ -149,9 +149,10 @@ pub struct Cli {
     #[arg(long, alias = "background")]
     pub bg: bool,
 
-    /// The host the background session starts on (`local` for this machine); by default the
-    /// preferred host of the project, else the one with the most free places
-    #[arg(long, value_name = "HOST", requires = "bg")]
+    /// The host the session starts on (`local` for this machine), through the daemon; without
+    /// `--bg` this terminal attaches to it there. With `--bg` alone, the preferred host of the
+    /// project, else the one with the most free places
+    #[arg(long, value_name = "HOST", conflicts_with = "print")]
     pub host: Option<String>,
 
     /// Open the web client in the desktop window instead of the terminal
