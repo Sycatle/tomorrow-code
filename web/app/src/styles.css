@@ -1190,6 +1190,24 @@ pre.code,
   border-left: 2.5px solid var(--muted);
   border-right: 2.5px solid var(--muted);
 }
+.st.stuck::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.agent-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 .st.ok::before {
   content: "✓";
   color: var(--ok);

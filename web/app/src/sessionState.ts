@@ -67,6 +67,9 @@ export function applyDetailChange(d: SessionDetail, c: DetailChange): void {
     case "history_set":
       d.history = c.history;
       break;
+    case "story_set":
+      d.story = c.story;
+      break;
   }
 }
 

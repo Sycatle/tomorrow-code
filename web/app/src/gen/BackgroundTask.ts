@@ -20,4 +20,16 @@ state: SessionState, started_at: number, ended_at: number | null,
 /**
  * What it reported when it ended.
  */
-report: string, };
+report: string, 
+/**
+ * What an agent is doing now, in human words: the title of its current action.
+ */
+doing?: string, 
+/**
+ * The tool of its last call.
+ */
+tool?: string, 
+/**
+ * When it last showed a sign of life: quiet for a minute, it is stuck.
+ */
+seen_at?: number, };

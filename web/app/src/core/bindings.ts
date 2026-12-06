@@ -14,7 +14,7 @@ export const bindings: Record<CoreCommand["type"], string> = {
   fork: "Session composer: /skill of a skill that runs in its own agent",
   subtask: "Session composer: /subtask <task>",
   stop_background: "Session page: stop the background tasks; Stop in the Tasks section of the panel",
-  agent_view: "None: the agent view is a terminal screen (TUI)",
+  agent_view: "Session panel: a click on an agent of the Tasks section opens its live story",
   agent_write: "None: the agent view is a terminal screen (TUI)",
   agent_stop: "None: the agent view is a terminal screen (TUI)",
   clean_worktrees: "System page: Clean worktrees on the worktree pool",

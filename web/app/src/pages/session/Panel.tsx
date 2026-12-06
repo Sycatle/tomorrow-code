@@ -1,5 +1,6 @@
-import { createEffect, For, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { send } from "../../data";
+import type { AgentStory } from "../../gen/AgentStory";
 import type { Autocompact } from "../../gen/Autocompact";
 import type { BackgroundTask } from "../../gen/BackgroundTask";
 import type { ContextMap } from "../../gen/ContextMap";
@@ -184,45 +185,117 @@ function Mission(props: { session: string; nodes: MissionNode[] }) {
   );
 }
 
-function Tasks(props: { session: string; tasks: BackgroundTask[] }) {
-  const running = () => props.tasks.filter((x) => x.ended_at === null).length;
-  const took = (x: BackgroundTask) =>
-    `${Math.max(0, (x.ended_at ?? Math.floor(Date.now() / 1000)) - x.started_at)} s`;
-  const cls = (x: BackgroundTask) =>
-    x.state === "working" ? "run" : x.state === "failed" ? "bad" : x.state === "paused" ? "pause" : "ok";
+/** The story of a subagent, asked again on each sign of its life while it is open. */
+function Story(props: {
+  session: string;
+  task: BackgroundTask;
+  story: AgentStory | undefined;
+  onBack: () => void;
+}) {
+  createEffect(() => {
+    void props.task.seen_at;
+    void props.task.ended_at;
+    void send({ cmd: "session", session: props.session, command: { type: "agent_view", id: props.task.id } });
+  });
+  const lines = () => (props.story?.id === props.task.id ? props.story.lines : []);
   return (
     <section>
       <div class="label">
-        {t("session.tasks")} <span class="n">{running()}</span>
+        <button class="btn ghost" type="button" onClick={() => props.onBack()}>
+          ← {t("session.tasks")}
+        </button>{" "}
+        {props.task.name} <span class="dim">{props.task.doing ?? props.task.label}</span>
       </div>
-      <For each={props.tasks}>
-        {(x) => (
-          <details class="todo">
-            <summary>
-              <span class={`st ${cls(x)}`} />
-              {x.name}{" "}
-              <span class="dim">
-                {x.label} · {took(x)}
-              </span>
-            </summary>
-            <pre class="muted" style="white-space:pre-wrap;font-size:var(--fs-xs)">
-              {x.report || t("session.tasks_running")}
+      <Show when={lines().length > 0} fallback={<p class="muted">{t("session.tasks_running")}</p>}>
+        <For each={lines()}>
+          {(line) => (
+            <pre
+              class={line.role === "assistant" ? "" : "muted"}
+              style="white-space:pre-wrap;font-size:var(--fs-xs);margin:0 0 6px"
+            >
+              {line.role === "tool" ? `⎿ ${line.text}` : line.role === "user" ? `> ${line.text}` : line.text}
             </pre>
-          </details>
-        )}
-      </For>
-      <Show when={running() > 0}>
-        <button
-          class="btn ghost"
-          type="button"
-          onClick={() =>
-            void send({ cmd: "session", session: props.session, command: { type: "stop_background" } })
-          }
-        >
-          {t("session.tasks_stop")}
-        </button>
+          )}
+        </For>
       </Show>
     </section>
+  );
+}
+
+const QUIET = 60;
+
+function Tasks(props: { session: string; tasks: BackgroundTask[]; story: AgentStory | undefined }) {
+  const [open, setOpen] = createSignal<string | null>(null);
+  const [now, setNow] = createSignal(Math.floor(Date.now() / 1000));
+  const timer = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+  onCleanup(() => clearInterval(timer));
+  const running = () => props.tasks.filter((x) => x.ended_at === null).length;
+  const took = (x: BackgroundTask) => `${Math.max(0, (x.ended_at ?? now()) - x.started_at)} s`;
+  const cls = (x: BackgroundTask) =>
+    x.state === "failed" || x.state === "paused"
+      ? "bad"
+      : x.state === "done"
+        ? "ok"
+        : now() - (x.seen_at ?? x.started_at) >= QUIET
+          ? "stuck"
+          : "run";
+  const opened = () => props.tasks.find((x) => x.id === open());
+  return (
+    <Show
+      when={opened()}
+      fallback={
+        <section>
+          <div class="label">
+            {t("session.tasks")} <span class="n">{running()}</span>
+          </div>
+          <For each={props.tasks}>
+            {(x) => (
+              <Show
+                when={x.kind === "agent"}
+                fallback={
+                  <details class="todo">
+                    <summary>
+                      <span class={`st ${cls(x)}`} />
+                      {x.name}{" "}
+                      <span class="dim">
+                        {x.label} · {took(x)}
+                      </span>
+                    </summary>
+                    <pre class="muted" style="white-space:pre-wrap;font-size:var(--fs-xs)">
+                      {x.report || t("session.tasks_running")}
+                    </pre>
+                  </details>
+                }
+              >
+                <button class={`todo agent-line ${cls(x)}`} type="button" onClick={() => setOpen(x.id)}>
+                  <span class={`st ${cls(x)}`} />
+                  {x.name}{" "}
+                  <span class="dim">
+                    {x.doing ?? x.label} · {took(x)}
+                    {x.tool ? ` · ${x.tool}` : ""}
+                  </span>
+                </button>
+              </Show>
+            )}
+          </For>
+          <Show when={running() > 0}>
+            <button
+              class="btn ghost"
+              type="button"
+              onClick={() =>
+                void send({ cmd: "session", session: props.session, command: { type: "stop_background" } })
+              }
+            >
+              {t("session.tasks_stop")}
+            </button>
+          </Show>
+        </section>
+      }
+    >
+      {(task) => (
+        <Story session={props.session} task={task()} story={props.story} onBack={() => setOpen(null)} />
+      )}
+    </Show>
   );
 }
 
@@ -257,7 +330,7 @@ export function Panel(props: { d: SessionDetail; open: boolean; onClose: () => v
         <Mission session={props.d.head.id} nodes={props.d.mission ?? []} />
       </Show>
       <Show when={(props.d.tasks?.length ?? 0) > 0}>
-        <Tasks session={props.d.head.id} tasks={props.d.tasks ?? []} />
+        <Tasks session={props.d.head.id} tasks={props.d.tasks ?? []} story={props.d.story} />
       </Show>
       <Show when={props.d.team.length > 0}>
         <section>

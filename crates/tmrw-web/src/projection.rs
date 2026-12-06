@@ -75,6 +75,7 @@ pub struct SessionProjection {
     tasks: Vec<tmrw_web_types::BackgroundTask>,
     commands: Vec<tmrw_core::CommandEntry>,
     history: Vec<String>,
+    story: Option<tmrw_web_types::AgentStory>,
 }
 
 impl SessionProjection {
@@ -122,6 +123,7 @@ impl SessionProjection {
             tasks: Vec::new(),
             commands: Vec::new(),
             history: Vec::new(),
+            story: None,
         }
     }
 
@@ -303,6 +305,7 @@ impl SessionProjection {
             tasks: self.tasks.clone(),
             commands: self.commands.clone(),
             history: self.history.clone(),
+            story: self.story.clone(),
         }
     }
 
@@ -392,6 +395,39 @@ impl SessionProjection {
                         tasks: self.tasks.clone(),
                     });
                 }
+            }
+            Event::SubagentActivity {
+                id, title, tool, ..
+            } => {
+                if let Some(task) = self
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.ended_at.is_none() && task.id == *id)
+                {
+                    task.doing = Some(title.clone());
+                    task.tool = Some(tool.clone());
+                    task.seen_at = Some(now as i64);
+                    out.push(DetailChange::TasksSet {
+                        tasks: self.tasks.clone(),
+                    });
+                }
+            }
+            Event::AgentTranscript {
+                id, lines, running, ..
+            } => {
+                let story = tmrw_web_types::AgentStory {
+                    id: id.clone(),
+                    lines: lines
+                        .iter()
+                        .map(|line| tmrw_web_types::StoryLine {
+                            role: line.role.clone(),
+                            text: line.text.clone(),
+                        })
+                        .collect(),
+                    running: *running,
+                };
+                self.story = Some(story.clone());
+                out.push(DetailChange::StorySet { story });
             }
             Event::BackgroundStopped { .. } => {
                 for task in self.tasks.iter_mut().filter(|task| task.ended_at.is_none()) {
@@ -1299,6 +1335,9 @@ fn launched_task(
         started_at: now as i64,
         ended_at: None,
         report: String::new(),
+        doing: None,
+        tool: None,
+        seen_at: Some(now as i64),
     })
 }
 

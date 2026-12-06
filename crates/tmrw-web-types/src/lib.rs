@@ -1193,6 +1193,35 @@ pub struct BackgroundTask {
     pub ended_at: Option<i64>,
     /// What it reported when it ended.
     pub report: String,
+    /// What an agent is doing now, in human words: the title of its current action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub doing: Option<String>,
+    /// The tool of its last call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tool: Option<String>,
+    /// When it last showed a sign of life: quiet for a minute, it is stuck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seen_at: Option<i64>,
+}
+
+/// One line of the story of a subagent: `role` is `user`, `assistant` or `tool`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StoryLine {
+    pub role: String,
+    pub text: String,
+}
+
+/// What a subagent said and did, as its journal holds it; `running` while its run goes on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentStory {
+    pub id: String,
+    pub lines: Vec<StoryLine>,
+    pub running: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1315,6 +1344,10 @@ pub struct SessionDetail {
     /// The prompts typed before, newest first, as the core listed them.
     #[serde(default)]
     pub history: Vec<String>,
+    /// The story of the subagent the page asked for last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub story: Option<AgentStory>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1388,6 +1421,9 @@ pub enum DetailChange {
     },
     HistorySet {
         history: Vec<String>,
+    },
+    StorySet {
+        story: AgentStory,
     },
 }
 
