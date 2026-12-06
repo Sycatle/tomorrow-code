@@ -23,7 +23,7 @@ import { AskForm } from "./AskForm";
 import { Queued, SessionComposer, Team } from "./Dock";
 import { exitSession } from "./exit";
 import { exportSession } from "./exportText";
-import { ExitCard, TurnView } from "./Feed";
+import { ExitCard, Masthead, TurnView } from "./Feed";
 import { type Overlay, Overlays } from "./Inspect";
 import { Panel } from "./Panel";
 import { PermissionCard } from "./PermissionCard";
@@ -273,6 +273,7 @@ export default function SessionPage() {
                 </header>
 
                 <div class="feed" ref={feed} onScroll={onScroll} onMouseUp={grabSelection}>
+                  <Masthead d={detail()} />
                   <Show when={detail().head.state === "done" || detail().head.state === "failed"}>
                     <ExitCard d={detail()} />
                   </Show>

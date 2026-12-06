@@ -162,6 +162,7 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     }
     let width = area.width as usize;
+    let masthead = masthead(app, width);
     // The theme is fixed for the run: the cached lines never go stale for it.
     let theme = app.theme();
     let lang = app.lang();
@@ -171,7 +172,7 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     let (conversation, cache, viewport, links) = app.render_parts();
     let raw = conversation.raw();
     let mut starts = Vec::with_capacity(conversation.entries().len());
-    let mut total = 0;
+    let mut total = masthead.len();
     for at in 0..conversation.entries().len() {
         starts.push(total);
         total += cache.fit(at, width, conversation.revision(at), |links| {
@@ -184,6 +185,7 @@ fn draw_conversation(app: &mut App, frame: &mut Frame, area: Rect) {
     let first = viewport.fit(total, height);
     let end = first + height;
     let mut shown: Vec<Line> = Vec::with_capacity(height);
+    shown.extend(masthead.into_iter().skip(first).take(height));
     for (at, start) in starts.iter().enumerate() {
         let lines = cache.lines(at);
         if start + lines.len() <= first {
@@ -744,59 +746,10 @@ fn draw_screen(screen: &Screen, theme: Theme, frame: &mut Frame, area: Rect) {
 }
 
 fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
-    let header = app.header();
     let theme = app.theme();
     let lang = app.lang();
     let dim_style = Style::new().fg(theme.dim);
-    let mut place = vec![
-        Span::styled(format!(" {}", header.model), dim_style),
-        Span::raw(clean(&home_relative(&header.cwd))),
-    ];
-    if let Some(checkout) = app.checkout() {
-        place.push(Span::styled(" · ", dim_style));
-        place.push(Span::raw(clean(checkout.branch().unwrap_or("HEAD"))));
-        let mut state = String::new();
-        if checkout.ahead() > 0 {
-            state.push_str(&format!(" ↑{}", checkout.ahead()));
-        }
-        if checkout.changed() > 0 {
-            if !state.is_empty() {
-                state.push_str(" ·");
-            }
-            state.push(' ');
-            state.push_str(&narration::changed_files(lang, checkout.changed()));
-        }
-        place.push(Span::styled(state, dim_style));
-    }
-    // The Horizon mark: a t whose bar is the horizon, and a sun that rises in teal while an agent
-    // works, as in the web.
-    let (sun, sun_style) = match app.is_running() {
-        true => ("▄██▄", Style::new().fg(theme.working)),
-        false => (" ▄▄ ", dim_style),
-    };
-    let mut first = vec![
-        Span::raw("  █  "),
-        Span::styled(sun, sun_style),
-        Span::raw("  "),
-        Span::styled("tmrw", Style::new().add_modifier(Modifier::BOLD)),
-        Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), dim_style),
-    ];
-    let mut horizon = vec![Span::raw("▀▀█▀▀▀▀▀▀▀ ")];
-    horizon.push(place.remove(0));
-    let mut foot = vec![Span::raw("  ▀▄▄       ")];
-    foot.extend(place);
-    if width < 40 {
-        first.drain(..3);
-        horizon.remove(0);
-        foot.remove(0);
-    }
-    let mut lines = vec![
-        Line::from(""),
-        Line::from(first),
-        Line::from(horizon),
-        Line::from(foot),
-        Line::from(""),
-    ];
+    let mut lines = masthead(app, width);
     let now = narration::now_ms();
     if let Some((sessions, cost)) = app.day().filter(|(sessions, _)| *sessions > 0) {
         let waiting = app.waiting().len();
@@ -846,6 +799,64 @@ fn welcome(app: &App, width: usize) -> Vec<Line<'static>> {
     }
     lines.extend(words::welcome::help(lang).map(|line| dim(format!("  {line}"), theme)));
     lines
+}
+
+/// The head of the story: the Horizon mark, the version, the model, the folder and the branch. It
+/// leads the conversation and scrolls with it.
+fn masthead(app: &App, width: usize) -> Vec<Line<'static>> {
+    let header = app.header();
+    let theme = app.theme();
+    let lang = app.lang();
+    let dim_style = Style::new().fg(theme.dim);
+    let mut place = vec![
+        Span::styled(format!(" {}", header.model), dim_style),
+        Span::raw(clean(&home_relative(&header.cwd))),
+    ];
+    if let Some(checkout) = app.checkout() {
+        place.push(Span::styled(" · ", dim_style));
+        place.push(Span::raw(clean(checkout.branch().unwrap_or("HEAD"))));
+        let mut state = String::new();
+        if checkout.ahead() > 0 {
+            state.push_str(&format!(" ↑{}", checkout.ahead()));
+        }
+        if checkout.changed() > 0 {
+            if !state.is_empty() {
+                state.push_str(" ·");
+            }
+            state.push(' ');
+            state.push_str(&narration::changed_files(lang, checkout.changed()));
+        }
+        place.push(Span::styled(state, dim_style));
+    }
+    // The Horizon mark: a t whose bar is the horizon, and a sun that rises in teal while an agent
+    // works, as in the web.
+    let (sun, sun_style) = match app.is_running() {
+        true => ("▄██▄", Style::new().fg(theme.working)),
+        false => (" ▄▄ ", dim_style),
+    };
+    let mut first = vec![
+        Span::raw("  █  "),
+        Span::styled(sun, sun_style),
+        Span::raw("  "),
+        Span::styled("tmrw", Style::new().add_modifier(Modifier::BOLD)),
+        Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), dim_style),
+    ];
+    let mut horizon = vec![Span::raw("▀▀█▀▀▀▀▀▀▀ ")];
+    horizon.push(place.remove(0));
+    let mut foot = vec![Span::raw("  ▀▄▄       ")];
+    foot.extend(place);
+    if width < 40 {
+        first.drain(..3);
+        horizon.remove(0);
+        foot.remove(0);
+    }
+    vec![
+        Line::from(""),
+        Line::from(first),
+        Line::from(horizon),
+        Line::from(foot),
+        Line::from(""),
+    ]
 }
 
 /// The most rows of a `!` command's output the conversation shows.

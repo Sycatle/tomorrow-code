@@ -242,3 +242,24 @@ export function ExitCard(props: { d: SessionDetail }) {
     </div>
   );
 }
+
+/** The head of the feed, as in the TUI: the Horizon mark (its sun rises while the session works), the model,
+ * the project and the branch. It leads the turns and scrolls with them. */
+export function Masthead(props: { d: SessionDetail }) {
+  return (
+    <div class="masthead">
+      <span class="logo" classList={{ busy: props.d.head.state === "working" }}>
+        <span class="word">
+          <span class="txt">tmrw</span>
+          <svg class="hz" viewBox="0 0 40 14" aria-hidden="true">
+            <path d="M1 11h38" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path class="sun" d="M13 11a7 7 0 0 1 14 0z" />
+          </svg>
+        </span>
+      </span>
+      <span class="mono muted">
+        {props.d.head.model} · {props.d.head.project} · {props.d.head.branch}
+      </span>
+    </div>
+  );
+}

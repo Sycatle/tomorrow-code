@@ -687,3 +687,12 @@ textarea.cmp-big {
   border-radius: 10px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
 }
+
+.pg-session .masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 4px 0 16px;
+  font-size: 12.5px;
+}
