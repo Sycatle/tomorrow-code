@@ -1400,6 +1400,7 @@ impl SessionHost for Switcher {
                 crate::peers::publish_session(
                     SessionId(id.clone()),
                     std::path::PathBuf::from(&inner.cwd),
+                    inner.journal.clone(),
                     inner.permissions.mode().name(),
                     &commands,
                     events,

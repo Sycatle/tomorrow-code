@@ -197,6 +197,7 @@ pub async fn run(
     let (events, inbound) = crate::peers::publish_session(
         tmrw_core::SessionId(info.id.clone()),
         PathBuf::from(&info.cwd),
+        harness.journal().to_owned(),
         info.permission_mode.name(),
         &commands,
         events,

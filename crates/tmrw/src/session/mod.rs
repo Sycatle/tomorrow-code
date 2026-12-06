@@ -268,6 +268,8 @@ pub struct Harness {
     schedule: Schedule,
     /// The hooks of the session and its id, for the `Notification`s the host gives.
     notify: (tmrw_hooks::Hooks, String),
+    /// The journal the session is recorded in.
+    journal: PathBuf,
 }
 
 impl Harness {
@@ -1486,6 +1488,7 @@ impl Harness {
                 worktrees: session_worktrees.clone(),
                 schedule,
                 notify: (guard.hooks().clone(), info.id.clone()),
+                journal: env.journal.clone(),
             },
             connection: Connection { commands, events },
             info,
@@ -1594,6 +1597,11 @@ impl Harness {
     /// What loads the skills and commands the terminal client invokes with `/name`.
     pub fn commands(&self) -> Arc<dyn SlashCommands> {
         Arc::new(self.commands.clone())
+    }
+
+    /// The journal the session is recorded in.
+    pub fn journal(&self) -> &Path {
+        &self.journal
     }
 
     /// The error that stopped the journal from recording, once.

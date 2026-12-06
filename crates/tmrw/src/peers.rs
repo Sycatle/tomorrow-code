@@ -493,6 +493,7 @@ fn process_host(dirs: &tmrw_config::Dirs) -> io::Result<Arc<PeerHost>> {
 pub fn publish_session(
     session: SessionId,
     cwd: PathBuf,
+    journal: PathBuf,
     permission_mode: &str,
     commands: &mpsc::Sender<Command>,
     events: mpsc::Receiver<Event>,
@@ -508,9 +509,7 @@ pub fn publish_session(
             permission_mode,
             host.socket().to_owned(),
         );
-        let published = host
-            .publish(card, commands.clone())?
-            .following(dirs.journal());
+        let published = host.publish(card, commands.clone())?.following(journal);
         Ok((host.desk(), published))
     });
     match published {

@@ -415,6 +415,7 @@ async fn drive(
     let (events, _) = crate::peers::publish_session(
         tmrw_core::SessionId(info.id.clone()),
         std::path::PathBuf::from(&info.cwd),
+        harness.journal().to_owned(),
         info.permission_mode.name(),
         &commands,
         events,
