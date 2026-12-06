@@ -138,7 +138,7 @@ migration, la suite en dépend. TUI et web dans le même lot.
   retour du travail par le remote git ou par SSH, revue du diff à distance.
 - [x] W5b. Comptes OAuth : le poste détient le jeton de renouvellement et distribue des jetons d'accès aux hôtes par le
   pont SSH (W4 copie aujourd'hui le jeton de renouvellement).
-- [ ] W5c. Suites du multi-hôte : `session.return` appelé à la fin d'une session distante ; sessions distantes dans la
+- [x] W5c. Suites du multi-hôte : `session.return` appelé à la fin d'une session distante ; sessions distantes dans la
   Vue et le diff distant dans la revue ; places libres d'un hôte = son vrai plafond ; `--host` et route affichée dans le
   TUI ; jeton poussé bien avant l'expiration ; spec web § Hôtes à jour.
 - [x] W6. Objectifs et tickets multi-dépôts d'un groupe (une PR par dépôt, liées).
