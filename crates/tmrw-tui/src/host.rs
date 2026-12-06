@@ -186,6 +186,14 @@ pub trait SessionHost: Send + Sync + fmt::Debug {
         Err("the journal is not available".to_owned())
     }
 
+    /// `/project new|add|clone|list|remove`: what was done, in a line or a few.
+    ///
+    /// # Errors
+    /// A message for the user.
+    fn project(&self, _args: &str) -> Result<String, String> {
+        Err("the projects are not available".to_owned())
+    }
+
     /// The sessions of the project that moved since `since_ms` and what their calls cost in
     /// millionths of a dollar: the intent line of the welcome. `None` when the host does not
     /// know.

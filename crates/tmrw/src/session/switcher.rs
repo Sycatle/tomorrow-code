@@ -1020,6 +1020,12 @@ impl SessionHost for Switcher {
         Ok(cockpit.render(&journal, digest.as_ref()))
     }
 
+    fn project(&self, args: &str) -> Result<String, String> {
+        let dirs = tmrw_config::Dirs::from_env().map_err(|error| error.to_string())?;
+        let file = crate::projects::RegistryFile::of_machine(dirs.data());
+        crate::project_cli::run_line(&file, &crate::projects::System, std::path::Path::new(&self.inner.cwd), args)
+    }
+
     fn share(&self, session_id: &str, revoke: bool) -> Result<String, String> {
         let journal = Journal::open(&self.inner.journal)
             .map_err(|error| format!("cannot open the journal: {error}"))?;

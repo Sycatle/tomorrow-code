@@ -40,8 +40,9 @@ enum ProjectCommand {
     },
     /// List the projects by group
     List,
-    /// Archive a project (by id, folder or name): it leaves the lists, nothing is deleted
-    Remove { project: String },
+    /// Archive a project (by id, folder or name; the current one by default): it leaves the lists,
+    /// nothing is deleted
+    Remove { project: Option<String> },
 }
 
 impl ProjectArgs {
@@ -92,6 +93,12 @@ impl ProjectCommand {
             Self::Clone { repo, group } => creator.clone(&repo, group.as_deref())?,
             Self::List => return list(file, out),
             Self::Remove { project } => {
+                let project = project.unwrap_or_else(|| {
+                    crate::projects::Checkout::root_of(cwd)
+                        .unwrap_or_else(|| cwd.to_path_buf())
+                        .display()
+                        .to_string()
+                });
                 let name = file.update(|registry, _| {
                     let id = registry
                         .find(&project)
@@ -109,6 +116,35 @@ impl ProjectCommand {
         let _ = writeln!(out, "added {} ({})", made.0.as_str(), made.1.display());
         Ok(())
     }
+}
+
+/// `/project <args>` of the TUI: the same commands, from a line; what they print.
+pub fn run_line(
+    file: &RegistryFile,
+    runner: &dyn Runner,
+    cwd: &Path,
+    line: &str,
+) -> Result<String, String> {
+    #[derive(clap::Parser)]
+    #[command(name = "/project", no_binary_name = true)]
+    struct Line {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    }
+    let words = line.split_whitespace();
+    let parsed = <Line as clap::Parser>::try_parse_from(words).map_err(|error| {
+        error
+            .render()
+            .to_string()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches("error: ")
+            .to_owned()
+    })?;
+    let mut out = Vec::new();
+    parsed.command.run(file, runner, cwd, &mut out)?;
+    Ok(String::from_utf8_lossy(&out).trim_end().to_owned())
 }
 
 /// The projects by group, then those of no group; archived ones left out.
@@ -196,6 +232,9 @@ mod tests {
         let listed = run(&file, &fake, &workspace, &["list"]).unwrap();
         assert!(!listed.contains("notes"), "{listed}");
         assert!(run(&file, &fake, &workspace, &["remove", "nope"]).is_err());
+        let removed = run_line(&file, &fake, &workspace.join("app"), "remove").unwrap();
+        assert!(removed.starts_with("archived "), "{removed}");
+        assert!(run_line(&file, &fake, &workspace, "frobnicate").is_err());
 
         let calls = fake.calls.lock().unwrap();
         assert!(calls.contains(&"gh repo create app --private --source . --remote origin".to_owned()));

@@ -2,7 +2,12 @@
 //! where to act, a server that failed in a few words, the instruction files as a count. The
 //! detail stays in `/warnings`, `/mcp` and `/memory`.
 
-use tmrw_config::Lang;
+use tmrw_config::{Lang, Localized};
+
+const PROJECT_ADDED: Localized = Localized::new(
+    "ajouté aux projets · /project remove pour retirer",
+    "added to the projects · /project remove to take it out",
+);
 
 /// The words of the opening, in the language of the screen.
 pub struct Notices {
@@ -89,6 +94,11 @@ impl Notices {
             Lang::Fr => format!("MCP {name} hors ligne · {cause} · /mcp"),
             Lang::En => format!("MCP {name} offline · {cause} · /mcp"),
         }
+    }
+
+    /// The repository tmrw is launched in was new and joined the projects.
+    pub fn project_added(&self) -> &'static str {
+        PROJECT_ADDED.get(self.lang)
     }
 
     /// `5 instruction files · /memory`.

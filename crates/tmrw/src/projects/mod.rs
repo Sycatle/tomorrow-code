@@ -78,14 +78,19 @@ impl RegistryFile {
     }
 
     /// Adds the repository holding `cwd`, where tmrw is launched; nothing outside a repository.
-    pub fn add_launched(&self, cwd: &Path) -> Result<(), String> {
+    /// Whether it was new to the registry (an archived one stays archived and is not new).
+    pub fn add_launched(&self, cwd: &Path) -> Result<bool, String> {
         let Some(root) = Checkout::root_of(cwd) else {
-            return Ok(());
+            return Ok(false);
         };
         if self.folders.kind(&root) != Kind::Repo {
-            return Ok(());
+            return Ok(false);
         }
-        self.update(|registry, folders| registry.add_local(&root, folders).map(drop))
+        self.update(|registry, folders| {
+            let known = registry.projects().len();
+            registry.add_local(&root, folders)?;
+            Ok(registry.projects().len() > known)
+        })
     }
 
     /// The lock is released when the file is closed.
@@ -238,8 +243,9 @@ mod tests {
         assert_eq!(file.load().unwrap().projects().len(), 1);
         std::fs::remove_file(dir.path().join("projects.json")).unwrap();
         repo(&workspace.join("other"), None);
-        file.add_launched(&workspace.join("other/src")).unwrap();
-        file.add_launched(&workspace).unwrap();
+        assert!(file.add_launched(&workspace.join("other/src")).unwrap());
+        assert!(!file.add_launched(&workspace.join("other")).unwrap(), "known already");
+        assert!(!file.add_launched(&workspace).unwrap());
         assert_eq!(file.load().unwrap().projects().len(), 2);
     }
 

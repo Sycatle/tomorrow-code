@@ -154,11 +154,11 @@ pub async fn run(
         tokio::task::spawn_blocking(move || probe.full())
     });
     // The repository tmrw is launched in joins the projects, off the way of the screen.
-    if let Some(dirs) = &dirs {
+    let launched = dirs.as_ref().map(|dirs| {
         let registry = crate::projects::RegistryFile::of_machine(dirs.data());
         let launched = cwd.clone();
-        tokio::task::spawn_blocking(move || registry.add_launched(&launched));
-    }
+        tokio::task::spawn_blocking(move || registry.add_launched(&launched))
+    });
     // The look of the screen (theme, keys, status line) is read from the same files as `/config`.
     let own = dirs
         .as_ref()
@@ -281,6 +281,11 @@ pub async fn run(
             .collect(),
     ) {
         app.notice(Level::Warning, warning);
+    }
+    if let Some(added) = launched
+        && let Ok(Ok(Ok(true))) = tokio::time::timeout(MACHINE_WAIT, added).await
+    {
+        app.notice(Level::Info, notices.project_added());
     }
     if let Some(command) = interface.status_command {
         app = app.with_status_command(command);

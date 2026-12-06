@@ -58,6 +58,7 @@ const COMMANDS: &[&dyn SlashCommand] = &[
     &RateLimitOptions,
     &Insights,
     &Share,
+    &Project,
     &Status,
     &Config,
     &DebugConfig,
@@ -2250,6 +2251,29 @@ impl SlashCommand for Share {
         match host.share(app.session_id(), args.trim() == "revoke") {
             Ok(message) => app.notice(Level::Info, message),
             Err(message) => app.notice(Level::Error, format!("/share failed: {message}")),
+        }
+    }
+}
+
+/// `/project` creates, adds, clones, lists and archives the projects, as `tmrw project` does.
+struct Project;
+
+impl SlashCommand for Project {
+    fn name(&self) -> &'static str {
+        "project"
+    }
+
+    fn summary(&self) -> &'static str {
+        "new <name> · add [path] · clone <repo> · list · remove [project]"
+    }
+
+    fn run(&self, app: &mut App, args: &str) {
+        let Some(host) = app.host() else {
+            return;
+        };
+        match host.project(args) {
+            Ok(message) => app.notice(Level::Info, message),
+            Err(message) => app.notice(Level::Error, format!("/project: {message}")),
         }
     }
 }
