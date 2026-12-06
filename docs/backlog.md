@@ -105,7 +105,7 @@ migration, la suite en dépend. TUI et web dans le même lot.
   confirmation unique), migration depuis la liste déduite du journal ; dossiers conteneurs jamais projets.
 - [x] W2. Création et import : `tmrw project new|add|clone`, `/project`, « Nouveau projet » du web, ajout d'office
   signalé au lancement dans un dépôt inconnu (touche pour retirer), propositions issues du journal ; verrou du registre.
-- [ ] W3. Groupes : vue filtrable, budget, places, couleur ; contexte partagé (`CLAUDE.md`, skills, réglages) ; lien
+- [x] W3. Groupes : vue filtrable, budget, places, couleur ; contexte partagé (`CLAUDE.md`, skills, réglages) ; lien
   org GitHub (lister, cloner, créer).
 - [x] W4. Hôtes : bootstrap complet par `tmrw remote add` et Système > Hôtes (binaire signé, service, mises à jour,
   comptes).
