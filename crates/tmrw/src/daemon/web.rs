@@ -1439,6 +1439,19 @@ impl Backend for DaemonBackend {
             Command::ArchiveProject { project, archived } => {
                 self.registry_change(|registry, _| registry.archive(&project, archived))
             }
+            Command::SetGroup {
+                group,
+                color,
+                budget_cents,
+                slots,
+            } => self.registry_change(|registry, _| {
+                let settings = crate::projects::GroupSettings {
+                    color,
+                    budget_cents,
+                    slots,
+                };
+                registry.set_settings(&group, settings)
+            }),
             Command::Commit { project, message } => {
                 let code = self.code(&project)?;
                 tokio::task::spawn_blocking(move || code.commit(&message))

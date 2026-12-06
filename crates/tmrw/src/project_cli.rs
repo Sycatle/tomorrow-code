@@ -1,4 +1,5 @@
-//! `tmrw project new|add|clone|list|remove`: the projects of the registry from the shell.
+//! `tmrw project new|add|clone|list|remove` and `tmrw group list|rename|merge|detach`: the
+//! projects of the registry and their groups from the shell.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -114,6 +115,93 @@ impl ProjectCommand {
             }
         };
         let _ = writeln!(out, "added {} ({})", made.0.as_str(), made.1.display());
+        Ok(())
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct GroupArgs {
+    #[command(subcommand)]
+    command: GroupCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum GroupCommand {
+    /// List the groups with their folder, org and projects
+    List,
+    /// Rename a group (by id or name)
+    Rename { group: String, name: String },
+    /// Move the projects of FROM into INTO; FROM is gone
+    Merge { into: String, from: String },
+    /// Take a project (by id, folder or name) out of its group
+    Detach { project: String },
+}
+
+impl GroupArgs {
+    /// Returns the exit code.
+    pub fn run(self, dirs: &Dirs, out: &mut impl Write, err: &mut impl Write) -> i32 {
+        let file = RegistryFile::of_machine(dirs.data());
+        match self.command.run(&file, out) {
+            Ok(()) => 0,
+            Err(error) => {
+                let _ = writeln!(err, "Error: {error}");
+                1
+            }
+        }
+    }
+}
+
+impl GroupCommand {
+    fn run(self, file: &RegistryFile, out: &mut impl Write) -> Result<(), String> {
+        let id = |registry: &crate::projects::Registry, key: &str| {
+            registry
+                .group(key)
+                .map(|group| group.id().to_owned())
+                .ok_or_else(|| format!("no group {key}"))
+        };
+        match self {
+            Self::List => {
+                let registry = file.load()?;
+                for group in registry.groups() {
+                    let place = [group.folder(), group.org()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    let _ = writeln!(out, "{}  {}  ({place})", group.id(), group.name());
+                    for path in registry.group_paths(group) {
+                        let _ = writeln!(out, "  {}", path.display());
+                    }
+                }
+            }
+            Self::Rename { group, name } => {
+                file.update(|registry, _| registry.rename_group(&id(registry, &group)?, &name))?;
+                let _ = writeln!(out, "renamed {group} to {name}");
+            }
+            Self::Merge { into, from } => {
+                file.update(|registry, _| {
+                    let (into, from) = (id(registry, &into)?, id(registry, &from)?);
+                    registry.merge_groups(&into, &from)
+                })?;
+                let _ = writeln!(out, "merged {from} into {into}");
+            }
+            Self::Detach { project } => {
+                let group = file.update(|registry, _| {
+                    let found = registry
+                        .find(&project)
+                        .ok_or_else(|| format!("no project {project}"))?;
+                    let id = found.id().clone();
+                    let group = registry
+                        .group_of(&id)
+                        .ok_or_else(|| format!("{project} is in no group"))?
+                        .id()
+                        .to_owned();
+                    registry.detach(&group, id.as_str())?;
+                    Ok(group)
+                })?;
+                let _ = writeln!(out, "detached {project} from {group}");
+            }
+        }
         Ok(())
     }
 }
@@ -240,5 +328,50 @@ mod tests {
         assert!(calls.contains(&"gh repo create app --private --source . --remote origin".to_owned()));
         assert!(calls.contains(&"gh repo create acme/lib --private --source . --remote origin".to_owned()));
         assert!(workspace.join("app/CLAUDE.md").is_file());
+    }
+
+    #[derive(Parser)]
+    struct GroupCli {
+        #[command(subcommand)]
+        command: GroupCommand,
+    }
+
+    fn group(file: &RegistryFile, args: &[&str]) -> Result<String, String> {
+        let cli = GroupCli::try_parse_from(std::iter::once("group").chain(args.iter().copied()))
+            .map_err(|error| error.to_string())?;
+        let mut out = Vec::new();
+        cli.command.run(file, &mut out)?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn groups_are_listed_renamed_merged_and_left_on_a_temporary_home() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = home.path().join("Workspace");
+        crate::projects::folders::tests::repo(&workspace.join("a/x"), Some("git@github.com:a/x.git"));
+        crate::projects::folders::tests::repo(&workspace.join("a/y"), Some("git@github.com:a/y.git"));
+        crate::projects::folders::tests::repo(&workspace.join("b/z"), Some("git@github.com:b/z.git"));
+        crate::projects::folders::tests::repo(&workspace.join("b/w"), Some("git@github.com:b/w.git"));
+        let file = RegistryFile::new(
+            &home.path().join(".local/share/tmrw"),
+            Folders::new(workspace.clone(), Some(home.path().to_path_buf()), vec![]),
+        );
+        file.update(|registry, folders| {
+            registry.propose_groups(vec![workspace.join("a"), workspace.join("b")], folders);
+            for key in registry.proposals().iter().map(|p| p.key()).collect::<Vec<_>>() {
+                registry.answer(&key, true, folders)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        group(&file, &["rename", "a", "Alpha"]).unwrap();
+        assert!(group(&file, &["list"]).unwrap().contains("Alpha"));
+        group(&file, &["merge", "Alpha", "b"]).unwrap();
+        assert_eq!(file.load().unwrap().groups().len(), 1);
+        group(&file, &["detach", "z"]).unwrap();
+        assert!(group(&file, &["detach", "z"]).is_err());
+        let listed = group(&file, &["list"]).unwrap();
+        assert_eq!(listed.lines().count(), 4, "{listed}");
+        assert!(group(&file, &["rename", "nope", "x"]).is_err());
     }
 }

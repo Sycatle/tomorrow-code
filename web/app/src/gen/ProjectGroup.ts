@@ -4,4 +4,16 @@ export type ProjectGroup = { id: string, name: string, folder: string | null, or
 /**
  * The ids of its projects.
  */
-projects: Array<string>, };
+projects: Array<string>, 
+/**
+ * One of the identity colors; `None` takes the user's.
+ */
+color: number | null, 
+/**
+ * The budget of a session in its projects, in cents; a project's own wins.
+ */
+budget_cents: number | null, 
+/**
+ * The agent places its projects share; a project's own wins.
+ */
+slots: number | null, };

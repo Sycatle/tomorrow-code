@@ -1,9 +1,9 @@
-import { createMemo, createResource, For, type JSX, Show } from "solid-js";
+import { createMemo, For, type JSX, Show } from "solid-js";
 import { send, state } from "../data";
 import { projectName } from "../format";
 import type { Project } from "../gen/Project";
+import type { ProjectGroup } from "../gen/ProjectGroup";
 import type { ProjectProposal } from "../gen/ProjectProposal";
-import type { ProjectRegistry } from "../gen/ProjectRegistry";
 import { t } from "../i18n";
 import { BUILD, GLOBAL, GLOBAL_ONLY_IN_PROJECT, NEW_SESSION, type Page, PILOT } from "../nav";
 import { href, path, project } from "../router";
@@ -12,7 +12,7 @@ import { setNewProjectOpen, setPaletteOpen } from "../ui";
 import { ContextMenu } from "./ContextMenu";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
-import { currentProject, inScopeCounts } from "./scope";
+import { currentProject, groupOf, inScopeCounts, refetchRegistry, registry } from "./scope";
 
 /** Detail pages light up the entry of their parent (spec 4.2). */
 const PARENT: Record<string, string> = {
@@ -35,15 +35,6 @@ function Link(props: { page: Page; label?: string; to?: string; right?: JSX.Elem
 
 const nn = (n: number | string): JSX.Element => (n ? <span class="nn">{n}</span> : null);
 
-async function loadRegistry(): Promise<ProjectRegistry | null> {
-  try {
-    const res = await fetch("/api/projects");
-    return res.ok ? ((await res.json()) as ProjectRegistry) : null;
-  } catch {
-    return null;
-  }
-}
-
 export function Rail() {
   const projectTag = (id: string) => {
     const p = state.projects.find((x) => x.id === id);
@@ -57,45 +48,76 @@ export function Rail() {
   const tickets = () =>
     currentProject() ? currentProject()?.tickets : state.projects.reduce((n, p) => n + p.tickets, 0);
 
-  // The registry, read again when the projects of the Vue change or a proposal is answered.
-  const [registry, { refetch }] = createResource(() => state.projects.length + 1, loadRegistry);
-  /** The projects of the Vue under the name of their group; those without one last. */
-  const grouped = createMemo((): [string, Project[]][] => {
-    const reg = registry();
-    const groupOf = new Map<string, string>();
-    for (const p of reg?.projects ?? []) {
-      const group = reg?.groups.find((g) => g.id === p.group);
-      if (group) for (const copy of p.copies) groupOf.set(copy.path, group.name);
-    }
-    const out = new Map<string, Project[]>();
+  /** The projects of the Vue under their group; those without one last. */
+  const grouped = createMemo((): [ProjectGroup | null, Project[]][] => {
+    const out = new Map<string, [ProjectGroup | null, Project[]]>();
     for (const p of state.projects) {
-      const name = groupOf.get(p.path) ?? groupOf.get(p.id) ?? "";
-      out.set(name, [...(out.get(name) ?? []), p]);
+      const group = groupOf(p.id) ?? null;
+      const key = group?.id ?? "";
+      const entry = out.get(key) ?? [group, []];
+      entry[1].push(p);
+      out.set(key, entry);
     }
-    return [...out.entries()].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+    return [...out.values()].sort(([a], [b]) => (!a ? 1 : !b ? -1 : a.name.localeCompare(b.name)));
   });
-  const answer = async (proposal: ProjectProposal, accept: boolean) => {
-    await send({ cmd: "answer_proposal", key: proposal.key, accept });
-    void refetch();
+  const change = async (command: Parameters<typeof send>[0]) => {
+    await send(command);
+    refetchRegistry();
+  };
+  const answer = (proposal: ProjectProposal, accept: boolean) =>
+    change({ cmd: "answer_proposal", key: proposal.key, accept });
+  const rename = (group: ProjectGroup) => {
+    const name = prompt(t("nav.group_rename"), group.name)?.trim();
+    if (name && name !== group.name) void change({ cmd: "rename_group", group: group.id, name });
+  };
+  const merge = (group: ProjectGroup) => {
+    const others = (registry()?.groups ?? []).filter((g) => g.id !== group.id);
+    if (others.length === 0) return;
+    const name = prompt(t("nav.group_merge", { names: others.map((g) => g.name).join(", ") }))?.trim();
+    const from = others.find((g) => g.name.toLowerCase() === name?.toLowerCase());
+    if (from) void change({ cmd: "merge_groups", into: group.id, from: from.id });
+  };
+  const registered = (p: Project) =>
+    registry()?.projects.find((x) => x.id === p.id || x.copies.some((c) => c.path === p.path));
+  const detach = (p: Project) => {
+    const r = registered(p);
+    if (r?.group) void change({ cmd: "detach_project", group: r.group, project: r.id });
+  };
+  const archive = (p: Project) => {
+    const r = registered(p);
+    if (r && confirm(t("nav.archive_confirm", { name: projectName(p.id) })))
+      void change({ cmd: "archive_project", project: r.id, archived: true });
   };
   const projectRow = (p: Project) => (
-    <a class="proj" href={href("/", p.id)} title={p.id}>
-      <span class={`pdot p${p.color}`} />
-      <span class="txt">{projectName(p.id)}</span>
-      <Show when={waits(p.id) > 0}>
-        <span class="pa" title={t("ctx.waiting_n", { n: waits(p.id) })} />
-      </Show>
-      <Show
-        when={runs(p.id) > 0}
-        fallback={
-          <Show when={projectTag(p.id)}>
-            <span class="tg">{projectTag(p.id)}</span>
-          </Show>
-        }
-      >
-        <span class="pr">{runs(p.id)}</span>
-      </Show>
-    </a>
+    <div class="proj-row">
+      <a class="proj" href={href("/", p.id)} title={p.id}>
+        <span class={`pdot p${p.color}`} />
+        <span class="txt">{projectName(p.id)}</span>
+        <Show when={waits(p.id) > 0}>
+          <span class="pa" title={t("ctx.waiting_n", { n: waits(p.id) })} />
+        </Show>
+        <Show
+          when={runs(p.id) > 0}
+          fallback={
+            <Show when={projectTag(p.id)}>
+              <span class="tg">{projectTag(p.id)}</span>
+            </Show>
+          }
+        >
+          <span class="pr">{runs(p.id)}</span>
+        </Show>
+      </a>
+      <span class="row-acts">
+        <Show when={registered(p)?.group}>
+          <button type="button" class="btn icon" title={t("nav.detach")} onClick={() => detach(p)}>
+            <Icon name="minus" />
+          </button>
+        </Show>
+        <button type="button" class="btn icon" title={t("nav.archive")} onClick={() => archive(p)}>
+          <Icon name="archive" />
+        </button>
+      </span>
+    </div>
   );
 
   return (
@@ -126,7 +148,34 @@ export function Rail() {
                 {([group, projects]) => (
                   <>
                     <Show when={group}>
-                      <div class="nav-sub">{group}</div>
+                      {(g) => (
+                        <div class="nav-sub proj-row">
+                          <a href={href("/", g().id)} title={g().folder ?? g().org ?? g().name}>
+                            <span class={`pdot p${g().color ?? 0}`} />
+                            {g().name}
+                          </a>
+                          <span class="row-acts">
+                            <button
+                              type="button"
+                              class="btn icon"
+                              title={t("nav.rename")}
+                              onClick={() => rename(g())}
+                            >
+                              <Icon name="pencil" />
+                            </button>
+                            <Show when={(registry()?.groups.length ?? 0) > 1}>
+                              <button
+                                type="button"
+                                class="btn icon"
+                                title={t("nav.merge")}
+                                onClick={() => merge(g())}
+                              >
+                                <Icon name="layers" />
+                              </button>
+                            </Show>
+                          </span>
+                        </div>
+                      )}
                     </Show>
                     <For each={projects}>{(p) => projectRow(p)}</For>
                   </>

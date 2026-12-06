@@ -590,6 +590,8 @@ pub enum Command {
     Daemon(crate::daemon::DaemonArgs),
     /// Create, add, clone, list and archive the projects of the registry
     Project(crate::project_cli::ProjectArgs),
+    /// List, rename and merge the groups of projects, and take a project out of one
+    Group(crate::project_cli::GroupArgs),
     /// Add, list and remove the hosts whose daemon this one reaches over SSH
     Remote(crate::remote::RemoteArgs),
     /// Send a session to the daemon of a host; `--teleport` brings it back

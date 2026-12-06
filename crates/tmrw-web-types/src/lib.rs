@@ -718,6 +718,13 @@ pub enum Command {
         project: String,
         archived: bool,
     },
+    /// The color, budget and places of a group; `None` leaves each to the user.
+    SetGroup {
+        group: String,
+        color: Option<u8>,
+        budget_cents: Option<u64>,
+        slots: Option<u32>,
+    },
     SetSetting {
         scope: String,
         key: String,
@@ -2257,6 +2264,12 @@ pub struct ProjectGroup {
     pub org: Option<String>,
     /// The ids of its projects.
     pub projects: Vec<String>,
+    /// One of the identity colors; `None` takes the user's.
+    pub color: Option<u8>,
+    /// The budget of a session in its projects, in cents; a project's own wins.
+    pub budget_cents: Option<u64>,
+    /// The agent places its projects share; a project's own wins.
+    pub slots: Option<u32>,
 }
 
 /// A folder offered as a project, or projects offered as a group; answered once.

@@ -87,6 +87,9 @@ pub(super) fn view(registry: &crate::projects::Registry) -> tmrw_web_types::Proj
                 .iter()
                 .map(|id| id.as_str().to_owned())
                 .collect(),
+            color: group.settings().color,
+            budget_cents: group.settings().budget_cents,
+            slots: group.settings().slots,
         })
         .collect();
     let proposals = registry

@@ -479,6 +479,13 @@ async fn run() -> ExitCode {
             let code = args.run(&dirs, &mut io::stdout(), &mut io::stderr());
             ExitCode::from(code as u8)
         }
+        Some(Command::Group(args)) => {
+            let Some(dirs) = dirs() else {
+                return ExitCode::FAILURE;
+            };
+            let code = args.run(&dirs, &mut io::stdout(), &mut io::stderr());
+            ExitCode::from(code as u8)
+        }
         Some(Command::Remote(args)) => {
             let Some(dirs) = dirs() else {
                 return ExitCode::FAILURE;

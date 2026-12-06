@@ -732,6 +732,29 @@ svg.i {
   font-size: 12px;
   color: var(--faint);
 }
+.nav .proj-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.nav .proj-row > a {
+  flex: 1;
+  min-width: 0;
+}
+.nav-sub.proj-row > a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+}
+.nav .row-acts {
+  display: none;
+  gap: 2px;
+}
+.nav .proj-row:hover .row-acts,
+.nav .proj-row:focus-within .row-acts {
+  display: flex;
+}
 .nav .prop {
   display: flex;
   align-items: center;

@@ -80,6 +80,28 @@ pub struct Group {
     folder: Option<String>,
     org: Option<String>,
     projects: Vec<ProjectId>,
+    #[serde(default, skip_serializing_if = "GroupSettings::is_empty")]
+    settings: GroupSettings,
+}
+
+/// What a group sets for its projects; a project's own value wins, the user's comes after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupSettings {
+    /// One of the identity colors (1 to 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
+    /// The budget of a session, in cents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_cents: Option<u64>,
+    /// The agent places its projects share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<u32>,
+}
+
+impl GroupSettings {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Group {
@@ -101,6 +123,10 @@ impl Group {
 
     pub fn projects(&self) -> &[ProjectId] {
         &self.projects
+    }
+
+    pub fn settings(&self) -> GroupSettings {
+        self.settings
     }
 }
 
@@ -304,6 +330,7 @@ impl Registry {
                     folder,
                     org,
                     projects: ids,
+                    settings: GroupSettings::default(),
                 });
                 Ok(())
             }
@@ -317,6 +344,43 @@ impl Registry {
         }
         self.group_mut(id)?.name = name.to_owned();
         Ok(())
+    }
+
+    /// Sets the color, budget and places of the group `id`; `None` leaves it to the user.
+    pub fn set_settings(&mut self, id: &str, settings: GroupSettings) -> Result<(), String> {
+        if settings.color.is_some_and(|color| !(1..=3).contains(&color)) {
+            return Err("a group color is 1, 2 or 3".to_owned());
+        }
+        if settings.slots == Some(0) {
+            return Err("a group needs at least one place".to_owned());
+        }
+        self.group_mut(id)?.settings = settings;
+        Ok(())
+    }
+
+    /// The group a session started in `folder` belongs to: the group of the project there,
+    /// else the group whose folder it is.
+    pub fn group_at(&self, folder: &Path) -> Option<&Group> {
+        let path = folder.display().to_string();
+        self.at_path(&path)
+            .and_then(|project| self.group_of(project.id()))
+            .or_else(|| {
+                self.groups
+                    .iter()
+                    .find(|group| group.folder.as_deref() == Some(path.as_str()))
+            })
+    }
+
+    /// The folders here of the projects of `group`, archived ones left out.
+    pub fn group_paths(&self, group: &Group) -> Vec<PathBuf> {
+        group
+            .projects
+            .iter()
+            .filter_map(|id| self.projects.iter().find(|project| project.id == *id))
+            .filter(|project| !project.archived)
+            .filter_map(Project::local_path)
+            .map(PathBuf::from)
+            .collect()
     }
 
     /// Moves the projects of `from` into `into`; `from` is gone.
@@ -568,6 +632,7 @@ mod tests {
             folder: None,
             org: None,
             projects: vec![ProjectId::of_remote("git@github.com:me/mine.git").unwrap()],
+            settings: GroupSettings::default(),
         });
         registry.merge_groups(&group, "other").unwrap();
         assert_eq!(registry.groups().len(), 1);

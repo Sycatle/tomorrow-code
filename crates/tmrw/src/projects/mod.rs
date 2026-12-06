@@ -3,7 +3,7 @@
 //! It lives in `registry.json` beside the journal; the first start builds it from what tmrw knew.
 
 pub(crate) mod create;
-mod folders;
+pub(crate) mod folders;
 mod identity;
 mod registry;
 
@@ -17,7 +17,7 @@ use fs4::{FileExt, TryLockError};
 pub use create::{Creator, Detected, GitHub, Runner, System, detect, github_remote};
 pub use folders::{Folders, Kind};
 pub use identity::{Checkout, ProjectId};
-pub use registry::{Answer, Copy, Group, LOCAL, Project, Proposal, Registry};
+pub use registry::{Answer, Copy, Group, GroupSettings, LOCAL, Project, Proposal, Registry};
 
 /// How long a change of the registry waits for another process to finish its own.
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
