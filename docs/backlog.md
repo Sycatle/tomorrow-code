@@ -98,6 +98,8 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 
 ### Restes des lots du 2026-12-06
 
+- [ ] W6b. Ensembles de PR : branches de chaque dépôt dans des worktrees de session, jamais `git switch` dans la copie
+  de l'utilisateur ; livraison aussi quand la session est inactive ; choix des dépôts au TUI.
 - [ ] X1. TUI : ligne d'attente avec la commande quand il n'y a pas de `description` ; ambre immédiat d'un sous-agent
   qui attend une permission (rattachée à l'agent par le core) ; version `TMRW_VERSION` dans l'en-tête et partout où
   `CARGO_PKG_VERSION` sert d'identité ; offre d'installation du service par une touche dans l'écran (U7).
@@ -127,7 +129,7 @@ migration, la suite en dépend. TUI et web dans le même lot.
 - [ ] W5c. Suites du multi-hôte : `session.return` appelé à la fin d'une session distante ; sessions distantes dans la
   Vue et le diff distant dans la revue ; places libres d'un hôte = son vrai plafond ; `--host` et route affichée dans le
   TUI ; jeton poussé bien avant l'expiration ; spec web § Hôtes à jour.
-- [ ] W6. Objectifs et tickets multi-dépôts d'un groupe (une PR par dépôt, liées).
+- [x] W6. Objectifs et tickets multi-dépôts d'un groupe (une PR par dépôt, liées).
 
 ### Distribution et mises à jour (prioritaire, décision du 2026-12-05)
 
