@@ -219,11 +219,16 @@ impl PrSet {
     /// The repository whose push or pull request failed, and why.
     pub(super) fn deliver(&mut self, launcher: &dyn Launcher) -> Result<(), String> {
         let range = format!("origin/HEAD...{}", self.branch);
-        self.members.retain(|member| {
+        let touched = |member: &Member| {
             launcher
                 .run(&member.repo, "git", &["rev-list", "--count", &range])
                 .is_ok_and(|count| count.trim() != "0")
-        });
+        };
+        // Nothing committed yet (a session idle before its first commit): the set waits.
+        if !self.members.iter().any(touched) {
+            return Ok(());
+        }
+        self.members.retain(touched);
         let reference = reference_of(&self.ticket);
         let title = format!("{} ({reference})", self.title);
         for member in self
@@ -596,7 +601,7 @@ impl Coordinator {
             };
             let running = cards
                 .iter()
-                .any(|card| card.id == session && card.state != super::jobs::JobState::Exited);
+                .any(|card| card.id == session && busy(card.state));
             let step = if !set.delivered() {
                 if running {
                     continue;
@@ -626,6 +631,16 @@ impl Coordinator {
             sets.put(&set);
         }
     }
+}
+
+/// Whether the session still works: an idle one (its turn ended, nothing running) delivers, as
+/// an exited or gone one does.
+fn busy(state: super::jobs::JobState) -> bool {
+    use super::jobs::JobState;
+    matches!(
+        state,
+        JobState::Starting | JobState::Working | JobState::Waiting | JobState::Unresponsive
+    )
 }
 
 /// A question in the inbox: a pull request of the set failed, the others wait.
@@ -900,6 +915,15 @@ mod tests {
             assert_ne!(member.workdir(), member.repo());
             assert_eq!(git(member.workdir(), &["branch", "--show-current"]), "tmrw/42\n");
         }
+    }
+
+    #[test]
+    fn an_idle_session_delivers_its_set_and_a_working_one_does_not() {
+        use super::super::jobs::JobState;
+        assert!(!busy(JobState::Idle));
+        assert!(!busy(JobState::Exited));
+        assert!(busy(JobState::Working));
+        assert!(busy(JobState::Waiting));
     }
 
     #[test]
