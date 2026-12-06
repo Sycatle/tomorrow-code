@@ -1538,6 +1538,13 @@ button.item:hover {
 .z > summary .what code {
   color: var(--strong);
 }
+.z > summary .what .detail {
+  margin-left: 8px;
+  color: var(--muted);
+}
+.z > summary .what .detail code {
+  color: var(--muted);
+}
 .z > summary .side {
   display: flex;
   gap: 8px;

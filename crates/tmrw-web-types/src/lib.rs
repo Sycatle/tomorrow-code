@@ -914,13 +914,27 @@ pub enum BodyPart {
     },
 }
 
+/// A text in French and in English, which the client shows in the language of its interface.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Heading {
+    pub fr: String,
+    pub en: String,
+}
+
 /// One step of an agent turn: reasoning, a search, a read, an edit, a command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Step {
     pub id: String,
     pub kind: StepKind,
+    /// The raw detail of the step: the command, the path, the pattern.
     pub title: Rich,
+    /// The title of a tool call in words, in both languages of the interface: the description
+    /// the model wrote on the call, else the label of the tool with its target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub heading: Option<Heading>,
     /// Short result on the right ("9 résultats", "14 s").
     pub summary: Option<String>,
     pub added: Option<u32>,

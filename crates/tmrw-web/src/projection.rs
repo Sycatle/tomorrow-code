@@ -4,16 +4,17 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use tmrw_config::Lang;
 use tmrw_core::{
     Activity, EditDiff, Event, Interruption, PlanStep, Refusal, SessionId, StepState, TestReport,
-    TurnRecap, WindowPace,
+    ToolTitle, TurnRecap, WindowPace,
 };
 use tmrw_provider::{ContentBlock, ResultBlock, ToolContent, Usage};
 use tmrw_web_types::{
     Block, BodyPart, ChangedFile, CheckoutInfo, ContextGroup, ContextItem, ContextMap,
-    DetailChange, DetailDelta, DiffKind, DiffLine, Mate, PermissionMode, QueuedItem, QuotaPace,
-    Recap, ReviewSummary, Session, SessionDetail, SessionHead, SessionState, Step, StepKind,
-    StepStatus, TermKind, TermLine, Timestamp, Todo, Turn, UserMessage, Waiting,
+    DetailChange, DetailDelta, DiffKind, DiffLine, Heading, Mate, PermissionMode, QueuedItem,
+    QuotaPace, Recap, ReviewSummary, Session, SessionDetail, SessionHead, SessionState, Step,
+    StepKind, StepStatus, TermKind, TermLine, Timestamp, Todo, Turn, UserMessage, Waiting,
 };
 
 /// Turns kept in memory.
@@ -796,6 +797,7 @@ impl SessionProjection {
             id: "thinking".into(),
             kind: StepKind::Reasoning,
             title: "Thinking".into(),
+            heading: None,
             summary: None,
             added: None,
             removed: None,
@@ -890,6 +892,11 @@ impl SessionProjection {
         self.streaming_text = None;
         let activity = Activity::of(name, input);
         let (kind, title) = describe(&activity);
+        let words = ToolTitle::of(name, input);
+        let heading = Some(Heading {
+            fr: words.title(Lang::Fr),
+            en: words.title(Lang::En),
+        });
         let mut body = Vec::new();
         let diff = EditDiff::of(name, input);
         let (mut added, mut removed) = (None, None);
@@ -916,6 +923,7 @@ impl SessionProjection {
             id: id.to_owned(),
             kind,
             title,
+            heading,
             summary: None,
             added,
             removed,
@@ -1429,20 +1437,16 @@ fn event_session(event: &Event) -> Option<&SessionId> {
     )
 }
 
+/// The kind of a call and its raw detail, which shows in grey under its title.
 fn describe(activity: &Activity) -> (StepKind, String) {
     match activity {
-        Activity::Running { command, intent } => (
-            StepKind::Bash,
-            intent.clone().unwrap_or_else(|| format!("`{command}`")),
-        ),
-        Activity::Reading { path } => (StepKind::Read, format!("Reads `{path}`")),
-        Activity::Searching { pattern } => (StepKind::Grep, format!("Searches `{pattern}`")),
-        Activity::Editing { path } => (StepKind::Edit, format!("Edits `{path}`")),
-        Activity::Fetching { url } => (StepKind::Other, format!("Fetches `{url}`")),
-        Activity::Delegating { agent, task } => {
-            (StepKind::Other, format!("Delegates to {agent}: {task}"))
-        }
-        Activity::Using { tool } => (StepKind::Other, format!("Uses `{tool}`")),
+        Activity::Running { command, .. } => (StepKind::Bash, format!("`{command}`")),
+        Activity::Reading { path } => (StepKind::Read, format!("`{path}`")),
+        Activity::Searching { pattern } => (StepKind::Grep, format!("`{pattern}`")),
+        Activity::Editing { path } => (StepKind::Edit, format!("`{path}`")),
+        Activity::Fetching { url } => (StepKind::Other, format!("`{url}`")),
+        Activity::Delegating { agent, task } => (StepKind::Other, format!("{agent}: {task}")),
+        Activity::Using { .. } => (StepKind::Other, String::new()),
     }
 }
 

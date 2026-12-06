@@ -2,7 +2,7 @@ import { createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import type { BodyPart } from "../../gen/BodyPart";
 import type { DiffLine } from "../../gen/DiffLine";
 import type { Step } from "../../gen/Step";
-import { t } from "../../i18n";
+import { locale, t } from "../../i18n";
 import { setPreviewPath } from "./previewState";
 import { Rich } from "./Rich";
 
@@ -180,7 +180,18 @@ export function StepView(props: { step: Step; folded?: boolean }) {
     <details class="z" open={open}>
       <summary>
         <span class="what">
-          <Rich text={props.step.title} />
+          <Show when={props.step.heading} fallback={<Rich text={props.step.title} />}>
+            {(h) => (
+              <>
+                {h()[locale()]}
+                <Show when={props.step.title}>
+                  <span class="detail">
+                    <Rich text={props.step.title} />
+                  </span>
+                </Show>
+              </>
+            )}
+          </Show>
         </span>
         {side()}
       </summary>
