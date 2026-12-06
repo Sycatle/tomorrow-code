@@ -1444,7 +1444,7 @@ multi-hôte absent, création et import pénibles.
   bonne architecture, service, mises à jour, comptes choisis transmis ; l'hôte apparaît en ligne.
 - **Création :** `tmrw project new|add|clone`, `/project` dans le TUI et « Nouveau projet » dans le web (groupe, hôte,
   nom, dépôt GitHub privé dans l'org du groupe en option, CLAUDE.md de départ). `tmrw` lancé dans un dépôt inconnu
-  propose de l'ajouter en une touche.
+  l'ajoute d'office et le signale d'une ligne discrète, avec la touche pour le retirer (précisé le même jour).
 
 ## Versions automatiques (2026-12-06)
 

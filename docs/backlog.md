@@ -88,7 +88,7 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 
 ### Rendu du fil dans le web (décision du 2026-12-06)
 
-- [ ] F1. Markdown GFM partout (messages, plans, exports) et fil « lecture façon Claude.ai » (colonne, bulles, étapes
+- [x] F1. Markdown GFM partout (messages, plans, exports) et fil « lecture façon Claude.ai » (colonne, bulles, étapes
   sur une ligne, sorties repliées sans défilement imbriqué, actions au survol).
 
 ### Audit complet (décision du 2026-12-06, après W1 à W6, M1, F1)
@@ -101,10 +101,10 @@ Détail : `docs/internal/decisions.md`, « Retours d'usage : file, sous-agents, 
 Détail : `docs/internal/decisions.md`, « Projets, groupes et hôtes ». Nouveau sous-système : W1 pose le modèle et la
 migration, la suite en dépend. TUI et web dans le même lot.
 
-- [ ] W1. Modèle : registre des projets (identité par remote git, copies par hôte, archivage), groupes (dossier, org,
+- [x] W1. Modèle : registre des projets (identité par remote git, copies par hôte, archivage), groupes (dossier, org,
   confirmation unique), migration depuis la liste déduite du journal ; dossiers conteneurs jamais projets.
-- [ ] W2. Création et import : `tmrw project new|add|clone`, `/project`, « Nouveau projet » du web, proposition d'ajout
-  au lancement dans un dépôt inconnu, propositions issues du journal.
+- [ ] W2. Création et import : `tmrw project new|add|clone`, `/project`, « Nouveau projet » du web, ajout d'office
+  signalé au lancement dans un dépôt inconnu (touche pour retirer), propositions issues du journal ; verrou du registre.
 - [ ] W3. Groupes : vue filtrable, budget, places, couleur ; contexte partagé (`CLAUDE.md`, skills, réglages) ; lien
   org GitHub (lister, cloner, créer).
 - [ ] W4. Hôtes : bootstrap complet par `tmrw remote add` et Système > Hôtes (binaire signé, service, mises à jour,
